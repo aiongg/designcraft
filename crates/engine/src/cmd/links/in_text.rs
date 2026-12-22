@@ -1,18 +1,13 @@
-//! Where a graphic in text shows: one anchored in a story, its table cells or its footnotes, at
-//! any depth, or the picture of a graphic cell. The document says what a story holds;
-//! composition says which frame lays it out, and a frame that is itself anchored shows where its
-//! own host does.
+//! What a story's text holds and what composition lays out of it: objects anchored in the story,
+//! its table cells and its notes, at any depth, and the pictures of graphic cells.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
-use designcraft_compose::{Cache, FrameText};
-use designcraft_doc::{AssetId, CellAddr, Content, Document, Graphic, Item, ItemId, Story, StoryId, TABLE_LOOKUP_DEPTH};
+use designcraft_compose::{ComposedStory, FrameText};
+use designcraft_doc::{Graphic, Item, ItemId, Story, TABLE_LOOKUP_DEPTH};
 use designcraft_geom::Affine;
 
-/// Anchoring can't loop; the limit only bounds a damaged document.
-const MAX_HOSTS: usize = 64;
-
-/// Something a story's text holds.
+/// Names something a story's text holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Held {
     /// An anchored object, or an item inside one.
@@ -21,44 +16,45 @@ pub(super) enum Held {
     Picture(u64, usize, usize),
 }
 
-/// A graphic a story's text holds.
-pub(super) struct HeldGraphic<'a> {
+/// Something a story's text holds, as the document has it.
+#[derive(Clone, Copy)]
+pub(super) struct InText<'a> {
     pub held: Held,
     /// `None` for the picture of a graphic cell, which is no item.
     pub item: Option<&'a Item>,
-    pub graphic: &'a Graphic,
+    /// `None` for an item that shows no graphic.
+    pub graphic: Option<&'a Graphic>,
+    /// The space the item is placed in → that of the anchored object it is in; the identity for
+    /// the object itself and for a picture.
+    pub inside: Affine,
 }
 
-/// The graphics showing `aid` in the text of `st`, its cells and its footnotes. Endnotes are not
-/// looked at: their text is a story of its own in the document.
-pub(super) fn graphics_of(st: &Story, aid: AssetId) -> Vec<HeldGraphic<'_>> {
-    let mut out = Vec::new();
+/// Gives `visit` every item and cell picture in the text of `st`: its own, then those of its
+/// cells, footnotes and endnotes, and so on inwards.
+pub(super) fn each_in<'a>(st: &'a Story, mut visit: impl FnMut(InText<'a>)) {
     let mut texts = VecDeque::from([(st, 0)]);
     while let Some((st, depth)) = texts.pop_front() {
         for o in &st.objects {
-            preorder(&o.item, Affine::IDENTITY, |it, _| {
-                if let Content::Graphic(graphic) = &it.content
-                    && graphic.asset == aid
-                {
-                    out.push(HeldGraphic { held: Held::Item(it.id), item: Some(it), graphic });
-                }
+            preorder(&o.item, Affine::IDENTITY, |it, inside| {
+                visit(InText { held: Held::Item(it.id), item: Some(it), graphic: it.graphic(), inside });
             });
         }
         for (table, t) in &st.tables {
             let columns = t.ncols().max(1);
             for (i, c) in t.cells.iter().enumerate() {
-                if let Some(graphic) = c.graphic.as_ref().filter(|g| g.asset == aid) {
-                    out.push(HeldGraphic { held: Held::Picture(*table, i / columns, i % columns), item: None, graphic });
+                if let Some(graphic) = &c.graphic {
+                    let held = Held::Picture(*table, i / columns, i % columns);
+                    visit(InText { held, item: None, graphic: Some(graphic), inside: Affine::IDENTITY });
                 }
             }
         }
         if depth < TABLE_LOOKUP_DEPTH {
             let cells = st.tables.values().flat_map(|t| &t.cells).map(|c| &c.text);
-            let more = cells.chain(st.notes.iter().map(|n| &n.text)).filter(|t| !t.objects.is_empty() || !t.tables.is_empty());
-            texts.extend(more.map(|t| (t, depth + 1)));
+            let notes = st.notes.iter().chain(&st.endnotes).map(|n| &n.text);
+            let holds = |t: &&Story| !(t.objects.is_empty() && t.tables.is_empty() && t.notes.is_empty() && t.endnotes.is_empty());
+            texts.extend(cells.chain(notes).filter(holds).map(|t| (t, depth + 1)));
         }
     }
-    out
 }
 
 /// Pre-order over `root` and its descendants with an explicit stack (a deep group tree must not
@@ -77,15 +73,17 @@ pub(super) fn preorder<'a>(root: &'a Item, xf: Affine, mut visit: impl FnMut(&'a
     }
 }
 
-/// The frame that lays out each of `wanted` in the text of `story`, and the map from that thing's
-/// parent space into the frame's text. What is overset is left out.
-pub(super) fn laid_out(d: &Document, cache: &Cache, story: StoryId, wanted: &HashSet<Held>) -> HashMap<Held, (ItemId, Affine)> {
-    let cs = cache.get(d, story, None);
+/// Where a story's text lays out what it holds: the frame, and the map from the thing's parent
+/// space into that frame's text. What is overset isn't in it.
+pub(super) type LaidOut = HashMap<Held, (ItemId, Affine)>;
+
+/// [`LaidOut`] for everything `cs` lays out.
+pub(super) fn laid_out(cs: &ComposedStory) -> LaidOut {
     let mut found: HashMap<Held, (ItemId, Affine, bool)> = HashMap::new();
     for ft in &cs.frames {
         walk(ft, Affine::IDENTITY, false, 0, &mut |held, xf, repeated| {
             // A repeated header or footer row shows copies: the row itself says where it is.
-            if wanted.contains(&held) && found.get(&held).is_none_or(|(.., copy)| *copy && !repeated) {
+            if found.get(&held).is_none_or(|(.., copy)| *copy && !repeated) {
                 found.insert(held, (ft.frame, xf, repeated));
             }
         });
@@ -116,48 +114,4 @@ fn walk(ft: &FrameText, xf: Affine, repeated: bool, depth: usize, visit: &mut dy
             walk(inner, xf * c.text_xf(), repeated, depth + 1, visit);
         }
     }
-}
-
-/// The frame laying out item `id`, which is anchored in text or inside an object that is, and
-/// the map from the item's parent space into that frame's text; `None` for an item no story
-/// holds, and when it is overset.
-pub(super) fn host_of(d: &Document, cache: &Cache, id: ItemId) -> Option<(ItemId, Affine)> {
-    let held = Held::Item(id);
-    owners(d, id).find_map(|story| laid_out(d, cache, story, &HashSet::from([held])).remove(&held))
-}
-
-/// The stories holding item `id` in their text: more than one for a copy that kept its id.
-pub(super) fn owners(d: &Document, id: ItemId) -> impl Iterator<Item = StoryId> {
-    let owners: Vec<StoryId> = d.anchored_items().into_iter().filter(|(_, it)| it.id == id).map(|(owner, _)| owner).collect();
-    owners.into_iter()
-}
-
-/// The frame on a spread that shows `frame`, itself or through any number of anchored hosts, and
-/// the map from the parent space of `frame` to the spread. `None` when a host is overset.
-pub(super) fn on_spread(d: &Document, cache: &Cache, frame: ItemId) -> Option<(ItemId, Affine)> {
-    let (mut id, mut xf) = (frame, Affine::IDENTITY);
-    for _ in 0..MAX_HOSTS {
-        if let Some(loc) = d.find(id) {
-            return Some((id, d.parent_xf(&loc) * xf));
-        }
-        let (host, local) = host_of(d, cache, id)?;
-        let frame = d.item(host).or_else(|| d.anchored_item(host))?;
-        xf = d.text_xf(frame) * local * xf;
-        id = host;
-    }
-    None
-}
-
-/// The last frame of `story` that shows on a spread, which its overset text would follow; for a
-/// story whose frames are themselves in overset text, one of the story that holds them.
-pub(super) fn story_frame(d: &Document, cache: &Cache, story: StoryId) -> Option<ItemId> {
-    let mut sid = story;
-    for _ in 0..MAX_HOSTS {
-        let frames = &d.story(sid)?.frames;
-        if let Some((frame, _)) = frames.iter().rev().find_map(|f| on_spread(d, cache, *f)) {
-            return Some(frame);
-        }
-        sid = owners(d, *frames.last()?).next()?;
-    }
-    None
 }

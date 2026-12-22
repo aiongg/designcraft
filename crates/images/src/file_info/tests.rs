@@ -130,12 +130,23 @@ fn metadata_is_grouped_from_every_block() {
     let exif = craft_metadata::write_exif(&craft_metadata::Metadata { make: Some("Maker".into()), ..Default::default() });
     assert_eq!(value(&psd(3, &[(1058, &exif)]), "TIFF", "Make").as_deref(), Some("Maker"));
 
-    // A TIFF is read in place: its tags, its XMP, and IPTC records written as longs.
+    // A TIFF's own tags, its XMP, and IPTC records written as longs.
     let tiff =
         tiff_with(&[(271, 2, b"Maker\0"), (700, 1, xmp_packet(&title("Harbour")).as_bytes()), (33723, 4, b"\x1c\x02\x78\0\x07A quay.\0\0\0\0")]);
     assert_eq!(value(&tiff, "TIFF", "Make").as_deref(), Some("Maker"));
     assert_eq!(value(&tiff, "Description", "Title").as_deref(), Some("Harbour"));
     assert_eq!(value(&tiff, "Description", "Description").as_deref(), Some("A quay."));
+    // The layers of a layered TIFF are one tag's value, which reading the tags would copy: past
+    // the limit only the blocks are read. Pixels are no tag's value, however many there are.
+    let xmp = xmp_packet(&title("Harbour"));
+    let blocks: [(u16, u16, &[u8]); 2] = [(271, 2, b"Maker\0"), (700, 1, xmp.as_bytes())];
+    let flat = [tiff_with(&blocks), vec![0; MAX_BLOCK_BYTES]].concat();
+    let layers = vec![0; MAX_BLOCK_BYTES];
+    let layered = tiff_with(&[blocks[0], blocks[1], (37724, 7, layers.as_slice())]);
+    assert_eq!((value(&flat, "TIFF", "Make").as_deref(), value(&layered, "TIFF", "Make")), (Some("Maker"), None));
+    for tiff in [&flat, &layered] {
+        assert_eq!(value(tiff, "Description", "Title").as_deref(), Some("Harbour"));
+    }
     // One tag that claims more than a packet ever holds isn't copied.
     let huge = " ".repeat(MAX_BLOCK_BYTES) + &xmp_packet(&title("Harbour"));
     assert_eq!(value(&tiff_with(&[(700, 1, huge.as_bytes())]), "Description", "Title"), None);

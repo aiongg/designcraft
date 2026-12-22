@@ -185,6 +185,7 @@ fn path_text_gives_the_stored_path_in_each_form() {
         (r"\\?\Volume{12}\art\q.png", [r"\\?\Volume{12}\art\q.png", r"\\?\Volume{12}\art\q.png", r"\\?\Volume{12}\art"]),
         (r"C:art\q.png", [r"C:art\q.png", r"C:art\q.png", "C:art"]),
         ("file://host/art/q.png", ["file://host/art/q.png", "file://host/art/q.png", "file://host/art"]),
+        (r"https://host/art\q.png", [r"https://host/art\q.png", r"https://host/art\q.png", "https://host/art"]),
         // Relative, in a document that isn't saved.
         (r"art\p.png", ["art/p.png", r"art\p.png", "art"]),
     ];
@@ -238,6 +239,13 @@ fn path_text_gives_the_stored_path_in_each_form() {
             link(&mut s, relative);
             assert_eq!(forms(&mut s)[0].as_deref(), Ok("/home/u/doc/art/p.png"), "resolved against the document's folder");
         }
+    }
+    if cfg!(windows) {
+        s.doc_mut().unwrap().path = Some(r"C:\jobs\book.designcraft".into());
+        link(&mut s, r"C:art\q.png");
+        assert_eq!(forms(&mut s), ["C:/jobs/art/q.png", r"C:\jobs\art\q.png", r"C:\jobs\art"].map(|t| Ok(t.to_string())), "the document's drive");
+        link(&mut s, r"D:art\q.png");
+        assert_eq!(forms(&mut s), [r"D:art\q.png", r"D:art\q.png", "D:art"].map(|t| Ok(t.to_string())), "another drive");
     }
 }
 
@@ -305,6 +313,88 @@ fn a_list_of_graphics_is_updated_embedded_and_unembedded_as_one_step() {
     assert_eq!(statuses(&mut s), ["ok", "ok", "ok"], "one step");
 }
 
+/// `links.update` with graphics and text files listed together reloads those in one undo step, or
+/// changes nothing: when the lists don't name links, and when one of the files can't be read.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn listed_graphics_and_text_files_update_together_or_not_at_all() {
+    let dir = TempDir::new("update-lists");
+    let at = |name: &str| dir.0.join(name);
+    let mut s = session(json!({}));
+    let [a, b] = [("a.png", 10), ("b.png", 11)].map(|(name, width)| {
+        std::fs::write(at(name), png(width, 10)).unwrap();
+        set_age(&at(name), 60);
+        s.doc_mut().unwrap().selection = Default::default();
+        placed(&mut s, json!({"path": at(name).to_string_lossy()})).0
+    });
+    let [t, u] = ["t.txt", "u.txt"].map(|name| {
+        std::fs::write(at(name), "Old").unwrap();
+        s.doc_mut().unwrap().selection = Default::default();
+        let r = s.execute("file.place", &json!({"path": at(name).to_string_lossy(), "link": true, "rect": [72, 72, 200, 200]})).unwrap();
+        r["story"].as_u64().unwrap()
+    });
+    let plain = s.execute("frame.create", &json!({"rect": [300, 72, 400, 200], "content": "text", "text": "Typed"})).unwrap()["story"].clone();
+    std::fs::write(at("a.png"), png(20, 10)).unwrap();
+    set_age(&at("a.png"), 30);
+    std::fs::write(at("t.txt"), "New text").unwrap();
+    std::fs::write(at("b.png"), "not a picture").unwrap();
+    std::fs::File::create(at("u.txt")).unwrap().set_len(MAX_TEXT_LINK_BYTES + 1).unwrap();
+    let text = |s: &Session, id: u64| s.doc().unwrap().doc.story(StoryId(id)).unwrap().text.clone();
+    let width = |s: &Session, id: u64| asset_of(s, AssetId(id)).pixels.unwrap().0;
+
+    let before = Arc::clone(&s.doc().unwrap().doc);
+    let steps = s.doc().unwrap().history.undo.len();
+    for (params, why) in [
+        (json!({"assets": [a, 999_999], "stories": [t]}), "no such graphic"),
+        (json!({"assets": [a], "stories": [t, 999_999]}), "no such story"),
+        (json!({"assets": [a], "stories": [t, plain]}), "isn't linked"),
+        (json!({"stories": []}), "empty"),
+        (json!({"stories": t}), "list of ids"),
+        (json!({"assets": [a], "stories": ["t"]}), "list of ids"),
+        (json!({"stories": [t], "asset": a}), "can't be given with"),
+        (json!({"stories": [t], "story": t}), "can't be given with"),
+        // Not taken for "every link".
+        (json!({"asset": "a"}), "integer id"),
+        (json!({"story": -1}), "integer id"),
+        // One of the files can't be read.
+        (json!({"assets": [a, b], "stories": [t]}), ""),
+        (json!({"assets": [a], "stories": [t, u]}), ""),
+    ] {
+        let e = error(&mut s, "links.update", params.clone());
+        assert!(e.contains(why), "{params}: {e}");
+        let st = s.doc().unwrap();
+        assert!(Arc::ptr_eq(&before, &st.doc) && st.history.undo.len() == steps, "{params} changed something");
+    }
+
+    let r = s.execute("links.update", &json!({"assets": [a, a], "stories": [t, t], "asset": null, "story": null})).unwrap();
+    assert_eq!((&r["updated"], s.doc().unwrap().history.undo.len()), (&json!(2), steps + 1), "each once, in one step");
+    assert_eq!((width(&s, a), text(&s, t).as_str()), (20, "New text"));
+    assert_eq!((width(&s, b), text(&s, u).as_str()), (11, "Old"), "only what is listed");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!((width(&s, a), text(&s, t).as_str()), (10, "Old"));
+}
+
+/// A null id isn't given, in each command that takes one; anything else that is no id is refused.
+#[test]
+fn a_null_id_is_not_given() {
+    let mut s = session(json!({}));
+    let id = place_bytes(&mut s, "p.png", &png(10, 10)).1;
+    for command in ["links.info", "links.goTo", "links.metadata"] {
+        s.execute(command, &json!({"asset": id.0, "item": null, "story": null})).unwrap();
+        let e = error(&mut s, command, json!({"asset": null, "item": null}));
+        assert!(e.contains("give exactly one"), "{command}: {e}");
+        let e = error(&mut s, command, json!({"asset": id.0, "item": "p"}));
+        assert!(e.contains("integer id"), "{command}: {e}");
+    }
+    for command in ["links.embed", "links.unembed"] {
+        let e = error(&mut s, command, json!({"asset": null, "assets": null, "story": null}));
+        assert!(e.contains("missing asset"), "{command}: {e}");
+    }
+    let missing = json!({"extension": "tif", "assets": null});
+    assert_eq!(s.execute("links.relinkFolder", &missing).unwrap()["relinked"], 0);
+    assert!(error(&mut s, "links.relinkFolder", json!({"extension": "tif", "assets": id.0})).contains("list of ids"));
+}
+
 /// An Unembed that can't write one of its files takes back those it wrote for the others, and
 /// leaves alone a file it found there with the right bytes.
 #[cfg(not(target_arch = "wasm32"))]
@@ -333,6 +423,45 @@ fn a_failed_unembed_leaves_no_files_behind() {
     assert_eq!(files(), ["there.png"]);
     s.execute("links.unembed", &params(&list[..2])).unwrap();
     assert_eq!(files(), ["new.png", "there.png"], "kept once it succeeds");
+}
+
+/// A link has its name whatever it leads to: Unembed neither writes through one nor takes it for
+/// a file it wrote, also when it leads nowhere or to the same bytes.
+#[cfg(unix)]
+#[test]
+fn unembed_leaves_links_in_the_folder_alone() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new("unembed-links");
+    let folder = dir.0.join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let mut s = session(json!({}));
+    let ids = [("nowhere.png", 10), ("other.png", 11), ("bad.png", 12)].map(|(name, width)| place_bytes(&mut s, name, &png(width, 10)).1);
+    s.edit(|d, _| {
+        // Longer than any file system takes.
+        Arc::make_mut(d.assets.get_mut(&ids[2]).unwrap()).name = format!("{}.png", "x".repeat(4000));
+        Ok(())
+    })
+    .unwrap();
+    std::fs::write(dir.0.join("other"), png(20, 10)).unwrap();
+    symlink(dir.0.join("nothing"), folder.join("nowhere.png")).unwrap();
+    symlink(dir.0.join("other"), folder.join("other.png")).unwrap();
+    let names = |dir: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    let params = |ids: &[AssetId]| json!({"assets": ids.iter().map(|id| id.0).collect::<Vec<_>>(), "dir": folder.to_string_lossy()});
+    s.execute("links.unembed", &params(&ids)).unwrap_err();
+    assert_eq!(names(&folder), ["nowhere.png", "other.png"], "the links stay when it fails");
+    s.execute("links.unembed", &params(&ids[..2])).unwrap();
+    assert_eq!(names(&folder), ["nowhere-1.png", "nowhere.png", "other-1.png", "other.png"]);
+    assert_eq!(names(&dir.0), ["folder", "other"], "nothing is written through a link");
+    assert_eq!(std::fs::read(dir.0.join("other")).unwrap(), png(20, 10));
+
+    // Put there by someone else while the command ran.
+    let bytes = Arc::new(png(20, 10));
+    drop(CreatedFiles(vec![(folder.join("other.png"), bytes)]));
+    assert!(names(&folder).contains(&"other.png".to_string()));
 }
 
 /// Go To reaches a graphic anchored in text by its item or its asset: the object itself where
@@ -450,4 +579,60 @@ fn graphics_in_cells_and_footnotes_are_placements_too() {
     }
     let r = s.execute("links.goTo", &json!({"asset": picture.0})).unwrap();
     assert_eq!((&r["ids"], &r["overset"]), (&json!([frame.0]), &json!(true)), "{r}");
+}
+
+/// A graphic that isn't laid out has the size it would show at, which the group it is anchored in
+/// takes part in.
+#[test]
+fn an_overset_graphic_keeps_the_scale_of_its_group() {
+    use designcraft_doc::{AnchoredObject, Item, Shape};
+    let mut uses = Vec::new();
+    for overset in [true, false] {
+        let mut s = session(json!({}));
+        let text = "Before after and more words. ".repeat(40);
+        let created = s.execute("frame.create", &json!({"rect": [72, 72, 200, 160], "content": "text", "text": text})).unwrap();
+        let story = StoryId(created["story"].as_u64().unwrap());
+        let (id, asset) = place_bytes(&mut s, "dot.png", &png(50, 50));
+        assert_eq!(row(&mut s, asset)["uses"][0]["ppi"], 100.0);
+        s.edit(|d, _| {
+            let item = d.take_item(id)?;
+            let mut group = Item::new(ItemId(d.alloc()), item.layer, Shape::Group, Default::default());
+            group.xf = Affine::scale(0.5);
+            group.content = Content::Group { items: vec![item] };
+            let st = d.story_mut(story).unwrap();
+            let at = if overset { st.text.len() } else { 0 };
+            st.insert_object(at, AnchoredObject::new(group, Default::default()));
+            Ok(())
+        })
+        .unwrap();
+        let used = row(&mut s, asset)["uses"][0].clone();
+        assert_eq!((used["page"].is_null(), &used["ppi"]), (overset, &json!(200.0)), "{used}");
+        uses.push(used);
+    }
+    let scale = |u: &Value| u["scale"][0].as_f64().unwrap();
+    assert!((scale(&uses[0]) - scale(&uses[1])).abs() < 1e-9, "{uses:?}");
+}
+
+/// A graphic in an endnote is a placement that no frame lays out: it is listed without a page,
+/// and Go To selects a frame of the story with the endnote, by its asset as by its item.
+#[test]
+fn a_graphic_in_an_endnote_is_a_placement_without_a_page() {
+    let mut s = session(json!({}));
+    let created = s.execute("frame.create", &json!({"rect": [72, 72, 200, 160], "content": "text", "text": "Words"})).unwrap();
+    let (frame, story) = (&created["id"], StoryId(created["story"].as_u64().unwrap()));
+    let (id, asset) = place_bytes(&mut s, "noted.png", &png(10, 10));
+    s.edit(|d, _| {
+        let item = (*d.take_item(id)?).clone();
+        let st = d.story_mut(story).unwrap();
+        let note = st.insert_endnote(5, "Note", Default::default()).unwrap();
+        st.endnote_mut(note).unwrap().text.insert_object(0, designcraft_doc::AnchoredObject::new(item, Default::default()));
+        Ok(())
+    })
+    .unwrap();
+    let uses = row(&mut s, asset)["uses"].clone();
+    assert_eq!((&uses[0]["id"], &uses[0]["page"], &uses[0]["anchored"]), (&json!(id.0), &Value::Null, &json!(true)), "{uses}");
+    for params in [json!({"asset": asset.0}), json!({"item": id.0})] {
+        let r = s.execute("links.goTo", &params).unwrap();
+        assert_eq!((&r["ids"], &r["overset"]), (&json!([frame]), &json!(true)), "{params}: {r}");
+    }
 }

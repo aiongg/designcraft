@@ -8,7 +8,8 @@ use designcraft_doc::{Asset, AssetId, Document, LayerId, SourceKey, StoryId, is_
 use designcraft_geom::Affine;
 use serde_json::{Value, json};
 
-use super::{OffPage, Shown, UNVERIFIED_MTIME};
+use super::UNVERIFIED_MTIME;
+use super::places::{OffPage, Shown};
 
 /// What a graphic's bytes say, remembered for the bytes it was read from
 /// ([`super::LinkListChecks`]). The key of the bytes changes with every relink or update and is

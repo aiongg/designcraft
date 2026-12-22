@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::{LinkSelector, embedded_copy, graphic_asset, item_asset, link_selector, linked_story};
 use crate::cmd::{bad, str_param};
+use crate::io::Refused;
 use crate::{Result, Session};
 
 const ID: &str = "links.pathText";
@@ -72,15 +73,15 @@ struct Resolved {
     /// a name. A relative path is read as the link itself is followed, with both separators.
     backslash: bool,
     /// Whether the text reads the same with another separator. It doesn't in what stays as
-    /// stored: a volume or device path, a path relative to a drive's current folder, and a file
-    /// URL of another computer.
+    /// stored: a URL that names no file here, a volume or device path, and a path relative to the
+    /// current folder of a drive that isn't the document's.
     whole: bool,
 }
 
 impl Resolved {
-    /// `stored` as an absolute path: itself when it is one, a relative path resolved against the
-    /// document's folder, a file URL as the path it names. A relative path that can't be resolved
-    /// (the document isn't saved, the web build) stays relative.
+    /// `stored` as an absolute path: itself when it is one, a file URL as the path it names, and
+    /// anything else as the link itself is resolved. A relative path that can't be resolved (the
+    /// document isn't saved, the web build) stays relative.
     fn of(stored: &str, document: Option<&Path>) -> Self {
         let path = |text: String| Resolved { backslash: cfg!(windows) || !text.starts_with('/'), whole: true, text };
         let as_stored = || Resolved { text: stored.to_string(), backslash: true, whole: false };
@@ -93,16 +94,20 @@ impl Resolved {
                 _ => as_stored(),
             };
         }
-        if stored.starts_with(r"\\.\") || (drive(stored) && !absolute_on_drive(stored)) {
+        if stored.starts_with(r"\\.\") {
             return as_stored();
         }
         if stored.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) {
             return craft_docpath::resolve(stored, document).map_or_else(|_| as_stored(), |p| path(p.to_string_lossy().into_owned()));
         }
-        if stored.starts_with('/') || stored.starts_with(r"\\") || drive(stored) {
+        if stored.starts_with('/') || stored.starts_with(r"\\") || absolute_on_drive(stored) {
             return path(stored.to_string());
         }
-        path(crate::io::document_path(stored, document).map_or_else(|_| stored.to_string(), |p| p.to_string_lossy().into_owned()))
+        match crate::io::document_path(stored, document) {
+            Ok(resolved) => path(resolved.to_string_lossy().into_owned()),
+            Err(Refused::Invalid) if !drive(stored) => path(stored.to_string()),
+            Err(_) => as_stored(),
+        }
     }
 
     /// The folder holding the file it names; `None` for a bare name, a root, or a drive alone.

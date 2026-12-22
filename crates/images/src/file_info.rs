@@ -1,7 +1,8 @@
 //! What a placed file says about itself, for the Links panel: the colour space its pixels are
-//! stored in, its embedded profile, and its metadata. No pixels are decoded or copied: headers,
-//! directories and metadata blocks are read, and a block is copied only when the file holds the
-//! length it declares.
+//! stored in, its embedded profile, and its metadata. No pixels are decoded. A TIFF or PSD, which
+//! may hold gigabytes of layers beside them, is read in place: what is copied from it to be parsed
+//! (a profile, a metadata block, the values of a TIFF's tags) is limited in size. From other files
+//! the segments holding metadata are copied, without the image.
 
 use std::borrow::Cow;
 
@@ -71,7 +72,7 @@ fn inspected(bytes: &[u8]) -> Option<&'static str> {
 /// suits the pixels; `None` without one, or when it doesn't parse.
 pub fn embedded_profile_description(bytes: &[u8]) -> Option<String> {
     let icc = if bytes.starts_with(b"8BPS") {
-        crate::psd::resource(bytes, craft_psd::resources::ids::ICC_PROFILE).map(<[u8]>::to_vec)
+        crate::psd::resource(bytes, craft_psd::resources::ids::ICC_PROFILE).filter(|icc| icc.len() <= MAX_ICC_BYTES).map(<[u8]>::to_vec)
     } else {
         match craft_image_codecs::detect(bytes)? {
             Format::Png => png_icc(bytes),
@@ -109,7 +110,8 @@ const MAX_VALUE_CHARS: usize = 1000;
 
 /// The metadata of a file (JPEG, PNG, WebP, TIFF, PSD): what describes the picture, from EXIF,
 /// IPTC and XMP together, then the EXIF tags by group, then every XMP property. Empty when the
-/// file has none, or is of a kind that isn't read.
+/// file has none, or is of a kind that isn't read. The tags of a TIFF whose tag values take more
+/// than 16 MiB (one with that much in layers) are left out; its IPTC and XMP are read.
 pub fn file_metadata(bytes: &[u8]) -> Vec<MetadataGroup> {
     let Some(blocks) = Blocks::of(bytes) else { return Vec::new() };
     let mut groups = Groups::default();
@@ -154,13 +156,15 @@ pub fn file_metadata(bytes: &[u8]) -> Vec<MetadataGroup> {
     groups.list
 }
 
-/// The most bytes of XMP or IPTC taken from a TIFF tag or a Photoshop resource: a hostile file may
-/// give the whole of itself as one.
+/// The most bytes read as EXIF, and taken as XMP or IPTC from a TIFF tag or a Photoshop resource.
+/// Reading EXIF copies the value of every tag, some more than once: a layered TIFF keeps its layers
+/// in one, and a hostile file may give the whole of itself.
 const MAX_BLOCK_BYTES: usize = 16 << 20;
 
 /// The metadata blocks of a file.
 struct Blocks<'a> {
-    /// The EXIF block, which has the structure of a TIFF file: for a TIFF, the file itself.
+    /// The EXIF block, which has the structure of a TIFF file: for a TIFF, the file itself. `None`
+    /// also when reading it would copy more than [`MAX_BLOCK_BYTES`].
     exif: Option<Cow<'a, [u8]>>,
     /// The others; its own `exif` is empty.
     others: craft_metadata::Embedded,
@@ -179,18 +183,20 @@ impl<'a> Blocks<'a> {
         };
         if bytes.starts_with(b"8BPS") {
             let resource = |id| crate::psd::resource(bytes, id);
-            return Some(borrowed(resource(ids::EXIF), resource(ids::XMP), resource(IPTC)));
+            let exif = resource(ids::EXIF).filter(|b| b.len() <= MAX_BLOCK_BYTES);
+            return Some(borrowed(exif, resource(ids::XMP), resource(IPTC)));
         }
         if crate::tiff_reduced::is_tiff(bytes) {
             let (xmp, iptc) = crate::tiff_reduced::xmp_and_iptc(bytes);
-            return Some(borrowed(Some(bytes), xmp, iptc));
+            let exif = (crate::tiff_reduced::tag_value_bytes(bytes) <= MAX_BLOCK_BYTES).then_some(bytes);
+            return Some(borrowed(exif, xmp, iptc));
         }
         // These hold their blocks in segments of their own, which are copied without the image.
         if !matches!(craft_image_codecs::detect(bytes)?, Format::Jpeg | Format::Png | Format::WebP) {
             return None;
         }
         let mut others = craft_metadata::embedded(bytes);
-        Some(Blocks { exif: others.exif.take().map(Cow::Owned), others })
+        Some(Blocks { exif: others.exif.take().filter(|b| b.len() <= MAX_BLOCK_BYTES).map(Cow::Owned), others })
     }
 }
 
