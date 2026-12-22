@@ -18,7 +18,7 @@ pub use jobs::{ExportErrorKind, JobInfo, JobProgress, JobState, JobWatch, hints 
 mod names;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use names::files_in;
-pub use names::{NameParts, file_names};
+pub use names::{NameParts, file_name as valid_file_name, file_names};
 mod pdf;
 mod presets;
 mod registry;

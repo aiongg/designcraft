@@ -23,7 +23,7 @@ pub(crate) use export::jobs as export_jobs;
 #[cfg(any(test, feature = "testing"))]
 pub use export::jobs::{Step as ExportStep, gate as export_gate};
 pub(crate) use export::print_pdf;
-pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints};
+pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints, valid_file_name};
 pub use export::{
     Unknown as UnknownOutputSetting, check_export_pdf, from_params as output_settings_from_params, image_export_parts, image_export_size,
     image_files, pdf_preset, pdf_presets,
