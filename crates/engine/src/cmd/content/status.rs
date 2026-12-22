@@ -31,6 +31,8 @@ pub struct ContentCache {
     /// The stamps of an object of an open document (its uid), with the revision they are of.
     stamps: HashMap<(u64, LinkedObject), (u64, Option<PartStamps>)>,
     files: HashMap<PathBuf, ParentFile>,
+    /// Whether the file of a placed page, by the path the page records, was there when a window's worker looked.
+    placed: HashMap<String, bool>,
     /// Links made or updated by the running command, whose child stamps are taken when it ends
     /// ([`super::settle`]).
     pub(super) unsettled: bool,
@@ -48,7 +50,8 @@ pub struct ParentFacts {
 /// What a closed parent's file says, for the objects asked for.
 #[derive(Clone, Debug)]
 pub struct ParentFile {
-    print: Fingerprint,
+    /// `None`: there is no file.
+    print: Option<Fingerprint>,
     /// Whether an equal size and time say that the file is the same: not for one that was written
     /// just before it was read.
     settled: bool,
@@ -247,17 +250,20 @@ pub fn parents_to_read(s: &Session) -> Vec<ParentToRead> {
     out
 }
 
-/// Reads the parent file `of` names, on any thread. `None`: there is no file, or what is known of it
-/// still holds.
+/// Reads the parent file `of` names, on any thread. `None`: what is known of it still holds.
 pub fn read_parent_file(of: &ParentToRead) -> Option<ParentFile> {
-    let meta = crate::io::file_metadata(&of.path)?;
+    let Some(meta) = crate::io::file_metadata(&of.path) else {
+        let gone = of.known.as_ref().is_some_and(|known| known.print.is_none());
+        let none = || ParentFile { print: None, settled: false, id: String::new(), objects: HashMap::new(), error: Some(no_file(&of.path)) };
+        return (!gone).then(none);
+    };
     let print = crate::asset_io::fingerprint_from(&meta);
-    let holds = |known: &ParentFile| known.settled && known.print == print && (known.error.is_some() || of.objects.iter().all(|o| known.objects.contains_key(o)));
+    let holds = |known: &ParentFile| known.settled && known.print == Some(print) && (known.error.is_some() || of.objects.iter().all(|o| known.objects.contains_key(o)));
     if of.known.as_ref().is_some_and(holds) {
         return None;
     }
     let settled = crate::cmd::links::settled(&print);
-    let failed = |error: String| ParentFile { print, settled, id: String::new(), objects: HashMap::new(), error: Some(error) };
+    let failed = |error: String| ParentFile { print: Some(print), settled, id: String::new(), objects: HashMap::new(), error: Some(error) };
     if print.size > MAX_PARENT_BYTES {
         return Some(failed("the parent file is too large to check".into()));
     }
@@ -269,13 +275,40 @@ pub fn read_parent_file(of: &ParentToRead) -> Option<ParentFile> {
     crate::cmd::native_links::absolute_links(&mut d, Some(&of.path));
     let mut assets = AssetHashes::new();
     let objects = of.objects.iter().map(|o| (*o, facts_of(&d, *o, part_stamps(&d, *o, &mut assets).as_ref()))).collect();
-    Some(ParentFile { print, settled, id: d.link_id, objects, error: None })
+    Some(ParentFile { print: Some(print), settled, id: d.link_id, objects, error: None })
+}
+
+fn no_file(path: &Path) -> String {
+    format!("there is no file at {}", path.display())
 }
 
 impl Session {
     /// Keeps what a worker read of a parent's file, for the links that name it.
     pub fn keep_parent_file(&mut self, path: PathBuf, file: ParentFile) {
         self.content.files.insert(path, file);
+    }
+
+    /// Keeps whether a worker found the file of a placed page ([`super::placed_files`]), and says whether that is news.
+    pub fn keep_placed_file(&mut self, path: String, there: bool) -> bool {
+        self.content.placed.insert(path, there) != Some(there)
+    }
+
+    /// The rows of the active document's linked content, as `content.links {read: false}` gives them: no file is asked for.
+    pub fn content_link_rows(&mut self) -> Vec<Value> {
+        rows(self, false)
+    }
+
+    /// The rows of the active document's placed pages, whose links are among `files`, the rows of its links to files. No file
+    /// is asked for: a page whose file nobody looked for yet is `checking`.
+    pub fn placed_page_link_rows(&self, files: &[Value]) -> Vec<Value> {
+        super::placed_page_rows(self, files, false)
+    }
+}
+
+impl ContentCache {
+    /// Whether the file of a placed page was there, `None` when no worker has looked.
+    pub(super) fn placed_file(&self, path: &str) -> Option<bool> {
+        self.placed.get(path).copied()
     }
 }
 
@@ -300,7 +333,7 @@ fn in_files(s: &mut Session, files: Vec<PathBuf>, id: &str, object: LinkedObject
             }
             if !crate::io::is_file(&of.path) {
                 s.content.files.remove(&of.path);
-                gone.get_or_insert_with(|| format!("there is no file at {}", of.path.display()));
+                gone.get_or_insert_with(|| no_file(&of.path));
                 continue;
             }
             if let Some(file) = read_parent_file(&of) {
@@ -453,7 +486,11 @@ pub(super) fn row(s: &mut Session, i: usize, child: LinkedObject, read: bool) ->
     });
     match child {
         LinkedObject::Item(id) => row["item"] = json!(id.0),
-        LinkedObject::Story(id) => row["story"] = json!(id.0),
+        LinkedObject::Story(id) => {
+            row["story"] = json!(id.0);
+            let frames = d.story(id).map(|st| st.frames.iter().map(|f| f.0).collect::<Vec<_>>());
+            row["frames"] = json!(frames.unwrap_or_default());
+        }
     }
     if let Some(reason) = c.reason {
         row["reason"] = json!(reason);

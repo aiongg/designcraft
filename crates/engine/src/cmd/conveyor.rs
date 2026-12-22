@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::content::{identity, place, stamp_of_active};
 use super::{CommandSpec, always, bad, bool_or, cmd, has_doc, ok, str_param};
-use crate::{DocState, Result, Session};
+use crate::{DocState, EngineError, Result, Session};
 
 /// The most entries the conveyor holds, and the most bytes of them all.
 const MAX_ENTRIES: usize = 500;
@@ -67,6 +67,11 @@ pub struct EntrySource {
     pub(super) label: String,
 }
 
+/// Why a command does nothing now, in words the status line shows as they are.
+pub(super) fn refused(why: impl Into<String>) -> EngineError {
+    EngineError::Other(why.into())
+}
+
 /// One entry: an object, a story, or several objects placed together.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -74,6 +79,7 @@ pub struct Entry {
     pub name: String,
     pub(super) snippet: Arc<Vec<u8>>,
     pub(super) sources: Vec<EntrySource>,
+    size: (f64, f64),
     /// Placed as linked content whatever Create Link says (Edit › Place and Link).
     pub link: bool,
     pub set: bool,
@@ -86,6 +92,23 @@ pub struct Conveyor {
     pub(super) current: usize,
     pub options: ConveyorOptions,
     next_id: u64,
+}
+
+impl Entry {
+    /// The entry's objects, as a document of its own holds them, and their ids in it: what a thumbnail shows.
+    pub fn snippet(&self) -> (Arc<Vec<u8>>, Vec<ItemId>) {
+        (Arc::clone(&self.snippet), self.sources.iter().map(|source| source.item).collect())
+    }
+
+    /// How many top-level objects it places.
+    pub fn objects(&self) -> usize {
+        self.sources.len()
+    }
+
+    /// The width and height of its objects together, in points.
+    pub fn size(&self) -> (f64, f64) {
+        self.size
+    }
 }
 
 impl Conveyor {
@@ -119,10 +142,10 @@ impl Conveyor {
     }
 
     /// Adds `new`, all of them or none.
-    fn add(&mut self, new: Vec<Entry>, command: &str) -> Result<()> {
+    fn add(&mut self, new: Vec<Entry>) -> Result<()> {
         let bytes: usize = self.entries.iter().chain(&new).map(|e| e.snippet.len()).sum();
         if self.entries.len() + new.len() > MAX_ENTRIES || bytes > MAX_BYTES {
-            return Err(bad(command, "The conveyor is full: place or remove items first."));
+            return Err(refused("The conveyor is full: place or remove items first."));
         }
         for mut entry in new {
             self.next_id += 1;
@@ -188,7 +211,7 @@ pub(super) fn named(s: &Session, p: &Value, command: &str) -> Result<Option<Coll
 pub(super) fn collect(s: &mut Session, what: Collect, set: bool, threaded: bool, link: bool, command: &str) -> Result<usize> {
     let new = gather(s, what, set, threaded, link, command)?;
     let added = new.len();
-    s.conveyor.add(new, command)?;
+    s.conveyor.add(new)?;
     Ok(added)
 }
 
@@ -209,9 +232,9 @@ fn check_ids(d: &Document, ids: &[ItemId], command: &str) -> Result<()> {
     for id in ids {
         match d.find(*id) {
             Some(loc) if loc.path.len() == 1 => {}
-            Some(_) => return Err(bad(command, format!("object {} is inside a group; collect the group", id.0))),
+            Some(_) => return Err(refused(format!("object {} is inside a group; collect the group", id.0))),
             None if d.anchored_item(*id).is_some() => {
-                return Err(bad(command, format!("object {} is anchored in text; collect the frame that holds the text", id.0)));
+                return Err(refused(format!("object {} is anchored in text; collect the frame that holds the text", id.0)));
             }
             None => return Err(bad(command, format!("no object with id {}", id.0))),
         }
@@ -260,11 +283,13 @@ fn entry(s: &mut Session, ids: &[ItemId], link: bool) -> Result<Entry> {
     for id in ids {
         sources.push(source(s, *id, LinkedObject::Item(*id))?);
     }
+    let d = &s.doc()?.doc;
     let name = match ids {
-        [id] => s.doc()?.doc.item(*id).map(item_name).unwrap_or_default(),
+        [id] => d.item(*id).map(item_name).unwrap_or_default(),
         _ => format!("{} objects", ids.len()),
     };
-    Ok(Entry { id: 0, name, snippet, sources, link, set: ids.len() > 1 })
+    let bounds = ids.iter().filter_map(|id| d.item(*id)).map(Item::bounds).reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO);
+    Ok(Entry { id: 0, name, snippet, sources, size: (bounds.width(), bounds.height()), link, set: ids.len() > 1 })
 }
 
 /// An object's name in the conveyor: its script label, else what it is.
@@ -278,8 +303,9 @@ fn story_entry(s: &mut Session, id: StoryId, link: bool, command: &str) -> Resul
     let story = st.doc.story(id).ok_or_else(|| bad(command, format!("no story {}", id.0)))?;
     let name = identity::story_label(story, STORY_NAME_CHARS);
     let (clip, item) = story_clip(&st.doc, id)?;
+    let size = clip.item(item).map(Item::bounds).map_or((0.0, 0.0), |b| (b.width(), b.height()));
     let snippet = Arc::new(super::file_bytes(&clip)?);
-    Ok(Entry { id: 0, name, snippet, sources: vec![source(s, item, LinkedObject::Story(id))?], link, set: false })
+    Ok(Entry { id: 0, name, snippet, sources: vec![source(s, item, LinkedObject::Story(id))?], size, link, set: false })
 }
 
 /// A document whose first spread holds one frame with story `id` of `d` in it, as a clipping holds
@@ -359,7 +385,7 @@ fn load(s: &mut Session, p: &Value) -> Result<Value> {
                 designcraft_doc::page_range::PageNumbering::Section
             };
             let pages = designcraft_doc::page_range::resolve_page_range(Some(&st.doc), text, st.doc.page_count(), numbering)
-                .map_err(|e| bad(ID, format!("{text} is not a page range: {e}")))?;
+                .map_err(|e| refused(format!("{text} is not a page range: {e}")))?;
             in_scope(&st.doc, Some(&pages.into_iter().collect()))
         }
         Some("all") => in_scope(&st.doc, None),
@@ -389,11 +415,11 @@ fn load(s: &mut Session, p: &Value) -> Result<Value> {
         kept = vec![kept.concat()];
     }
     if s.conveyor.entries.len() + kept.len() > MAX_ENTRIES {
-        return Err(bad(ID, "The conveyor is full: place or remove items first."));
+        return Err(refused("The conveyor is full: place or remove items first."));
     }
     let new = kept.iter().map(|ids| entry(s, ids, false)).collect::<Result<Vec<_>>>()?;
     let added = new.len();
-    s.conveyor.add(new, ID)?;
+    s.conveyor.add(new)?;
     Ok(json!({"added": added, "skipped": skipped}))
 }
 
@@ -409,7 +435,7 @@ fn index_param(s: &Session, p: &Value, command: &str) -> Result<Option<usize>> {
 
 fn browse(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "conveyor.browse";
-    let last = s.conveyor.entries.len().checked_sub(1).ok_or_else(|| bad(ID, "The conveyor is empty"))?;
+    let last = s.conveyor.entries.len().checked_sub(1).ok_or_else(|| refused("The conveyor is empty"))?;
     let current = match (index_param(s, p, ID)?, p.get("delta").and_then(Value::as_i64)) {
         (Some(i), None) => i,
         (None, Some(by)) => {
@@ -441,7 +467,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "{ids? (top-level objects; default: the selection, or the story of the insertion point), story?: a story's text alone, set?: bool (all as one item; default false), threaded?: bool (a text frame brings every frame of its story, as one item; default: the conveyor's option)} — onto the Content Conveyor, all or nothing; the selection stays → {count: items now there, added}. An object in a group or anchored in text is refused, and so is more than the conveyor holds (500 items, 256 MiB)",
             has_doc, |s, p| {
                 const ID: &str = "conveyor.collect";
-                let what = named(s, p, ID)?.ok_or_else(|| bad(ID, "Select objects or click in text first"))?;
+                let what = named(s, p, ID)?.ok_or_else(|| refused(super::NOTHING_TO_LINK))?;
                 let threaded = bool_or(p, "threaded", s.conveyor.options.collect_threaded);
                 let added = collect(s, what, bool_or(p, "set", false), threaded, false, ID)?;
                 Ok(json!({"count": s.conveyor.entries.len(), "added": added}))
@@ -459,7 +485,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "conveyor.remove", "Remove Item", [], None, "{index? (default: the current item)} → {count}", always, |s, p| {
             const ID: &str = "conveyor.remove";
             if s.conveyor.is_empty() {
-                return Err(bad(ID, "The conveyor is empty"));
+                return Err(refused("The conveyor is empty"));
             }
             let i = index_param(s, p, ID)?.unwrap_or(s.conveyor.current);
             s.conveyor.remove(i);

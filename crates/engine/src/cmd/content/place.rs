@@ -14,7 +14,7 @@ use super::copies::{unlink_inside, write};
 use super::identity::{doc_ref, ensure_link_id, now};
 use super::styles::{StyleRules, bring, custom_rules};
 use crate::cmd::content_fit::Pictures;
-use crate::cmd::conveyor::{AfterPlacing, Entry, EntrySource, named};
+use crate::cmd::conveyor::{AfterPlacing, Entry, EntrySource, named, refused};
 use crate::cmd::object::{CopiedFieldNames, CopySource, bake, resize_container, set_layer_deep};
 use crate::cmd::{bad, bool_or, rect_param, spread_param};
 use crate::{Result, Session};
@@ -61,7 +61,7 @@ struct How {
 pub(in crate::cmd) fn conveyor_place(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "conveyor.place";
     if s.conveyor.is_empty() {
-        return Err(bad(ID, "The conveyor is empty"));
+        return Err(refused("The conveyor is empty"));
     }
     let i = match p.get("index").filter(|v| !v.is_null()) {
         None => s.conveyor.current,
@@ -93,7 +93,7 @@ pub(in crate::cmd) fn conveyor_place(s: &mut Session, p: &Value) -> Result<Value
 /// the conveyor, to be placed with the Content Placer.
 pub(super) fn place_and_link(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "content.placeAndLink";
-    let what = named(s, p, ID)?.ok_or_else(|| bad(ID, super::NOTHING_TO_LINK))?;
+    let what = named(s, p, ID)?.ok_or_else(|| refused(super::NOTHING_TO_LINK))?;
     let threaded = s.conveyor.options.collect_threaded;
     if ["spread", "x", "y", "rect"].iter().all(|key| p.get(*key).is_none_or(Value::is_null)) {
         let first = s.conveyor.entries.len();
@@ -104,7 +104,7 @@ pub(super) fn place_and_link(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let how = How { spread: spread_param(p, ID)?, at: At::param(p, ID)?, link: true, map_styles: s.conveyor.options.map_styles };
     let entries = crate::cmd::conveyor::gather(s, what, true, threaded, true, ID)?;
-    let entry = entries.first().ok_or_else(|| bad(ID, super::NOTHING_TO_LINK))?;
+    let entry = entries.first().ok_or_else(|| refused(super::NOTHING_TO_LINK))?;
     place(s, entry, &how, ID)
 }
 

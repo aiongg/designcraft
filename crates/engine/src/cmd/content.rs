@@ -23,9 +23,11 @@ use std::sync::Arc;
 use designcraft_doc::{ContentLink, Document, ItemId, LinkOptions, LinkedObject, StoryId};
 use serde_json::{Value, json};
 
+use super::conveyor::refused;
 use super::{CommandSpec, bad, cmd, has_doc, ok, str_param};
 use crate::{Result, Session};
 pub(crate) use placed_pages::rows as placed_page_rows;
+pub use placed_pages::{PlacedFile, placed_files};
 pub(crate) use status::rows;
 pub use status::{ContentCache, ParentFile, ParentToRead, parents_to_read, read_parent_file};
 pub(crate) use update::update_before_save;
@@ -48,6 +50,22 @@ fn child_param(s: &Session, p: &Value, command: &str) -> Result<Option<LinkedObj
         (None, Some(id)) => Err(bad(command, format!("no story {id}"))),
         (Some(_), Some(_)) => Err(bad(command, "give `item` or `story`, not both")),
     }
+}
+
+/// The linked objects and stories the list `ids` of `p` names, if it is given.
+fn children_param(s: &Session, p: &Value, command: &str) -> Result<Option<Vec<LinkedObject>>> {
+    let Some(ids) = p.get("ids").filter(|v| !v.is_null()) else { return Ok(None) };
+    let ids = ids.as_array().and_then(|l| l.iter().map(Value::as_u64).collect::<Option<Vec<_>>>());
+    let d = &s.doc()?.doc;
+    // Objects and stories take their ids from one counter.
+    let object = |id: u64| if d.story(StoryId(id)).is_some() { LinkedObject::Story(StoryId(id)) } else { LinkedObject::Item(ItemId(id)) };
+    let mut out: Vec<LinkedObject> = Vec::new();
+    for child in ids.ok_or_else(|| bad(command, "`ids` must be a list of ids"))?.into_iter().map(object) {
+        if !out.contains(&child) {
+            out.push(child);
+        }
+    }
+    Ok(Some(out))
 }
 
 /// [`child_param`] for a command that needs one.
@@ -111,7 +129,7 @@ fn unlink(s: &mut Session, p: &Value) -> Result<Value> {
     let child = child(s, p, ID)?;
     let d = &s.doc()?.doc;
     if status::link_of(d, child).is_none() {
-        return Err(bad(ID, "it isn't linked to other content"));
+        return Err(refused("it isn't linked to other content"));
     }
     let name = status::label_of(d, child);
     s.edit(|d, _| {
@@ -125,13 +143,13 @@ fn relink_parent(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "content.relinkParent";
     let child = child(s, p, ID)?;
     let path = str_param(p, "path").ok_or_else(|| bad(ID, "`path` is missing"))?;
-    let (mut link, _) = status::link_of(&s.doc()?.doc, child).ok_or_else(|| bad(ID, "it isn't linked to other content"))?;
-    let Some(parent) = link.parent.doc.as_mut() else { return Err(bad(ID, "its parent is in this document")) };
+    let (mut link, _) = status::link_of(&s.doc()?.doc, child).ok_or_else(|| refused("it isn't linked to other content"))?;
+    let Some(parent) = link.parent.doc.as_mut() else { return Err(refused("its parent is in this document")) };
     let bytes = crate::io::read_file(path).map_err(|e| bad(ID, e))?;
     let read = super::file_from(&bytes).ok().filter(|d| !d.link_id.is_empty() && d.link_id == parent.id);
-    let file = read.ok_or_else(|| bad(ID, format!("{path} is not the parent document")))?;
+    let file = read.ok_or_else(|| refused(format!("{path} is not the parent document")))?;
     if status::label_of(&file, link.parent.object).is_none() {
-        return Err(bad(ID, format!("the parent {} isn't in it", link.parent.label)));
+        return Err(refused(format!("the parent {} isn't in it", link.parent.label)));
     }
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.into());
     parent.name = absolute.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -166,15 +184,9 @@ fn set_options(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "content.setOptions";
     let given = p.get("options").ok_or_else(|| bad(ID, "`options` is missing"))?;
     let i = s.active_index().ok_or(crate::EngineError::NoDocument)?;
-    let named: Vec<LinkedObject> = match (child_param(s, p, ID)?, p.get("ids").filter(|v| !v.is_null())) {
+    let named: Vec<LinkedObject> = match (child_param(s, p, ID)?, children_param(s, p, ID)?) {
         (Some(child), None) => vec![child],
-        (None, Some(ids)) => {
-            let ids = ids.as_array().and_then(|l| l.iter().map(Value::as_u64).collect::<Option<Vec<_>>>());
-            let d = &s.doc()?.doc;
-            // Objects and stories take their ids from one counter.
-            let object = |id: &u64| if d.story(StoryId(*id)).is_some() { LinkedObject::Story(StoryId(*id)) } else { LinkedObject::Item(ItemId(*id)) };
-            ids.ok_or_else(|| bad(ID, "`ids` must be a list of ids"))?.iter().map(object).collect()
-        }
+        (None, Some(children)) => children,
         _ => return Err(bad(ID, "give one of `item`, `story` and `ids`")),
     };
     let mut changed = Vec::new();
@@ -212,7 +224,7 @@ fn set_options(s: &mut Session, p: &Value) -> Result<Value> {
 fn info(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "content.info";
     let child = child(s, p, ID)?;
-    row_of(s, child).ok_or_else(|| bad(ID, "it isn't linked to other content"))
+    row_of(s, child).ok_or_else(|| refused("it isn't linked to other content"))
 }
 
 /// The row of the link of `child` of the active document, the parent's file read when it has
@@ -228,7 +240,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "{ids? (top-level objects; default: the selection, or the story of the insertion point) | story? (its text alone), spread?, x?, y? (the top left) | rect?: [x0, y0, x1, y1]} — with spread, x and y or rect: copies there that stay linked to what they copy, in this document → {ids, links, id? and story? (for a story), styles?, warnings?}. With none of them: the objects go on the Content Conveyor as linked items, one each, the first becomes the current one, and the Content Placer is chosen → {loaded, current}",
             has_something_to_link, place::place_and_link),
         cmd!("content.update", "Update Content Link", [], None,
-            "{item? | story? (a linked object or story; default: every link whose parent has changed), all?: bool (the same as naming none), overwrite?: bool (false: links with local edits that would be lost are left out; default true), onSave?: bool (only links with Update Link When Saving, and none that would lose local edits it warns about)} — the child takes the parent's content as it is now, as one undo step; it keeps its place, layer, name, script label and lock, and the parts its options preserve → {updated, overwritten: [names that lost local edits], skipped: [{item|story, name, status: missing|edited, reason}], warnings?}. A named link whose parent isn't there fails",
+            "{item? | story? (a linked object or story) | ids?: [ids of several] (default: every link whose parent has changed), all?: bool (the same as naming none), overwrite?: bool (false: links with local edits that would be lost are left out; default true), onSave?: bool (only links with Update Link When Saving, and none that would lose local edits it warns about)} — the child takes the parent's content as it is now, as one undo step; it keeps its place, layer, name, script label and lock, and the parts its options preserve → {updated, overwritten: [names that lost local edits], skipped: [{item|story, name, status: missing|edited, reason}], warnings?}. A named link whose parent isn't there fails",
             has_doc, update::update),
         cmd!("content.unlink", "Unlink Content", [], None, "{item | story} — a linked object or story becomes content of its own → {name}", has_doc, unlink),
         cmd!("content.relinkParent", "Relink Parent…", [], None,
@@ -238,7 +250,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc, set_options),
         cmd!(query "content.info", "Content Link Information", [], None, "{item | story} → its row of content.links", has_doc, info),
         cmd!(query "content.links", "Linked Content", [], None,
-            "{read?: bool (default true; false: no file is looked at, and a closed parent never read is `checking`)} → [{contentLink: true, item | story, type: Linked Object|Linked Story, name, status: ok|modified|missing|checking, statusText, reason?, localEdits: [appearance|sizeShape|interactivity|frameContent|others|text], page, pageIndex, layer, updatedAt: seconds since 1970, options, parent: {document: its name or null for this document, documentId, path, object: {item | story}, label, page}, lastKnown: the parent can't be read now, legacy?: a link of an older build}]",
+            "{read?: bool (default true; false: no file is looked at, and a closed parent never read is `checking`)} → [{contentLink: true, item | story, type: Linked Object|Linked Story, name, status: ok|modified|missing|checking, statusText, reason?, localEdits: [appearance|sizeShape|interactivity|frameContent|others|text], page, pageIndex, layer, updatedAt: seconds since 1970, options, frames: [the frames of a story], parent: {document: its name or null for this document, documentId, path, object: {item | story}, label, page}, lastKnown: the parent can't be read now, legacy?: a link of an older build}]",
             has_doc, |s, p| Ok(Value::Array(rows(s, super::bool_or(p, "read", true))))),
     ];
     all.extend(mapping::specs());

@@ -1501,7 +1501,7 @@ impl Session {
             // selection-based; these handlers validate even malformed non-null targets.
             if matches!(id, "file.exportText" | "type.fillWithPlaceholder" | "content.placeAndLink")
                 && self.active().is_some()
-                && ["story", "frame"].iter().any(|key| params.get(*key).is_some_and(|v| !v.is_null()))
+                && ["story", "frame", "ids"].iter().any(|key| params.get(*key).is_some_and(|v| !v.is_null()))
             {
                 return Ok(());
             }

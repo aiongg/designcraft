@@ -181,8 +181,12 @@ impl LoadedPlace {
 }
 
 impl crate::Session {
-    /// What the place cursor holds, as its tool sees it.
+    /// What the place cursor holds, as its tool sees it: for the Content Placer, the conveyor's current item.
     pub fn loaded_cursor(&self) -> Option<LoadedCursor> {
+        if self.tool_id() == "contentPlacer" {
+            let entry = self.conveyor.entries().get(self.conveyor.current())?;
+            return Some(LoadedCursor { kind: LoadedKind::Conveyor, size: entry.size(), count: self.conveyor.entries().len() });
+        }
         let count = self.loaded_queue.len().saturating_add(usize::from(self.loaded.is_some()));
         match self.waiting_caption() {
             Some(caption) => Some(LoadedCursor { kind: LoadedKind::Caption, size: caption.size, count }),

@@ -357,6 +357,46 @@ fn a_closed_parent_is_read_from_its_file() {
     assert_eq!(info(&mut t, child)["status"], "missing");
 }
 
+/// A window reads closed parents on a thread and shows what came back: also that there is no file, which is news once.
+#[test]
+fn a_window_learns_that_a_closed_parent_is_gone_and_back() {
+    let Pair { mut s, dir, .. } = pair();
+    let a = dir.path().join("a.designcraft");
+    let elsewhere = dir.path().join("elsewhere");
+    run(&mut s, "file.close", json!({"index": 0}));
+    let look = |s: &mut Session| {
+        let read: Vec<_> = super::parents_to_read(s).into_iter().map(|of| (super::read_parent_file(&of), of.path)).collect();
+        let news = read.iter().filter(|(file, _)| file.is_some()).count();
+        for (file, path) in read {
+            file.into_iter().for_each(|file| s.keep_parent_file(path.clone(), file));
+        }
+        (news > 0, s.content_link_rows()[0]["status"].clone())
+    };
+    assert_eq!(s.content_link_rows()[0]["status"], "checking");
+    std::fs::rename(&a, &elsewhere).unwrap();
+    assert_eq!(look(&mut s), (true, json!("missing")));
+    assert_eq!(look(&mut s), (false, json!("missing")));
+    std::fs::rename(&elsewhere, &a).unwrap();
+    assert_eq!(look(&mut s), (true, json!("ok")));
+}
+
+#[test]
+fn several_named_links_update_in_one_step_or_not_at_all() {
+    let mut s = Session::new();
+    new(&mut s, 1);
+    let parent = rect(&mut s, [10.0, 10.0, 60.0, 40.0]);
+    let place = |s: &mut Session, x: i32| run(s, "content.placeAndLink", json!({"ids": [parent], "x": x, "y": 10}))["ids"][0].as_u64().unwrap();
+    let (a, b, c) = (place(&mut s, 100), place(&mut s, 200), place(&mut s, 300));
+    run(&mut s, "object.opacity", json!({"ids": [parent], "opacity": 0.5}));
+    let steps = undo_steps(&s);
+    assert!(s.execute("content.update", &json!({"ids": [a, parent]})).is_err());
+    assert_eq!((undo_steps(&s), &info(&mut s, a)["status"]), (steps, &json!("modified")));
+    assert_eq!(run(&mut s, "content.update", json!({"ids": [a, b]}))["updated"], 2);
+    assert_eq!(undo_steps(&s), steps + 1);
+    let status = |s: &mut Session, id: u64| info(s, id)["status"].clone();
+    assert_eq!([status(&mut s, a), status(&mut s, b), status(&mut s, c)], [json!("ok"), json!("ok"), json!("modified")]);
+}
+
 /// Save As makes another document of it, which children don't follow; a parent that was moved is
 /// found again by hand, and only that document is taken.
 #[test]

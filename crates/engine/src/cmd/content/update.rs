@@ -19,6 +19,7 @@ use super::stamp::{AssetHashes, part_stamps, take, whole};
 use super::status::{Checked, Source, Status, check, children, label_of, object_json, parts_of};
 use super::styles::{StyleRules, bring, custom_rules};
 use crate::cmd::content_fit::Pictures;
+use crate::cmd::conveyor::refused;
 use crate::cmd::object::{CopiedFieldNames, CopySource};
 use crate::cmd::{bad, bool_or};
 use crate::{Result, Session};
@@ -53,14 +54,23 @@ pub(super) fn update(s: &mut Session, p: &Value) -> Result<Value> {
     let overwrite = bool_or(p, "overwrite", true);
     let on_save = bool_or(p, "onSave", false);
     let mut report = Report::default();
-    match super::child_param(s, p, ID)? {
-        Some(child) => {
-            let c = check(s, active, child, true).ok_or_else(|| bad(ID, "it isn't linked to other content"))?;
-            if c.status == Status::Missing {
-                return Err(bad(ID, missing(s, &c)));
+    let named = match (super::child_param(s, p, ID)?, super::children_param(s, p, ID)?) {
+        (Some(_), Some(_)) => return Err(bad(ID, "give one of `item`, `story` and `ids`")),
+        (Some(child), None) => Some(vec![child]),
+        (None, several) => several,
+    };
+    match named {
+        Some(children) => {
+            let mut due = Vec::with_capacity(children.len());
+            for child in children {
+                let c = check(s, active, child, true).ok_or_else(|| bad(ID, format!("{} isn't linked to other content", object_json(child))))?;
+                if c.status == Status::Missing {
+                    return Err(refused(missing(s, &c)));
+                }
+                // Also when nothing says that it changed: the parent's styles may have.
+                due.push((child, c));
             }
-            // Also when nothing says that it changed: the parent's styles may have.
-            update_ready(s, active, vec![(child, c)], overwrite, &mut report)?;
+            update_ready(s, active, due, overwrite, &mut report)?;
         }
         None => {
             if on_save {
