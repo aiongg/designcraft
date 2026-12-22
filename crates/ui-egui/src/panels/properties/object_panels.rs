@@ -780,9 +780,9 @@ mod framework {
 
     pub(super) fn anchor_point_sections(app: &mut DesignApp, ui: &mut Ui, i: &SelInfo) {
         let lang = app.ui.language.clone();
-        // Points of a text wrap outline: only Delete Point(s) acts on them; the other sections act on path points.
-        let wrap = app.session.active().is_some_and(|st| st.selection.anchors.is_empty() && !st.selection.wrap_anchors.is_empty());
-        if wrap {
+        // Points of a text wrap outline or a clipping path: only Delete Point(s) acts on them; the other sections act on
+        // path points.
+        if app.session.active().is_some_and(|st| st.selection.anchors.is_empty()) {
             delete_points_action(app, ui);
             return;
         }

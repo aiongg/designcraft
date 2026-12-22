@@ -65,10 +65,9 @@ impl Chosen {
             chosen.layers = Some(import.layers_of(&file)?);
         }
         if let Some(clip) = import.clip() {
-            match clip_source::build(&bytes, size, clip) {
-                Ok(clip) => chosen.clip = clip.map(Arc::new),
-                Err(reason) => chosen.warnings.push(reason),
-            }
+            let (clip, warning) = clip_source::build_or_warn(&bytes, size, clip);
+            chosen.clip = clip;
+            chosen.warnings.extend(warning);
             chosen.unclipped = chosen.clip.is_none();
         }
         chosen.warnings.extend(missing_box(&bytes, &[fresh.page], fresh.pdf_crop).map(str::to_string));

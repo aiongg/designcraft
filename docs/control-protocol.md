@@ -81,6 +81,13 @@ are not checked; the package it writes is), as is input it queues that would, an
 
 `ui.dialog.confirm` with pages the file doesn't have, or a gamma out of range, returns the reason and keeps the dialog open. So does a file that changed since the dialog opened: the fields then describe the file as it is, and a second confirm goes on. `{replace: true, ids, page, crop, pages}` shows another page in placed PDFs (Object > Placed PDF Page). With **Show Import Options** on, each placed file opens this dialog in turn: `ui.dialog.confirm` places it and `ui.dialog.cancel` skips it, and either goes on to the next file. `ui.dialog.open` ends the files that wait.
 
+`clippingPath` is Object › Clipping Path. `app.clippingPath` opens it over the selected graphics, with `ids`, `target` and `graphics` naming them:
+
+- `type`: `none`, `savedPath`, `alpha` or `edges`; `edited` while the path was edited by hand, and empty while the graphics differ. `path` and `alpha`: which one, as the first entry of a row of `_paths` or `_alphas`.
+- `threshold`, `tolerance`, `inset` (a length as text), `invert`, `includeInsideEdges`, `restrictToFrame`, `useHighResolution`: the options of `object.clippingPath`. `null`, or an empty `inset`, leaves each graphic its own.
+- `preview`: whether the page shows the path meanwhile.
+- `replaceEdits`: true agrees to replace a path edited by hand. Without it the first `ui.dialog.confirm` returns the question and a second one replaces it.
+
 `layerOptions` is Object Layer Options. `app.layerOptions` opens it over the selected graphics, with `ids`, `target` and `graphics` naming them, `layers` as `[{name, key, depth, visible, original, shown}]`, and `comps`, `problem`, `warnings`, `approximate` and `approximated` as `object.graphicLayers` answers them: OK sends the rows whose `visible` differs from `shown`, or a reset to the files' layers with `useDefaults: true`. Opened without `ids`, over `{layers: [{name | key, visible}], useDefaults?}`, its OK gives the selection the whole list.
 
 A window started with `--control`, or one that lets agents in, keeps its dialogs inside the main window, so `ui.click`,

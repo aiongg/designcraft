@@ -938,7 +938,7 @@ pub(crate) fn length_field_for_target(
 pub(crate) fn object_edit_target(app: &DesignApp) -> Option<egui::Id> {
     app.session.active().map(|st| {
         let sel = &st.selection;
-        egui::Id::unique((st.uid, st.identity_epoch, &sel.items, sel.content, &sel.anchors, &sel.wrap_anchors))
+        egui::Id::unique((st.uid, st.identity_epoch, &sel.items, sel.content, &sel.anchors, &sel.wrap_anchors, &sel.clip_anchors))
     })
 }
 

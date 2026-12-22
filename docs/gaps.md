@@ -236,9 +236,7 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
   but IDML endnote structures/artwork are not serialized yet. IDML layer variants are embedded
   copies; external-only export is rejected when choices would be lost.
 - **Missing:** import options for EPS (proxy resolution, OPI links, the file's clipping path); positions
-  and effects of PSD layer comps (a comp sets which layers show); the Clipping Path Options dialog (tracing into a clip that keeps the
-  frame, Threshold/Tolerance/Inset Frame preview, picking an alpha channel or a path saved in a
-  TIFF/PSD once the picture is placed); Text Wrap › Same As Clipping following an imported clipping path; Edit With and an Edit menu item for Edit Original (Edit Original itself is a Properties Quick Action); PDF placed as editable vectors (#227, #24);
+  and effects of PSD layer comps (a comp sets which layers show); Text Wrap › Same As Clipping following an imported clipping path; Edit With and an Edit menu item for Edit Original (Edit Original itself is a Properties Quick Action); PDF placed as editable vectors (#227, #24);
   QuarkXPress import (#73); applying a swatch to a selected greyscale or bitmap image (Direct
   Selection + Swatches). A swatch already on the image (IDML `<Image FillColor>`) colours it on
   screen and in PDF and IDML export (#1094).

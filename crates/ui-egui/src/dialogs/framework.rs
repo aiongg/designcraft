@@ -303,6 +303,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "spreadsheetImportOptions" => Some(super::import_forms::SPREADSHEET_IMPORT_OPTIONS),
         "contactSheet" => Some(super::import_forms::CONTACT_SHEET),
         super::graphic_import::ID => Some(super::graphic_import::FORM),
+        super::clipping_path::ID => Some(super::clipping_path::FORM),
         crate::effects_dialog::ID => Some(crate::effects_dialog::FORM),
         crate::object_style_dialog::ID => Some(crate::object_style_dialog::FORM),
         "cellOptions" => Some(super::cell_options_form::FORM),

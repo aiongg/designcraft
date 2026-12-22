@@ -10,8 +10,9 @@ use designcraft_geom::{BezPath, Point};
 use serde_json::{Value, json};
 
 use crate::anchors::segment_at;
+use crate::clip_anchors::{PointsOf, outline_anchor_at, outline_segment_at};
 use crate::select::anchor_at_in;
-use crate::wrap_anchors::{spread_point_of_item, wrap_anchor_at, wrap_params, wrap_segment_at};
+use crate::wrap_anchors::spread_point_of_item;
 use crate::{Action, Cursor, Mods, Overlay, OverlayRole, PointerEvent, PointerKind, Tool, ToolContext, ToolKey, spread_json};
 
 /// Lifecycle of the path being drawn: not yet created, waiting to pick up the new item id from
@@ -98,10 +99,10 @@ enum Hover {
     Delete(u64, usize, usize),
     /// Add an anchor on a selected path's outline.
     Add(ItemId),
-    /// Delete anchor (subpath, anchor) of a selected object's text wrap outline.
-    WrapDelete(u64, usize, usize),
-    /// Add an anchor on a selected object's text wrap outline.
-    WrapAdd(ItemId),
+    /// Delete anchor (subpath, anchor) of a selected object's text wrap outline or clipping path.
+    OutlineDelete(PointsOf, u64, usize, usize),
+    /// Add an anchor on a selected object's text wrap outline or clipping path.
+    OutlineAdd(PointsOf, ItemId),
     /// Continue subpath `.1` of open path `.0` from its last (`.2`) or first anchor.
     Continue(ItemId, usize, bool),
 }
@@ -125,14 +126,16 @@ impl PenTool {
             return Hover::Continue(id, si, at_end);
         }
         let ids = &cx.selection.items;
-        // The paths' own points first, then their text wrap outlines' points, then the outlines.
+        // The paths' own points first, then those of their text wrap outlines and clipping paths,
+        // then the outlines.
         if let Some((id, si, ai, None)) = anchor_at_in(cx, ids, p) {
             return Hover::Delete(id, si, ai);
         }
-        if let Some((id, si, ai, None)) = wrap_anchor_at(cx, ids, p) {
-            return Hover::WrapDelete(id, si, ai);
+        if let Some(((id, si, ai, None), of)) = outline_anchor_at(cx, ids, p) {
+            return Hover::OutlineDelete(of, id, si, ai);
         }
-        segment_at(cx, ids, p).map(Hover::Add).or_else(|| wrap_segment_at(cx, ids, p).map(Hover::WrapAdd)).unwrap_or(Hover::Place)
+        let outline = || outline_segment_at(cx, ids, p).map(|(id, of)| Hover::OutlineAdd(of, id));
+        segment_at(cx, ids, p).map(Hover::Add).or_else(outline).unwrap_or(Hover::Place)
     }
 
     fn finish(&mut self) -> Vec<Action> {
@@ -274,13 +277,13 @@ impl Tool for PenTool {
                     Hover::Add(id) => {
                         return vec![Action::Exec("path.addAnchor".into(), json!({"id": id.0, "at": [sp.x, sp.y], "tolerance": cx.tol(5.0)}))];
                     }
-                    Hover::WrapDelete(id, si, ai) => {
-                        let params = wrap_params(cx, json!({"id": id, "subpath": si, "anchor": ai}));
+                    Hover::OutlineDelete(of, id, si, ai) => {
+                        let params = of.params(cx, json!({"id": id, "subpath": si, "anchor": ai}));
                         return vec![Action::Exec("path.deleteAnchor".into(), params)];
                     }
-                    Hover::WrapAdd(id) => {
+                    Hover::OutlineAdd(of, id) => {
                         let at = spread_point_of_item(cx, id, ev.pos).unwrap_or(sp);
-                        let params = wrap_params(cx, json!({"id": id.0, "at": [at.x, at.y], "tolerance": cx.tol(5.0)}));
+                        let params = of.params(cx, json!({"id": id.0, "at": [at.x, at.y], "tolerance": cx.tol(5.0)}));
                         return vec![Action::Exec("path.addAnchor".into(), params)];
                     }
                     Hover::Place => {}
@@ -391,8 +394,8 @@ impl Tool for PenTool {
             Hover::Place => Cursor::Pen,
             Hover::Close => Cursor::PenClose,
             Hover::Continue(..) => Cursor::PenContinue,
-            Hover::Delete(..) | Hover::WrapDelete(..) => Cursor::PenDelete,
-            Hover::Add(_) | Hover::WrapAdd(_) => Cursor::PenAdd,
+            Hover::Delete(..) | Hover::OutlineDelete(..) => Cursor::PenDelete,
+            Hover::Add(_) | Hover::OutlineAdd(..) => Cursor::PenAdd,
         }
     }
 

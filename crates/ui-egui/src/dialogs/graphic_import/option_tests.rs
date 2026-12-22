@@ -40,7 +40,7 @@ fn png(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
 
 /// A grey 64 × 32 TIFF with one named channel, "Mask", and one saved path, "Box", which it marks as its clipping path when
 /// `marked`. Both are 255 or inside in the left half.
-pub(super) fn tiff(marked: bool) -> Vec<u8> {
+pub(crate) fn tiff(marked: bool) -> Vec<u8> {
     const W: u32 = 64;
     const H: u32 = 32;
     let resource = |id: u16, name: &str, data: &[u8]| {

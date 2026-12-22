@@ -1155,6 +1155,13 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             }
             Ok(Value::Null)
         }
+        "app.clippingPath" => {
+            match crate::dialogs::clipping_path::dialog(app) {
+                Ok(d) => app.ui.dialog = Some(d),
+                Err(e) => return Some(Err(e)),
+            }
+            Ok(Value::Null)
+        }
         "app.pdfPage" => {
             match crate::dialogs::graphic_import::placed_page_dialog(app) {
                 Ok(d) => app.ui.dialog = Some(d),
