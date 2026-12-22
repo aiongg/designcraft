@@ -18,7 +18,8 @@ fn app_with_missing_link(dir: &std::path::Path) -> DesignApp {
     app.run("frame.create", json!({"rect": [36, 36, 300, 200], "content": "text", "text": "Hello"})).unwrap();
     let png = designcraft_render::Rendered { width: 4, height: 3, pixels: [30, 90, 180, 255].repeat(12) }.to_png();
     let img = dir.join("gone.png");
-    std::fs::write(&img, &png).unwrap();
+    // Too large to be kept in the document, so the file is missing once it goes.
+    std::fs::write(&img, crate::tests::past_auto_embed(&png)).unwrap();
     app.run("file.place", json!({"path": img.to_string_lossy(), "x": 40, "y": 260, "width": 40})).unwrap();
     std::fs::remove_file(&img).unwrap();
     app
@@ -33,6 +34,13 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 
 fn st<'a>(h: &'a mut egui_kittest::Harness<'static, DesignApp>) -> &'a mut DesignApp {
     h.state_mut()
+}
+
+/// Preflight asks about the missing link before anything else: goes on with Continue.
+fn past_preflight(h: &mut egui_kittest::Harness<'static, DesignApp>) {
+    kit::steps(h, 2);
+    assert_eq!(kit::draft(h).id, crate::preflight_output::ALERT);
+    kit::click(h, &[Role::Button], "Continue", 0);
 }
 
 /// In Package Publication: turns the check box `option`, chooses the location with Choose… and presses Package.
@@ -86,6 +94,7 @@ fn package_form_shows_a_summary_then_the_printing_instructions() {
     kit::click(&mut h, &[Role::ListItem], "Summary", 0);
     kit::click(&mut h, &[Role::CheckBox], "Create Printing Instructions", 0);
     kit::click(&mut h, &[Role::Button], "Package…", 0);
+    past_preflight(&mut h);
     assert_eq!(kit::draft(&h).id, INSTRUCTIONS);
     for (key, value) in [("contact", "Dave"), ("email", "dave@example.com"), ("instructions", "Call me if anything is wrong.")] {
         st(&mut h).ui.dialog.as_mut().unwrap().fields.insert(key.into(), json!(value));
@@ -116,6 +125,7 @@ fn package_form_options_choose_the_idml_and_pdf() {
     open(&mut app).unwrap();
     let mut h = kit::harness_sized(app, vec2(1100.0, 1000.0));
     kit::click(&mut h, &[Role::Button], "Package…", 0);
+    past_preflight(&mut h);
     kit::click(&mut h, &[Role::CheckBox], "Include IDML", 0);
     kit::click(&mut h, &[Role::CheckBox], "Include PDF (Print)", 0);
     // The PDF's preset: PDF/X-4.
@@ -128,6 +138,7 @@ fn package_form_options_choose_the_idml_and_pdf() {
     assert!(pdf.windows(8).any(|w| w == b"GTS_PDFX"), "the PDF/X-4 preset's PDF");
     open(st(&mut h)).unwrap();
     crate::dialogs::confirm(st(&mut h)).unwrap();
+    past_preflight(&mut h);
     let d = kit::draft(&h);
     assert_eq!((d.b("idml"), d.b("pdf"), d.b("includeHidden"), d.b("copyFonts")), (false, true, false, true));
     std::fs::remove_dir_all(dir).unwrap();

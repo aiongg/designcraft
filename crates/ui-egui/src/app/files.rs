@@ -810,7 +810,17 @@ impl DesignApp {
         self.ui.dialog.as_ref().is_some_and(|d| d.id == "profileAlert") || !self.queued_open_dialogs.is_empty()
     }
 
-    /// The next dialog an open queued behind a profile alert, once no dialog is open. The document it is about comes
+    /// Shows `d`, about the document `doc` (`uid`, `identity_epoch`) if any: now, or once the dialog that is open is
+    /// closed ([`Self::show_queued_open_dialog`]).
+    pub(crate) fn show_when_free(&mut self, doc: Option<(u64, u64)>, d: dialogs::Dialog) {
+        self.queued_open_dialogs.push_back((doc, d));
+        self.show_queued_open_dialog();
+        if let Some(ctx) = &self.egui_ctx {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The next queued dialog, once no dialog is open. The document it is about comes
     /// forward for it; a dialog whose document was closed since is dropped.
     pub(crate) fn show_queued_open_dialog(&mut self) {
         while self.ui.dialog.is_none()
@@ -911,6 +921,16 @@ impl DesignApp {
     /// Nothing happens when there are none. Those about replaced spot colours have an alert of their own
     /// ([`Self::tell_replaced_spots`]).
     pub(crate) fn show_warnings(&mut self, title: &str, file: &str, result: &Value) {
+        let Some(alert) = self.warnings_alert(title, file, result) else { return };
+        // Find Font, offered for the document's missing fonts, stays up: the status line keeps
+        // the warnings.
+        if self.ui.dialog.as_ref().is_none_or(|d| d.id != "findFont") {
+            self.ui.dialog = Some(alert);
+        }
+    }
+
+    /// The alert of [`Self::show_warnings`], whose warnings go into the status line; `None` without any.
+    pub(crate) fn warnings_alert(&mut self, title: &str, file: &str, result: &Value) -> Option<dialogs::Dialog> {
         // Each warning with the frame it is about (`warningItems`), if any.
         let items = result.get("warningItems").and_then(Value::as_array);
         let all = result.get("warnings").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
@@ -925,15 +945,10 @@ impl DesignApp {
             .map(|(i, w)| (w, json!({"text": w, "item": items.and_then(|a| a.get(i)).cloned().unwrap_or(Value::Null)})))
             .unzip();
         if warnings.is_empty() {
-            return;
+            return None;
         }
         self.status(format!("{file}: {}", warnings.join("; ")));
-        // Find Font, offered for the document's missing fonts, stays up: the status line keeps
-        // the warnings.
-        if self.ui.dialog.as_ref().is_none_or(|d| d.id != "findFont") {
-            self.ui.dialog =
-                Some(dialogs::Dialog::new("alert", json!({"title": title, "file": file, "message": warnings.join("\n"), "lines": lines})));
-        }
+        Some(dialogs::Dialog::new("alert", json!({"title": title, "file": file, "message": warnings.join("\n"), "lines": lines})))
     }
 
     /// The alert naming the swatches that took a placed graphic's spot colour, when a command's `result` lists any. It

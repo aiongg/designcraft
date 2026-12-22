@@ -298,12 +298,17 @@ fn has_instructions(d: &Dialog) -> bool {
 
 /// Shows Package Publication `d` again with `why` as its message, which takes the focus.
 #[cfg(not(target_arch = "wasm32"))]
-fn ask_again(app: &mut DesignApp, mut d: Dialog, why: &str) {
+fn ask_again(app: &mut DesignApp, d: Dialog, why: &str) {
+    app.ui.dialog = Some(with_reason(d, why));
+    app.status(why);
+}
+
+/// `d` saying `why` it is shown again.
+fn with_reason(mut d: Dialog, why: &str) -> Dialog {
     d.fields.insert("status".into(), json!(why));
     d.fields.insert(form::FOCUS_STATUS.into(), json!(2));
     d.announce_status = true;
-    app.ui.dialog = Some(d);
-    app.status(why);
+    d
 }
 
 /// Choose…: asks for the folder the package's folder is made in.

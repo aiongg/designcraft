@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::{
     DOCUMENT_SETTINGS, PROGRESS, PUBLICATION, ask_again, bound, has_instructions, of_document, packaged, progress_title, refuse_second, same_target,
-    tr,
+    tr, with_reason,
 };
 use crate::DesignApp;
 use crate::dialogs::Dialog;
@@ -237,7 +237,8 @@ pub(super) fn poll(app: &mut DesignApp) {
     ended(app, result);
 }
 
-/// Says how the package ended. A failure or Cancel shows Package Publication again with its fields and the reason.
+/// Says how the package ended. A failure or Cancel shows Package Publication again with its fields and the reason, after
+/// any other dialog that is open by then.
 fn ended(app: &mut DesignApp, result: Result<Value, String>) {
     let Some(job) = app.package.job.take() else { return };
     let (from, quit) = (job.from.clone(), job.then_quit);
@@ -249,10 +250,15 @@ fn ended(app: &mut DesignApp, result: Result<Value, String>) {
         Err(why) => {
             // The engine's text for a cancelled package is one of the interface's; others stay as they are.
             let why = tr(app, &why);
-            if quit || closed(app, &from) || app.ui.dialog.is_some() {
+            if quit || closed(app, &from) {
                 app.status_announced(why);
-            } else {
+            } else if app.ui.dialog.is_none() {
                 ask_again(app, from, &why);
+            } else {
+                let uid = from.fields.get("doc").and_then(Value::as_u64).filter(|_| of_document(&from));
+                let doc = app.session.documents().iter().find(|st| Some(st.uid) == uid).map(|st| (st.uid, st.identity_epoch));
+                app.show_when_free(doc, with_reason(from, &why));
+                app.status_announced(why);
             }
         }
     }
@@ -262,7 +268,7 @@ fn ended(app: &mut DesignApp, result: Result<Value, String>) {
 }
 
 /// Says that the package was made, with its warnings in an alert, and opens its report when that was asked for. The alert
-/// is left out where one about a failure would be too.
+/// waits for a dialog that is open by then, and is left out when what was packaged is closed or the app closes.
 fn finished(app: &mut DesignApp, made: &Value, from: &Dialog, quit: bool) {
     let report = Path::new(made["reportFile"].as_str().unwrap_or_default());
     let mut said = vec![packaged(&app.ui.language, made)];
@@ -281,8 +287,11 @@ fn finished(app: &mut DesignApp, made: &Value, from: &Dialog, quit: bool) {
             said.push(tr(app, "The package was made, but the report could not be opened"));
         }
     }
-    if !quit && !closed(app, from) && app.ui.dialog.is_none() {
-        app.show_warnings("Package Warnings", &said[0], made);
+    if !quit
+        && !closed(app, from)
+        && let Some(alert) = app.warnings_alert("Package Warnings", &said[0], made)
+    {
+        app.show_when_free(None, alert);
     }
     app.status_announced(said.join(". "));
 }

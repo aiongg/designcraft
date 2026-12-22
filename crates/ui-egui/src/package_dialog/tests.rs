@@ -278,6 +278,47 @@ fn a_cancelled_or_failed_package_goes_back_to_its_fields() {
     assert_eq!(names(&out), ["Press"]);
 }
 
+/// How a package ended is said also when another dialog is open by then: once that one is closed, the warnings show, or
+/// Package Publication with the reason.
+#[test]
+fn the_end_of_a_package_waits_for_an_open_dialog() {
+    fn end_behind_another(app: &mut DesignApp, go: Sender<()>) {
+        app.ui.dialog = Some(Dialog::new("alert", json!({"title": "Another"})));
+        drop(go);
+        wait(app);
+        assert_eq!(app.ui.dialog.take().map(|d| d.s("title")).as_deref(), Some("Another"));
+        app.show_queued_open_dialog();
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = saved_app(dir.path());
+    // Preflight would ask about the missing link first.
+    app.session.prefs.preflight.check_before_output = false;
+    let img = dir.path().join("gone.png");
+    std::fs::write(&img, crate::tests::past_auto_embed(&png(4))).unwrap();
+    app.run("file.place", json!({"path": img, "x": 40, "y": 260, "width": 40})).unwrap();
+    std::fs::remove_file(&img).unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+
+    to_publication(&mut app, &out);
+    let go = package_held(&mut app);
+    end_behind_another(&mut app, go);
+    let alert = app.ui.dialog.take().expect("the warnings are shown");
+    assert_eq!((alert.id.as_str(), alert.s("title").as_str()), ("alert", "Package Warnings"));
+    assert!(alert.s("message").contains("gone.png"), "{}", alert.s("message"));
+
+    to_publication(&mut app, &out);
+    app.ui.dialog.as_mut().unwrap().fields.insert("folder".into(), json!("Press"));
+    let go = package_held(&mut app);
+    std::fs::remove_dir_all(&out).unwrap();
+    std::fs::write(&out, "in the way").unwrap();
+    end_behind_another(&mut app, go);
+    let d = app.ui.dialog.as_ref().expect("the dialog comes back");
+    assert_eq!((d.id.as_str(), d.s("folder").as_str()), (PUBLICATION, "Press"));
+    assert!(!d.s("status").is_empty());
+}
+
 /// A package is of the document it was started for, whichever is active meanwhile, and one is made at a time. Closing
 /// that document cancels it, and so does closing the app, which closes once the package has ended.
 #[test]
