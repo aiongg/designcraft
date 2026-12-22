@@ -4027,22 +4027,32 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
     if paragraph == 0
         && let Some(label) = &opts.label
     {
+        // A footnote's number follows the Arabic text of the footnote, with Default Digits, as
+        // its reference follows the text before it; it is shaped on its own, so it had no text
+        // to follow and stayed Western (#3090).
+        let context = story.text.get(prange.clone()).unwrap_or("").chars().find_map(shape::digit_context);
+        let with_digits = |chars: &designcraft_doc::CharProps| {
+            let mut chars = chars.clone();
+            chars.digits = shape::digit_mode(&chars, context);
+            chars
+        };
+        let plain = with_digits(base_chars);
         // A custom footnote mark's own character style, on top of the paragraph's, for the mark
         // alone. The parts go on in reverse: each goes before what is there.
         let styled = opts.label_style.as_ref().and_then(|(s, range)| {
-            let chars = doc.styles.resolve_char(base_chars, &designcraft_doc::CharFormat { style: s.clone(), ..Default::default() });
+            let chars = with_digits(&doc.styles.resolve_char(base_chars, &designcraft_doc::CharFormat { style: s.clone(), ..Default::default() }));
             Some((chars, label.get(..range.start)?, label.get(range.clone())?, label.get(range.end..)?))
         });
         match &styled {
             Some((chars, before, mark, after)) => {
-                for (part, chars) in [(*after, base_chars), (*mark, chars), (*before, base_chars)] {
+                for (part, chars) in [(*after, &plain), (*mark, chars), (*before, &plain)] {
                     if !part.is_empty() {
                         prepend_label(db, &mut sp.glyphs, part, prange.start, chars, label_env, &mut table);
                     }
                 }
             }
             None => {
-                prepend_label(db, &mut sp.glyphs, label, prange.start, base_chars, label_env, &mut table);
+                prepend_label(db, &mut sp.glyphs, label, prange.start, &plain, label_env, &mut table);
             }
         }
         label_aligned = 0;
