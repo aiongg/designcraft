@@ -149,7 +149,29 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     } else if mode != "unchanged" {
         rows.push(line(lang, "colorNote", PRINT_DOUBLE_CONVERSION));
     }
+    rows.extend(printer_color_rows(lang, d));
     rows
+}
+
+/// The colour options of the printer's own driver, under a heading; none without such options. Advanced lists them among
+/// the driver's others.
+#[cfg(unix)]
+fn printer_color_rows(lang: &str, d: &Dialog) -> Vec<Param> {
+    const ABOUT_COLOR: [&str; 5] = ["colormatching", "colorsync", "colormanagement", "iccprofile", "colormodel"];
+    let about_color = |option: &&craft_print::PrinterOption| {
+        let keyword = option.key.to_ascii_lowercase();
+        ABOUT_COLOR.iter().any(|part| keyword.contains(part))
+    };
+    let mut rows: Vec<Param> = d.print_queue.options().iter().filter(about_color).map(|option| super::advanced::option_row(lang, option)).collect();
+    if !rows.is_empty() {
+        rows.insert(0, Param::section(tr(lang, "Printer Color Options").to_owned()));
+    }
+    rows
+}
+
+#[cfg(not(unix))]
+fn printer_color_rows(_: &str, _: &Dialog) -> Vec<Param> {
+    Vec::new()
 }
 
 /// Why the printer profile and both preserve choices are disabled.
@@ -218,4 +240,33 @@ fn check(d: &Dialog) -> Option<String> {
     output_params(d, &mut job);
     params(d, &mut job);
     check_print_colors(&job).err().map(|e| e.to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::dialogs::print_controls::QueueDraft;
+    use crate::dialogs::print_dialog::advanced::row_key;
+
+    /// The driver's colour options stand beside the warning about converting twice, which shows without them too.
+    #[test]
+    fn the_printers_color_options_are_listed_with_the_note() {
+        let option = |key: &str| craft_print::PrinterOption {
+            key: key.into(),
+            label: key.into(),
+            group: String::new(),
+            choices: vec![("Off".into(), "Off".into()), ("Vendor".into(), "Vendor".into())],
+            default: "Vendor".into(),
+        };
+        let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
+        let mut keys = |options: &[&str]| -> Vec<String> {
+            let mut d = Dialog::new("print", json!({"printer": "Office", "colorMode": "cmyk"}));
+            d.print_queue = QueueDraft::answered("Office", options.iter().map(|key| option(key)).collect());
+            rows(&mut app, &d).into_iter().map(|row| row.key).collect()
+        };
+        let with = keys(&["APColorMatching", "OutputMode"]);
+        assert!(with.contains(&row_key("APColorMatching")) && !with.contains(&row_key("OutputMode")), "{with:?}");
+        assert_eq!(with.len(), keys(&["OutputMode"]).len() + 2, "a heading and the option");
+        assert!(keys(&["OutputMode"]).contains(&"colorNote".to_owned()));
+    }
 }

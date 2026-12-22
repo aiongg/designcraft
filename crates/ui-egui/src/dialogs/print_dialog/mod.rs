@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use super::{Dialog, link_forms, page_numbering_param};
 use crate::DesignApp;
 
+mod advanced;
 mod color;
 mod general;
 pub(crate) mod host;
@@ -78,7 +79,7 @@ impl SectionSpec {
 
 /// The sections, in list order.
 pub(crate) const PRINT_SECTIONS: &[SectionSpec] =
-    &[general::SECTION, setup::SECTION, marks_bleed::SECTION, output::SECTION, color::SECTION, summary::SECTION];
+    &[general::SECTION, setup::SECTION, marks_bleed::SECTION, output::SECTION, color::SECTION, advanced::SECTION, summary::SECTION];
 
 /// The section listed under `id`.
 fn section(id: &str) -> Option<&'static SectionSpec> {

@@ -13,7 +13,7 @@ use craft_ui_widgets::display::Text;
 use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
-use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, color, forget_printer, listed, marks_bleed, system_printer};
+use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, listed, marks_bleed, system_printer};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -38,8 +38,9 @@ impl Runtime {
 /// Craft words this dialog replaces: its third button keeps the settings with the document.
 const RENAMED: &[(&str, &str)] = &[("printDialog.done", "Save")];
 
-/// Draft fields that are not settings of a row: the hosted dialog gets the others.
-const OWN_FIELDS: [&str; 8] = ["printers", "defaultPrinter", "printer", "section", "status", "statusSection", SAVE, super::CARRIED];
+/// Draft fields that no row has under their own name: the hosted dialog gets the others. The printer options' rows have
+/// one key each ([`advanced::row_key`]).
+const OWN_FIELDS: [&str; 9] = ["driverOptions", "printers", "defaultPrinter", "printer", "section", "status", "statusSection", SAVE, super::CARRIED];
 
 /// `options`, as (id, i18n key), for a choice or radio row.
 pub(super) fn choice(lang: &str, options: &[(&str, &str)], kind: fn(Vec<(String, Label)>, Option<String>) -> ParamKind) -> ParamKind {
@@ -73,6 +74,12 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         // A field the draft lacks reads as its row's default before the pass, so the default is no edit.
         open_fields(&rows, &mut fields);
         sections.push(PrintSection::new(tr(spec.label), rows));
+    }
+    // What a row shows is what prints: a default the draft lacks goes into it. A printer option's stays the queue's.
+    for (key, value) in fields.iter().filter(|(key, _)| advanced::keyword_of(key).is_none()) {
+        if d.fields.get(key).is_none_or(Value::is_null) {
+            d.fields.insert(key.to_owned(), serde_json::to_value(value).unwrap_or_default());
+        }
     }
 
     if !host.is_open() {
@@ -157,6 +164,8 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     }
     if let Some(id) = hosted.requests_mut().take_action() {
         (current.action)(app, &mut d, &id);
+        d.fields.remove("status");
+        ctx.request_repaint();
     }
     let shown = hosted.json_fields().and_then(|fields| fields["section"].as_str().map(str::to_owned));
     if let Some(picked) = specs.iter().find(|spec| Some(tr(spec.label)) == shown).filter(|spec| spec.id != current.id) {
@@ -222,7 +231,7 @@ fn printers(d: &Dialog, lang: &str) -> Vec<Printer> {
 
 /// Reads the system's printers again. A printer that is gone gives way to the default one, and the
 /// dialog says so.
-fn refresh(app: &mut DesignApp, d: &mut Dialog) {
+pub(super) fn refresh(app: &mut DesignApp, d: &mut Dialog) {
     let queues = match app.session.execute("file.printers", &json!({})) {
         Ok(queues) => queues,
         Err(e) => {
@@ -256,6 +265,9 @@ fn notice_row(text: String) -> Param {
 /// The draft's settings as the rows hold them.
 fn fields_of(d: &Dialog) -> DialogFields {
     let mut fields = DialogFields::default();
+    for (key, value) in advanced::chosen(d) {
+        fields.set(key, value);
+    }
     for (key, value) in &d.fields {
         if value.is_null() || key.starts_with('_') || OWN_FIELDS.contains(&key.as_str()) {
             continue;
@@ -281,7 +293,13 @@ fn field_value(key: &str, value: &Value) -> FieldValue {
 fn write_back(d: &mut Dialog, before: &DialogFields, now: &DialogFields) -> bool {
     let mut edited = false;
     for (key, value) in now.iter().filter(|(key, value)| before.get(key) != Some(*value)) {
-        d.fields.insert(key.to_owned(), serde_json::to_value(value).unwrap_or_default());
+        let value = serde_json::to_value(value).unwrap_or_default();
+        match advanced::keyword_of(key) {
+            Some(keyword) => advanced::set_option(d, keyword, &value),
+            None => {
+                d.fields.insert(key.to_owned(), value);
+            }
+        }
         edited = true;
     }
     for (key, _) in before.iter().filter(|(key, _)| !now.contains(key)) {
