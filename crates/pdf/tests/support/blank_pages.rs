@@ -66,7 +66,7 @@ pub fn painted(pdf: &[u8], height: f64) -> Vec<Vec<Rect>> {
             match mode {
                 GlyphDrawMode::Fill => self.add((at * outline).bounding_box()),
                 GlyphDrawMode::Stroke(props) => self.stroke(&outline, at, props),
-                GlyphDrawMode::Invisible => {}
+                GlyphDrawMode::Invisible | GlyphDrawMode::Clip => {}
             }
         }
         // The whole placed box, see-through pixels included.
@@ -114,8 +114,8 @@ pub fn document(cases: usize) -> Document {
     doc
 }
 
-/// Outlines that fill the box `r`: a rectangle, a diamond, a needle whose points are sharp enough
-/// for a miter 8 times the stroke's weight, and a line.
+/// Outlines as wide as the box `r`: a rectangle, a diamond and a needle whose points make miters 3.5
+/// and 8 times as long as the stroke is wide (within and past the default miter limit of 4), and a line.
 pub fn outlines(r: Rect) -> [(&'static str, PathData); 4] {
     let middle = r.center();
     let diamond = |half: f64| {
@@ -123,11 +123,11 @@ pub fn outlines(r: Rect) -> [(&'static str, PathData); 4] {
         let points = [Point::new(r.x0, middle.y), top, Point::new(r.x1, middle.y), bottom];
         PathData::single(SubPath::polyline(&points, true))
     };
-    let sharp = (1.0f64 / 8.0).asin().tan() * r.width() / 2.0;
+    let half = |ratio: f64| (1.0 / ratio).asin().tan() * r.width() / 2.0;
     [
         ("box", shapes::rectangle(r)),
-        ("diamond", diamond(r.height() / 2.0)),
-        ("needle", diamond(sharp)),
+        ("diamond", diamond(half(3.5))),
+        ("needle", diamond(half(8.0))),
         ("line", shapes::line(Point::new(r.x0, middle.y), Point::new(r.x1, middle.y))),
     ]
 }
@@ -141,8 +141,10 @@ pub const PLACES: [(&str, Rect); 9] = [
     ("just before the spine", Rect::new(182.0, 60.0, 196.0, 100.0)),
     ("in the bleed", Rect::new(404.0, 60.0, 417.0, 100.0)),
     ("above the page", Rect::new(240.0, -17.0, 300.0, -4.0)),
-    ("beyond the bleed, on the right", Rect::new(424.0, 40.0, 524.0, 98.0)),
-    ("beyond the bleed, on the left", Rect::new(-124.0, 40.0, -24.0, 98.0)),
+    // Near enough for the writer not to skip an object with a thin stroke, and farther from the page
+    // than 10 times that stroke's own weight.
+    ("beyond the bleed, on the right", Rect::new(420.5, 40.0, 520.5, 98.0)),
+    ("beyond the bleed, on the left", Rect::new(-120.5, 40.0, -20.5, 98.0)),
 ];
 
 /// The spread, the page on it and the case of every page but the first.

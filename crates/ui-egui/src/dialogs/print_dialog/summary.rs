@@ -3,8 +3,7 @@
 use craft_ui::patterns::form_dialogs::Param;
 use serde_json::Value;
 
-use super::setup::papers;
-use super::setup::paper_choice;
+use super::setup::{paper_choice, papers};
 use super::{SectionSpec, add_paper, destination, same_document};
 use crate::DesignApp;
 use crate::dialogs::Dialog;

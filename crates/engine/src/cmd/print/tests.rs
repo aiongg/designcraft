@@ -655,13 +655,64 @@ fn holds(fills: &[Vec<f32>], of: &[f32], off: f32) -> bool {
     fills.iter().any(|fill| fill.iter().zip(of).all(|(a, b)| (a - b).abs() <= off))
 }
 
+/// The jobs of [`a_job_says_what_its_file_holds`]: the document's RGB and CMYK spaces, a CMYK profile that is not its own, and
+/// `standard`, `output`, `colorMode` and `asBitmap`.
+type SentCase = (&'static str, &'static str, &'static str, &'static str, Value, &'static str, bool);
+
+fn sent_combinations() -> Vec<SentCase> {
+    use designcraft_color::cms::{ADOBE_RGB, COATED_FOGRA39, GENERIC_CMYK, SRGB};
+    let into = |conversion: &str, destination: &str| json!({"conversion": conversion, "destination": destination});
+    // Every combination in a document of the default spaces; without pictures in one whose RGB and CMYK are others.
+    let mut combinations = Vec::new();
+    for (own_rgb, own_cmyk, other, modes, bitmaps) in [
+        (SRGB, COATED_FOGRA39, GENERIC_CMYK, &["unchanged", "gray", "rgb", "cmyk"][..], &[false, true][..]),
+        (ADOBE_RGB, GENERIC_CMYK, COATED_FOGRA39, &["unchanged", "rgb", "cmyk"][..], &[false][..]),
+    ] {
+        let outputs =
+            [Value::Null, into("destination", SRGB), into("preserveNumbers", SRGB), into("destination", other), into("preserveNumbers", other)];
+        for standard in ["none", "x4", "x1a", "a2b"] {
+            for output in &outputs {
+                for &mode in modes {
+                    combinations.extend(bitmaps.iter().map(|&bitmap| (own_rgb, own_cmyk, other, standard, output.clone(), mode, bitmap)));
+                }
+            }
+        }
+    }
+    combinations
+}
+
+/// The job's result, the Summary and the refusal to leave the colours to the printer, against `sent`.
+fn check_said(s: &mut Session, p: &Value, job: &Value, sent: &super::color::SentColors, what: &str) {
+    use super::color::{DOUBLE_CONVERSION, PageColors, Pictures};
+    let said = &job["colour"];
+    let summary = s.execute("file.printSummary", p).unwrap();
+    let group = |id: &str| summary["groups"].as_array().unwrap().iter().find(|g| g["id"] == id).map_or(json!([]), |g| g["lines"].clone());
+    let line = |id: &str, key: &str| group(id).as_array().unwrap().iter().find(|l| l["key"] == key).map(|l| l["value"].clone());
+    let profile = Some(said["destination"].clone()).filter(|v| sent.pictures.is_none() && !v.is_null());
+    assert_eq!(line("colorManagement", "printerProfile"), profile, "{what}: {summary}");
+    let pictures = sent.pictures.map(|p| json!(if p == Pictures::Gray { "Gray pictures" } else { "RGB pictures" }));
+    assert_eq!(line("colorManagement", "pictures"), pictures, "{what}: {summary}");
+    assert_eq!(line("colorManagement", "preserveNumbers"), sent.preserved.map(|kept| json!(kept)), "{what}: {summary}");
+    let handled = (sent.converted() || sent.pictures.is_some()).then(|| json!("DesignCraft"));
+    assert_eq!(line("colorManagement", "colorHandling"), handled, "{what}: {summary}");
+    let as_it_is = sent.pictures.is_none() && sent.pages == PageColors::Document;
+    assert_eq!(line("output", "colorMode") == Some(json!("Composite Leave Unchanged")), as_it_is, "{what}: {summary}");
+    for told in [&summary["warnings"], &job["warnings"]] {
+        assert_eq!(told.as_array().unwrap().iter().any(|w| w == DOUBLE_CONVERSION), sent.converted(), "{what}: {told}");
+    }
+    let mut by_printer = p.clone();
+    by_printer["colorManagement"] = json!({"handling": "printer"});
+    let left_to_printer = s.execute("file.printSummary", &by_printer);
+    assert_eq!(left_to_printer.is_err(), sent.rules_printer_out(), "{what}: {left_to_printer:?}");
+}
+
 /// What a job says about its colours is what the file it sends holds: for every standard, conversion, colour mode and Print as
 /// Bitmap, the fills and pictures of the sent PDF against [`super::color::SentColors`], and that against the job's result, the
 /// Summary's lines and warnings, and whether the printer may be left to determine the colours.
 #[test]
 fn a_job_says_what_its_file_holds() {
-    use super::color::{DOUBLE_CONVERSION, PageColors, Pictures, print_sent_colors};
-    use designcraft_color::cms::{ADOBE_RGB, COATED_FOGRA39, Cms, ColorSettings, DocProfile, GENERIC_CMYK, Intent, SRGB};
+    use super::color::{PageColors, Pictures, print_sent_colors};
+    use designcraft_color::cms::{COATED_FOGRA39, Cms, ColorSettings, DocProfile, Intent, SRGB};
     use designcraft_color::{Color, Swatch};
     let (rgb, ink) = ([0.9, 0.2, 0.1], [0.6, 0.3, 0.1, 0.05]);
     let mut s = Session::new();
@@ -680,23 +731,7 @@ fn a_job_says_what_its_file_holds() {
     let nearest = |fills: &[Vec<f32>], to: [f32; 4]| {
         fills.iter().map(|fill| fill.iter().zip(to).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)).fold(f32::INFINITY, f32::min)
     };
-    let into = |conversion: &str, destination: &str| json!({"conversion": conversion, "destination": destination});
-    // Every combination in a document of the default spaces; without pictures in one whose RGB and CMYK are others.
-    let mut combinations = Vec::new();
-    for (own_rgb, own_cmyk, other, modes, bitmaps) in [
-        (SRGB, COATED_FOGRA39, GENERIC_CMYK, &["unchanged", "gray", "rgb", "cmyk"][..], &[false, true][..]),
-        (ADOBE_RGB, GENERIC_CMYK, COATED_FOGRA39, &["unchanged", "rgb", "cmyk"][..], &[false][..]),
-    ] {
-        let outputs =
-            [Value::Null, into("destination", SRGB), into("preserveNumbers", SRGB), into("destination", other), into("preserveNumbers", other)];
-        for standard in ["none", "x4", "x1a", "a2b"] {
-            for output in &outputs {
-                for &mode in modes {
-                    combinations.extend(bitmaps.iter().map(|&bitmap| (own_rgb, own_cmyk, other, standard, output.clone(), mode, bitmap)));
-                }
-            }
-        }
-    }
+    let combinations = sent_combinations();
     let mut printed = 0;
     let mut spaces = (SRGB, COATED_FOGRA39);
     for (own_rgb, own_cmyk, other, standard, output, mode, bitmap) in combinations {
@@ -769,26 +804,7 @@ fn a_job_says_what_its_file_holds() {
             }
         }
 
-        // Everything said, against the function.
-        let summary = s.execute("file.printSummary", &p).unwrap();
-        let group = |id: &str| summary["groups"].as_array().unwrap().iter().find(|g| g["id"] == id).map_or(json!([]), |g| g["lines"].clone());
-        let line = |id: &str, key: &str| group(id).as_array().unwrap().iter().find(|l| l["key"] == key).map(|l| l["value"].clone());
-        let profile = Some(said["destination"].clone()).filter(|v| sent.pictures.is_none() && !v.is_null());
-        assert_eq!(line("colorManagement", "printerProfile"), profile, "{what}: {summary}");
-        let pictures = sent.pictures.map(|p| json!(if p == Pictures::Gray { "Gray pictures" } else { "RGB pictures" }));
-        assert_eq!(line("colorManagement", "pictures"), pictures, "{what}: {summary}");
-        assert_eq!(line("colorManagement", "preserveNumbers"), sent.preserved.map(|kept| json!(kept)), "{what}: {summary}");
-        let handled = (sent.converted() || sent.pictures.is_some()).then(|| json!("DesignCraft"));
-        assert_eq!(line("colorManagement", "colorHandling"), handled, "{what}: {summary}");
-        let as_it_is = sent.pictures.is_none() && sent.pages == PageColors::Document;
-        assert_eq!(line("output", "colorMode") == Some(json!("Composite Leave Unchanged")), as_it_is, "{what}: {summary}");
-        for told in [&summary["warnings"], &job["warnings"]] {
-            assert_eq!(told.as_array().unwrap().iter().any(|w| w == DOUBLE_CONVERSION), sent.converted(), "{what}: {told}");
-        }
-        let mut by_printer = p.clone();
-        by_printer["colorManagement"] = json!({"handling": "printer"});
-        let left_to_printer = s.execute("file.printSummary", &by_printer);
-        assert_eq!(left_to_printer.is_err(), sent.rules_printer_out(), "{what}: {left_to_printer:?}");
+        check_said(&mut s, &p, &job, &sent, &what);
     }
     assert!(printed > 100, "most combinations print: {printed}");
 }
