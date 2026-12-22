@@ -18,7 +18,7 @@ fn autoflow_adds_no_pages_when_the_default_style_leaves_no_text_height() {
             assert_eq!(d.item(id).unwrap().bounds(), rect);
             assert!(d.item(id).unwrap().text_area().is_zero_area());
 
-            autoflow(&mut d, sid, 3, "file.place", primary).unwrap();
+            autoflow(&mut d, sid, if primary { FlowOptions::primary(3) } else { FlowOptions::auto(3) }, "file.place").unwrap();
             assert_eq!(d.page_count(), 1, "pages that hold none of the text go again");
             assert_eq!(d.story(sid).unwrap().text, "Body");
             assert!(designcraft_compose::compose_story(&d, sid, &Default::default()).overset_at.is_some());
@@ -44,7 +44,7 @@ fn autoflow_adds_no_pages_when_the_default_style_leaves_no_column_width() {
     d.item_mut(id).and_then(|it| it.text_frame_mut()).unwrap().options = TextFrameOptions::default();
 
     let original = d.clone();
-    autoflow(&mut d, sid, 3, "file.place", false).unwrap();
+    autoflow(&mut d, sid, FlowOptions::auto(3), "file.place").unwrap();
     assert_eq!(d.page_count(), 1, "pages that hold none of the text go again");
     assert_eq!(d.story(sid).unwrap().text, text.trim());
     d.check().unwrap();
@@ -52,7 +52,7 @@ fn autoflow_adds_no_pages_when_the_default_style_leaves_no_column_width() {
     // A paragraph that spans both columns is set across the gutter, so autoflow goes on.
     let mut d = original;
     d.story_mut(sid).unwrap().paras[0].para.span_columns = Some(designcraft_doc::SpanColumns::Span(0));
-    assert!(autoflow(&mut d, sid, 50, "file.place", false).unwrap() > 0);
+    assert!(autoflow(&mut d, sid, FlowOptions::auto(50), "file.place").unwrap() > 0);
     assert_eq!(designcraft_compose::compose_story(&d, sid, &Default::default()).overset_at, None);
 }
 
@@ -382,7 +382,7 @@ fn autoflow_adds_the_pages_odd_and_even_page_breaks_ask_for() {
                 "word ".repeat(200)
             ),
         );
-        assert_eq!(autoflow(&mut d, sid, 50, "file.place", false).unwrap(), added, "{brk:?}");
+        assert_eq!(autoflow(&mut d, sid, FlowOptions::auto(50), "file.place").unwrap(), added, "{brk:?}");
         assert_eq!(d.page_count(), added + 1, "{brk:?}");
         assert_eq!(designcraft_compose::compose_story(&d, sid, &Default::default()).overset_at, None, "{brk:?}");
     }
@@ -427,7 +427,7 @@ fn autoflow_looks_past_a_deleted_paragraph_for_the_start_option() {
     st.paras[2].para.start_paragraph = Some(StartParagraph::NextOddPage);
     st.format_chars(6..11, |f| f.over.change = Some(ChangeMark::Deleted));
     let ids = d.next_id;
-    assert_eq!(autoflow(&mut d, sid, 2000, "file.place", false).unwrap(), 4);
+    assert_eq!(autoflow(&mut d, sid, FlowOptions::auto(2000), "file.place").unwrap(), 4);
     assert_eq!(designcraft_compose::compose_story(&d, sid, &Default::default()).overset_at, None);
     assert!(d.next_id - ids < 100, "{} ids", d.next_id - ids);
 }
@@ -444,7 +444,7 @@ fn autoflow_asks_for_every_frame_the_start_options_ask_for_at_once() {
         p.para.start_paragraph = Some(StartParagraph::NextPage);
     }
     let ids = d.next_id;
-    assert_eq!(autoflow(&mut d, sid, 2000, "file.place", false).unwrap(), 199);
+    assert_eq!(autoflow(&mut d, sid, FlowOptions::auto(2000), "file.place").unwrap(), 199);
     assert_eq!(designcraft_compose::compose_story(&d, sid, &Default::default()).overset_at, None);
     assert!(d.next_id - ids < 2000, "{} ids", d.next_id - ids);
 }
@@ -470,7 +470,7 @@ fn autoflow_asks_no_frame_for_a_deleted_or_hidden_break() {
             st.format_chars(at..at + gone.len(), |f| f.over.change = Some(ChangeMark::Deleted));
         }
         let ids = d.next_id;
-        autoflow(&mut d, sid, 2000, "file.place", false).unwrap();
+        autoflow(&mut d, sid, FlowOptions::auto(2000), "file.place").unwrap();
         assert_eq!(designcraft_compose::compose_story(&d, sid, &Default::default()).overset_at, None, "hide {hide}");
         assert!(d.next_id - ids < 100, "hide {hide}: {} pages, {} ids", d.page_count(), d.next_id - ids);
     }
@@ -488,7 +488,7 @@ fn autoflow_counts_a_break_and_the_start_option_it_meets_once() {
         p.para.start_paragraph = Some(StartParagraph::NextPage);
     }
     let ids = d.next_id;
-    assert_eq!(autoflow(&mut d, sid, 2000, "file.place", false).unwrap(), 199);
+    assert_eq!(autoflow(&mut d, sid, FlowOptions::auto(2000), "file.place").unwrap(), 199);
     assert_eq!(designcraft_compose::compose_story(&d, sid, &Default::default()).overset_at, None);
     assert!(d.next_id - ids < 2000, "{} ids", d.next_id - ids);
 }
@@ -761,7 +761,7 @@ fn autoflow_keeps_odd_and_even_page_starts_on_their_parity_past_pages_too_short(
                     st.paras[2].para.start_paragraph = Some(start);
                 }
                 st.format_chars(1..st.len(), |f| f.over.size = Some(200.0));
-                autoflow(&mut d, sid, 50, "test", false).unwrap();
+                autoflow(&mut d, sid, FlowOptions::auto(50), "test").unwrap();
                 let cs = designcraft_compose::compose_story(&d, sid, &Default::default());
                 let case = format!("{pat} facing {facing} via break {via_break}");
                 assert_eq!(cs.overset_at, None, "{case}");

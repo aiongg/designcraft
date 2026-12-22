@@ -1695,7 +1695,7 @@ impl Session {
         }
         let mut d = (*st.doc).clone();
         if overset {
-            let _ = cmd::place_text_autoflow(&mut d, sid, 500, "Smart Text Reflow", true);
+            let _ = cmd::place_text_autoflow(&mut d, sid, cmd::flow::FlowOptions::primary(500), "Smart Text Reflow");
             // The rest fits on no page: no new revision or undo step for it.
             if d.page_count() == st.doc.page_count() && d.story(sid).is_some_and(|s| s.frames == story.frames) {
                 return;

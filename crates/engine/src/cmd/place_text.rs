@@ -9,6 +9,7 @@ use designcraft_geom::Rect;
 use serde_json::{Value, json};
 
 use super::bad;
+use super::flow::{AddPages, FlowFrames, FlowOptions, MAX_PAGES};
 use crate::{Result, Session};
 
 mod cell;
@@ -371,24 +372,24 @@ fn same_rect(a: Rect, b: Rect) -> bool {
 
 /// Thread new frames until the story fits: first into the columns after the last frame's column
 /// on its page (when it sits in one), then one frame per column on each page that follows it,
-/// whatever else the page holds, and on each page it adds at the end of the document, as InDesign
-/// does. With `primary` (Smart Text Reflow of the primary text frame), pages are added right after
-/// the last frame's page, each with one frame on the live area with the page's columns instead.
+/// whatever else the page holds, and on each page it adds. `opts` says which of those pages it
+/// uses, where it adds pages and which frames it sets on them.
 /// Empty frames it made at the end of the thread are removed again; a page it added that holds
 /// only such a frame goes with it. Returns pages added.
 /// Text no page can hold (a table row or inline graphic taller than the column, or any text when
 /// the default text frame style leaves the new frames no column with width) stays overset.
 /// A story on a parent spread doesn't autoflow: its frames thread only on that parent. Errors
 /// name `cmd`, the command that autoflows.
-pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &str, primary: bool) -> Result<usize> {
+pub(crate) fn autoflow(d: &mut Document, sid: StoryId, opts: FlowOptions, cmd: &str) -> Result<usize> {
+    let FlowOptions { following: use_following, add, frames, max_pages } = opts;
     let last = d.story(sid).and_then(|s| s.frames.last().copied()).ok_or_else(|| bad(cmd, "the story has no frame"))?;
     if !matches!(d.find(last).map(|l| l.spread), Some(SpreadRef::Doc(_))) {
         return Err(bad(cmd, "autoflow works only from a frame on a document page"));
     }
     let (dir, story_vertical) = d.story(sid).map(|s| (s.direction, s.vertical)).ok_or_else(|| bad(cmd, "no such story"))?;
     // One frame per page: on the live area, its columns those of the page.
-    let vertical = story_vertical || primary;
-    let flow = Flow { dir, vertical, primary };
+    let vertical = story_vertical || frames == FlowFrames::LiveArea;
+    let flow = Flow { dir, vertical, page_columns: frames == FlowFrames::LiveArea };
     let mut added = 0;
     let mut made = Vec::new();
     let mut new_pages = Vec::new();
@@ -427,7 +428,7 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
             }
         }
         following = following.max(page + 1);
-        if !primary && following < d.page_count() {
+        if use_following && following < d.page_count() {
             let mut left = want;
             while left > 0 && following < d.page_count() {
                 let Some((si, _)) = d.page_loc(following) else { break };
@@ -454,18 +455,18 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
             capped = true;
             break;
         }
-        // Past the following pages, `page` is the document's last: autoflow adds pages at its end.
-        let per_page = if vertical { 1 } else { d.page(page).map_or(1, |p| p.column_rects().len().max(1)) };
+        let after = add_after(d, page, add);
+        let per_page = if vertical { 1 } else { d.page(after).map_or(1, |p| p.column_rects().len().max(1)) };
         let pages = if stalled > 0 { 1 } else { want.div_ceil(per_page).clamp(1, batch.min(max_pages - added)) };
         let first_frame = made.len();
-        let batch_pages = add_flow_pages(d, page, pages, flow, prev, &mut made, cmd)?;
+        let batch_pages = add_flow_pages(d, after, pages, flow, prev, &mut made, cmd)?;
         if !usable_frames(d, sid, at, &made[first_frame..]) {
             // The default text frame style leaves the new frames no room: take them and their
             // pages out again and leave the rest overset.
             for f in made.drain(first_frame..).rev() {
                 d.remove_item(f)?;
             }
-            d.delete_pages(&(page + 1..=page + pages).collect::<Vec<_>>())?;
+            d.delete_pages(&(after + 1..=after + pages).collect::<Vec<_>>())?;
             break;
         }
         new_pages.extend(batch_pages);
@@ -511,9 +512,9 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
             let mut probe = d.clone();
             let prev = *probe.story(sid).and_then(|s| s.frames.last()).ok_or_else(|| bad(cmd, "the story has no frame"))?;
             // Where autoflow itself would add them: pages after the last frame may be of another size.
-            let end = probe.page_count().saturating_sub(1);
-            let page = if primary { probe.page_of_item(prev).unwrap_or(end) } else { end };
-            add_flow_pages(&mut probe, page, 3, flow, prev, &mut Vec::new(), cmd)?;
+            let page = probe.page_of_item(prev).unwrap_or(probe.page_count().saturating_sub(1));
+            let after = add_after(&probe, page, add);
+            add_flow_pages(&mut probe, after, 3, flow, prev, &mut Vec::new(), cmd)?;
             let (overset, _, _, _, more_rows) = fit(&probe, sid);
             overset.is_none_or(|a| a > at || more_rows > rows)
         }
@@ -521,6 +522,14 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
         return Err(bad(cmd, format!("autoflow stopped after {max_pages} pages")));
     }
     Ok(added)
+}
+
+/// The page autoflow adds pages after, for a story whose last frame is on `page`.
+fn add_after(d: &Document, page: usize, add: AddPages) -> usize {
+    match add {
+        AddPages::AfterStory => page,
+        AddPages::DocumentEnd => d.page_count().saturating_sub(1),
+    }
 }
 
 /// Whether text from `at` on can be set in any of `frames`: one has a text area and a column with
@@ -543,7 +552,7 @@ struct Flow {
     /// One frame on the live area, not one per column.
     vertical: bool,
     /// The frames take the page's columns.
-    primary: bool,
+    page_columns: bool,
 }
 
 /// Insert `pages` pages after `page`, each with the frames autoflow sets on a page, threaded
@@ -558,7 +567,7 @@ fn add_flow_pages(
     made: &mut Vec<designcraft_doc::ItemId>,
     cmd: &str,
 ) -> Result<Vec<designcraft_doc::PageId>> {
-    let Flow { dir, vertical, primary } = flow;
+    let Flow { dir, vertical, page_columns } = flow;
     let layer = d.default_layer();
     let parent = d.page_loc(page).and_then(|(si, pi)| d.spreads[si].pages[pi].parent);
     let new = d.insert_pages(Some(page), pages, parent)?;
@@ -575,7 +584,7 @@ fn add_flow_pages(
         for r in flow_rects(d, dir, vertical, pg) {
             prev = add_flow_frame(d, si, r, layer, prev)?;
             made.push(prev);
-            if primary && let Some(tf) = d.item_mut(prev).and_then(|it| it.text_frame_mut()) {
+            if page_columns && let Some(tf) = d.item_mut(prev).and_then(|it| it.text_frame_mut()) {
                 tf.options.columns = columns.count.max(1);
                 tf.options.gutter = columns.gutter;
             }
@@ -767,7 +776,7 @@ pub(super) fn place_text(
             *sel = designcraft_doc::Selection::items(vec![fid]);
             sid
         };
-        let pages = if autoflow_on { autoflow(d, sid, 2000, "file.place", false)? } else { 0 };
+        let pages = if autoflow_on { autoflow(d, sid, FlowOptions::auto(MAX_PAGES), "file.place")? } else { 0 };
         // Text placed into a cell oversets the cell, not the story around its table.
         let cell = caret.and_then(|t| t.cell);
         let cell_overset = cell.is_some_and(|c| {
@@ -907,6 +916,7 @@ mod reflow_tests {
     use serde_json::json;
 
     use crate::Session;
+    use crate::cmd::flow::FlowOptions;
 
     #[test]
     fn smart_text_reflow_adds_and_removes_pages() {
@@ -1016,7 +1026,7 @@ mod reflow_tests {
             // Every page and frame it adds takes an id.
             let mut d = s.doc().unwrap().doc.as_ref().clone();
             let before = d.next_id;
-            super::autoflow(&mut d, sid, 500, "test", true).unwrap();
+            super::autoflow(&mut d, sid, FlowOptions::primary(500), "test").unwrap();
             assert!(d.next_id - before < 40, "ids used by one edit: {}", d.next_id - before);
             s.doc().unwrap().doc.check().unwrap();
         }
@@ -1034,7 +1044,7 @@ mod reflow_tests {
             let text = ["one", "two", "three", "four"].join(&format!("{brk}\n"));
             s.execute("text.insert", &json!({"text": text})).unwrap();
             let mut d = s.doc().unwrap().doc.as_ref().clone();
-            let got = super::autoflow(&mut d, sid, max, "test", false);
+            let got = super::autoflow(&mut d, sid, FlowOptions::auto(max), "test");
             assert!(got.is_err(), "{brk:?}, limit {max}: {got:?}");
         }
     }
