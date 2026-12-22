@@ -178,7 +178,7 @@ fn choosing_another_folder_asks_before_replacing() {
     let doc = uid(&app);
     let request = ExportRequest {
         command: "file.exportPng",
-        params: json!({"pages": "1-2", "ppi": 10}),
+        params: json!({"pages": "1-2", "ppi": 72}),
         extension: "png",
         dialog: None,
         files: Some(|app, p| designcraft_engine::cmd::image_files(&app.session, "file.exportPng", p).unwrap()),
@@ -191,7 +191,7 @@ fn choosing_another_folder_asks_before_replacing() {
     assert_eq!(app.session.export_job(failed).unwrap().state, JobState::Failed);
 
     let chosen = dir.path().join("page.png");
-    let params = json!({"pages": "1-2", "ppi": 10, "path": chosen});
+    let params = json!({"pages": "1-2", "ppi": 72, "path": chosen});
     let first = designcraft_engine::cmd::image_files(&app.session, "file.exportPng", &params).unwrap().remove(0);
     assert_ne!(std::path::Path::new(&first), chosen, "the files have numbers");
     std::fs::write(&first, b"mine").unwrap();
