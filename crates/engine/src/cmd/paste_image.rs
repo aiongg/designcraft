@@ -22,6 +22,10 @@ pub const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "t
 /// The extensions a pasted vector graphic's name may end in (a PDF page or an EPS).
 pub const VECTOR_EXTENSIONS: [&str; 2] = ["pdf", "eps"];
 
+/// The extensions of HEIC/HEIF photos. A copied one is handed to [`edit.pasteImage`](specs), which
+/// says why it can't be pasted, when no other copied file is an image.
+pub const HEIF_EXTENSIONS: [&str; 3] = ["heic", "heif", "hif"];
+
 /// The name a pasted bitmap gets in the Links panel when it comes with none.
 pub const PASTED_IMAGE_NAME: &str = "Pasted image.png";
 
@@ -108,6 +112,10 @@ fn paste_image(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::String(n)) if !n.trim().is_empty() => n.as_str(),
         Some(_) => return Err(bad(ID, "`name` must be a non-empty string")),
     };
+    let bytes = super::base64_decode(b64);
+    if let Some(reason) = designcraft_images::heif_refusal(&bytes) {
+        return Err(bad(ID, format!("{name}: {reason}")));
+    }
     // File › Place picks text and layout import by the name's extension: keep it a graphic's.
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     if !IMAGE_EXTENSIONS.contains(&ext.as_str()) && !VECTOR_EXTENSIONS.contains(&ext.as_str()) {
@@ -120,7 +128,6 @@ fn paste_image(s: &mut Session, p: &Value) -> Result<Value> {
             ),
         ));
     }
-    let bytes = super::base64_decode(b64);
     let vector = designcraft_images::is_pdf(&bytes) || designcraft_images::is_eps(&bytes);
     if vector != VECTOR_EXTENSIONS.contains(&ext.as_str()) {
         return Err(bad(ID, "`name`'s extension doesn't match the file's type"));

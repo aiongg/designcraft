@@ -3,7 +3,7 @@
 //! Delegates container resolution probes to `craft-image-codecs` (`file_resolution`, which reads
 //! JPEG Photoshop ResolutionInfo -> XMP -> EXIF -> JFIF, PNG eXIf, WebP EXIF, and classic TIFF;
 //! plus `exif_resolution`, `png_probe::pixels_per_meter`, and `bmp_probe::pixels_per_meter`) and
-//! PSD `ResolutionInfo` to [`crate::psd`] and HEIC EXIF and XMP to [`crate::heif`]. JPEG EXIF orientation uses the shared strict APP1
+//! PSD `ResolutionInfo` to [`crate::psd`]. JPEG EXIF orientation uses the shared strict APP1
 //! reader (`jpeg_probe::strict_exif_orientation`: `"Exif\0\0"` with complete segment bounds,
 //! before the first scan). GIF and files without (usable) metadata report nothing and keep the
 //! pixel-is-a-point size.
@@ -21,8 +21,6 @@ pub fn raster_resolution(bytes: &[u8]) -> Option<(f64, f64)> {
         bmp_resolution(bytes)
     } else if crate::is_psd(bytes) {
         crate::psd::resolution(bytes)
-    } else if crate::is_heif(bytes) {
-        crate::heif::resolution(bytes)
     } else {
         craft_image_codecs::resolution_probe::file_resolution(bytes).map(|(x, y)| (f64::from(x), f64::from(y)))
     }?;

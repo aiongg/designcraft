@@ -250,8 +250,7 @@ fn story_export_doc<'a>(
 }
 
 /// HTML and reflowable EPUB read embedded bytes only: every used linked asset gets its output
-/// bytes embedded, EPS its preview, and HEIC a PNG (few of their readers open HEIC). The
-/// session's own assets stay as they are.
+/// bytes embedded, and EPS its preview. The session's own assets stay as they are.
 fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Document>, Vec<String>) {
     // Match the exporter's reading order and visible story content (including Article exclusions),
     // not every asset in the document: unused or hidden graphics must not prevent an export.
@@ -272,10 +271,9 @@ fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Docu
         };
         let bytes = got.bytes;
         let eps = designcraft_images::is_eps(&bytes);
-        let heic = designcraft_images::is_heif(&bytes);
         // Embedded bytes the writers read as they are; a linked asset's bytes are read here
-        // (the writers only see embedded data), and EPS and HEIC are replaced.
-        if !eps && !heic && !linked {
+        // (the writers only see embedded data), and EPS is replaced by its preview.
+        if !eps && !linked {
             continue;
         }
         warnings.extend(got.warning);
@@ -285,18 +283,12 @@ fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Docu
                 warnings.push(format!("{}: unusable EPS preview; graphic omitted", a.name));
             }
             png.unwrap_or_default()
-        } else if heic {
-            let png = designcraft_images::heif_png(&bytes);
-            if png.is_none() {
-                warnings.push(format!("{}: the HEIC can't be decoded here; graphic omitted", a.name));
-            }
-            png.unwrap_or_default()
         } else {
             bytes.as_ref().clone()
         };
         if let Some(a) = out.to_mut().assets.get_mut(&id) {
             let a = Arc::make_mut(a);
-            if eps || heic {
+            if eps {
                 a.mime = "image/png".into();
             } else if got.proxied
                 && let Some(proxy) = &a.proxy
@@ -522,7 +514,11 @@ pub(super) fn export_epub(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(c) = &cover
         && !(c.starts_with(b"\x89PNG") || c.starts_with(&[0xFF, 0xD8, 0xFF]))
     {
-        return Err(crate::EngineError::Other("the cover image must be a PNG or JPEG file".into()));
+        let path = str_param(p, "coverImage").unwrap_or_default();
+        return Err(crate::EngineError::Other(match designcraft_images::heif_refusal(c) {
+            Some(reason) => format!("{path}: {reason}"),
+            None => "the cover image must be a PNG or JPEG file".into(),
+        }));
     }
     let opts = designcraft_epub::EpubOptions {
         title: p.get("title").and_then(Value::as_str).map(str::to_string),

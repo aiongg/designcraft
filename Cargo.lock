@@ -1607,15 +1607,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "craft-heif"
-version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=48083dd36e06fd27bea8f64c15627e7e7fa20ffc#48083dd36e06fd27bea8f64c15627e7e7fa20ffc"
-dependencies = [
- "heic-rs",
- "rayon",
-]
-
-[[package]]
 name = "craft-host"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=48083dd36e06fd27bea8f64c15627e7e7fa20ffc#48083dd36e06fd27bea8f64c15627e7e7fa20ffc"
@@ -1687,11 +1678,9 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=48083dd36e06fd27bea8f64c15627e7e7fa20ffc#48083dd36e06fd27bea8f64c15627e7e7fa20ffc"
 dependencies = [
  "bytemuck",
- "craft-cms",
  "craft-color",
  "craft-color-transform",
  "craft-dds",
- "craft-heif",
  "craft-jpeg",
  "craft-metadata",
  "craft-tiff",
@@ -2802,7 +2791,6 @@ dependencies = [
  "craft-csv",
  "craft-docpath",
  "craft-file-formats",
- "craft-heif",
  "craft-host",
  "craft-indd",
  "craft-keymap",
@@ -2922,7 +2910,6 @@ dependencies = [
  "craft-cms",
  "craft-eps",
  "craft-file-formats",
- "craft-heif",
  "craft-image-codecs",
  "craft-jpeg",
  "craft-ps",
@@ -4439,15 +4426,6 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
-
-[[package]]
-name = "heic-rs"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8883c3bfa6b4ff19a40e52a6dc051c5612cbe21bf408fc6d4875e8dfd777cb66"
-dependencies = [
- "rayon",
-]
 
 [[package]]
 name = "hermit-abi"

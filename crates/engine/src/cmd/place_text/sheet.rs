@@ -119,7 +119,12 @@ pub(crate) fn adopt(d: &mut Document, imp: &mut Imported, sheet: &SheetImport, m
     let pictures = std::mem::take(&mut imp.pictures);
     if let Some(table) = imp.story.tables.values_mut().next().filter(|_| !pictures.is_empty()) {
         let table = Arc::make_mut(table);
-        let unread = pictures.into_iter().filter(|p| !graphic_cell(d, table, p)).count();
+        let unread: Vec<_> = pictures.into_iter().filter(|p| !graphic_cell(d, table, p)).collect();
+        let mut refused = unread.iter().filter_map(|p| designcraft_images::heif_refusal(&p.bytes));
+        if let Some(reason) = refused.next() {
+            warnings.push(format!("{} pictures were not placed: {reason}", refused.count() + 1));
+        }
+        let unread = unread.iter().filter(|p| !designcraft_images::is_heif(&p.bytes)).count();
         if unread > 0 {
             warnings.push(format!("{unread} pictures were not placed: the image could not be read"));
         }

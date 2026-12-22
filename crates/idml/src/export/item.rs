@@ -392,27 +392,19 @@ impl<'a> Ex<'a> {
         out
     }
 
-    fn warn_once(&mut self, warning: String) {
-        if !self.warnings.contains(&warning) {
-            self.warnings.push(warning);
-        }
-    }
-
     fn image_el(&mut self, asset: &designcraft_doc::Asset, g: &designcraft_doc::Graphic) -> El {
         let is_pdf = asset.mime == "application/pdf";
-        // Other applications rarely read HEIC, so it goes in as a PNG, which has to be embedded:
-        // the link names the HEIC.
-        let is_heic = asset.mime == "image/heic";
-        let as_asked = self.opts.embed_images || asset.link.is_none();
         // Bytes are read only when they are embedded (an image with no link of its own always
         // is); a link without embedding stays a link. Bytes that can't be had are written like
         // a link without data.
-        let embedding = as_asked || is_heic;
+        let embedding = self.opts.embed_images || asset.link.is_none();
         let data = if embedding {
             match asset.output_bytes() {
                 Ok(out) => {
-                    if let Some(w) = out.warning {
-                        self.warn_once(w);
+                    if let Some(w) = out.warning
+                        && !self.warnings.contains(&w)
+                    {
+                        self.warnings.push(w);
                     }
                     out.bytes
                 }
@@ -420,15 +412,6 @@ impl<'a> Ex<'a> {
             }
         } else {
             Default::default()
-        };
-        let (data, converted) = match designcraft_images::heif_png(&data) {
-            Some(png) => (std::sync::Arc::new(png), true),
-            None if is_heic && designcraft_images::is_heif(&data) => {
-                self.warn_once(format!("image {}: this HEIC can't be converted to PNG here; other applications may not show it", asset.name));
-                // Embedding was only for the PNG.
-                (if as_asked { data } else { Default::default() }, false)
-            }
-            None => (data, false),
         };
         let is_eps = asset.mime == "application/postscript" || (!data.is_empty() && designcraft_images::is_eps(&data));
         let mut el = El::new(if is_eps {
@@ -482,9 +465,6 @@ impl<'a> Ex<'a> {
                 asset.name, self.embedded, self.embed_limit
             ));
         }
-        if embed && converted {
-            self.warn_once(format!("image {} is written as a PNG: other applications rarely read HEIC", asset.name));
-        }
         let mut props = Vec::new();
         if embed {
             self.embedded = self.embedded.saturating_add(data.len());
@@ -534,18 +514,7 @@ impl<'a> Ex<'a> {
                 .attr("AssetURL", "$ID/")
                 .attr("AssetID", "$ID/")
                 .attr("LinkResourceURI", uri)
-                .attr(
-                    "LinkResourceFormat",
-                    format!(
-                        "$ID/{}",
-                        format_name(match (is_eps, is_heic && embed) {
-                            (true, _) => "application/postscript",
-                            // A PNG, or the proxy that stands in for a missing file.
-                            (_, true) => designcraft_images::mime(&data),
-                            _ => &asset.mime,
-                        })
-                    ),
-                )
+                .attr("LinkResourceFormat", format!("$ID/{}", format_name(if is_eps { "application/postscript" } else { &asset.mime })))
                 .attr("StoredState", if embed { "Embedded" } else { "Normal" })
                 .attr("LinkClassID", "35906")
                 .attr("LinkClientID", "257")
@@ -692,7 +661,6 @@ fn format_name(mime: &str) -> &'static str {
         "image/jpeg" => "JPEG",
         "image/gif" => "GIF",
         "image/tiff" => "TIFF",
-        "image/heic" => "HEIC",
         "application/pdf" => "Adobe Portable Document Format (PDF)",
         "application/postscript" => "Encapsulated PostScript (EPS)",
         _ => "Portable Network Graphics (PNG)",

@@ -3,19 +3,12 @@ name = "designcraft-images"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "DesignCraft placed-graphic decoding: raster formats (PNG, JPEG, GIF, WebP, TIFF, BMP, PSD, optionally HEIC) and SVG"
+description = "DesignCraft placed-graphic decoding: raster formats (PNG, JPEG, GIF, WebP, TIFF, BMP, PSD) and SVG"
 
 [lints]
 workspace = true
 
-[features]
-# Placing HEIC/HEIF photos. Off by default: HEVC patents are the distributor's decision, so the
-# release packages turn it on, not every build. `cms` reads the photos that describe their colours
-# without an ICC profile.
-heif = ["dep:craft-heif", "craft-heif/decode", "craft-image-codecs/heif", "craft-image-codecs/cms"]
-
 [dependencies]
-craft-heif = { workspace = true, optional = true }
 craft-eps = { workspace = true }
 craft-ps = { workspace = true }
 craft-svg = { workspace = true }
@@ -32,8 +25,6 @@ craft-file-formats = { workspace = true }
 craft-jpeg = { workspace = true }
 
 [dev-dependencies]
-# Synthetic HEIF files; without the `heif` feature this builds no decoder.
-craft-heif = { workspace = true, features = ["test-support"] }
 image = { workspace = true, features = ["png", "jpeg", "webp", "gif", "tiff", "bmp"] }
 designcraft-fonts = { workspace = true, features = ["testing"] }
 flate2 = "1"

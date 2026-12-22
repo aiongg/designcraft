@@ -595,11 +595,13 @@ struct LoadedImage {
     natural: (f64, f64),
 }
 
-/// The first candidate for `cell` that reads and decodes; `None` when none does.
-fn load_image(cell: &str, sources: &Sources) -> Option<LoadedImage> {
+/// The first candidate for `cell` that reads and decodes. The error is why a file that was found
+/// isn't taken, when there is more to say than that no image is there.
+fn load_image(cell: &str, sources: &Sources) -> Result<LoadedImage, Option<&'static str>> {
     let Sources { data_dir, doc_dir, images, .. } = *sources;
     let cands = image_candidates(cell, data_dir, doc_dir);
-    cands.iter().find_map(|p| {
+    let mut refusal = None;
+    let found = cands.iter().find_map(|p| {
         // Read once per merge: many records naming one file is the normal case, and reading it
         // per record is the amplification (#1595).
         let bytes = images.get_or_read(p, || {
@@ -613,14 +615,21 @@ fn load_image(cell: &str, sources: &Sources) -> Option<LoadedImage> {
         // A file that does not decode leaves the search going, so a valid image at a later
         // candidate is still found.
         let raw = bytes.embedded_bytes()?;
-        let (pixels, natural) = designcraft_render::image_size(raw).zip(designcraft_render::natural_size(raw, 0))?;
+        let Some((pixels, natural)) = designcraft_render::image_size(raw).zip(designcraft_render::natural_size(raw, 0)) else {
+            refusal = refusal.or(designcraft_images::heif_refusal(raw));
+            return None;
+        };
         Some(LoadedImage { path: p.clone(), bytes, pixels, natural })
-    })
+    });
+    found.ok_or(refusal)
 }
 
-fn report_missing(report: &mut FillReport, record: u32, field: &str, cell: &str) {
+fn report_missing(report: &mut FillReport, record: u32, field: &str, cell: &str, refusal: Option<&str>) {
     report.missing.push(MissingImage { record, field: field.to_string(), path: cell.to_string() });
-    report.warnings.push(format!("Record {record}, field {field}: missing image {cell}."));
+    report.warnings.push(match refusal {
+        Some(reason) => format!("Record {record}, field {field}: {cell}: {reason}"),
+        None => format!("Record {record}, field {field}: missing image {cell}."),
+    });
 }
 
 /// The colour setting a merged image gets from the placement colour policy, as for an ordinary placement.
@@ -657,9 +666,12 @@ fn inline_image(
     sources: &Sources,
     report: &mut FillReport,
 ) -> Option<AnchoredObject> {
-    let Some(image) = load_image(cell, sources) else {
-        report_missing(report, record, field, cell);
-        return None;
+    let image = match load_image(cell, sources) {
+        Ok(image) => image,
+        Err(refusal) => {
+            report_missing(report, record, field, cell, refusal);
+            return None;
+        }
     };
     let (nw, nh) = image.natural;
     let frame = doc.story(story).and_then(|st| st.frames.first().copied()).and_then(|id| doc.item(id));
@@ -705,12 +717,15 @@ fn inline_image(
 
 fn place_image(doc: &mut designcraft_doc::Document, item: ItemId, field: &str, cell: &str, record: u32, sources: &Sources, report: &mut FillReport) {
     let options = sources.options;
-    let Some(image) = load_image(cell, sources) else {
-        if let Some(it) = doc.item_mut(item) {
-            it.content = Content::Unassigned;
+    let image = match load_image(cell, sources) {
+        Ok(image) => image,
+        Err(refusal) => {
+            if let Some(it) = doc.item_mut(item) {
+                it.content = Content::Unassigned;
+            }
+            report_missing(report, record, field, cell, refusal);
+            return;
         }
-        report_missing(report, record, field, cell);
-        return;
     };
     let (nw, nh) = image.natural;
     // A graphic the placeholder already shows passes on its graphic-level transparency.

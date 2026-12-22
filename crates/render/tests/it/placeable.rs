@@ -35,10 +35,14 @@ fn a_file_that_is_not_what_its_name_says_is_damaged() {
     }
 }
 
-#[cfg(not(feature = "heif"))]
+/// A HEIC is known by its contents, so one saved as `.jpg` isn't called damaged.
 #[test]
-fn without_the_decoder_a_heic_is_refused_by_name_and_not_offered() {
-    let e = placeable_size("photo.heic", b"\0\0\0\x18ftypheic\0\0\0\0mif1heic").unwrap_err();
-    assert!(e.starts_with("photo.heic: ") && e.contains("can't read HEIC/HEIF"), "{e}");
-    assert!(!placeable_formats().iter().any(|f| f.extensions.contains(&"heic")));
+fn a_heic_is_refused_as_one_whatever_its_name() {
+    let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic";
+    let reason = designcraft_render::unreadable_reason(heic);
+    assert!(reason.contains("HEIC/HEIF") && reason.contains("JPEG"), "{reason}");
+    for name in ["x.jpg", "x.heic"] {
+        assert_eq!(placeable_size(name, heic), Err(format!("{name}: {reason}")));
+    }
+    assert!(!placeable_formats().iter().any(|f| f.extensions.contains(&"heic")), "no picker offers it");
 }

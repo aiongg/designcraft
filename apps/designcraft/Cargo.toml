@@ -10,10 +10,6 @@ default-run = "designcraft"
 [lints]
 workspace = true
 
-[features]
-# Placing HEIC/HEIF photos (`designcraft-images`), for a packager who has settled the HEVC patents.
-heif = ["designcraft-engine/heif"]
-
 [dependencies]
 craft-nightly = { workspace = true }
 designcraft-engine = { workspace = true }

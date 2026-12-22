@@ -30,9 +30,19 @@ const FORMATS: &[PlaceableFormat] = &[
     image("WebP", &["webp"]),
     image("SVG", &["svg"]),
     image("EPS", &["eps"]),
-    #[cfg(feature = "heif")]
-    image("HEIC/HEIF", &["heic", "heif"]),
 ];
+
+/// Whether `bytes` are a HEIC/HEIF photo, whatever the file is called. DesignCraft has no decoder
+/// for them and recognises them only to say so ([`heif_refusal`]).
+pub fn is_heif(bytes: &[u8]) -> bool {
+    bytes.get(4..8) == Some(b"ftyp") && craft_image_codecs::detect(bytes) == Some(craft_image_codecs::Format::Heif)
+}
+
+/// Why a HEIC/HEIF photo isn't taken, to go after the file's name and a colon; `None` for anything
+/// else. Every command that reads a picture gives this reason.
+pub fn heif_refusal(bytes: &[u8]) -> Option<&'static str> {
+    is_heif(bytes).then_some("this build doesn't open HEIC/HEIF pictures. Convert it to JPEG and place that.")
+}
 
 /// The graphic formats this build places.
 pub fn placeable_formats() -> &'static [PlaceableFormat] {
@@ -60,7 +70,6 @@ pub fn placeable_by_content(bytes: &[u8]) -> Option<&'static PlaceableFormat> {
         Some(Format::WebP) => "a.webp",
         Some(Format::Tiff) => "a.tif",
         Some(Format::Bmp) => "a.bmp",
-        Some(Format::Heif) => "a.heic",
         None if crate::is_pdf(bytes) => "a.pdf",
         _ => return None,
     };

@@ -619,6 +619,10 @@ impl<'r> Importer<'r> {
                 read_from = Some(key);
             }
         }
+        if let Some(reason) = designcraft_images::heif_refusal(&data) {
+            let name = uri.as_deref().and_then(|p| p.rsplit(['/', '\\']).next()).filter(|n| !n.is_empty()).unwrap_or("image");
+            self.warnings.push(format!("{name}: {reason}"));
+        }
         // A linked file that can't be read shows the document's preview of it, if it has one. The
         // preview only stands in for the file: format and pixel size still describe the link.
         let stored_preview = model.self_id().and_then(|s| self.previews.get(s));
