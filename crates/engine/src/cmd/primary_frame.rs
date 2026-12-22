@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use designcraft_doc::{Document, ItemId, SpreadId, SpreadRef, Story, StoryId};
+use designcraft_doc::{Document, Item, ItemId, SpreadId, SpreadRef, Story, StoryId};
 use designcraft_geom::Vec2;
 use serde_json::{Value, json};
 
@@ -23,16 +23,28 @@ pub(super) fn continue_on_page(d: &mut Document, page: usize, before: ItemId) ->
     if !d.item(before).and_then(|it| it.overrides).is_some_and(|o| primary.contains_key(&o)) {
         return Ok(None);
     }
-    let Some((parent, dx)) = d.primary_frame_for_page(page) else { return Ok(None) };
-    let Some(frame) = override_primary_frame(d, page, (parent, Vec2::new(dx, 0.0)))? else { return Ok(None) };
-    // The page shows the text of the thread, not the text the parent's frame holds.
-    if let Some(sid) = d.item(frame).and_then(|it| it.text_frame()).map(|t| t.story) {
+    let Some(parent) = d.primary_frame_for_page(page) else { return Ok(None) };
+    let Some(frame) = fill_on_page(d, page, parent)? else { return Ok(None) };
+    d.thread(before, frame)?;
+    Ok(Some(frame))
+}
+
+/// Override the parent page's text frame `parent` (with the x offset from its spread to the
+/// page's) on document page `page`, empty and ready for a story: the page shows the text put
+/// there, not the text the parent's frame holds.
+pub(super) fn fill_on_page(d: &mut Document, page: usize, parent: (ItemId, f64)) -> Result<Option<ItemId>> {
+    let parent = (parent.0, Vec2::new(parent.1, 0.0));
+    let primary = d.item(parent.0).is_some_and(Item::is_primary_text_frame);
+    let frame = if primary { override_primary_frame(d, page, parent)? } else { override_on_page(d, page, &[parent])?.first().copied() };
+    if let Some(frame) = frame
+        && let Some(sid) = d.item(frame).and_then(|it| it.text_frame()).map(|t| t.story)
+    {
         let mut empty = Story::new(sid);
+        empty.direction = d.new_story_direction();
         empty.frames.push(frame);
         d.stories.insert(sid, Arc::new(empty));
     }
-    d.thread(before, frame)?;
-    Ok(Some(frame))
+    Ok(frame)
 }
 
 /// Override the primary text frame `parent` (with its offset, as `override_on_page` takes it) on

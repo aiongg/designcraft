@@ -24,7 +24,7 @@ pub(super) fn draw_loaded_count(app: &DesignApp, painter: &egui::Painter, badge:
 /// The card itself is a non-focusable pointer-following painter overlay; its accessible name and
 /// queue state are exposed on the canvas AccessKit node in [`super::show`] and announced via the
 /// polite live region on `place.cycle`, `place.skip`, and `place.cancel`.
-pub(super) fn draw_loaded_text_preview(app: &DesignApp, painter: &egui::Painter, p: Pos2, loaded: &designcraft_engine::LoadedText, t: &Tokens) {
+pub(super) fn draw_loaded_text_preview(app: &DesignApp, painter: &egui::Painter, p: Pos2, preview: &str, t: &Tokens) {
     let r = Rect::from_min_size(p + vec2(2.0, 2.0), TEXT_PREVIEW_SIZE);
     painter.rect_filled(r, 2.0, t.panel);
     painter.rect_stroke(r, 2.0, Stroke::new(1.0, t.text_dim), StrokeKind::Inside);
@@ -37,11 +37,11 @@ pub(super) fn draw_loaded_text_preview(app: &DesignApp, painter: &egui::Painter,
     }
     draw_loaded_count(app, painter, badge);
 
-    if !loaded.preview.is_empty() {
+    if !preview.is_empty() {
         let text_rect = Rect::from_min_max(pos2(r.min.x + 6.0, badge.max.y + 5.0), r.max - vec2(6.0, 6.0));
         if text_rect.is_positive() {
             let galley =
-                painter.fonts_mut(|f| f.layout(loaded.preview.clone(), egui::FontId::proportional(10.0), t.text, text_rect.width().max(1.0)));
+                painter.fonts_mut(|f| f.layout(preview.to_owned(), egui::FontId::proportional(10.0), t.text, text_rect.width().max(1.0)));
             painter.with_clip_rect(text_rect).galley(text_rect.min, galley, t.text);
         }
     }
@@ -55,7 +55,7 @@ pub(super) fn loaded_cursor_status(app: &DesignApp) -> Option<String> {
     let name = app.session.active().map(|st| loaded.name(&st.doc)).unwrap_or("");
     let kind = match loaded {
         designcraft_engine::LoadedPlace::Graphic(_) => crate::i18n::tr(lang, "Image"),
-        designcraft_engine::LoadedPlace::Text(_) => crate::i18n::tr(lang, "Text"),
+        designcraft_engine::LoadedPlace::Text(_) | designcraft_engine::LoadedPlace::Rest(_) => crate::i18n::tr(lang, "Text"),
     };
     let label = if name.is_empty() { kind } else { name };
     Some(format!("{}: {label} (1/{remaining})", crate::i18n::tr(lang, "Loaded for placement")))
@@ -147,7 +147,7 @@ mod tests {
         let t = Tokens::for_brightness(Brightness::MediumDark);
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            super::draw_loaded_text_preview(&app, ui.painter(), super::pos2(40.0, 40.0), &lt, &t);
+            super::draw_loaded_text_preview(&app, ui.painter(), super::pos2(40.0, 40.0), &lt.preview, &t);
         });
         output.textures_delta.clear();
         let mut texts = Vec::new();

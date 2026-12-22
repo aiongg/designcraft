@@ -940,7 +940,7 @@ fn place_text_drop_rejects_locked_group_ancestor_but_allows_unlocked_group() {
     assert!(!s.doc().unwrap().doc.item(locked_tf).unwrap().locked, "child itself stays unlocked");
 
     let open_tf =
-        ItemId(s.execute("frame.create", &json!({"rect": [50, 220, 200, 320], "content": "text", "text": "Old"})).unwrap()["id"].as_u64().unwrap());
+        ItemId(s.execute("frame.create", &json!({"rect": [50, 220, 200, 320], "content": "text", "text": ""})).unwrap()["id"].as_u64().unwrap());
     let sibling2 = ItemId(s.execute("frame.create", &json!({"rect": [220, 220, 260, 260]})).unwrap()["id"].as_u64().unwrap());
     let _open_group = s.execute("object.group", &json!({"ids": [open_tf.0, sibling2.0]})).unwrap();
     s.execute("edit.deselectAll", &json!({})).unwrap();

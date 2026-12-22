@@ -138,6 +138,8 @@ pub struct DocState {
     /// removal of a frame or page, or Fixed-page autoflow, left it. It holds back while the
     /// story's inputs match (several, so that undoing a later hold keeps an earlier one).
     pub(crate) reflow_holds: Vec<(StoryId, Arc<Document>)>,
+    /// The steps that placed text from the place cursor, oldest first.
+    pub(crate) placed_texts: Vec<PlacedText>,
     /// Unfilled document while data-merge preview is showing a record. Not saved.
     pub preview_stash: Option<Arc<Document>>,
     /// 1-based record currently previewed.
@@ -236,32 +238,77 @@ pub struct LoadedText {
     pub preview: String,
 }
 
-/// An item waiting in the place cursor: a graphic or an imported text file.
+/// The rest of a story placed from the cursor one frame at a time (semi-autoflow): the next click
+/// threads a frame after its last one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedRest {
+    pub doc_uid: u64,
+    pub story: StoryId,
+    /// The name of the file it came from.
+    pub name: Arc<str>,
+    /// The start of the text still to place.
+    pub preview: Arc<str>,
+}
+
+/// An item waiting in the place cursor: a graphic, an imported text file or the rest of a story.
 #[derive(Clone, Debug)]
 pub enum LoadedPlace {
     Graphic(LoadedGraphic),
     Text(Arc<LoadedText>),
+    Rest(LoadedRest),
+}
+
+/// An undo step that placed text from the place cursor. Undoing it puts the text back there.
+#[derive(Clone, Debug)]
+pub(crate) struct PlacedText {
+    /// The document the step changed.
+    before: Arc<Document>,
+    /// The document the step made, known once it is undone.
+    after: Option<Arc<Document>>,
+    /// The texts it took from the cursor, in order.
+    texts: Vec<LoadedPlace>,
+    /// What semi-autoflow loaded in their place.
+    rest: Option<LoadedPlace>,
 }
 
 impl LoadedPlace {
     pub fn as_graphic(&self) -> Option<LoadedGraphic> {
         match self {
             Self::Graphic(graphic) => Some(*graphic),
-            Self::Text(_) => None,
+            Self::Text(_) | Self::Rest(_) => None,
         }
     }
 
     pub fn as_text(&self) -> Option<&LoadedText> {
         match self {
             Self::Text(text) => Some(text),
+            Self::Graphic(_) | Self::Rest(_) => None,
+        }
+    }
+
+    /// The start of the loaded text, shown at the pointer.
+    pub fn text_preview(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(&text.preview),
+            Self::Rest(rest) => Some(&rest.preview),
             Self::Graphic(_) => None,
+        }
+    }
+
+    /// Whether `other` is this same item, not another one loaded from the same file.
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Text(a), Self::Text(b)) => Arc::ptr_eq(a, b),
+            (Self::Rest(a), Self::Rest(b)) => a == b,
+            (Self::Graphic(a), Self::Graphic(b)) => a.asset == b.asset,
+            _ => false,
         }
     }
 
     pub fn cursor(&self) -> designcraft_tools::LoadedCursor {
         match self {
             Self::Graphic(graphic) => designcraft_tools::LoadedCursor::Graphic(graphic.size),
-            Self::Text(_) => designcraft_tools::LoadedCursor::Text,
+            Self::Text(_) | Self::Rest(_) => designcraft_tools::LoadedCursor::Text,
         }
     }
 
@@ -269,6 +316,7 @@ impl LoadedPlace {
         match self {
             Self::Graphic(graphic) => doc.assets.get(&graphic.asset).map_or("", |asset| asset.name.as_str()),
             Self::Text(text) => text.name.as_str(),
+            Self::Rest(rest) => &rest.name,
         }
     }
 }
@@ -323,6 +371,7 @@ impl DocState {
             recovery_entries: Vec::new(),
             recovery_revisions: Vec::new(),
             reflow_holds: Vec::new(),
+            placed_texts: Vec::new(),
             preview_stash: None,
             preview_record: None,
             button_runtime: None,
@@ -471,6 +520,7 @@ impl DocState {
             recovery_entries: self.recovery_entries.clone(),
             recovery_revisions: self.recovery_revisions.clone(),
             reflow_holds: self.reflow_holds.clone(),
+            placed_texts: self.placed_texts.clone(),
             preview_stash: self.preview_stash.clone(),
             preview_record: self.preview_record,
             button_runtime: self.button_runtime.clone(),

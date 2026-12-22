@@ -9,9 +9,11 @@ use designcraft_color::cms::{self, Policy};
 use designcraft_doc::{ImageColor, ImageProfile};
 use designcraft_images::colour::ImageKind;
 
+use crate::cmd::flow::{self, FlowMode, characters_left};
 use crate::cmd::imagecolor;
 use crate::cmd::links::{FileLink, give_placed};
 use crate::cmd::native_links::Pending;
+use crate::cmd::place_text::{TextTarget, drop_loaded_text};
 
 pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     // The file's size and time before it is read (a linked text file remembers them).
@@ -723,7 +725,9 @@ fn merge_text_options(defaults: &Value, entry: &Value) -> Value {
     Value::Object(merged)
 }
 
-/// Cancel every pending item if Undo removed an asset or the active document changed.
+/// Cancel every pending item if Undo removed an asset or the active document changed. The rest of a
+/// story that is gone or placed by now is dropped alone; when it was the current item, that is an
+/// error.
 fn validate_place_cursor(s: &mut Session, command: &str) -> Result<()> {
     // An empty cursor is its own error, and leaves the tool as it is.
     if s.loaded.is_none() {
@@ -733,11 +737,22 @@ fn validate_place_cursor(s: &mut Session, command: &str) -> Result<()> {
         s.loaded.iter().chain(s.loaded_queue.iter()).all(|item| match item {
             crate::LoadedPlace::Graphic(image) => d.doc.assets.contains_key(&image.asset),
             crate::LoadedPlace::Text(text) => text.doc_uid == d.uid,
+            crate::LoadedPlace::Rest(rest) => rest.doc_uid == d.uid,
         })
     });
     if !valid {
         s.unload_place_cursor();
         return Err(bad(command, "the loaded item is no longer valid for this document"));
+    }
+    let doc = s.doc()?.doc.clone();
+    let left = |item: &crate::LoadedPlace| match item {
+        crate::LoadedPlace::Rest(rest) => doc.story(rest.story).is_some_and(|st| !st.frames.is_empty()) && characters_left(&doc, rest.story) > 0,
+        _ => true,
+    };
+    s.loaded_queue.retain(|item| left(item));
+    if s.loaded.as_ref().is_some_and(|item| !left(item)) {
+        advance_place_cursor(s);
+        return Err(bad(command, "the rest of the text is placed or no longer in the document"));
     }
     Ok(())
 }
@@ -748,11 +763,15 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     validate_place_cursor(s, ID)?;
     let loaded = s.loaded.clone().ok_or_else(|| bad(ID, "nothing loaded in the place cursor"))?;
     let cell = cell_target(p)?;
-    let r = match (loaded, cell) {
-        (crate::LoadedPlace::Graphic(image), Some(cell)) => drop_into_cell(s, p, cell, image.asset, image.size)?,
-        (crate::LoadedPlace::Graphic(image), None) => drop_graphic(s, p, image)?,
-        (crate::LoadedPlace::Text(_), Some(_)) => return Err(bad(ID, "loaded text can't go into a table cell; click with the Type tool and place it there")),
-        (crate::LoadedPlace::Text(text), None) => drop_text(s, p, &text)?,
+    let crate::LoadedPlace::Graphic(image) = loaded else {
+        if cell.is_some() {
+            return Err(bad(ID, "loaded text can't go into a table cell; place the file at an insertion point in the cell"));
+        }
+        return drop_text(s, p, &loaded);
+    };
+    let r = match cell {
+        Some(cell) => drop_into_cell(s, p, cell, image.asset, image.size)?,
+        None => drop_graphic(s, p, image)?,
     };
     advance_place_cursor(s);
     Ok(r)
@@ -826,32 +845,157 @@ fn drop_graphic(s: &mut Session, p: &Value, image: crate::LoadedGraphic) -> Resu
     })
 }
 
-/// Place a loaded text on the page or into a frame.
-fn drop_text(s: &mut Session, p: &Value, text: &crate::LoadedText) -> Result<Value> {
-    use crate::cmd::place_text::{TextTarget, drop_loaded_text};
+/// Where a click or drag puts loaded text.
+enum TextPlace {
+    Frame(ItemId),
+    /// A text frame of the parent page, to override on this page (with its x offset).
+    Parent(usize, ItemId, f64),
+    New(designcraft_doc::SpreadRef, designcraft_doc::LayerId, Rect),
+}
 
-    const ID: &str = "place.drop";
-    let sr = crate::cmd::spread_param(p, ID)?;
-    let layer = s.doc()?.active_layer;
-    let (x, y) = (crate::cmd::f64_or(p, "x", 0.0), crate::cmd::f64_or(p, "y", 0.0));
-    let target = if let Some(fid) = crate::cmd::id_param(p, "frame") {
-        TextTarget::Frame(fid)
-    } else {
-        let d = &s.doc()?.doc;
-        if d.spread(sr).is_none() {
-            return Err(bad(ID, "no such spread"));
-        }
-        let rect = match crate::cmd::rect_param(p, "rect") {
-            Some(r) if r.width() > designcraft_tools::PLACE_DRAG_MIN && r.height() > designcraft_tools::PLACE_DRAG_MIN => r,
-            _ if !x.is_finite() || !y.is_finite() => return Err(bad(ID, "coordinates must be finite")),
-            _ => designcraft_tools::thread::click_frame_rect(d, sr, designcraft_geom::Point::new(x, y))
-                .unwrap_or_else(|| Rect::new(x, y, x + 200.0, y + 100.0)),
+/// The place `place.drop`'s parameters name for loaded text. Refuses a frame that takes none, and
+/// a new frame on a locked or hidden layer.
+fn text_place(s: &Session, p: &Value, cmd: &str) -> Result<TextPlace> {
+    use designcraft_tools::thread::{click_frame_rect, parent_text_frame_at, refuses_text};
+
+    let sr = crate::cmd::spread_param(p, cmd)?;
+    let st = s.doc()?;
+    let d = &st.doc;
+    if let Some(id) = crate::cmd::id_param(p, "frame") {
+        return match refuses_text(d, id) {
+            Some(why) => Err(bad(cmd, why)),
+            None => Ok(TextPlace::Frame(id)),
         };
-        TextTarget::NewFrame { spread: sr, layer, rect: crate::cmd::finite_rect(ID, rect)? }
+    }
+    if d.spread(sr).is_none() {
+        return Err(bad(cmd, "no such spread"));
+    }
+    let (x, y) = (crate::cmd::f64_or(p, "x", 0.0), crate::cmd::f64_or(p, "y", 0.0));
+    let drawn = crate::cmd::rect_param(p, "rect").map(|r| r.abs());
+    let rect = match drawn {
+        Some(r) if r.width() > designcraft_tools::PLACE_DRAG_MIN && r.height() > designcraft_tools::PLACE_DRAG_MIN => r,
+        Some(r) if r.width().is_nan() || r.height().is_nan() => return Err(bad(cmd, "rect must be finite")),
+        _ if !x.is_finite() || !y.is_finite() => return Err(bad(cmd, "coordinates must be finite")),
+        _ => {
+            let at = designcraft_geom::Point::new(x, y);
+            if let Some((page, frame, dx)) = parent_text_frame_at(d, sr, at) {
+                return Ok(TextPlace::Parent(page, frame, dx));
+            }
+            click_frame_rect(d, sr, at).unwrap_or_else(|| Rect::new(x, y, x + 200.0, y + 100.0))
+        }
     };
-    let autoflow = text.autoflow || p.get("autoflow").and_then(Value::as_bool).unwrap_or(false);
-    let r = s.edit(|d, sel| drop_loaded_text(d, sel, text, target, autoflow, ID))?;
-    Ok(json!({"id": r.frame.0, "story": r.story.0, "pagesAdded": r.pages_added, "overset": r.overset, "warnings": r.warnings}))
+    if d.layer(st.active_layer).is_none_or(|l| l.locked || !l.visible) {
+        return Err(bad(cmd, "the active layer is locked or hidden"));
+    }
+    Ok(TextPlace::New(sr, st.active_layer, crate::cmd::finite_rect(cmd, rect)?))
+}
+
+/// What placing loaded text did.
+struct TextDrop {
+    story: designcraft_doc::StoryId,
+    /// The frames that took the text, in thread order.
+    frames: Vec<ItemId>,
+    /// The frame clicked was not the first of its thread, where the text starts.
+    from_first: bool,
+    pages: usize,
+    left: usize,
+    warnings: Vec<String>,
+}
+
+/// Place loaded text, a file's or the rest of a story, on the page or into a frame, and flow it as
+/// `flow` says. The cursor goes on to the next item, or with semi-autoflow loads again with the
+/// text that is left.
+fn drop_text(s: &mut Session, p: &Value, item: &crate::LoadedPlace) -> Result<Value> {
+    const ID: &str = "place.drop";
+    let asked = flow::mode_param(p, &[FlowMode::Manual, FlowMode::Semi, FlowMode::Auto, FlowMode::Fixed], ID)?;
+    let mode = asked.unwrap_or_else(|| if item.as_text().is_some_and(|t| t.autoflow) { FlowMode::Auto } else { FlowMode::Manual });
+    let place = text_place(s, p, ID)?;
+    let before = s.doc()?.doc.clone();
+    let done = s.edit(|d, sel| {
+        let place = match place {
+            TextPlace::Parent(page, frame, dx) => {
+                let frame = crate::cmd::primary_frame::fill_on_page(d, page, (frame, dx))?;
+                TextPlace::Frame(frame.ok_or_else(|| bad(ID, "the parent's frame is already on the page"))?)
+            }
+            place => place,
+        };
+        // Text starts in the first frame of a thread, wherever the click fell.
+        let mut from_first = false;
+        let place = match place {
+            TextPlace::Frame(id) => {
+                let first = d.item(id).and_then(|it| it.text_frame()).and_then(|t| d.story(t.story)).and_then(|st| st.frames.first().copied());
+                let first = first.unwrap_or(id);
+                from_first = first != id;
+                if let Some(why) = designcraft_tools::thread::refuses_text(d, first) {
+                    return Err(bad(ID, why));
+                }
+                TextPlace::Frame(first)
+            }
+            place => place,
+        };
+        match item {
+            crate::LoadedPlace::Rest(rest) => {
+                let last = *d.story(rest.story).and_then(|st| st.frames.last()).ok_or_else(|| bad(ID, "the story has no frame"))?;
+                let joins = match place {
+                    TextPlace::Frame(id) => id,
+                    TextPlace::New(sr, layer, rect) => {
+                        let para = designcraft_doc::ParaFormat { style: d.styles.default_paragraph.clone(), ..Default::default() };
+                        d.add_text_frame(sr, rect, layer, "", para)?.0
+                    }
+                    TextPlace::Parent(..) => return Err(bad(ID, "no such frame")),
+                };
+                d.check_thread(last, joins)?;
+                d.thread_keeping_story(last, joins)?;
+                let pages = flow::run(mode, d, rest.story, ID)?;
+                *sel = Selection::items(vec![joins]);
+                let frames = d.story(rest.story).map_or_else(Vec::new, |st| st.frames.iter().copied().skip_while(|f| *f != joins).collect());
+                Ok(TextDrop { story: rest.story, frames, from_first, pages, left: characters_left(d, rest.story), warnings: Vec::new() })
+            }
+            crate::LoadedPlace::Text(text) => {
+                let target = match place {
+                    TextPlace::Frame(id) => TextTarget::Frame(id),
+                    TextPlace::New(spread, layer, rect) => TextTarget::NewFrame { spread, layer, rect },
+                    TextPlace::Parent(..) => return Err(bad(ID, "no such frame")),
+                };
+                let r = drop_loaded_text(d, sel, text, target, mode, ID)?;
+                let frames = d.story(r.story).map_or_else(Vec::new, |st| st.frames.clone());
+                Ok(TextDrop { story: r.story, frames, from_first, pages: r.pages_added, left: r.left, warnings: r.warnings })
+            }
+            crate::LoadedPlace::Graphic(_) => Err(bad(ID, "the loaded item is a graphic")),
+        }
+    })?;
+    let rest = if mode == FlowMode::Semi && done.left > 0 { rest_of(s, done.story, item) } else { None };
+    // The user chose to add no pages, or to place the rest frame by frame.
+    if mode == FlowMode::Fixed || rest.is_some() {
+        s.hold_reflow(done.story, Some(&before));
+    }
+    match rest.clone() {
+        Some(rest) => s.loaded = Some(rest),
+        None => advance_place_cursor(s),
+    }
+    s.remember_placed_text(before, vec![item.clone()], rest);
+    Ok(json!({
+        "id": done.frames.first().map(|f| f.0),
+        "frames": done.frames.iter().map(|f| f.0).collect::<Vec<_>>(),
+        "story": done.story.0,
+        "pagesAdded": done.pages,
+        "overset": done.left > 0,
+        "charactersLeft": done.left,
+        "fromFirstFrame": done.from_first,
+        "loaded": s.loaded.is_some(),
+        "warnings": done.warnings,
+    }))
+}
+
+/// The place cursor's entry for the text of `story` its frames don't hold, placed from `item`.
+fn rest_of(s: &Session, story: designcraft_doc::StoryId, item: &crate::LoadedPlace) -> Option<crate::LoadedPlace> {
+    let st = s.doc().ok()?;
+    let at = designcraft_compose::compose_story(&st.doc, story, &Default::default()).overset_at?;
+    // More than the preview shows, so a long story isn't copied.
+    let text: String = st.doc.story(story)?.text.get(at..)?.chars().take(1000).collect();
+    let name = item.name(&st.doc).to_owned();
+    let preview = crate::cmd::place_text::loaded_text_preview(&name, &designcraft_doc::Story::with_text(story, &text, Default::default()));
+    Some(crate::LoadedPlace::Rest(crate::LoadedRest { doc_uid: st.uid, story, name: name.into(), preview: preview.into() }))
 }
 
 /// `{story, table, row, col}` of `place.drop`: all four name a cell, none a page point.
@@ -1095,8 +1239,16 @@ fn insert_grid_item(
     match item {
         crate::LoadedPlace::Graphic(image) => insert_grid_image(d, spread, layer, *image, rect, command),
         crate::LoadedPlace::Text(text) => {
-            let target = crate::cmd::place_text::TextTarget::NewFrame { spread, layer, rect };
-            Ok(crate::cmd::place_text::drop_loaded_text(d, sel, text, target, false, command)?.frame)
+            let target = TextTarget::NewFrame { spread, layer, rect };
+            Ok(drop_loaded_text(d, sel, text, target, FlowMode::Manual, command)?.frame)
+        }
+        // The next frame of its thread.
+        crate::LoadedPlace::Rest(rest) => {
+            let last = *d.story(rest.story).and_then(|st| st.frames.last()).ok_or_else(|| bad(command, "the story has no frame"))?;
+            let (id, _) = d.add_text_frame(spread, rect, layer, "", Default::default())?;
+            d.check_thread(last, id)?;
+            d.thread(last, id)?;
+            Ok(id)
         }
     }
 }
@@ -1114,6 +1266,7 @@ pub(super) fn place_grid(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let layer = s.doc()?.active_layer;
     let spread = crate::cmd::spread_param(p, ID)?;
+    let before = s.doc()?.doc.clone();
     let ids = s.edit(|d, sel| {
         let mut ids = Vec::with_capacity(items.len());
         for (item, rect) in items.iter().zip(cells) {
@@ -1125,6 +1278,7 @@ pub(super) fn place_grid(s: &mut Session, p: &Value) -> Result<Value> {
     for _ in &ids {
         advance_place_cursor(s);
     }
+    s.remember_placed_text(before, items, None);
     Ok(json!({"ids": ids.iter().map(|id| id.0).collect::<Vec<_>>(), "remaining": loaded_count(s)}))
 }
 
@@ -1144,6 +1298,7 @@ pub(super) fn place_contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     let layer = s.doc()?.active_layer;
     let per_page = columns.saturating_mul(rows).max(1);
     let count = items.len().div_ceil(per_page);
+    let before = s.doc()?.doc.clone();
     let ids = s.edit(|d, sel| {
         let after = d.page_count().saturating_sub(1);
         d.insert_pages(Some(after), count, None)?;
@@ -1164,6 +1319,7 @@ pub(super) fn place_contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     for _ in &ids {
         advance_place_cursor(s);
     }
+    s.remember_placed_text(before, items, None);
     Ok(json!({"pages": count, "images": ids.len()}))
 }
 

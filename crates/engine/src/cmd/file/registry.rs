@@ -165,7 +165,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Place Loaded Graphic",
             [],
             None,
-            "{spread?, x, y, rect?: [x0,y0,x1,y1], frame?: id, autoflow? (text), story?, table?, row?, col? (all four or none: a table cell, images only; an empty or graphic cell becomes a graphic cell, a cell with text gets an inline anchored graphic), pos?: cell text byte for an inline graphic (default: the end of the cell's text)}",
+            "{spread?, x, y, rect?: [x0,y0,x1,y1], frame?: id, flow?: manual|semi|auto|fixed (loaded text: one frame, one frame and load the rest again, add frames and pages, add frames only), autoflow? (true: flow auto), story?, table?, row?, col? (all four or none: a table cell, images only; an empty or graphic cell becomes a graphic cell, a cell with text gets an inline anchored graphic), pos?: cell text byte for an inline graphic (default: the end of the cell's text)}",
             has_doc,
             place_drop
         ),

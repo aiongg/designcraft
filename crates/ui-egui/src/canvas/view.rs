@@ -503,6 +503,15 @@ pub fn apply_view_request(app: &mut DesignApp, p: &Value) {
             v.origin = Point::new(v.origin.x - dx / v.zoom, v.origin.y - dy / v.zoom);
         }
     }
+    // Scroll only as far as it takes to bring the top-left of a canvas rectangle into view.
+    if let (Some([x, y]), Some(rect)) = (p.get("reveal").and_then(Value::as_array).and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])), app.canvas_rect)
+        && let Some(v) = app.view_mut()
+    {
+        const MARGIN_PX: f64 = 24.0;
+        let (w, h, m) = (rect.width() as f64 / v.zoom, rect.height() as f64 / v.zoom, MARGIN_PX / v.zoom);
+        let into = |origin: f64, size: f64, at: f64| if at < origin + m || at > origin + size - m { at - m } else { origin };
+        v.origin = Point::new(into(v.origin.x, w, x), into(v.origin.y, h, y));
+    }
     if let (Some(a), Some(rect)) = (p.get("zoomAt").and_then(Value::as_array), app.canvas_rect)
         && let Some(v) = app.view()
     {

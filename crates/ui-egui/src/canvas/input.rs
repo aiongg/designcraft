@@ -24,7 +24,7 @@ pub(super) fn pointer_elsewhere(app: &DesignApp, ctx: &egui::Context) -> bool {
 /// The loaded text cursor's badge beside the system cursor: lines of text, a closed chain
 /// (a click threads) or a broken one (a click unthreads). Drawn in code.
 pub(super) fn draw_cursor_badge(painter: &egui::Painter, p: Pos2, c: Cursor) {
-    if !matches!(c, Cursor::LoadedText | Cursor::ThreadLink | Cursor::Unthread) {
+    if !matches!(c, Cursor::LoadedText | Cursor::LoadedTextInFrame | Cursor::ThreadLink | Cursor::Unthread) {
         return;
     }
     let r = Rect::from_min_size(p + vec2(12.0, 12.0), vec2(20.0, 16.0));
@@ -32,7 +32,7 @@ pub(super) fn draw_cursor_badge(painter: &egui::Painter, p: Pos2, c: Cursor) {
     let ink = Stroke::new(1.5, MEASURE_TEXT);
     let c0 = r.center();
     match c {
-        Cursor::LoadedText => {
+        Cursor::LoadedText | Cursor::LoadedTextInFrame => {
             for (dy, w) in [(-4.0, 12.0), (0.0, 12.0), (4.0, 8.0)] {
                 painter.line_segment([pos2(c0.x - 6.0, c0.y + dy), pos2(c0.x - 6.0 + w, c0.y + dy)], ink);
             }

@@ -56,7 +56,7 @@ fn settled(s: &Session) -> std::result::Result<(), String> {
 
 /// One undo step, shared with Edit › Undo and the History panel.
 pub(crate) fn undo_once(s: &mut Session) -> Result<String> {
-    let (uid, label, undo_entry) = {
+    let (uid, label, undo_entry, undone) = {
         let st = s.doc_mut()?;
         let last = st.history.undo.last().ok_or_else(|| bad("edit.undo", "nothing to undo"))?;
         let mut doc = last.doc.clone();
@@ -84,9 +84,11 @@ pub(crate) fn undo_once(s: &mut Session) -> Result<String> {
         st.remap_pasteboards(&prev_doc);
         st.restore_pasteboards(&e.pasteboard_bounds);
         st.bump_revision();
-        (st.uid, label, e)
+        (st.uid, label, e, prev_doc)
     };
+    let step = undo_entry.doc.clone();
     s.guard_record_undo(uid, undo_entry);
+    s.reload_placed_text(&step, &undone);
     // The restored selection may hold a graphic the Free Transform tool can't work on.
     if s.tool_id() == "freeTransform" {
         s.free_transform_frame();
@@ -98,7 +100,7 @@ pub(crate) fn undo_once(s: &mut Session) -> Result<String> {
 
 /// One redo step, shared with Edit › Redo and the History panel.
 pub(crate) fn redo_once(s: &mut Session) -> Result<String> {
-    let (uid, label, redo_entry) = {
+    let (uid, label, redo_entry, before) = {
         let st = s.doc_mut()?;
         let last = st.history.redo.last().ok_or_else(|| bad("edit.redo", "nothing to redo"))?;
         let mut doc = last.doc.clone();
@@ -126,9 +128,11 @@ pub(crate) fn redo_once(s: &mut Session) -> Result<String> {
         st.remap_pasteboards(&prev_doc);
         st.restore_pasteboards(&e.pasteboard_bounds);
         st.bump_revision();
-        (st.uid, label, e)
+        (st.uid, label, e, prev_doc)
     };
+    let redone = redo_entry.doc.clone();
     s.guard_record_redo(uid, redo_entry);
+    s.unload_placed_text(&before, &redone);
     if s.tool_id() == "freeTransform" {
         s.free_transform_frame();
     }

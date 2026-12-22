@@ -1290,7 +1290,7 @@ fn loaded_drag_makes_a_frame_of_that_size_and_shift_autoflows() {
     assert_eq!(
         a,
         thread_exec(
-            serde_json::json!({"from": td.a.0, "rect": [320.0, 560.0, 470.0, 700.0], "spread": {"kind": "doc", "index": 0}, "autoflow": true})
+            serde_json::json!({"from": td.a.0, "rect": [320.0, 560.0, 470.0, 700.0], "spread": {"kind": "doc", "index": 0}, "flow": "auto"})
         )
     );
     assert_eq!(t.cursor(&cx, td.at(500.0, 700.0), Mods::default()), Cursor::Arrow, "autoflow unloads");
@@ -3977,19 +3977,19 @@ fn place_gun_text_click_drag_frame_and_keys() {
 
     // Clicking a text frame, unassigned frame, or incompatible item passes its id so the engine
     // places into eligible targets and rejects graphic/non-enclosing targets without consuming the queue.
-    assert_eq!(click(&mut t, 100.0, 100.0, Mods::default()), vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": tf.0}))]);
+    assert_eq!(click(&mut t, 100.0, 100.0, Mods::default()), vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": tf.0, "flow": "manual"}))]);
     assert_eq!(
         click(&mut t, 250.0, 100.0, Mods { shift: true, ..Mods::default() }),
-        vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": unassigned.0, "autoflow": true}))]
+        vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": unassigned.0, "flow": "auto"}))]
     );
-    assert_eq!(click(&mut t, 400.0, 100.0, Mods::default()), vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": graphic.0}))]);
-    assert_eq!(click(&mut t, 150.0, 220.0, Mods::default()), vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": line.0}))]);
+    assert_eq!(click(&mut t, 400.0, 100.0, Mods::default()), vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": graphic.0, "flow": "manual"}))]);
+    assert_eq!(click(&mut t, 150.0, 220.0, Mods::default()), vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": line.0, "flow": "manual"}))]);
     // Clicking genuinely empty canvas places at the click point.
     let spread = spread_json(SpreadRef::Doc(0));
     let out = click(&mut t, 120.0, 320.0, Mods::default());
-    assert_eq!(out, vec![Action::Exec("place.drop".into(), serde_json::json!({"spread": spread, "x": 120.0, "y": 320.0}))]);
+    assert_eq!(out, vec![Action::Exec("place.drop".into(), serde_json::json!({"spread": spread, "x": 120.0, "y": 320.0, "flow": "manual"}))]);
     let out = click(&mut t, 120.0, 320.0, Mods { shift: true, ..Mods::default() });
-    assert_eq!(out, vec![Action::Exec("place.drop".into(), serde_json::json!({"spread": spread, "x": 120.0, "y": 320.0, "autoflow": true}))]);
+    assert_eq!(out, vec![Action::Exec("place.drop".into(), serde_json::json!({"spread": spread, "x": 120.0, "y": 320.0, "flow": "auto"}))]);
 
     // Free-form drag switches cursor to crosshair, shows W/H measure and drawn frame, and passes `rect`.
     let (p0, p1) = (at(80.0, 280.0), at(280.0, 400.0));
@@ -4005,7 +4005,7 @@ fn place_gun_text_click_drag_frame_and_keys() {
     let out = t.pointer(&cx, &PointerEvent::new(PointerKind::Up, p1.x, p1.y));
     assert_eq!(
         out,
-        vec![Action::Exec("place.drop".into(), serde_json::json!({"spread": spread, "x": 80.0, "y": 280.0, "rect": [80.0, 280.0, 280.0, 400.0]}))]
+        vec![Action::Exec("place.drop".into(), serde_json::json!({"spread": spread, "x": 80.0, "y": 280.0, "flow": "manual", "rect": [80.0, 280.0, 280.0, 400.0]}))]
     );
 
     // A thin drag past 3px but <= PLACE_DRAG_MIN previews the column click frame and omits `rect`.
@@ -4019,7 +4019,7 @@ fn place_gun_text_click_drag_frame_and_keys() {
     );
     assert!(t.overlays(&cx).iter().any(|o| matches!(o, Overlay::Marquee(r) if *r == expected_canvas_rect)));
     let out = t.pointer(&cx, &PointerEvent::new(PointerKind::Up, p_thin.x, p_thin.y));
-    assert_eq!(out, vec![Action::Exec("place.drop".into(), serde_json::json!({"spread": spread, "x": 80.0, "y": 280.0}))]);
+    assert_eq!(out, vec![Action::Exec("place.drop".into(), serde_json::json!({"spread": spread, "x": 80.0, "y": 280.0, "flow": "manual"}))]);
 
     // Escape skips, arrows cycle between drags, and arrows during a drag create a place.grid.
     assert_eq!(t.key(&cx, ToolKey::Escape, Mods::default()), vec![Action::Exec("place.skip".into(), serde_json::json!({}))]);

@@ -9,7 +9,7 @@ use designcraft_geom::Rect;
 use serde_json::{Value, json};
 
 use super::bad;
-use super::flow::{AddPages, FlowFrames, FlowOptions, MAX_PAGES};
+use super::flow::{AddPages, FlowFrames, FlowMode, FlowOptions, MAX_PAGES, characters_left};
 use crate::{Result, Session};
 
 mod cell;
@@ -813,26 +813,6 @@ pub(crate) enum TextTarget {
     NewFrame { spread: SpreadRef, layer: designcraft_doc::LayerId, rect: Rect },
 }
 
-/// Whether `id`, any ancestor group containing it, or any of their layers is locked.
-pub(crate) fn item_locked(d: &Document, id: designcraft_doc::ItemId) -> bool {
-    let Some(loc) = d.find(id) else { return false };
-    let Some((&first, rest)) = loc.path.split_first() else { return false };
-    let Some(top) = d.spread(loc.spread).and_then(|sp| sp.items.get(first)) else { return false };
-    let locked = |it: &designcraft_doc::Item| it.locked || d.layer(it.layer).is_some_and(|l| l.locked);
-    if locked(top) {
-        return true;
-    }
-    let mut items = top.children();
-    for &i in rest {
-        let Some(it) = items.get(i) else { break };
-        if locked(it) {
-            return true;
-        }
-        items = it.children();
-    }
-    false
-}
-
 /// Names of imported styles and the document's they stand for.
 type StyleMap = std::collections::HashMap<String, String>;
 
@@ -867,30 +847,24 @@ pub(crate) struct Dropped {
     pub frame: designcraft_doc::ItemId,
     pub story: StoryId,
     pub pages_added: usize,
-    pub overset: bool,
+    /// Characters of the story its frames don't hold.
+    pub left: usize,
     pub warnings: Vec<String>,
 }
 
-/// Place a prepared `LoadedText` at `target`.
+/// Place a prepared `LoadedText` at `target`, in place of what a target frame's story holds, and
+/// flow it on as `mode` says.
 pub(crate) fn drop_loaded_text(
     d: &mut Document,
     sel: &mut designcraft_doc::Selection,
     text: &crate::LoadedText,
     target: TextTarget,
-    autoflow_on: bool,
+    mode: FlowMode,
     command: &str,
 ) -> Result<Dropped> {
     let fid = match target {
         TextTarget::Frame(f) => {
-            let it = d.item(f).ok_or_else(|| bad(command, "no such frame"))?;
-            if command != "file.place" {
-                if item_locked(d, f) {
-                    return Err(bad(command, "the frame is locked"));
-                }
-                if !(matches!(it.content, Content::Text(_)) || (matches!(it.content, Content::Unassigned) && it.path.encloses_area())) {
-                    return Err(bad(command, "the frame cannot hold text"));
-                }
-            }
+            d.item(f).ok_or_else(|| bad(command, "no such frame"))?;
             f
         }
         TextTarget::NewFrame { spread, layer, rect } => d.add_text_frame(spread, rect, layer, "", ParaFormat::default())?.0,
@@ -937,9 +911,8 @@ pub(crate) fn drop_loaded_text(
         table: text.sheet.as_ref().and_then(|_| refresh::first_table(story)),
     });
     *sel = designcraft_doc::Selection::items(vec![fid]);
-    let pages_added = if autoflow_on { autoflow(d, sid, FlowOptions::auto(MAX_PAGES), command)? } else { 0 };
-    let overset = fit(d, sid).0.is_some();
-    Ok(Dropped { frame: fid, story: sid, pages_added, overset, warnings })
+    let pages_added = super::flow::run(mode, d, sid, command)?;
+    Ok(Dropped { frame: fid, story: sid, pages_added, left: characters_left(d, sid), warnings })
 }
 
 pub(super) fn place_text(
@@ -1074,9 +1047,10 @@ pub(super) fn place_text(
                 let layer = d.default_layer();
                 TextTarget::NewFrame { spread: sr, layer, rect }
             };
-            let placed = drop_loaded_text(d, sel, &loaded, target, loaded.autoflow, "file.place")?;
+            let mode = if loaded.autoflow { FlowMode::Auto } else { FlowMode::Manual };
+            let placed = drop_loaded_text(d, sel, &loaded, target, mode, "file.place")?;
             warnings.extend(placed.warnings);
-            Ok(json!({"story": placed.story.0, "pagesAdded": placed.pages_added, "overset": placed.overset, "warnings": warnings}))
+            Ok(json!({"story": placed.story.0, "pagesAdded": placed.pages_added, "overset": placed.left > 0, "warnings": warnings}))
         }
     })
 }

@@ -10,7 +10,7 @@ use designcraft_tools::{Action, CanvasLayout, Cursor, Mods, Overlay, PointerEven
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::{DocState, EngineError, HistoryEntry, Interaction, Result, Session};
+use crate::{DocState, EngineError, HistoryEntry, Interaction, LoadedPlace, PlacedText, Result, Session};
 
 /// Something the UI should do in response to a tool or command.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -187,6 +187,63 @@ impl Session {
         self.loaded_queue.clear();
         if self.tool_id() == "placeGun" {
             self.set_tool("selection");
+        }
+    }
+
+    /// Remember that the running command, on the document `before`, placed `items` from the place
+    /// cursor and left `rest` loaded in their place, so that undoing it loads the texts again.
+    pub(crate) fn remember_placed_text(&mut self, before: Arc<designcraft_doc::Document>, items: Vec<LoadedPlace>, rest: Option<LoadedPlace>) {
+        let texts: Vec<_> = items.into_iter().filter(|item| item.as_graphic().is_none()).collect();
+        let Some(st) = self.active_mut() else { return };
+        if texts.is_empty() {
+            return;
+        }
+        // The steps the history still has, less one undone that this step replaces.
+        let history = &st.history;
+        st.placed_texts.retain(|m| {
+            let known = |doc: &Arc<designcraft_doc::Document>| history.undo.iter().chain(&history.redo).any(|e| Arc::ptr_eq(&e.doc, doc));
+            known(&m.before) && !Arc::ptr_eq(&m.before, &before)
+        });
+        st.placed_texts.push(PlacedText { before, after: None, texts, rest });
+    }
+
+    /// After an undo from `undone` back to `before`: when that step placed text from the place
+    /// cursor, the text is loaded again, in front of what the cursor holds now.
+    pub(crate) fn reload_placed_text(&mut self, before: &Arc<designcraft_doc::Document>, undone: &Arc<designcraft_doc::Document>) {
+        let Some(st) = self.active_mut() else { return };
+        let Some(step) = st.placed_texts.iter_mut().rev().find(|m| Arc::ptr_eq(&m.before, before)) else { return };
+        step.after = Some(undone.clone());
+        let (texts, rest) = (step.texts.clone(), step.rest.clone());
+        let mut queue: std::collections::VecDeque<_> = self.loaded.take().into_iter().chain(std::mem::take(&mut self.loaded_queue)).collect();
+        // The rest the step left is part of the text again.
+        queue.retain(|item| !rest.as_ref().is_some_and(|r| r.is(item)));
+        for text in texts.into_iter().rev() {
+            queue.push_front(text);
+        }
+        self.loaded = queue.pop_front();
+        self.loaded_queue = queue;
+        self.set_tool("placeGun");
+    }
+
+    /// After a redo from `before` on to `redone`: the texts that step placed leave the cursor,
+    /// when they are still the first there.
+    pub(crate) fn unload_placed_text(&mut self, before: &Arc<designcraft_doc::Document>, redone: &Arc<designcraft_doc::Document>) {
+        let Some(st) = self.active_mut() else { return };
+        let Some(step) = st.placed_texts.iter_mut().find(|m| m.after.as_ref().is_some_and(|a| Arc::ptr_eq(a, redone))) else { return };
+        step.before = before.clone();
+        let (texts, rest) = (step.texts.clone(), step.rest.clone());
+        let mut queue: std::collections::VecDeque<_> = self.loaded.iter().chain(&self.loaded_queue).cloned().collect();
+        if texts.len() > queue.len() || !texts.iter().zip(&queue).all(|(a, b)| a.is(b)) {
+            return;
+        }
+        queue.drain(..texts.len());
+        if let Some(rest) = rest {
+            queue.push_front(rest);
+        }
+        self.loaded = queue.pop_front();
+        self.loaded_queue = queue;
+        if self.loaded.is_none() {
+            self.unload_place_cursor();
         }
     }
 

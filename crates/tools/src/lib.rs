@@ -18,6 +18,7 @@ mod gradient;
 pub mod layout;
 mod nav;
 pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN};
+pub use thread::FlowMode;
 mod pen;
 mod pencil;
 pub mod select;
@@ -574,6 +575,8 @@ pub enum Cursor {
     ZoomOut,
     Eyedropper,
     LoadedText,
+    /// Loaded text over a frame a click puts it in.
+    LoadedTextInFrame,
     /// Loaded text over a frame a click threads to.
     ThreadLink,
     /// Loaded text over the frame a click unthreads from.

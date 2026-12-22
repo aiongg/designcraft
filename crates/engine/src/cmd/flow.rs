@@ -1,8 +1,8 @@
 //! How autoflow sets the frames that hold the rest of a story: which pages it uses, where it adds
-//! pages, and the frames it makes on them. The flow modes are the ways a loaded text cursor
-//! places text.
+//! pages, and the frames it makes on them.
 
 use designcraft_doc::{Document, StoryId};
+pub(crate) use designcraft_tools::FlowMode;
 use serde_json::Value;
 
 use super::bad;
@@ -59,46 +59,31 @@ impl FlowOptions {
     }
 }
 
-/// How a click or drag with loaded text places it (the `flow` parameter).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum FlowMode {
-    /// One frame.
-    #[default]
-    Manual,
-    /// Frames and pages until all of the text is placed.
-    Auto,
-    /// Frames on the document's pages, no new pages.
-    Fixed,
+/// The flow mode `p` asks for, one of `modes`: `flow`, or the older `autoflow` flag (true: `auto`),
+/// which must agree with it. `None` when it names neither.
+pub(crate) fn mode_param(p: &Value, modes: &[FlowMode], cmd: &str) -> Result<Option<FlowMode>> {
+    let flow = match p.get("flow").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => {
+            let known = v.as_str().and_then(FlowMode::parse).filter(|m| modes.contains(m));
+            let names = || modes.iter().map(|m| m.name()).collect::<Vec<_>>().join(", ");
+            Some(known.ok_or_else(|| bad(cmd, format!("unknown flow {v} ({})", names())))?)
+        }
+    };
+    let autoflow = p.get("autoflow").and_then(Value::as_bool);
+    match (flow, autoflow) {
+        (Some(f), Some(a)) if a != (f == FlowMode::Auto) => Err(bad(cmd, "autoflow and flow disagree")),
+        (Some(f), _) => Ok(Some(f)),
+        (None, a) => Ok(a.map(|a| if a { FlowMode::Auto } else { FlowMode::Manual })),
+    }
 }
 
-impl FlowMode {
-    /// The mode `p` asks for: `flow`, or the older `autoflow` flag (true: `auto`), which must agree
-    /// with it. `None` when it names neither.
-    pub(crate) fn param(p: &Value, cmd: &str) -> Result<Option<Self>> {
-        let flow = match p.get("flow").filter(|v| !v.is_null()) {
-            None => None,
-            Some(v) => Some(match v.as_str() {
-                Some("manual") => FlowMode::Manual,
-                Some("auto") => FlowMode::Auto,
-                Some("fixed") => FlowMode::Fixed,
-                _ => return Err(bad(cmd, format!("unknown flow {v} (manual, auto, fixed)"))),
-            }),
-        };
-        let autoflow = p.get("autoflow").and_then(Value::as_bool);
-        match (flow, autoflow) {
-            (Some(f), Some(a)) if a != (f == FlowMode::Auto) => Err(bad(cmd, "autoflow and flow disagree")),
-            (Some(f), _) => Ok(Some(f)),
-            (None, a) => Ok(a.map(|a| if a { FlowMode::Auto } else { FlowMode::Manual })),
-        }
-    }
-
-    /// Flow the rest of story `sid` after its last frame, as the mode says. Returns pages added.
-    pub(crate) fn run(self, d: &mut Document, sid: StoryId, cmd: &str) -> Result<usize> {
-        match self {
-            FlowMode::Manual => Ok(0),
-            FlowMode::Auto => super::place_text_autoflow(d, sid, FlowOptions::auto(MAX_PAGES), cmd),
-            FlowMode::Fixed => super::place_text_autoflow(d, sid, FlowOptions::fixed(), cmd),
-        }
+/// Flow the rest of story `sid` after its last frame as `mode` says. Returns pages added.
+pub(crate) fn run(mode: FlowMode, d: &mut Document, sid: StoryId, cmd: &str) -> Result<usize> {
+    match mode {
+        FlowMode::Manual | FlowMode::Semi => Ok(0),
+        FlowMode::Auto => super::place_text_autoflow(d, sid, FlowOptions::auto(MAX_PAGES), cmd),
+        FlowMode::Fixed => super::place_text_autoflow(d, sid, FlowOptions::fixed(), cmd),
     }
 }
 

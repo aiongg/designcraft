@@ -471,7 +471,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         let c = table_cursor::cursor(app, c);
         let icon = crate::cursors::show(ui.ctx(), &mut app.cursors, c, p);
         ui.ctx().set_cursor_icon(icon);
-        if c == Cursor::LoadedGraphic || (c == Cursor::LoadedText && app.session.loaded.is_some()) {
+        if c == Cursor::LoadedGraphic || (matches!(c, Cursor::LoadedText | Cursor::LoadedTextInFrame) && app.session.loaded.is_some()) {
             draw_loaded_preview(app, &painter, p, &t);
         } else {
             draw_cursor_badge(&painter, p, c);
@@ -536,7 +536,11 @@ const LOADED_THUMB: f32 = 128.0;
 fn draw_loaded_preview(app: &DesignApp, painter: &egui::Painter, p: Pos2, t: &Tokens) {
     match app.session.loaded.as_ref() {
         Some(designcraft_engine::LoadedPlace::Graphic(l)) => draw_loaded_thumbnail(app, painter, p, l),
-        Some(designcraft_engine::LoadedPlace::Text(lt)) => place_cursor::draw_loaded_text_preview(app, painter, p, lt, t),
+        Some(loaded) => {
+            if let Some(preview) = loaded.text_preview() {
+                place_cursor::draw_loaded_text_preview(app, painter, p, preview, t);
+            }
+        }
         None => {}
     }
 }

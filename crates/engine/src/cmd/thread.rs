@@ -2,11 +2,12 @@
 //! take a frame out of its thread. The Selection tool's loaded text cursor runs these.
 
 use designcraft_doc::{Document, ItemId, ParaFormat, Selection, StoryId};
-use designcraft_geom::Rect;
+use designcraft_geom::{Point, Rect};
+use designcraft_tools::thread::{click_frame_rect, parent_text_frame_at};
 use serde_json::{Value, json};
 
-use super::flow::{FlowMode, characters_left};
-use super::{CommandSpec, bad, cmd, has_doc, id_param, rect_param, spread_param, str_param};
+use super::flow::{self, FlowMode, characters_left};
+use super::{CommandSpec, bad, cmd, has_doc, id_param, primary_frame, rect_param, spread_param, str_param};
 use crate::{Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -16,7 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Thread Text Frames",
             [],
             None,
-            "{from?, to?, rect?: [x0,y0,x1,y1] (spread coords), spread?, flow?: manual|auto|fixed, autoflow?: bool} — threads frame `to` right after frame `from` (between `from` and the frame that followed it, if any). `to` is an empty frame or a text frame nothing threads into yet; its text joins the end of the story. Give `rect` in place of `from` or `to` to thread a new text frame made there on `spread`: `{from, rect}` adds it after `from`, `{rect, to}` in front of `to`. flow: `auto` then threads a frame per column on the pages that follow, adding pages at the end of the document until the story fits (`autoflow: true` is the same); `fixed` does so on the document's own pages only and leaves the rest overset; `manual` (the default) adds no more frames. Selects the frame that joined the thread. → {story, from, to, overset, charactersLeft, pagesAdded}",
+            "{from?, to?, rect?: [x0,y0,x1,y1] (spread coords), at?: [x,y] (spread coords), spread?, flow?: manual|auto|fixed, autoflow?: bool} — threads frame `to` right after frame `from` (between `from` and the frame that followed it, if any). `to` is an empty frame or a text frame nothing threads into yet; its text joins the end of the story. Give `rect` in place of `from` or `to` to thread a new text frame made there on `spread`: `{from, rect}` adds it after `from`, `{rect, to}` in front of `to`. `at` in place of `rect` is a click there: the parent page's text frame that shows at the point, overridden on the page, or a frame the width of the column from the point down. flow: `auto` then threads a frame per column on the pages that follow, adding pages at the end of the document until the story fits (`autoflow: true` is the same); `fixed` does so on the document's own pages only and leaves the rest overset; `manual` (the default) adds no more frames. Selects the frame that joined the thread. → {story, from, to, overset, charactersLeft, pagesAdded}",
             has_doc,
             thread
         ),
@@ -73,15 +74,26 @@ fn frame_rect(p: &Value) -> Result<Option<Rect>> {
     Ok(Some(Rect::new(x0, y0, x1.max(x0 + 0.5), y1.max(y0 + 0.5))))
 }
 
+/// The `at` param: a click's point, in spread coordinates.
+fn at_param(p: &Value) -> Result<Option<Point>> {
+    let Some(v) = p.get("at").filter(|v| !v.is_null()) else { return Ok(None) };
+    let point = v.as_array().and_then(|a| Some(Point::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
+    point.filter(|p| p.x.is_finite() && p.y.is_finite()).map(Some).ok_or_else(|| bad("text.thread", "at must be [x, y]"))
+}
+
 fn thread(s: &mut Session, p: &Value) -> Result<Value> {
     let (from, to, rect) = (id_param(p, "from"), id_param(p, "to"), frame_rect(p)?);
     let sr = spread_param(p, "text.thread")?;
-    let flow = FlowMode::param(p, "text.thread")?.unwrap_or_default();
+    let mode = flow::mode_param(p, &[FlowMode::Manual, FlowMode::Auto, FlowMode::Fixed], "text.thread")?.unwrap_or_default();
+    let at = at_param(p)?;
     let before = s.doc()?.doc.clone();
     let layer = s.doc()?.active_layer;
     let out = s.edit(|d, sel| {
         let mut new_frame = || -> Result<ItemId> {
-            let r = rect.ok_or_else(|| bad("text.thread", "give two of from, to and rect"))?;
+            if let Some((page, frame, dx)) = at.and_then(|at| parent_text_frame_at(d, sr, at)) {
+                return primary_frame::fill_on_page(d, page, (frame, dx))?.ok_or_else(|| bad("text.thread", "the parent's frame is already on the page"));
+            }
+            let r = rect.or_else(|| click_frame_rect(d, sr, at?)).ok_or_else(|| bad("text.thread", "give two of from, to and rect"))?;
             if d.layer(layer).is_none_or(|l| l.locked || !l.visible) {
                 return Err(bad("text.thread", "the active layer is locked or hidden"));
             }
@@ -89,7 +101,7 @@ fn thread(s: &mut Session, p: &Value) -> Result<Value> {
             Ok(d.add_text_frame(sr, r, layer, "", para)?.0)
         };
         let (from, to, joined) = match (from, to) {
-            (Some(f), Some(t)) if rect.is_none() => (f, t, t),
+            (Some(f), Some(t)) if rect.is_none() && at.is_none() => (f, t, t),
             (Some(f), None) => {
                 let t = new_frame()?;
                 (f, t, t)
@@ -103,13 +115,13 @@ fn thread(s: &mut Session, p: &Value) -> Result<Value> {
         d.check_thread(from, to)?;
         d.thread_keeping_story(from, to)?;
         let sid = d.item(from).and_then(|i| i.text_frame()).map(|t| t.story).ok_or_else(|| bad("text.thread", "threading lost the story"))?;
-        let pages = flow.run(d, sid, "text.thread")?;
+        let pages = flow::run(mode, d, sid, "text.thread")?;
         *sel = Selection::items(vec![joined]);
         let left = characters_left(d, sid);
         Ok((sid, json!({"story": sid.0, "from": from.0, "to": to.0, "overset": left > 0, "charactersLeft": left, "pagesAdded": pages})))
     });
     let (sid, out) = out?;
-    if flow == FlowMode::Fixed {
+    if mode == FlowMode::Fixed {
         s.hold_reflow(sid, Some(&before));
     }
     Ok(out)
