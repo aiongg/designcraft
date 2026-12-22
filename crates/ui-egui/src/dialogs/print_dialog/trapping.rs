@@ -21,7 +21,6 @@ const CHECKLIST: &str = "trapChecklist";
 const CHOICES: [(&str, &str); 2] = [("off", "Off"), ("builtIn", "Application Built-In")];
 
 const SEPARATIONS_ONLY: &str = "Trapping applies to separations only.";
-const PHOTOS: &str = "Photos, their edges and text directly on them get no traps.";
 const HELP: &str = "Other ways to avoid gaps: build touching colors from shared process inks, overprint black, set overprint in Attributes, or trap in the drawing program. Jobs with a single ink and digital presses need no traps. Look closely at large solids and fine detail.";
 
 fn separations(d: &Dialog) -> bool {
@@ -45,7 +44,6 @@ pub(super) fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     // The section's rows are made in every pass; the document is asked only while they show.
     if on(d) && d.s("section") == super::output::SECTION.id {
         rows.push(Param::content_line("trappingMemory", memory(app, d, &lang)));
-        rows.push(Param::content_line("trappingPhotos", text(PHOTOS)));
         rows.push(Param::new(CHECKLIST, text("Show Trapping Checklist"), ParamKind::bool(false)));
         if d.b(CHECKLIST) {
             let lines = checklist(app, d, &lang).into_iter().enumerate();
