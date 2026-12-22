@@ -511,13 +511,13 @@ mod tests {
         let open = json!({"custom": {"gradientPpi": 100}});
         app.run("app.flattenerPresetOptions", open.clone()).unwrap();
         crate::dialogs::cancel(&mut app);
-        assert_eq!(crate::dialogs::print_params(app.ui.dialog.as_ref().unwrap())["flatten"], "low");
+        assert_eq!(crate::dialogs::print_dialog::print_params(app.ui.dialog.as_ref().unwrap())["flatten"], "low");
 
         app.run("app.flattenerPresetOptions", open).unwrap();
         app.ui.dialog.as_mut().unwrap().fields["settings"]["lineArtPpi"] = json!(600);
         crate::dialogs::confirm(&mut app).unwrap();
         assert_eq!(dialog_id(&app), Some("print"));
-        let sent = crate::dialogs::print_params(app.ui.dialog.as_ref().unwrap())["flatten"].clone();
+        let sent = crate::dialogs::print_dialog::print_params(app.ui.dialog.as_ref().unwrap())["flatten"].clone();
         assert_eq!((&sent["gradientPpi"], &sent["lineArtPpi"]), (&json!(100), &json!(600)));
         assert_eq!(user_presets(&mut app), before);
     }

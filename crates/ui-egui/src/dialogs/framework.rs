@@ -126,11 +126,6 @@ impl Form {
         self
     }
 
-    pub(crate) const fn accepts(mut self, accepts: fn(&Dialog) -> bool) -> Self {
-        self.accepts = Some(accepts);
-        self
-    }
-
     pub(crate) const fn description(mut self, description: fn(&DesignApp, &Dialog) -> String) -> Self {
         self.description = Some(description);
         self

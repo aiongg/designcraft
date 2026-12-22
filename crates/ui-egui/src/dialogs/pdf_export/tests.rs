@@ -1047,7 +1047,7 @@ fn a_preset_may_leave_out_any_option_of_an_image_class() {
                         }
                     }
                     let preset = json!({"compression": {class: given}});
-                    let d = model::filled_with(&designcraft_doc::OutputParams(preset.as_object().unwrap().clone()));
+                    let d = model::filled_with(&designcraft_doc::OutputParams(preset.as_object().unwrap().clone()), &Dialog::new(ID, json!({})));
                     given.retain(|_, v| !v.is_null());
                     assert_eq!(images(&pdf_export_params(&d)["compression"]), images(&json!({class: given})), "{preset}");
                     assert_eq!(model::pdf_images_error(&d, ""), None, "{preset}");
