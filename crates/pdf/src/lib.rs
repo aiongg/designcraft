@@ -49,9 +49,11 @@
 //! - **Standards:** PDF/A-2b through krilla's validator and PDF/X-4 output intent/identification
 //!   with built-in conformance checks. PDF/X-1a:2003 is the PDF/X-4 print file flattened by
 //!   craft-prepress (no transparency, only DeviceCMYK, DeviceGray, Separation and DeviceN) and
-//!   written by krilla as PDF 1.4 with the PDF/X-1a identification. `designcraft-cli validate-pdf` exposes those checks for CI.
+//!   written by krilla as PDF 1.4 with the PDF/X-1a identification. PDF/X-3:2003 is that file named PDF/X-3. `designcraft-cli validate-pdf` exposes those checks for CI.
 //!
-//! Not yet: tagged PDF, bookmarks, hyperlinks, layers as optional content.
+//! - **Structure:** tagged PDF, bookmarks, hyperlinks and document layers as optional content groups.
+//! - **The last pass** ([`finish`]): page thumbnails, fax and run-length codecs for 1-bit images, a
+//!   linearized file, and AES passwords and permissions.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
