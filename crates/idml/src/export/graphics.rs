@@ -180,7 +180,8 @@ pub(super) fn has_element(kind: &designcraft_doc::StrokeType) -> bool {
     matches!(kind, StrokeType::Stripes { .. } | StrokeType::Dashed { .. } | StrokeType::Dotted)
 }
 
-const STROKE_STYLES: &[&str] = &[
+/// The built-in stroke styles, which every package lists.
+pub(crate) const STROKE_STYLES: &[&str] = &[
     "Triple_Stroke",
     "ThickThinThick",
     "ThinThickThin",

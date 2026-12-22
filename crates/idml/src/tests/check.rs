@@ -95,6 +95,8 @@ fn damage_is_reported_by_kind_and_place() {
             "</idPkg:Styles>",
             r#"<ParagraphStyle Self="ParagraphStyle/New"><Properties><AllGREPStyles type="list"><ListItem type="record"><AppliedCharacterStyle type="object">CharacterStyle/Gone</AppliedCharacterStyle></ListItem></AllGREPStyles></Properties></ParagraphStyle></idPkg:Styles>"#,
         ),
+        // A built-in there is none of.
+        (K::DanglingReference, styles, "ParagraphStyle/$ID/NormalParagraphStyle</BasedOn>", "ParagraphStyle/$ID/Gone</BasedOn>"),
         (K::DuplicateId, spread, r#"Self="t2""#, r#"Self="p2""#),
         (K::Cycle, spread, r#"PreviousTextFrame="t1" NextTextFrame="n""#, r#"PreviousTextFrame="t1" NextTextFrame="t1""#),
         (K::IllegalCharacter, story, "bold", "bo\u{1}ld"),

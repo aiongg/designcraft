@@ -220,9 +220,26 @@ pub(crate) fn condition_of<T>(id: &str, known: impl Fn(&str) -> Option<T>) -> Op
 }
 
 /// Does `value` stand for something other than an element of the package: nothing (`n`), the
-/// colour of the text, or a built-in (`$ID/…`), which every reader has?
+/// colour of the text, a name alone (`$ID/…`), or a built-in that every reader has? Other ids with
+/// `$ID/` in them are ids like any other.
 fn names_no_element(value: &str) -> bool {
-    matches!(value, "" | "n" | "Text Color") || value.starts_with("$ID/") || value.contains("/$ID/")
+    use crate::names;
+    if matches!(value, "" | "n" | "Text Color") || value.starts_with("$ID/") {
+        return true;
+    }
+    let Some((kind, name)) = value.split_once('/').filter(|(_, name)| name.starts_with("$ID/")) else { return false };
+    let built_in = match kind {
+        "ParagraphStyle" => names::PARA_BUILTINS,
+        "CharacterStyle" => names::CHAR_BUILTINS,
+        "ObjectStyle" => names::OBJECT_BUILTINS,
+        "CellStyle" => names::CELL_BUILTINS,
+        "TableStyle" => names::TABLE_BUILTINS,
+        "StrokeStyle" => return name.strip_prefix("$ID/").is_some_and(|name| crate::export::STROKE_STYLES.contains(&name)),
+        "TOCStyle" => return name == "$ID/DefaultTOCStyleName",
+        "NumberingList" => return name == "$ID/[Default]",
+        _ => return false,
+    };
+    built_in.iter().any(|(_, known)| *known == name)
 }
 
 /// Checks the package `bytes`. Whatever the bytes are, it answers and does not fail: a file that
