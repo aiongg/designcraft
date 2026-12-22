@@ -57,7 +57,7 @@ fn generated(seed: u64) -> Document {
             name: (*name).into(),
             based_on: None,
             next_style: None,
-            para: Default::default(),
+            para: designcraft_doc::ParaAttrs { shading_on: r.one_in(3).then_some(true), ..Default::default() },
             chars,
             shortcut: String::new(),
         });
@@ -69,6 +69,18 @@ fn generated(seed: u64) -> Document {
     for spread in 0..d.spreads.len() {
         for _ in 0..1 + r.below(4) {
             add_item(&mut d, spread, r);
+        }
+    }
+    if r.one_in(2) {
+        d.color_groups.push(designcraft_doc::ColorGroup { name: "Coast: 1".into(), swatches: vec!["Sea".into(), "Moss 40%".into()] });
+    }
+    // Links from an item to a page and to an address.
+    let from = d.spreads[0].items.iter().next().unwrap().id;
+    for dest in [designcraft_doc::HyperlinkDest::Page(0), designcraft_doc::HyperlinkDest::Url("https://example.com/a?b=50%25".into())] {
+        if r.one_in(2) {
+            let source = designcraft_doc::HyperlinkSource::Item { id: from };
+            let id = d.alloc();
+            d.hyperlinks.push(designcraft_doc::Hyperlink { id, name: format!("Link {id}"), source, dest, visible: true });
         }
     }
     d
@@ -137,6 +149,12 @@ fn add_item(d: &mut Document, spread: usize, r: &mut Rng) {
     }
     if it.shape == Shape::Rectangle && r.one_in(2) {
         it.corners = CornerOptions::uniform(CornerShape::Rounded, 4.0);
+        if r.one_in(2) {
+            it.corners.corners[2].shape = CornerShape::Bevel;
+        }
+    }
+    if r.one_in(3) {
+        it.alt_text = "A \"described\" item".into();
     }
 }
 
@@ -258,6 +276,79 @@ fn generated_documents_come_back_equal() {
     }
 }
 
+/// Written for any older version, a generated document is a package of that version (or of the later
+/// one its text needs) that `idml::check` finds nothing wrong with, and opens with all its text.
+#[test]
+fn generated_documents_can_be_written_for_every_version() {
+    use crate::version::ExportVersion;
+    let texts = |d: &Document| d.stories.values().map(|s| s.text.clone()).collect::<Vec<_>>();
+    let mut left_out = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let d = generated(seed);
+        let write = |version| crate::export_idml_steps(&d, &ExportOptions { version, ..Default::default() }, &mut |_, _| true).unwrap();
+        let current = write(ExportVersion::default());
+        assert_eq!(current.bytes, export_idml(&d), "seed {seed}: the current version is written as ever");
+        for &version in ExportVersion::ALL {
+            let written = write(version);
+            assert_eq!(written.version, version, "seed {seed}: nothing in these documents raises the version");
+            let checked = check(&written.bytes);
+            assert!(checked.problems.is_empty(), "seed {seed}, {version}: {:?}", checked.problems);
+            let map = zip_text(&written.bytes, "designmap.xml");
+            assert!(map.contains(&format!("DOMVersion=\"{version}\"")) && map.contains(&format!("product=\"{version}(1)\"")), "{version}: {map}");
+            let back = import_idml(&written.bytes).unwrap();
+            assert_eq!(texts(&back), texts(&d), "seed {seed}, {version}");
+            assert_eq!(back.page_count(), d.page_count());
+            assert!(written.warnings.starts_with(&current.warnings), "seed {seed}, {version}: {:?}", written.warnings);
+            if version < ExportVersion::V8_0 {
+                left_out.extend(written.warnings[current.warnings.len()..].iter().filter_map(|w| w.split(": left out").next()).map(str::to_owned));
+            }
+        }
+    }
+    for feature in ["options for each corner", "paragraph shading", "colour groups", "object export options, and the alternative text in them"] {
+        assert!(left_out.iter().any(|w| w.ends_with(feature)), "{feature} is named: {left_out:?}");
+    }
+}
+
+/// Styles the document names but lacks: the package has no reference to them, says so, and what
+/// used them looks as before.
+#[test]
+fn missing_styles_are_written_as_no_style() {
+    let mut d = small_doc();
+    let story = *d.stories.keys().next().unwrap();
+    let s = d.story_mut(story).unwrap();
+    s.paras[0].style = "Lost: 1".into();
+    s.format_chars(4..6, |f| f.style = "Lost 2".into());
+    first_item(&mut d).object_style = "Lost 3".into();
+    let mut based = d.styles.paragraph[0].clone();
+    (based.name, based.based_on, based.next_style) = ("Orphan".into(), Some("Lost: 1".into()), Some("Lost 4".into()));
+    std::sync::Arc::make_mut(&mut d.styles).paragraph.push(based);
+
+    let (bytes, warnings) = crate::export_idml_report(&d, &ExportOptions::default());
+    assert!(check(&bytes).problems.is_empty(), "{:?}", check(&bytes).problems);
+    assert!(warnings.iter().any(|w| ["Lost: 1", "Lost 2", "Lost 3", "Lost 4"].iter().all(|name| w.contains(name))), "{warnings:?}");
+    let back = import_idml(&bytes).unwrap();
+    let found = round_trip_diff(&d, &back);
+    assert!(!found.is_empty() && found.iter().all(|f| f.property.ends_with(" style") && f.before.starts_with("Lost")), "{found:?}");
+    assert!(crate::export_idml_report(&back, &ExportOptions::default()).1.is_empty(), "the copy has none of them");
+}
+
+/// Text in something an older version lacks is kept by writing a later version, and the warning
+/// says why.
+#[test]
+fn text_an_older_version_cannot_hold_raises_it() {
+    use crate::version::ExportVersion;
+    let mut d = small_doc();
+    let story = *d.stories.keys().next().unwrap();
+    d.story_mut(story).unwrap().format_chars(0..3, |f| f.over.change = Some(designcraft_doc::ChangeMark::Inserted));
+    let opts = ExportOptions { version: ExportVersion::V6_0, ..Default::default() };
+    let written = crate::export_idml_steps(&d, &opts, &mut |_, _| true).unwrap();
+    assert!(written.version > ExportVersion::V6_0);
+    assert!(written.warnings.iter().any(|w| w.contains("raised") && w.contains(written.version.as_str())), "{:?}", written.warnings);
+    assert!(check(&written.bytes).problems.is_empty());
+    let text = |d: &Document| d.stories.values().next().unwrap().text.clone();
+    assert_eq!(text(&import_idml(&written.bytes).unwrap()), text(&d));
+}
+
 fn first_item(d: &mut Document) -> &mut Item {
     let id = d.spreads[0].items.iter().next().unwrap().id;
     d.item_mut(id).unwrap()
@@ -328,14 +419,6 @@ fn one_change_is_found_and_named() {
             &["height"],
         ),
         (
-            "bookmark",
-            |d| {
-                d.bookmarks.push(designcraft_doc::Bookmark { name: "One".into(), page: 0, children: vec![], generated_by_toc: false });
-                true
-            },
-            &["bookmarks"],
-        ),
-        (
             "swatch",
             |d| {
                 d.swatches.push(Swatch::color("New", Color::BLACK));
@@ -399,15 +482,22 @@ fn one_change_is_found_and_named() {
     assert!(tried.iter().all(|n| *n > 3), "every change was tried: {tried:?}");
 }
 
-/// Endnotes become plain text, which `unwritten` reports; the comparison doesn't repeat it. A
-/// mark IDML export writes as another one is a difference.
+/// Endnotes become plain text, and bookmarks and Script Labels are dropped: `unwritten` reports
+/// them and the comparison doesn't repeat it. A mark IDML export writes as another one is a
+/// difference.
 #[test]
 fn known_losses_are_not_differences() {
     let mut d = small_doc();
     let story = *d.stories.keys().next().unwrap();
     d.story_mut(story).unwrap().insert_endnote(3, "An endnote.", ParaFormat::default());
+    let bookmark = |generated_by_toc, children| designcraft_doc::Bookmark { name: "One".into(), page: 0, children, generated_by_toc };
+    d.bookmarks.push(bookmark(true, vec![bookmark(false, vec![])]));
+    first_item(&mut d).label = "for a script".into();
     let back = import_idml(&export_idml(&d)).unwrap();
-    assert!(unwritten(&d).endnotes == 1 && unwritten(&back).is_empty());
+    d.user_words.push("designcraft".into());
+    assert!(unwritten_kinds(&small_doc()).is_empty() && unwritten_kinds(&d).len() == 1);
+    assert_eq!(unwritten(&d), Unwritten { endnotes: 1, bookmarks: 1, script_labels: 1, ..Default::default() });
+    assert!(unwritten(&back).is_empty());
     let found = round_trip_diff(&d, &back);
     assert!(found.is_empty(), "{found:?}");
 

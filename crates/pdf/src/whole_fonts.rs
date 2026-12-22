@@ -130,7 +130,8 @@ fn tried_whole(font: Font, total: u32, chars: &HashMap<u32, char>) -> Option<Who
 
 impl Exporter<'_> {
     /// Add the glyphs that aren't drawn to each font that goes in whole: those the options ask for,
-    /// and those whose licence forbids subsetting. A font that can't is left a subset, with a warning.
+    /// and those whose licence forbids subsetting. A font that can't is left a subset, with a warning, and
+    /// so is every one in a file that is flattened afterwards.
     /// `s` is a page's surface, all its text drawn; it is done on the last page (`pages_left` 0), once
     /// every glyph the export uses is known.
     pub(crate) fn complete_fonts(&mut self, s: &mut Surface, pages_left: usize) {
@@ -151,6 +152,11 @@ impl Exporter<'_> {
                 if asked {
                     self.warn(subset("its licence doesn't allow embedding it whole"));
                 }
+                continue;
+            }
+            // The flattener writes the pages again, with the glyphs they show.
+            if self.opts.standard.flattens() {
+                self.warn(subset(&format!("a {} file holds only the glyphs its pages show", self.opts.standard.label())));
                 continue;
             }
             if !all_outlines(&face, total) {

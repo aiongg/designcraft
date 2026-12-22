@@ -7,7 +7,7 @@ use designcraft_compose::Cache;
 use designcraft_doc::{Document, ParaFormat, SpreadRef, build::NewDocument};
 use designcraft_fonts::{FontDb, testing};
 use designcraft_geom::Rect;
-use designcraft_pdf::{ExportReport, PdfOptions, export_pdf_with_report};
+use designcraft_pdf::{ExportReport, PdfOptions, Standard, export_pdf_with_report};
 use skrifa::raw::{TableProvider, types::Tag};
 
 /// A font family of its own that has every glyph of the bundled Source Sans 3 and maps the capitals.
@@ -138,6 +138,22 @@ fn a_licence_can_require_or_refuse_a_whole_font() {
     let asked = export(&d, 0.0, 0);
     assert!(!is_whole(&asked, RESTRICTED, total));
     assert!(asked.warnings.iter().any(|w| w.contains(RESTRICTED) && w.contains("licence")), "{:?}", asked.warnings);
+}
+
+/// The flattener writes only the glyphs on the pages: a whole font isn't promised there.
+#[test]
+fn a_flattened_file_says_its_fonts_are_subsets() {
+    const FLATTENED: &str = "DCWholeFlattened";
+    FontDb::global().add_font(font(FLATTENED));
+    let d = document(&[(FLATTENED, "AB")]);
+    for standard in [Standard::PdfX1a, Standard::PdfX3] {
+        let asked = |percent: f64| {
+            let opts = PdfOptions { standard, font_subset_percent: percent, created: Some(0), ..Default::default() };
+            let report = export_pdf_with_report(&d, &Cache::new(), &opts).unwrap();
+            report.warnings.iter().any(|w| w.contains(FLATTENED) && w.contains("subset"))
+        };
+        assert!(asked(0.0) && !asked(100.0), "{standard:?}");
+    }
 }
 
 /// The glyphs a document doesn't use can't make its export fail.

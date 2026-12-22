@@ -217,6 +217,7 @@ fn options_of(format: &str) -> Option<fn(&mut DesignApp)> {
     Some(match format {
         "pdf" => super::open_pdf_export,
         "epub" => super::open_epub_export,
+        "idml" => super::open_idml_export,
         "jpeg" => |app| open_images(app, "jpeg"),
         "png" => |app| open_images(app, "png"),
         "tiff" => |app| open_images(app, "tiff"),
@@ -299,7 +300,7 @@ fn text(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     let selected = app.session.has_selected_text();
-    let mut pick = |ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, values: &[(&'static str, &'static str)], enabled: bool| {
+    let pick = |ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, values: &[(&'static str, &'static str)], enabled: bool| {
         let current = d.s(key);
         let entries: Vec<Entry<String>> = values.iter().map(|(id, label)| Entry::new((*id).to_owned(), tr(label))).collect();
         let out = Select::new(tr(label), Bind::given(current.clone()), &entries).id_salt(("export_text", key.to_owned())).enabled(enabled).show(ui);

@@ -240,6 +240,11 @@ fn each_setting_becomes_an_option_or_a_note() {
             &[("output.profiles", json!("taggedSource"))],
             &[],
         ),
+        (
+            "/ConvertColors /NoConversion /IncludeProfiles true /UntaggedCMYKHandling /LeaveUntagged /UntaggedRGBHandling /UseDocumentProfile",
+            &[("output.profiles", json!("rgbAndTaggedCmyk"))],
+            &[],
+        ),
         // The output intent of PDF/X, and its texts.
         ("/PDFXOutputIntentProfile (Press Hall 7)", &[("output", no.clone())], &["PDFXOutputIntentProfile"]),
         ("/PDFXOutputIntentProfile (None)", &[("output", no.clone())], &[]),
@@ -366,8 +371,10 @@ fn assert_exportable(params: &Map<String, Json>, text: &str) {
         crate::check_compression(&compression).and_then(|()| crate::check_compression_values(&compression)).unwrap_or_else(|e| panic!("{e}: {text}"));
     }
     if let Some(output) = params.get("output") {
-        let output: crate::OutputSettings = serde_json::from_value(output.clone()).unwrap_or_else(|e| panic!("{e}: {text}"));
-        crate::check_output(&output).unwrap_or_else(|e| panic!("{e}: {text}"));
+        let mut output = output.clone();
+        let policy = output.as_object_mut().unwrap().remove("profiles").map(|id| crate::ProfilePolicy::from_id(id.as_str().unwrap()).unwrap());
+        let output: crate::OutputSettings = serde_json::from_value(output).unwrap_or_else(|e| panic!("{e}: {text}"));
+        crate::check_output(&output).and_then(|()| crate::check_profiles(policy, output.conversion)).unwrap_or_else(|e| panic!("{e}: {text}"));
     }
     if let Some(marks) = params.get("marks") {
         for (key, limit) in [("weight", 2.0), ("offset", 72.0)] {

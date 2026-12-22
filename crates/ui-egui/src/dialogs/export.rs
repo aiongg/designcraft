@@ -70,7 +70,7 @@ fn progress(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     Stack::new().id_salt("export_progress").fill_width().gap(Gap::Section).show(ui, |ui, _| {
         Text::new(d.s("file")).show(ui);
         Progress::new(crate::export_jobs::fraction(&job)).label(text.clone()).show(ui);
-        Text::new(text).shade(Shade::Muted).show(ui);
+        Text::new(text.clone()).shade(Shade::Muted).show(ui);
     });
     None
 }

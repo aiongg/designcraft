@@ -337,7 +337,7 @@ fn stored<T: PresetKind>(s: &Session) -> Arc<Vec<Stored<T>>> {
         })
         .collect();
     let list = Arc::new(list);
-    let kept: Arc<dyn Any + Send + Sync> = Arc::clone(&list);
+    let kept: Arc<dyn Any + Send + Sync> = list.clone();
     state.kinds.insert(T::ID, kept);
     list
 }

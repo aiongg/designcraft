@@ -29,7 +29,6 @@ pub use export::{
 };
 pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, export_formats, export_hints};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable};
-pub(crate) use export::{flatten_settings, pdf_export_report_with_progress};
 pub mod export_batch;
 mod file;
 mod file_info;
