@@ -1,6 +1,6 @@
 use super::common::{uid, xref_format_self};
 use super::mixed_inks::Row;
-use super::{CHAR_BUILTINS, Document, El, Ex, HashSet, PARA_BUILTINS, names, num};
+use super::{CHAR_BUILTINS, Document, El, Ex, PARA_BUILTINS, names, num};
 
 impl<'a> Ex<'a> {
     // ---------- designmap ----------
@@ -200,7 +200,7 @@ impl<'a> Ex<'a> {
             )));
         }
         // Root colour group: the Swatches panel order.
-        let mut seen = HashSet::new();
+        let mut seen = self.unlisted_ids();
         let mut swatch_ids = Vec::new();
         for row in self.mixes.rows(d) {
             let id = match row {
