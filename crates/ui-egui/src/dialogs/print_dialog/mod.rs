@@ -43,7 +43,7 @@ const DOCUMENT: &str = "doc";
 const PRINTER_CHOSEN: &str = "printerChosen";
 
 /// The draft's own notes. The control channel reads them and is refused when it sets one: see [`is_note`].
-const BOOKKEEPING: [&str; 4] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::KEPT];
+const BOOKKEEPING: [&str; 4] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::OPENED];
 
 /// Whether the draft field `key` is a note of the dialog itself, no setting.
 pub(crate) fn is_note(key: &str) -> bool {
@@ -169,7 +169,6 @@ pub(crate) fn draft(app: &mut DesignApp, given: Value) -> Dialog {
         d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
     }
     d.fields.extend(given);
-    settings::release_changed(&mut d);
     d
 }
 
@@ -215,12 +214,11 @@ fn same_document(app: &DesignApp, d: &Dialog) -> Result<(), String> {
 }
 
 /// What follows a change of the draft's settings, whoever made it: a refusal or a notice was about the
-/// settings as they were, and a stored member kept for a control gives way to the control once it changed.
+/// settings as they were.
 pub(super) fn edited(d: &mut Dialog) {
     d.fields.remove("status");
     d.fields.remove("statusSection");
     d.announce_status = false;
-    settings::release_changed(d);
 }
 
 /// Shows `text` above the sections until the next change, and announces it.

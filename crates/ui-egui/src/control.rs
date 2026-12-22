@@ -870,7 +870,7 @@ mod automation_contract_tests {
         let ctx = crate::test_window::context();
         call(&mut app, &ctx, "ui.dialog.open", json!({"id": "print"}));
         let before = app.ui.dialog.as_ref().unwrap().fields.clone();
-        for note in ["doc", "keptSettings", "carriedSettings", "printerChosen"] {
+        for note in ["doc", "openedSettings", "carriedSettings", "printerChosen"] {
             assert_eq!(call(&mut app, &ctx, "ui.dialog.set", json!({"field": note, "value": {"copies": 9}}))["ok"], false, "{note}");
             assert_eq!(call(&mut app, &ctx, "ui.dialog.open", json!({"id": "print", "fields": { note: 1 }}))["ok"], false, "{note}");
         }

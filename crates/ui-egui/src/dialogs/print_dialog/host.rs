@@ -57,7 +57,7 @@ const OWN_FIELDS: [&str; 12] = [
     CARRIED,
     DOCUMENT,
     PRINTER_CHOSEN,
-    settings::KEPT,
+    settings::OPENED,
 ];
 
 /// `options`, as (id, i18n key), for a choice or radio row.
