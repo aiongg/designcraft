@@ -1,4 +1,4 @@
-//! Composed text → PDF text objects with embedded (subsetted) fonts.
+//! Composed text → PDF text objects with embedded fonts: subsets, or whole ([`crate::whole_fonts`]).
 //!
 //! Each line is split into runs of glyphs sharing face, style and scale. A run is drawn with one
 //! `draw_glyphs` call: the run origin, horizontal scale and skew go into the transform, glyph
@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use craft_pdf::write::backend as krilla;
 use designcraft_compose::{ComposedStory, FrameText, PlacedGlyph};
-use designcraft_fonts::{FontDb, FontFace};
+use designcraft_fonts::{FaceRef, FontDb, FontFace};
 use designcraft_geom::kurbo::Shape as _;
 use designcraft_geom::{Affine, BezPath, Rect};
 use krilla::geom::Point;
@@ -217,7 +217,7 @@ impl Exporter<'_> {
             .clone()
     }
 
-    fn reverse_cmap(&mut self, face: &FontFace) -> Arc<HashMap<u32, char>> {
+    pub(crate) fn reverse_cmap(&mut self, face: &FontFace) -> Arc<HashMap<u32, char>> {
         self.reverse_cmaps
             .entry(face.id())
             .or_insert_with(|| {
@@ -724,6 +724,7 @@ impl Exporter<'_> {
         stroke_weight: f64,
     ) {
         let Some(g0) = glyphs.first() else { return };
+        self.font_use.add(g0.face, all_caps, glyphs.iter().map(|g| g.gid));
         let (text, mut ranges) = self.run_text(glyphs, story, all_caps);
         let order = split_clusters(glyphs, &text, &mut ranges);
         let k = 1.0 / (hs * size);
@@ -796,6 +797,7 @@ impl Exporter<'_> {
         let face = FontDb::global().face(designcraft_fonts::FALLBACK_FAMILY, "Regular");
         let Some(font) = self.font(&face, false) else { return };
         let shaped = designcraft_fonts::shape(&face, text, &[], |c| c);
+        self.font_use.add(FaceRef::of(&face), false, shaped.iter().map(|g| g.gid));
         let upem = face.upem as f32;
         let glyphs: Vec<KrillaGlyph> = shaped
             .iter()

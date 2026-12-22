@@ -70,6 +70,7 @@ mod pdfx;
 mod pdfx1a;
 mod svg_options;
 mod transitions;
+mod whole_fonts;
 pub use export::{
     BookletKind, BookletOptions, GrayPage, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report, gray_pdf,
     item_exported, layer_exported, merge_pdfs, print_color, sheet_spreads, shown_parent_items,

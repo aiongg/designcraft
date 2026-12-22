@@ -7,3 +7,4 @@ mod image_colour;
 mod image_content_cache;
 mod page_entry_search_contract;
 mod spot_gradients;
+mod whole_fonts;

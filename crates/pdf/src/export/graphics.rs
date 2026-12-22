@@ -494,6 +494,7 @@ impl Exporter<'_> {
             .clone();
         match tree {
             Some(tree) => {
+                self.warn_svg_fonts(&asset.name, &bytes);
                 s.push_transform(&tf(g.xf));
                 if let Err(error) = tree.draw(s, size, craft_pdf::write::svg::SvgSettings::default()) {
                     self.warn(format!("{}: the placed SVG could not be drawn: {error}", asset.name));

@@ -434,6 +434,7 @@ fn export_with_form_fields(
         svgs: HashMap::new(),
         fonts: HashMap::new(),
         reverse_cmaps: HashMap::new(),
+        font_use: Default::default(),
         rgb_only: crate::rgb_output(opts),
         srgb: srgb && crate::rgb_output(opts),
         to_cmyk,
@@ -493,6 +494,7 @@ fn export_with_form_fields(
             s.end_tagged();
         }
         s.pop();
+        ex.complete_fonts(&mut s, sheets.len() - sheet_idx - 1);
         s.finish();
         let (plain, linked) = crate::links::annotations(doc, cache, &sheets, sheet_idx, interactive);
         for a in plain {
@@ -520,6 +522,7 @@ fn export_with_form_fields(
         return Err(error);
     }
     let mut bytes = writer.finish().map_err(PdfError::from)?;
+    bytes = crate::whole_fonts::drop_subset_tags(bytes, &ex.font_use, &mut ex.warnings);
     let mut warnings = ex.warnings;
     let mut standard_issues = Vec::new();
     if ex.has_optional_content {
