@@ -204,6 +204,8 @@ pub fn inspect(app: &DesignApp, ctx: &egui::Context) -> Value {
             })
             .collect::<Vec<_>>(),
         "currentPage": crate::canvas::current_page(app),
+        // What the pointer holds to place: null, or its kind, name, items left and the flow mode the keys choose.
+        "placeCursor": crate::canvas::inspect_place_cursor(app, ctx),
         "separations": crate::separations::inspect(app),
         "dialog": app.ui.dialog.as_ref().map(|d| serde_json::to_value(d).unwrap_or_default()),
         "activeDocument": app.session.active_index(),

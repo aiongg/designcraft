@@ -179,6 +179,8 @@ impl Tool for PlaceGun {
                     } else {
                         // Under the drag threshold it's a click, as the overlay shows: actual size or
                         // column-width frame there.
+                        let snapped = matches!(cx.loaded, Some(LoadedCursor::Text)).then(|| crate::thread::click_point(cx, a)).flatten();
+                        let (sr, sa) = snapped.map_or((sr, sa), |(sr, to, _)| (sr, to));
                         params.insert("spread".into(), crate::spread_json(sr));
                         params.insert("x".into(), json!(sa.x));
                         params.insert("y".into(), json!(sa.y));
@@ -304,6 +306,12 @@ impl Tool for PlaceGun {
             if let (Some(LoadedCursor::Graphic(_)), Some(h)) = (cx.loaded, self.hover) {
                 let cell = cell_drop_at(cx, h);
                 out.extend(cell.map(|cell| crate::Overlay::Path { path: cell.outline, role: crate::OverlayRole::PlaceTarget, dashed: true }));
+            }
+            // With text loaded, the guide a click's frame starts on.
+            if let (Some(LoadedCursor::Text), Some(h)) = (cx.loaded, self.hover)
+                && text_target(cx, h).is_none()
+            {
+                out.extend(crate::thread::click_point(cx, h).into_iter().flat_map(|(_, _, guides)| guides));
             }
             return out;
         };
@@ -530,6 +538,13 @@ fn text_target(cx: &ToolContext, p: Point) -> Option<ItemId> {
     let locked = |it: &designcraft_doc::Item| cx.doc.layer(it.layer).is_some_and(|l| l.locked && l.visible);
     let items = &cx.doc.spread(sr)?.items;
     items.iter().find(|it| it.is_text_frame() && !it.hidden && locked(it) && it.bounds().contains(sp)).map(|it| it.id)
+}
+
+/// The story of the frame, on the page or the parent's, that a click at `p` puts loaded text in.
+pub fn place_text_story(cx: &ToolContext, p: Point) -> Option<designcraft_doc::StoryId> {
+    let parent = || cx.layout.spread_at(p).and_then(|(sr, sp)| parent_text_frame_at(cx.doc, sr, sp)).map(|(_, id, _)| id);
+    let frame = text_target(cx, p).or_else(parent)?;
+    Some(cx.doc.item(frame)?.text_frame()?.story)
 }
 
 /// The cursor of loaded text at `p`: in a frame that takes it, refused, or free.

@@ -200,6 +200,10 @@ impl DesignApp {
                     }
                     self.status_announced(said);
                 }
+                UiRequest::TextPlaced { frames, pages, left, from_first_frame } => {
+                    let said = canvas::text_placed_message(&self.ui.language, frames, pages, left, from_first_frame);
+                    self.status_announced(said);
+                }
                 UiRequest::Pick { purpose, params } => {
                     let _ = params;
                     let _ = self.pick_and_open(&purpose);

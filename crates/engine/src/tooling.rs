@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 use crate::{DocState, EngineError, HistoryEntry, Interaction, LoadedPlace, PlacedText, Result, Session};
 
+mod loaded;
+pub use loaded::{LoadedTextLook, LoadedTextState};
+
 /// Something the UI should do in response to a tool or command.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -28,6 +31,17 @@ pub enum UiRequest {
     Status {
         text: String,
         params: Value,
+    },
+    /// A click or drag with loaded text placed it: say how much of it.
+    TextPlaced {
+        /// Frames the text went into.
+        frames: usize,
+        /// Pages autoflow added.
+        pages: usize,
+        /// Characters no frame holds.
+        left: usize,
+        /// The text started in the first frame of the thread, not in the frame clicked.
+        from_first_frame: bool,
     },
     /// Open a file picker for the given purpose (`place`, `open`, `saveAs`, `export`).
     Pick {
@@ -454,7 +468,8 @@ impl Session {
                 Action::Commit => self.commit_interaction()?,
                 Action::Cancel => self.cancel_interaction(),
                 Action::Exec(cmd, p) => {
-                    self.execute(&cmd, &p)?;
+                    let result = self.execute(&cmd, &p)?;
+                    self.loaded_text_placed(&cmd, &result);
                 }
                 Action::Dialog(id, params) => self.ui_requests.push(UiRequest::Dialog { id, params }),
                 Action::SwitchTool(id) => self.set_tool(&id),

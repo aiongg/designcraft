@@ -17,7 +17,7 @@ mod frame;
 mod gradient;
 pub mod layout;
 mod nav;
-pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN};
+pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN, place_text_story};
 pub use thread::FlowMode;
 mod pen;
 mod pencil;
@@ -616,6 +616,12 @@ pub trait Tool: Send {
     fn clear_document_gesture(&mut self) -> bool {
         false
     }
+    /// The frame whose port loaded text into the pointer: a click or drag places the text there on.
+    fn loaded_frame(&self, _doc: &Document) -> Option<ItemId> {
+        None
+    }
+    /// The text loaded from a port is all placed: semi-autoflow doesn't load it again.
+    fn loaded_text_placed(&mut self) {}
     /// The tool takes typed text (Type tool with a caret): single-key shortcuts are suppressed.
     fn wants_text(&self, _cx: &ToolContext) -> bool {
         false

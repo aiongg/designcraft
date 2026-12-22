@@ -17,7 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Thread Text Frames",
             [],
             None,
-            "{from?, to?, rect?: [x0,y0,x1,y1] (spread coords), at?: [x,y] (spread coords), spread?, flow?: manual|auto|fixed, autoflow?: bool} — threads frame `to` right after frame `from` (between `from` and the frame that followed it, if any). `to` is an empty frame or a text frame nothing threads into yet; its text joins the end of the story. Give `rect` in place of `from` or `to` to thread a new text frame made there on `spread`: `{from, rect}` adds it after `from`, `{rect, to}` in front of `to`. `at` in place of `rect` is a click there: the parent page's text frame that shows at the point, overridden on the page, or a frame the width of the column from the point down. flow: `auto` then threads a frame per column on the pages that follow, adding pages at the end of the document until the story fits (`autoflow: true` is the same); `fixed` does so on the document's own pages only and leaves the rest overset; `manual` (the default) adds no more frames. Selects the frame that joined the thread. → {story, from, to, overset, charactersLeft, pagesAdded}",
+            "{from?, to?, rect?: [x0,y0,x1,y1] (spread coords), at?: [x,y] (spread coords), spread?, flow?: manual|auto|fixed, autoflow?: bool} — threads frame `to` right after frame `from` (between `from` and the frame that followed it, if any). `to` is an empty frame or a text frame nothing threads into yet; its text joins the end of the story. Give `rect` in place of `from` or `to` to thread a new text frame made there on `spread`: `{from, rect}` adds it after `from`, `{rect, to}` in front of `to`. `at` in place of `rect` is a click there: the parent page's text frame that shows at the point, overridden on the page, or a frame the width of the column from the point down. flow: `auto` then threads a frame per column on the pages that follow, adding pages at the end of the document until the story fits (`autoflow: true` is the same); `fixed` does so on the document's own pages only and leaves the rest overset; `manual` (the default) adds no more frames. Selects the frame that joined the thread. → {story, from, to, frames (the one that joined and those autoflow added), overset, charactersLeft, pagesAdded}",
             has_doc,
             thread
         ),
@@ -115,10 +115,13 @@ fn thread(s: &mut Session, p: &Value) -> Result<Value> {
         d.check_thread(from, to)?;
         d.thread_keeping_story(from, to)?;
         let sid = d.item(from).and_then(|i| i.text_frame()).map(|t| t.story).ok_or_else(|| bad("text.thread", "threading lost the story"))?;
+        let before = d.story(sid).map_or(0, |st| st.frames.len());
         let pages = flow::run(mode, d, sid, "text.thread")?;
+        let flowed = d.story(sid).and_then(|st| st.frames.get(before..)).unwrap_or_default();
+        let frames: Vec<u64> = std::iter::once(joined.0).chain(flowed.iter().map(|f| f.0)).collect();
         *sel = Selection::items(vec![joined]);
         let left = characters_left(d, sid);
-        Ok((sid, json!({"story": sid.0, "from": from.0, "to": to.0, "overset": left > 0, "charactersLeft": left, "pagesAdded": pages})))
+        Ok((sid, json!({"story": sid.0, "from": from.0, "to": to.0, "frames": frames, "overset": left > 0, "charactersLeft": left, "pagesAdded": pages})))
     });
     let (sid, out) = out?;
     if mode == FlowMode::Fixed {

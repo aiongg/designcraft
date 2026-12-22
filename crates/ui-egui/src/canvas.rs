@@ -53,7 +53,7 @@ use input::{press_count, release_clicks};
 #[cfg(test)]
 use page_decor::{MAX_BASELINES, baseline_grid_lines};
 use page_decor::{dashed, draw_flattener_preview, draw_guides, shown_area};
-pub(crate) use place_cursor::announce_loaded_cursor;
+pub(crate) use place_cursor::{announce_loaded_cursor, inspect_place_cursor, text_placed_message};
 use render::render_texture;
 pub use render::{DisplayKey, color_at};
 #[cfg(test)]
@@ -352,7 +352,8 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         swatch_drop::take(app, ui, rect, screen);
         view::follow_caret(app, ui.ctx(), rect);
     }
-    if let Some(status) = place_cursor::loaded_cursor_status(app) {
+    place_cursor::flow_mode_notice(app, ui.ctx());
+    if let Some(status) = place_cursor::loaded_cursor_status(app, ui.ctx()) {
         ui.ctx().accesskit_node_builder(resp.id, |node| {
             node.set_label(status);
         });
@@ -471,10 +472,11 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         let c = table_cursor::cursor(app, c);
         let icon = crate::cursors::show(ui.ctx(), &mut app.cursors, c, p);
         ui.ctx().set_cursor_icon(icon);
+        let badge = place_cursor::TextBadge::at(app, ui.ctx(), xf.to_canvas(p), c);
         if c == Cursor::LoadedGraphic || (matches!(c, Cursor::LoadedText | Cursor::LoadedTextInFrame) && app.session.loaded.is_some()) {
-            draw_loaded_preview(app, &painter, p, &t);
+            draw_loaded_preview(app, &painter, p, badge, &t);
         } else {
-            draw_cursor_badge(&painter, p, c);
+            draw_cursor_badge(&painter, p, c, badge);
         }
     }
     table_cursor::draw(app, &painter, &xf);
@@ -533,12 +535,12 @@ const LOADED_THUMB: f32 = 128.0;
 
 /// The loaded place cursor's preview under the pointer: a thumbnail for graphics, or a preview
 /// card for text.
-fn draw_loaded_preview(app: &DesignApp, painter: &egui::Painter, p: Pos2, t: &Tokens) {
+fn draw_loaded_preview(app: &DesignApp, painter: &egui::Painter, p: Pos2, badge: place_cursor::TextBadge, t: &Tokens) {
     match app.session.loaded.as_ref() {
         Some(designcraft_engine::LoadedPlace::Graphic(l)) => draw_loaded_thumbnail(app, painter, p, l),
         Some(loaded) => {
             if let Some(preview) = loaded.text_preview() {
-                place_cursor::draw_loaded_text_preview(app, painter, p, preview, t);
+                place_cursor::draw_loaded_text_preview(app, painter, p, preview, badge, t);
             }
         }
         None => {}

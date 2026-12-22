@@ -893,7 +893,7 @@ fn text_place(s: &Session, p: &Value, cmd: &str) -> Result<TextPlace> {
 /// What placing loaded text did.
 struct TextDrop {
     story: designcraft_doc::StoryId,
-    /// The frames that took the text, in thread order.
+    /// The frame the text starts in and the others that hold some of it, in thread order.
     frames: Vec<ItemId>,
     /// The frame clicked was not the first of its thread, where the text starts.
     from_first: bool,
@@ -911,7 +911,7 @@ fn drop_text(s: &mut Session, p: &Value, item: &crate::LoadedPlace) -> Result<Va
     let mode = asked.unwrap_or_else(|| if item.as_text().is_some_and(|t| t.autoflow) { FlowMode::Auto } else { FlowMode::Manual });
     let place = text_place(s, p, ID)?;
     let before = s.doc()?.doc.clone();
-    let done = s.edit(|d, sel| {
+    let mut done = s.edit(|d, sel| {
         let place = match place {
             TextPlace::Parent(page, frame, dx) => {
                 let frame = crate::cmd::primary_frame::fill_on_page(d, page, (frame, dx))?;
@@ -964,6 +964,10 @@ fn drop_text(s: &mut Session, p: &Value, item: &crate::LoadedPlace) -> Result<Va
             crate::LoadedPlace::Graphic(_) => Err(bad(ID, "the loaded item is a graphic")),
         }
     })?;
+    // A thread can be longer than the text.
+    let cs = designcraft_compose::compose_story(&s.doc()?.doc, done.story, &Default::default());
+    let start = done.frames.first().copied();
+    done.frames.retain(|f| Some(*f) == start || cs.frame(*f).is_some_and(|t| !t.range.is_empty()));
     let rest = if mode == FlowMode::Semi && done.left > 0 { rest_of(s, done.story, item) } else { None };
     // The user chose to add no pages, or to place the rest frame by frame.
     if mode == FlowMode::Fixed || rest.is_some() {

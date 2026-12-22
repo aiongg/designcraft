@@ -90,6 +90,19 @@ pub fn click_frame_rect(doc: &Document, sr: SpreadRef, p: Point) -> Option<Rect>
     [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite()).then_some(r)
 }
 
+/// Where a click at `p` (canvas) with loaded text starts a new frame, and the guides to draw: the
+/// guide or grid line in reach, as for the frame tools. On a page only the height snaps, as the
+/// frame takes the width of its column. A parent's text frame there is taken as it stands.
+pub fn click_point(cx: &ToolContext, p: Point) -> Option<(SpreadRef, Point, Vec<Overlay>)> {
+    let (sr, at) = cx.layout.spread_at(p)?;
+    if !cx.snap.any() || parent_text_frame_at(cx.doc, sr, at).is_some() {
+        return Some((sr, at, vec![]));
+    }
+    let (to, guides) = crate::snap::snap_point(cx, sr, at);
+    let on_page = cx.doc.spread(sr)?.pages.iter().any(|pg| at.x >= pg.x && at.x <= pg.x + pg.width);
+    Some((sr, if on_page { Point::new(at.x, to.y) } else { to }, guides))
+}
+
 /// How loaded text flows from the frame a click or drag gives it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum FlowMode {
@@ -347,7 +360,7 @@ impl Loaded {
                 Target::Invalid => return None,
                 Target::Thread(t) => (self.pair(cx.doc, Some(t)), None, Joins::Frame(t)),
                 Target::Empty => {
-                    let (sr, sp) = cx.layout.spread_at(p)?;
+                    let (sr, sp, _) = click_point(cx, p)?;
                     parent = parent_text_frame_at(cx.doc, sr, sp).map(|_| sp);
                     (self.pair(cx.doc, None), Some((sr, click_frame_rect(cx.doc, sr, sp)?)), new_frame)
                 }

@@ -1781,6 +1781,13 @@ impl Tool for SelectionTool {
         }
     }
 
+    fn loaded_frame(&self, doc: &designcraft_doc::Document) -> Option<ItemId> {
+        self.loaded.and_then(|l| l.resolve(doc)).map(|l| l.frame)
+    }
+    fn loaded_text_placed(&mut self) {
+        // From an in port the text goes on in front of the frame, which never uses it up.
+        self.loaded = self.loaded.filter(|l| !l.out);
+    }
     fn pointer(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
         let p = ev.pos;
         // Selecting something else ends live-corner editing.
