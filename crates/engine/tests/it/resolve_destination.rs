@@ -87,8 +87,8 @@ fn a_typed_destination_is_read_in_the_models_order() {
         &[Sec { start: 0, prefix: "1", shown: true }, Sec { start: 3, prefix: "C", shown: false }, Sec { start: 5, prefix: "c", shown: true }],
         &[Sec { start: 0, prefix: "AB", shown: true }, Sec { start: 4, prefix: "7", shown: true }],
     ];
-    // Digit prefixes, a prefix that starts another one, and a label that starts another one.
-    let parents = [("AB", "Cover"), ("B", "Chapter Opener"), ("B", "Chapter"), ("7", "Seven"), ("3", "Three"), ("5", "2")];
+    // After AB-Cover, whose label starts with the prefix of the next one: digit prefixes, and a label that starts another.
+    let parents = [("A", "Parent"), ("B", "Chapter Opener"), ("B", "Chapter"), ("7", "Seven"), ("3", "Three"), ("5", "2")];
     let typed = [
         "1",
         "2",
@@ -155,6 +155,7 @@ fn a_typed_destination_is_read_in_the_models_order() {
             )
             .unwrap();
         }
+        s.execute("layout.parents.options", &json!({"parent": "A", "prefix": "AB", "name": "Cover"})).unwrap();
         for (prefix, name) in parents {
             s.execute("layout.parents.new", &json!({"prefix": prefix, "name": name})).unwrap();
         }
@@ -170,6 +171,9 @@ fn a_typed_destination_is_read_in_the_models_order() {
                 assert_eq!(s.resolve_destination(t), model.destination(t), "{t:?} in document {l}, absolute numbering {absolute}");
             }
         }
+        // A parent's exact prefix wins over AB-Cover, which is listed first.
+        let a = s.doc().unwrap().doc.parents[1].id;
+        assert_eq!(s.resolve_destination("A"), Some(Destination::Parent(a)));
         assert_eq!(s.resolve_destination(" "), None);
         assert_eq!(s.resolve_destination(&"B".repeat(MAX_DESTINATION_CHARS + 1)), None);
     }

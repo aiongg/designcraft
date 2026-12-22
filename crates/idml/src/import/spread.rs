@@ -1,13 +1,10 @@
+use designcraft_doc::PageLabel;
+
 use super::frame::{fit_columns, margins_of};
 use super::{
     Affine, Arc, Columns, Content, Guide, HashMap, HashSet, Importer, Item, ItemId, Margins, Orientation, Page, PageId, PageSide, ParentInfo, Point,
     Rect, Spread, SpreadId, names,
 };
-
-/// The page's own colour label (`PageColor`).
-fn page_label(p: &craft_idml::model::Page) -> Option<designcraft_doc::PageLabel> {
-    p.values.value("PageColor").and_then(|v| names::page_label_in(&v))
-}
 
 /// View › Rotate Spread from a `Spread` element's `ItemTransform`: quarter turns clockwise on
 /// screen (IDML y points down, so `0 1 -1 0` is one clockwise turn). The spread's items and
@@ -108,6 +105,22 @@ impl<'r> Importer<'r> {
         (margins, columns, local_margins)
     }
 
+    /// The page's own colour label (`PageColor`). A colour the label table lacks is reported once and
+    /// leaves the page without a label of its own.
+    fn page_label(&mut self, p: &craft_idml::model::Page) -> Option<PageLabel> {
+        let value = p.values.value("PageColor").filter(|v| v != names::PARENT_PAGE_COLOR)?;
+        let label = names::page_label_in(&value);
+        if label.is_none() {
+            // A colour given as numbers has no name to report.
+            let shown = if value.chars().all(char::is_alphabetic) { value.as_str() } else { "custom" };
+            let warning = format!("the page colour label {shown} is not one DesignCraft has; its pages have no label of their own");
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+        }
+        label
+    }
+
     pub(super) fn spread_from_model(&mut self, model_spread: &craft_idml::model::Spread, id: SpreadId, master: bool) -> Spread {
         let facing = self.settings.facing_pages;
         // Page rectangles in IDML spread coordinates.
@@ -155,7 +168,7 @@ impl<'r> Importer<'r> {
                 liquid: names::liquid_rule_in(p.layout_rule()),
                 transition: None,
                 view_rotation: if i == 0 { view_rotation } else { 0 },
-                color_label: if master { None } else { page_label(p) },
+                color_label: if master { None } else { self.page_label(p) },
                 show_parent_overlay: false,
             });
         }
@@ -187,7 +200,7 @@ impl<'r> Importer<'r> {
             }
             let based_on = based_on.filter(|b| *b != id);
             // A parent has one label: its first page's.
-            let color_label = pages.first().and_then(|(_, p)| page_label(p));
+            let color_label = pages.first().and_then(|(_, p)| self.page_label(p)).filter(|l| *l != PageLabel::None);
             Some(ParentInfo { prefix, name, based_on, color_label })
         } else {
             None

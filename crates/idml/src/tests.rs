@@ -1310,6 +1310,29 @@ fn page_colour_labels_round_trip_and_an_own_none_becomes_the_parents() {
 }
 
 #[test]
+fn a_page_colour_outside_the_label_table_is_reported_once_and_sets_no_label() {
+    let labelled = |first: &str, second: &str| {
+        let color = |name: &str| format!(r#"<Properties><PageColor type="enumeration">{name}</PageColor></Properties>"#);
+        let spread = SPREAD
+            .replace(r#"ItemTransform="1 0 0 1 -500 -350">"#, &format!(r#"ItemTransform="1 0 0 1 -500 -350">{}"#, color(first)))
+            .replace(r#"ItemTransform="1 0 0 1 0 -350"/>"#, &format!(r#"ItemTransform="1 0 0 1 0 -350">{}</Page>"#, color(second)));
+        let zip = zip_files(&[
+            ("designmap.xml", DESIGNMAP),
+            ("Resources/Graphic.xml", GRAPHIC),
+            ("Resources/Styles.xml", STYLES),
+            ("Resources/Preferences.xml", PREFS),
+            ("Spreads/Spread_sp1.xml", &spread),
+            ("Stories/Story_s1.xml", STORY),
+        ]);
+        let r = import_idml_report(&zip, &|_| None).unwrap();
+        let labels: Vec<_> = r.document.spreads[0].pages.iter().map(|p| p.color_label.clone()).collect();
+        (labels, r.warnings.iter().filter(|w| w.contains("colour label")).count())
+    };
+    assert_eq!(labelled("Pink", "Pink"), (vec![None, None], 1));
+    assert_eq!(labelled("Red", "UseMasterColor"), (vec![designcraft_doc::PageLabel::named("Red"), None], 0));
+}
+
+#[test]
 fn gradient_stops_keep_their_swatches_through_a_round_trip() {
     use designcraft_color::{ColorType, Gradient, GradientKind, GradientStop};
     let mut d = Document::new(&NewDocument::default());
