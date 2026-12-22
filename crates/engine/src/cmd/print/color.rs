@@ -26,6 +26,10 @@ pub const DOUBLE_CONVERSION: &str =
 /// The job warning for grey pages.
 const GRAY_PAGES: &str = "Composite Gray prints each page as an image, placed graphics included.";
 
+/// The warning for plates of pages that a transparency flattener goes over first.
+const FLATTENED_INKS: &str =
+    "The transparency flattener makes pictures of transparent areas: spot inks in them print as process colors, and overprinting there is lost.";
+
 /// `colorMode`: what the sent pages' colours are written as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ColorMode {
@@ -122,6 +126,8 @@ pub(crate) struct ColorPlan {
     all_spots: Option<bool>,
     /// The pages are made from plates, so the PDF keeps its inks and overprint until then.
     from_plates: bool,
+    /// Transparent areas of those pages become RGB pictures before their plates are made.
+    loses_inks: bool,
 }
 
 impl ColorPlan {
@@ -188,7 +194,10 @@ impl ColorPlan {
             Some(_) => Some(bool_opt(id, p, "allSpotsToProcess", false)?),
         };
         let from_plates = mode == ColorMode::Separations || bool_opt(id, p, "simulateOverprint", false)?;
-        Ok(Self { mode, handling, text_as_black, profile: profile.map(str::to_string), preserve, all_spots, from_plates })
+        // PDF/X-1a is flattened in its inks.
+        let flattened = p.get("flatten").is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
+        let loses_inks = from_plates && flattened && str_param(p, "standard").and_then(Standard::parse) != Some(Standard::PdfX1a);
+        Ok(Self { mode, handling, text_as_black, profile: profile.map(str::to_string), preserve, all_spots, from_plates, loses_inks })
     }
 
     /// The colours the mode's pages come out in, with their destination; `None` when nothing
@@ -229,16 +238,9 @@ impl ColorPlan {
     }
 
     /// `p` with the mode's conversion in `output`, whose other members stay for the PDF options to
-    /// check. An `output` that isn't an object is left for them to refuse. Separations flatten
-    /// transparency at high resolution unless `p` says how.
+    /// check. An `output` that isn't an object is left for them to refuse.
     pub(crate) fn apply(&self, p: &Value) -> Value {
         let mut p = p.clone();
-        if self.mode == ColorMode::Separations
-            && let Some(params) = p.as_object_mut()
-            && params.get("flatten").is_none_or(Value::is_null)
-        {
-            params.insert("flatten".into(), json!("high"));
-        }
         let Some((conversion, destination)) = self.output() else { return p };
         let Some(params) = p.as_object_mut() else { return p };
         let output = params.entry("output").or_insert(Value::Null);
@@ -260,6 +262,9 @@ impl ColorPlan {
         }
         if self.mode == ColorMode::Gray {
             out.push(GRAY_PAGES);
+        }
+        if self.loses_inks {
+            out.push(FLATTENED_INKS);
         }
         out
     }

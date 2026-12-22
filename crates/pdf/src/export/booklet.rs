@@ -76,7 +76,8 @@ pub fn export_booklet(doc: &Document, cache: &Cache, opts: &BookletOptions) -> R
 /// The imposed PDF of `plan`, which [`plan_booklet`] made of `doc` and `opts`: a page per printer
 /// spread, in the order the plan lists them (a caller may drop or reorder them).
 pub fn write_booklet(doc: &Document, cache: &Cache, opts: &BookletOptions, plan: &BookletPlan) -> Result<ExportReport> {
-    write::guard(|| write_booklet_inner(doc, cache, opts, plan))
+    let scoped = opts.pdf.scope.document(doc);
+    write::guard(|| write_booklet_inner(&scoped, cache, opts, plan))
 }
 
 fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, plan: &BookletPlan) -> Result<ExportReport> {
@@ -193,7 +194,10 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
             let Some(p) = doc.spreads.get(*si).and_then(|sp| sp.pages.get(*pi)) else { continue };
             let x = part.cell_x(*cell, spread.shifts.get(*cell).copied().unwrap_or(0.0));
             ex.clip = *area;
-            draw_clipped(&mut s, Affine::translate((x - p.x, 0.0)), *area, |s| ex.spread(s, *si));
+            draw_clipped(&mut s, Affine::translate((x - p.x, 0.0)), *area, |s| {
+                ex.spread(s, *si);
+                ex.guides(s, *si, *pi);
+            });
         }
         if pdf_opts.marks.any() {
             let names: Vec<String> = spread.cells.iter().flatten().map(|abs| doc.page_name(*abs)).collect();

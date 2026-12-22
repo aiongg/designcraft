@@ -32,6 +32,7 @@ mod booklet;
 mod common;
 mod graphics;
 mod grayscale;
+mod guides;
 mod images;
 mod impose;
 mod metadata;
@@ -50,6 +51,7 @@ use common::TagEntry;
 pub(crate) use common::{norm, q, registration, regular, solid_fill, tf, to_path};
 use graphics::CoverageImage;
 pub use grayscale::{GrayPage, gray_pdf};
+pub use guides::{GuideLine, page_guide_lines};
 #[cfg(test)]
 use images::ConstantImageHasher;
 pub(crate) use images::SRGB_ICC;
@@ -348,7 +350,8 @@ impl krilla::image::CustomImage for CmykImage {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod unwind_tests {
     use super::*;
     use std::cell::Cell;

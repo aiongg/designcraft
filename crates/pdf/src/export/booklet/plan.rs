@@ -100,7 +100,7 @@ pub struct BookletOptions {
     pub landscape: Option<bool>,
     /// Whether spreads larger than the paper are scaled down to fit it, rather than cut off.
     pub scale_to_fit: bool,
-    /// The bleed, marks, output conversion, compression and title of the PDF; the rest is not read.
+    /// The bleed, marks, output conversion, compression, title, scope and guides of the PDF; the rest is not read.
     pub pdf: PdfOptions,
 }
 
@@ -333,6 +333,7 @@ pub fn plan_booklet(doc: &Document, opts: &BookletOptions) -> Result<BookletPlan
     if opts.kind == BookletKind::SaddleStitch && opts.space_between > 0.0 {
         plan.conflicts.push(BookletConflict::warning(ConflictCode::OptionIgnored, "`spaceBetween` has no effect on saddleStitch"));
     }
+    let doc = &*opts.pdf.scope.document(doc);
     let doc_pages = Pages::new(doc);
     let visible: Vec<(Vec<usize>, usize)> = match &opts.parts {
         Some(parts) => parts.iter().map(|pages| doc.visible_pages(Some(pages))).collect(),

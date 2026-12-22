@@ -1,7 +1,7 @@
 //! `file.print`: the PDF of each job, then its submission to the spooler.
 
+#[cfg(not(target_arch = "wasm32"))]
 use designcraft_doc::Document;
-use designcraft_pdf::{PdfError, PdfOptions, page_sheets};
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
@@ -10,20 +10,20 @@ use serde_json::json;
 use super::graphics::{Fonts, SendData};
 #[cfg(not(target_arch = "wasm32"))]
 use super::grayscale;
-use super::order::ALL_HIDDEN;
+use super::selection::{self, visible_jobs};
 use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
 use super::separation::{Pages, plates::PlateMaker};
 use super::{PageOrder, bitmap, build_job, color, groups};
-use crate::cmd::{bad, export, export_batch};
+use crate::cmd::{bad, export};
 use crate::{Result, Session};
 
 pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     {
-        let p = &export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
+        let p = &selection::params(s, p)?;
         let p = &color::ColorPlan::parse("file.print", p)?.apply(p);
-        let d = &s.doc()?.doc;
+        let d = &selection::printed_document(&s.doc()?.doc, p)?;
         let opts = export::options_for("file.print", p, d.page_count())?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
         let job = build_job("file.print", p, String::new(), craft_print::backend())?;
@@ -86,10 +86,10 @@ pub(super) fn print_with_backend(
     #[cfg(windows)]
     let driver_settings = s.active_mut().and_then(|active| active.staged_print_driver_settings.0.take());
     // After the staged settings are taken, so a refused `preset` consumes them too.
-    let p = &export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
+    let p = &selection::params(s, p)?;
     let colors = color::ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
-    let d = &s.doc()?.doc;
+    let d = &selection::printed_document(&s.doc()?.doc, p)?;
     let page_count = d.page_count();
     let opts = export::options_for("file.print", p, page_count)?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
@@ -109,8 +109,8 @@ pub(super) fn print_with_backend(
         craft_print::Job { driver_settings, ..base_job }
     };
     // In groups of `pagesPerJob`.
-    let (jobs, skipped_hidden) = visible_jobs(d, p, &opts, &order)?;
-    let parts: Vec<_> = jobs.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    let jobs = visible_jobs(d, p, &opts, &order)?;
+    let parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let ink_doc = colors.document(d);
     let inks = separation.inks("file.print", &ink_doc)?;
@@ -120,6 +120,10 @@ pub(super) fn print_with_backend(
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
     let (mut titles, mut warnings) = (Vec::new(), colors.warnings().into_iter().map(str::to_owned).collect::<Vec<_>>());
+    warnings.extend(selection::plate_warnings(p, &opts)?.into_iter().map(str::to_owned));
+    if jobs.mixed {
+        warnings.push(selection::SIZES_DIFFER.to_owned());
+    }
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     let mut replaced = 0;
@@ -131,7 +135,7 @@ pub(super) fn print_with_backend(
         if let (Some(pages), Some(o)) = (&resolved_pages, params.as_object_mut()) {
             o.insert("pages".into(), json!(pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>()));
         }
-        let mut pdf = colors.export(s, &params)?;
+        let mut pdf = colors.export(s, d, &params)?;
         if send == SendData::None {
             let opts = export::options_for("file.print", &params, page_count)?;
             replaced += designcraft_pdf::drawn_graphics(d, &s.cache, &opts).map_err(|e| bad("file.print", e.to_string()))?;
@@ -204,7 +208,9 @@ pub(super) fn print_with_backend(
     };
     out["bitmap"] = bitmap.map_or(Value::Null, |dpi| json!({"dpi": dpi, "pages": bitmap_pages}));
     out["pages"] = json!(total_pages);
-    out["skippedHidden"] = json!(skipped_hidden);
+    out["skippedHidden"] = json!(jobs.skipped_hidden);
+    out["skippedBlank"] = json!(jobs.skipped_blank.iter().map(|&page| selection::position(d, page)).collect::<Vec<_>>());
+    out["sizes"] = json!(jobs.sizes);
     out["bytes"] = json!(total_bytes);
     out["warnings"] = json!(warnings);
     out["jobs"] = json!(titles);
@@ -285,48 +291,4 @@ impl Pictures<'_> {
         job.grey_pages = job.grayscale;
         Ok(())
     }
-}
-
-/// Jobs by title, with their 0-based pages (`None`: every page the parameters name).
-type JobList = Vec<(String, Option<Vec<usize>>)>;
-
-/// [`jobs`] with each one's visible pages in print order, and how many pages were left out because their spread is
-/// hidden. A layout with none left is no job; a print with none left is refused, as is one with a page larger than a PDF
-/// page can be.
-pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<(JobList, usize)> {
-    let mut out = Vec::new();
-    let mut skipped = 0;
-    for (title, pages) in jobs(d, p)? {
-        let job = order.job_pages(d, pages.as_deref().or(opts.pages.as_deref()))?;
-        skipped += job.skipped;
-        if job.all_hidden() {
-            continue;
-        }
-        let sheets = PdfOptions { pages: job.pages.clone(), ..opts.clone() };
-        if let Err(e @ PdfError::PageTooLarge) = page_sheets(d, &sheets) {
-            return Err(bad("file.print", e.to_string()));
-        }
-        out.push((title, job.pages));
-    }
-    if out.is_empty() && skipped > 0 {
-        return Err(bad("file.print", ALL_HIDDEN));
-    }
-    Ok((out, skipped))
-}
-
-/// The jobs `p` asks for: each one's title and its 0-based pages (`None`: the pages `p` names). `layouts` prints their
-/// pages, in one job or a job each.
-fn jobs(d: &Document, p: &Value) -> Result<JobList> {
-    Ok(match p.get("layouts") {
-        None | Some(Value::Null) => vec![(d.title.clone(), None)],
-        Some(v) => {
-            let names: Vec<String> = serde_json::from_value(v.clone()).map_err(|_| bad("file.print", "`layouts` is a list of layout names"))?;
-            let groups = export_batch::layout_pages("file.print", d, &names)?;
-            if p.get("separateJobs").and_then(Value::as_bool).unwrap_or(false) {
-                groups.into_iter().map(|(name, pages)| (format!("{} - {name}", d.title), Some(pages))).collect()
-            } else {
-                vec![(d.title.clone(), Some(groups.into_iter().flat_map(|(_, p)| p).collect()))]
-            }
-        }
-    })
 }

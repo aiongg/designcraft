@@ -1,0 +1,197 @@
+//! The Print dialog's preview against `file.printLayout`, and in the dialog.
+
+use super::super::super::table_layout_kit as kit;
+use super::*;
+use craft_print::ui::SheetContent;
+use designcraft_engine::Session;
+use designcraft_engine::cmd::PrintPaper;
+use egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+type Harness = egui_kittest::Harness<'static, DesignApp>;
+
+/// A session with six facing pages of `width` × 400 points and a bleed of 9 points.
+fn session(width: f64) -> Session {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": width, "height": 400, "pages": 6, "facingPages": true})).unwrap();
+    s.edit(|d, _| {
+        d.settings.bleed = [9.0; 4];
+        Ok(())
+    })
+    .unwrap();
+    s
+}
+
+/// The layout of `params` on `paper`, and its model.
+fn laid_out(s: &mut Session, mut params: Value, paper: Option<PrintPaper>) -> (Value, PreviewModel) {
+    if let Some(paper) = &paper {
+        params["paperSize"] = json!([paper.width, paper.height]);
+        params["imageable"] = json!(paper.margins);
+    }
+    let layout = s.execute("file.printLayout", &params).unwrap();
+    let source = Source { doc: (0, 0), params, paper: PaperDraft { paper, waiting: false }, language: "en".into() };
+    let model = PreviewModel::new(&layout, &source, Unit::Points);
+    (layout, model)
+}
+
+fn letter(margin: f64) -> Option<PrintPaper> {
+    Some(PrintPaper { width: 612.0, height: 792.0, label: Some("Letter".into()), margins: Some([margin; 4]) })
+}
+
+/// The sheet craft-print gets holds what the layout lists: each page of a spread in its box, the count, the outlines of the
+/// sheet's own marks and bleed, and an overflow exactly when the layout has one.
+#[test]
+fn the_sheet_shows_what_the_layout_lists() {
+    let mut s = session(400.0);
+    let (mut spreads_seen, mut overflowed) = (0, 0);
+    for (spreads, bleed, scaling) in [(false, false, "exact"), (true, false, "exact"), (true, true, "shrinkToFit"), (true, true, "exact")] {
+        for number in 1..=4 {
+            let marks = json!({"crop": bleed});
+            let params = json!({"spreads": spreads, "bleed": bleed, "scaling": scaling, "marks": marks, "previewSheet": number});
+            let (layout, model) = laid_out(&mut s, params, letter(12.0));
+            let listed = &layout["sheets"][0];
+            let pictures = vec![PagePicture::Drawing; model.pages.len()];
+            let sheet = model.sheet("en", &pictures);
+            let SheetContent::Pages(pages) = &sheet.content else { panic!("{:?}", sheet.content) };
+            assert_eq!(pages.len(), listed["pageBoxes"].as_array().unwrap().len(), "{layout}");
+            let printed = rect(&listed["trim"]).unwrap().expand(0.01);
+            assert!(pages.iter().all(|page| page.corners.iter().all(|corner| printed.contains(*corner))), "{layout}");
+            assert_eq!(sheet.count, layout["sheetCount"], "{layout}");
+            assert_eq!((sheet.borders.len(), sheet.marks.corner_crop), (usize::from(bleed), bleed), "{layout}");
+            assert_eq!(sheet.printable.unwrap(), Rect::from_min_max(pos2(12.0, 12.0), pos2(600.0, 780.0)));
+            assert_eq!(model.fits(), listed["overflow"].as_array().unwrap().is_empty(), "{layout}");
+            spreads_seen += usize::from(pages.len() == 2);
+            overflowed += usize::from(!model.fits());
+        }
+    }
+    assert!(spreads_seen > 0 && overflowed > 0, "{spreads_seen} {overflowed}");
+}
+
+/// The pictures are of the pages the sheet names, also when parent pages print, which stand after the document's own.
+#[test]
+fn the_pictures_are_of_the_pages_that_print() {
+    let mut s = session(400.0);
+    for params in [json!({"reverseOrder": true}), json!({"parentPages": true}), json!({"parentPages": true, "spreads": true, "nonPrinting": true})] {
+        let doc = print_drawn_document(&s.active().unwrap().doc, &params).unwrap();
+        let drawn = Drawn { from: Default::default(), doc, version: 0 };
+        let (layout, model) = laid_out(&mut s, params, None);
+        assert!(!model.pages.is_empty(), "{layout}");
+        for page in &model.pages {
+            assert_eq!(drawn.doc.page_name(drawn.page(page.position)), page.name, "{layout}");
+        }
+    }
+}
+
+/// The rows give the page at its own size beside the scale it prints at, the paper only when it is known, and each warning.
+#[test]
+fn the_rows_say_what_the_sheet_shows() {
+    let mut s = session(612.0);
+    let value = |model: &PreviewModel, label: &str| model.rows.iter().find(|(name, _)| name == label).map(|(_, value)| value.clone());
+    let marked = json!({"bleed": true, "marks": {"crop": true}});
+    let (_, model) = laid_out(&mut s, marked.clone(), letter(12.0));
+    assert_eq!(value(&model, "Page").unwrap(), "612 pt × 400 pt");
+    assert_ne!(value(&model, "Scale").unwrap(), "100%");
+    assert_eq!(value(&model, "Bleed").unwrap(), "9 pt");
+    assert_ne!(value(&model, "Marks").unwrap(), "None");
+    assert!(value(&model, "Paper").unwrap().starts_with("Letter"));
+    assert_eq!(value(&model, "Warning:"), None);
+    assert!(model.readout.contains("Letter") && model.readout.contains("Composite"), "{}", model.readout);
+
+    // Without shrinking, the marks miss the paper: a row says so, and no note, as craft-print has its own.
+    let mut exact = marked;
+    exact["scaling"] = json!("exact");
+    let (_, model) = laid_out(&mut s, exact, letter(12.0));
+    assert_eq!(value(&model, "Scale").unwrap(), "100%");
+    assert!(value(&model, "Warning:").unwrap().contains("do not fit"));
+    assert!(model.notes.is_empty(), "{:?}", model.notes);
+
+    let (_, model) = laid_out(&mut s, json!({}), None);
+    assert_eq!((value(&model, "Paper"), value(&model, "Printable area"), value(&model, "Bleed").unwrap()), (None, None, "None".to_owned()));
+    assert!(value(&model, "Warning:").unwrap().contains("not known") && model.notes.len() == 1, "{:?}", model.notes);
+}
+
+/// A change is said once, a second one right after it only when the pause is over, and one that is undone meanwhile not at
+/// all.
+#[test]
+fn announcements_keep_their_distance() {
+    let mut said = Said::default();
+    assert_eq!(said.news(0.0, 3, true), News::None, "the first sheet, which fits, is no news");
+    assert_eq!(said.news(0.1, 3, false), News::Now { sheet: false, fit: true });
+    assert_eq!(said.news(0.2, 3, false), News::None);
+    assert!(matches!(said.news(0.3, 4, false), News::Later(wait) if wait > 0.0));
+    assert_eq!(said.news(0.4, 3, false), News::None, "back where it was");
+    assert!(matches!(said.news(0.5, 4, true), News::Later(_)));
+    assert_eq!(said.news(1.0, 4, true), News::Now { sheet: true, fit: true });
+    // Another range starts over at a sheet nobody stepped to.
+    said.sheet = None;
+    assert_eq!(said.news(2.0, 1, true), News::None);
+}
+
+/// Whether a node of the dialog has `text` in its name or value.
+fn says(h: &Harness, text: &str) -> bool {
+    let has = |node: &egui_kittest::Node<'_>| {
+        let node = node.accesskit_node();
+        node.label().is_some_and(|name| name.contains(text)) || node.value().is_some_and(|value| value.contains(text))
+    };
+    h.query_all(egui_kittest::kittest::By::new()).any(|node| has(&node))
+}
+
+fn set(h: &mut Harness, key: &str, value: Value) {
+    h.state_mut().ui.dialog.as_mut().unwrap().set_field(key, value);
+    kit::steps(h, 3);
+}
+
+/// The pager steps through the job's sheets, another range starts at its first one, and a range that is refused shows the
+/// reason in place of the sheet until it is right again.
+#[test]
+fn the_pager_and_a_refused_range() {
+    let mut app = kit::app(6, true);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    assert!(says(&h, "sheet 1 of 6: page 1"));
+    set(&mut h, "spreads", json!(true));
+    assert!(says(&h, "sheet 1 of 4: page 1"));
+    kit::click(&mut h, &[Role::Button], "Next", 0);
+    kit::click(&mut h, &[Role::Button], "Next", 0);
+    assert!(says(&h, "sheet 3 of 4: pages 4–5"));
+    assert_eq!(kit::draft(&h).fields[SHEET], 3);
+
+    set(&mut h, "range", json!("range"));
+    set(&mut h, "pages", json!("4-6"));
+    assert!(says(&h, "sheet 1 of 2: pages 4–5"), "a new range starts at its first sheet");
+    set(&mut h, "pages", json!("99"));
+    assert!(says(&h, "No preview:") && !says(&h, "sheet 1 of"));
+    set(&mut h, "pages", json!("2"));
+    assert!(!says(&h, "No preview:") && says(&h, "sheet 1 of 1"));
+
+    set(&mut h, SHEET, json!(50));
+    assert_eq!(kit::draft(&h).fields[SHEET], 1, "a sheet past the last one is the last one");
+}
+
+/// A sheet that stops fitting the printer's paper, and one that fits again, is announced once each.
+#[cfg(unix)]
+#[test]
+fn a_sheet_that_does_not_fit_is_announced() {
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    let size = app.session.active().unwrap().doc.page(0).map(|page| (page.width, page.height)).unwrap();
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.fields.insert("printers".into(), json!(["Office"]));
+    d.fields.insert("printer".into(), json!("Office"));
+    d.fields.insert("scaling".into(), json!("exact"));
+    d.print_queue = crate::dialogs::print_controls::QueueDraft::answered("Office", Vec::new()).offering("Own", size, [0.0; 4]);
+    let mut h = kit::harness(app);
+    let heard = |h: &mut Harness, marks: bool| {
+        let _ = craft_ui::runtime::frame::take_output(&h.ctx);
+        h.state_mut().ui.dialog.as_mut().unwrap().set_field("marksCrop", json!(marks));
+        let mut out: Vec<String> = Vec::new();
+        for _ in 0..8 {
+            kit::steps(h, 1);
+            out.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
+        }
+        out
+    };
+    assert!(says(&h, "Own · Composite"));
+    assert_eq!(heard(&mut h, true), ["The page does not fit the paper"]);
+    assert_eq!(heard(&mut h, false), ["The page fits"]);
+}

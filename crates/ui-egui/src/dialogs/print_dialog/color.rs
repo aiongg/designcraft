@@ -21,8 +21,13 @@ use crate::i18n::tr;
 pub(super) const SECTION: SectionSpec =
     SectionSpec { keys: &["colorManagement"], seed, params, check, announcement, ..SectionSpec::new("colorManagement", "Color Management", rows) };
 
-const MODES: [(&str, &str); 4] =
-    [("unchanged", "Composite Leave Unchanged"), ("gray", "Composite Gray"), ("rgb", "Composite RGB"), ("cmyk", "Composite CMYK")];
+const MODES: [(&str, &str); 5] = [
+    ("unchanged", "Composite Leave Unchanged"),
+    ("gray", "Composite Gray"),
+    ("rgb", "Composite RGB"),
+    ("cmyk", "Composite CMYK"),
+    ("separations", "Separations"),
+];
 const HANDLING: [(&str, &str); 2] = [("app", "Let DesignCraft Determine Colors"), ("printer", "Let Printer Determine Colors")];
 
 fn line(lang: &str, key: &str, text: &str) -> Param {

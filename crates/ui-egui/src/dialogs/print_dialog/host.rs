@@ -13,7 +13,8 @@ use craft_ui_widgets::display::Text;
 use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
-use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, listed, system_printer};
+use super::preview::{self, Preview};
+use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, general, listed, separations, system_printer};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, marks_bleed};
 
@@ -21,6 +22,7 @@ use crate::dialogs::{Dialog, marks_bleed};
 #[derive(Default)]
 pub(crate) struct Runtime {
     dialogs: DialogHost,
+    preview: Preview,
 }
 
 impl Runtime {
@@ -32,6 +34,7 @@ impl Runtime {
     fn close(&mut self, ctx: &egui::Context) {
         self.dialogs.cancel::<HostedPrint>(ctx);
         let _ = self.dialogs.take::<HostedPrint>();
+        self.preview = Preview::default();
     }
 }
 
@@ -40,7 +43,8 @@ const RENAMED: &[(&str, &str)] = &[("printDialog.done", "Save")];
 
 /// Draft fields that no row has under their own name: the hosted dialog gets the others. The printer options' rows have
 /// one key each ([`advanced::row_key`]).
-const OWN_FIELDS: [&str; 9] = ["driverOptions", "printers", "defaultPrinter", "printer", "section", "status", "statusSection", SAVE, super::CARRIED];
+const OWN_FIELDS: [&str; 10] =
+    ["driverOptions", "printers", "defaultPrinter", "printer", "section", "status", "statusSection", SAVE, super::CARRIED, preview::SHEET];
 
 /// `options`, as (id, i18n key), for a choice or radio row.
 pub(super) fn choice(lang: &str, options: &[(&str, &str)], kind: fn(Vec<(String, Label)>, Option<String>) -> ParamKind) -> ParamKind {
@@ -59,6 +63,9 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     settle(&mut d, ctx);
+    if let Some(said) = separations::settle(app, &mut d) {
+        announce(ctx, said, Politeness::Polite);
+    }
     let status = tr(&d.s("status"));
     if std::mem::take(&mut d.announce_status) && !status.is_empty() {
         announce(ctx, status.clone(), Politeness::Polite);
@@ -88,6 +95,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         // The first pass would ask for the printers, which the draft opened with.
         let _ = hosted.take_refresh();
         host.dialogs.open_in(ctx, hosted);
+        host.preview = Preview::default();
     }
     let Some(hosted) = host.dialogs.get_mut::<HostedPrint>() else { return };
     // A refusal of Print or Save already stands under the rows.
@@ -110,6 +118,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     state.settings.destination = Destination::Printer(d.s("printer"));
     fields.clone_into(hosted.fields_mut());
     let _ = hosted.set_json_field(ctx, "section", json!(tr(current.label)));
+    host.preview.show_in(app, ctx, &mut d, hosted);
 
     let words = crate::framework_host::words_with(&lang, RENAMED);
     let direction = if crate::i18n::is_rtl(&lang) { Direction::Rtl } else { Direction::Ltr };
@@ -128,11 +137,13 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         );
     });
     if host.dialogs.take::<HostedPrint>().is_some() {
+        host.preview = Preview::default();
         app.ui.dialog = Some(d);
         return crate::dialogs::cancel(app);
     }
 
     let Some(hosted) = host.dialogs.get_mut::<HostedPrint>() else { return };
+    host.preview.take_from(ctx, &mut d, hosted);
     let now = hosted.fields().clone();
     if fields.bool("spreads") != Some(true)
         && now.bool("spreads") == Some(true)
@@ -164,8 +175,15 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     }
     if let Some(id) = hosted.requests_mut().take_action() {
         (current.action)(app, &mut d, &id);
+        // The action opened another dialog, which holds this draft.
+        if app.ui.dialog.as_ref().is_some_and(|open| open.id != ID) {
+            return host.close(ctx);
+        }
         d.fields.remove("status");
         ctx.request_repaint();
+    }
+    if let Some(said) = general::range_announcement(app, &before, &d) {
+        announce(ctx, said, Politeness::Polite);
     }
     let shown = hosted.json_fields().and_then(|fields| fields["section"].as_str().map(str::to_owned));
     if let Some(picked) = specs.iter().find(|spec| Some(tr(spec.label)) == shown).filter(|spec| spec.id != current.id) {
@@ -206,8 +224,15 @@ fn settle(d: &mut Dialog, ctx: &egui::Context) {
         if !papers.is_empty() && !papers.iter().any(|(key, _)| *key == paper) {
             d.fields.remove("media");
         }
+        let paper = d.s("media");
+        d.print_queue.poll_margins(ctx, &paper);
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let printer = d.s("printer");
+        d.print_driver.poll_paper(ctx, &printer);
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = ctx;
 }
 

@@ -199,6 +199,28 @@ fn the_layout_is_the_sent_pdf_on_its_paper() {
     assert!(fitted > 0 && cut_off > 0, "{fitted} {cut_off}");
 }
 
+/// Flip turns the whole output page over: every rectangle changes sides within the page's box, which stays.
+#[test]
+fn a_flipped_sheet_changes_sides() {
+    let mut s = session((400.0, 300.0), 3, true);
+    let mut boxes = |flip: &str| {
+        let p = json!({"colorMode": "gray", "flip": flip, "spreads": true, "bleed": true, "previewSheet": 2, "paperSize": [612, 792]});
+        let sheet = s.execute("file.printLayout", &p).unwrap()["sheets"][0].clone();
+        let pages = rects(&sheet["pageBoxes"]);
+        (rect(&sheet["content"]), [rect(&sheet["trim"]), rect(&sheet["bleed"]), pages[0], pages[1]])
+    };
+    let (content, straight) = boxes("none");
+    for (flip, x, y) in [("horizontal", true, false), ("vertical", false, true), ("both", true, true)] {
+        let (same, flipped) = boxes(flip);
+        assert!(near(same, content), "{flip}");
+        for (r, was) in flipped.into_iter().zip(straight) {
+            let (x0, x1) = if x { (content.x0 + content.x1 - was.x1, content.x0 + content.x1 - was.x0) } else { (was.x0, was.x1) };
+            let (y0, y1) = if y { (content.y0 + content.y1 - was.y1, content.y0 + content.y1 - was.y0) } else { (was.y0, was.y1) };
+            assert!(near(r, Rect::new(x0, y0, x1, y1)), "{flip}: {r:?} was {was:?}");
+        }
+    }
+}
+
 /// The layout counts the sheets the job has, for each choice of pages, and what one refuses the other refuses.
 #[test]
 fn the_layout_counts_the_sheets_of_the_job() {

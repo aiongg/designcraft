@@ -133,6 +133,9 @@ pub struct Dialog {
     /// What the Preferences window keeps between passes: the picked page, the search and the opening values.
     #[serde(skip)]
     preferences: Option<Box<preferences::Shell>>,
+    /// The dialog this one was opened from, which comes back when this one closes.
+    #[serde(skip)]
+    pub(crate) held: Option<Box<Dialog>>,
     #[cfg(windows)]
     #[serde(skip)]
     print_driver: print_controls::DriverDraft,
@@ -255,6 +258,7 @@ impl Dialog {
             announce_status: false,
             move_pages_source: None,
             preferences: None,
+            held: None,
             #[cfg(windows)]
             print_driver: Default::default(),
             #[cfg(unix)]
