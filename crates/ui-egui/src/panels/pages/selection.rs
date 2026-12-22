@@ -335,9 +335,10 @@ pub(crate) fn select_parent(app: &mut DesignApp, id: Option<SpreadId>) {
     pick_parents(app, id.map_or_else(Selection::default, Selection::single));
 }
 
-/// Selects the parents `ids`, as a panel command does; the last is the lead.
+/// Selects the parents `ids`, as a panel command does; the last is the lead, and the focused row of the parents list.
 pub(crate) fn select_parents(app: &mut DesignApp, ids: Vec<SpreadId>) {
     let (lead, anchor) = (ids.last().copied(), ids.first().copied());
+    app.ui.pages_parent_focus = lead;
     pick_parents(app, Selection::new(ids, lead, anchor));
 }
 

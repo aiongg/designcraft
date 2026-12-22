@@ -550,7 +550,7 @@ fn confirm_new_parent(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> 
         }),
     )?;
     if let Some(id) = made.get("id").and_then(Value::as_u64).map(designcraft_doc::SpreadId) {
-        crate::panels::pages::select_parent(app, Some(id));
+        crate::panels::pages::select_parents(app, vec![id]);
     }
     Ok(made)
 }

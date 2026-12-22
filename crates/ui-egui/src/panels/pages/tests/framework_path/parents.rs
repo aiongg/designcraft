@@ -103,6 +103,52 @@ fn the_delete_key_deletes_the_selected_parents() {
     }
 }
 
+/// The Delete key deletes the parents that show as selected, also when the one with the focus was taken out of the
+/// selection or a command selected others. With none selected it deletes the focused one.
+#[test]
+fn the_delete_key_spares_a_focused_parent_that_is_not_selected() {
+    for vertical in [true, false] {
+        let mut h = panel(2, false, 4, vertical);
+        click(&mut h, "A-Parent");
+        click_mods(&mut h, "C-Parent", Modifiers::SHIFT);
+        click_mods(&mut h, "B-Parent", Modifiers::COMMAND);
+        assert_eq!(chosen(&h), "AC");
+        key(&mut h, Key::Delete);
+        assert_eq!(prefixes(&h), "BD", "list: {vertical}");
+
+        let mut h = panel(2, false, 3, vertical);
+        for (command, left) in [("layout.parents.selectUnused", "A"), ("layout.parents.duplicate", "ABC"), ("layout.parents.fromSpread", "ABC")] {
+            click(&mut h, "A-Parent");
+            crate::menus::activate(h.state_mut(), command, &serde_json::Value::Null);
+            steps(&mut h, 4);
+            assert_ne!(chosen(&h), "A", "{command}");
+            key(&mut h, Key::Delete);
+            assert_eq!((prefixes(&h).as_str(), applied(&h).as_str()), (left, "AA"), "{command}, list: {vertical}");
+            while prefixes(&h) != "ABC" {
+                undo(&mut h);
+            }
+        }
+
+        click(&mut h, "B-Parent");
+        click_mods(&mut h, "B-Parent", Modifiers::COMMAND);
+        assert_eq!(chosen(&h), "");
+        key(&mut h, Key::Delete);
+        assert_eq!(prefixes(&h), "AC", "the focused one, list: {vertical}");
+    }
+}
+
+/// The arrow keys go on from the parent a command selected.
+#[test]
+fn the_focused_row_follows_a_command_that_selects_parents() {
+    let mut h = panel(2, false, 3, true);
+    click(&mut h, "A-Parent");
+    crate::menus::activate(h.state_mut(), "layout.parents.duplicate", &serde_json::Value::Null);
+    steps(&mut h, 4);
+    assert_eq!(chosen(&h), "D");
+    key(&mut h, Key::ArrowUp);
+    assert_eq!(chosen(&h), "C");
+}
+
 /// Enter on the focused parent does what a click does with the same keys held: a range with Shift, a toggle with Cmd,
 /// and with Alt the selected parent is based on the focused one.
 #[test]
