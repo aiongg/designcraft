@@ -397,7 +397,7 @@ fn say_fixed(app: &mut DesignApp, seen: &mut Option<Seen>, doc: DocKey, found: O
         && before.doc == doc
         && before.rules == now.rules
     {
-        let gone: Vec<&str> = before.kinds.difference(&now.kinds).map(|kind| tr(&app.ui.language, label_of(*kind))).collect();
+        let gone: Vec<&str> = before.kinds.difference(&now.kinds).map(|kind| tr(&app.ui.language, label_of(kind))).collect();
         if !gone.is_empty() {
             let message = tr(&app.ui.language, "{kind} fixed").replace("{kind}", &gone.join(", "));
             app.status_announced(message);
@@ -602,6 +602,7 @@ fn info(app: &DesignApp, ui: &mut Ui, state: &mut PanelState, doc: DocKey, tree:
 
 /// The Pages field and, under it, why its text names no pages.
 fn page_field(app: &DesignApp, ui: &mut Ui, range: &mut PageRange, doc: DocKey, error: Option<String>, enabled: bool) {
+    use craft_ui::contract::ShowContainer as _;
     let lang = app.ui.language.as_str();
     let mut text = range.text.clone();
     let mut restore = false;

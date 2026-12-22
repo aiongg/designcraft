@@ -4,9 +4,8 @@
 use std::collections::BTreeSet;
 
 use designcraft_compose::Cache;
-use designcraft_doc::{
-    Align, CharAttrs, Document, Leading, NewDocument, ParaAttrs, ParaFormat, ParagraphStyle, SpreadRef, is_story_marker, page::Margins,
-};
+use designcraft_doc::build::NewDocument;
+use designcraft_doc::{Align, CharAttrs, Document, Leading, ParaAttrs, ParaFormat, ParagraphStyle, SpreadRef, is_story_marker, page::Margins};
 use designcraft_fonts::FontDb;
 use serde_json::json;
 
