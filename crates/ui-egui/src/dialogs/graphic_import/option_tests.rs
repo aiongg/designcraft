@@ -253,6 +253,41 @@ fn enter_places_the_file_from_where_the_dialog_opens() {
     }
 }
 
+/// Each file is read out by name once, as its dialog opens, with its place among several: not again when an option changes
+/// or when the file has changed on disk and the dialog shows it anew.
+#[test]
+fn each_file_is_read_out_once_as_its_dialog_opens() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, bytes: Vec<u8>| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_string_lossy().to_string()
+    };
+    let paths = vec![file("photo.psd", layered_psd()), file("cut.tif", tiff(true))];
+    let asked = |paths: Vec<String>| {
+        let mut app = kit::app(1, false);
+        app.ui.place_options.show_import_options = true;
+        app.place_paths(paths).unwrap();
+        kit::harness(app)
+    };
+    let named = |h: &Harness<'_, DesignApp>| -> Vec<String> {
+        let said = craft_ui::runtime::frame::take_output(&h.ctx).announcements;
+        said.into_iter().filter(|text| text.contains("photo.psd") || text.contains("cut.tif")).collect()
+    };
+    let mut h = asked(paths.clone());
+    assert_eq!(named(&h), ["photo.psd, 1 of 2"]);
+    kit::click(&mut h, CHECK, "Show Preview", 0);
+    assert!(named(&h).is_empty(), "an option changed");
+    kit::click(&mut h, BUTTON, "OK", 0);
+    assert_eq!(named(&h), ["cut.tif, 2 of 2"]);
+    file("cut.tif", tiff(false));
+    kit::click(&mut h, BUTTON, "OK", 0);
+    assert_eq!(kit::draft(&h).s("status"), FILE_CHANGED);
+    assert!(named(&h).is_empty(), "the same dialog");
+
+    assert_eq!(named(&asked(paths[1..].to_vec())), ["cut.tif"], "a file alone");
+}
+
 /// The dialog says why the channel chosen gives no clipping path, with the preview off too, and stops saying it once
 /// nothing is clipped to that channel. OK stays on.
 #[test]

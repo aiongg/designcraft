@@ -426,7 +426,10 @@ fn read_again(app: &mut DesignApp, d: &mut Dialog, source: &Source) -> Result<()
         return Ok(());
     }
     reopen(app, d, source, info);
-    app.import_preview = Some(Preview::new(job(d), Some(source.clone())));
+    let said_file = app.import_preview.as_ref().is_some_and(|preview| preview.job == job(d) && preview.said_file);
+    let mut preview = Preview::new(job(d), Some(source.clone()));
+    preview.said_file = said_file;
+    app.import_preview = Some(preview);
     Err(FILE_CHANGED.into())
 }
 
@@ -556,6 +559,7 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         d.fields.remove("status");
     }
     let left = preview.left_out(app);
+    announce_file(app, ui, d, &mut preview);
     announce_changes(ui, d, &facts, &lang, &mut preview, &left);
     app.import_preview = Some(preview);
     None
@@ -568,6 +572,26 @@ fn note(d: &Dialog, preview: &Preview, lang: &str) -> String {
         Some(reason) => tr(lang, "No clipping path: {reason}").replace("{reason}", tr(lang, reason)),
         None => image::note(d).map_or_else(String::new, |note| tr(lang, note).to_string()),
     }
+}
+
+/// Reads out which file the dialog is about, once: the focus lands on a control that doesn't name it.
+fn announce_file(app: &DesignApp, ui: &Ui, d: &Dialog, preview: &mut Preview) {
+    if preview.said_file || ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
+        return;
+    }
+    preview.said_file = true;
+    let name = if d.fields.contains_key("path") { Source::Path(d.s("path")).name() } else { d.s("name") };
+    if name.is_empty() {
+        return;
+    }
+    let text = match app.import_turn(d) {
+        Some((turn, count)) => tr(&app.ui.language, "{name}, {n} of {count}")
+            .replace("{n}", &turn.to_string())
+            .replace("{count}", &count.to_string())
+            .replace("{name}", &name),
+        None => name,
+    };
+    announce(ui.ctx(), text, Politeness::Polite);
 }
 
 /// Reads out the page turned to, a new reason why OK is off, a new note on the choices and what the Layers tab, while it is

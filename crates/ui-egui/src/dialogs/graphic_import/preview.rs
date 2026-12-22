@@ -210,6 +210,8 @@ pub(crate) struct Preview {
     unavailable: Option<String>,
     /// The clipping path tried last, and why the picture can't have it.
     pub(super) clip: Option<(Clip, Option<String>)>,
+    /// The file was read out, which its dialog does once.
+    pub(super) said_file: bool,
     /// What was read out last: the page turned to, why OK is off, the note on the choices and what the Layers tab says.
     pub(super) said_page: Option<u32>,
     pub(super) said_reason: String,
@@ -281,6 +283,7 @@ impl Preview {
             left: LeftOut::default(),
             unavailable: None,
             clip: None,
+            said_file: false,
             said_page: None,
             said_reason: String::new(),
             said_note: String::new(),

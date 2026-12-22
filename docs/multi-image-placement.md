@@ -40,7 +40,7 @@ With **Show Import Options** on, a dialog opens for each PDF, .ai, PSD, TIFF, JP
 
 The dialog opens on the page number, or on OK when the file has no pages to choose, so Enter places the file as it is.
 
-Several files ask one at a time, in their order. OK places the file and Cancel skips it; either goes on to the next file. A file that can't be placed is left out too, and named with the reason at the end. A file you place or drop while a dialog is open waits its turn after the others. Closing the document ends them all.
+Several files ask one at a time, in their order. A screen reader is told the file's name as its dialog opens, and which of the files it is ("photo.psd, 2 of 5"). OK places the file and Cancel skips it; either goes on to the next file. A file that can't be placed is left out too, and named with the reason at the end. A file you place or drop while a dialog is open waits its turn after the others. Closing the document ends them all.
 
 With the option off nothing asks: a PDF or .ai file of several pages gives its first page, with the crop you last chose for that format, and the status line says how to choose another.
 

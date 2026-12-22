@@ -148,6 +148,8 @@ pub(crate) struct Asking {
 #[derive(Default)]
 pub(crate) struct ImportQueue {
     waiting: VecDeque<Entry>,
+    /// How many files had their turn since the queue last ended, with the one whose options are open.
+    taken: usize,
     asking: Option<Asking>,
     /// The number of the last dialog opened for a file.
     jobs: u64,
@@ -166,6 +168,19 @@ impl ImportQueue {
     /// Whether `d` is the dialog of the file the queue waits for.
     fn owns(&self, d: &dialogs::Dialog) -> bool {
         self.asking.as_ref().is_some_and(|asking| d.fields.get(JOB).and_then(Value::as_u64) == Some(asking.job))
+    }
+
+    /// The next file, whose turn it is.
+    fn take_next(&mut self) -> Option<Entry> {
+        let next = self.waiting.pop_front()?;
+        self.taken = self.taken.saturating_add(1);
+        Some(next)
+    }
+
+    /// Has `entry`, taken last, wait for its turn again.
+    fn put_back(&mut self, entry: Entry) {
+        self.taken = self.taken.saturating_sub(1);
+        self.waiting.push_front(entry);
     }
 
     /// A number for the next import options dialog.
@@ -355,15 +370,15 @@ impl DesignApp {
         let mut last = Value::Null;
         let mut failed: Option<String> = None;
         while self.imports.asking.is_none()
-            && let Some(entry) = self.imports.waiting.pop_front()
+            && let Some(entry) = self.imports.take_next()
         {
             if entry.roots.is_none() && file_access::current().is_some() {
-                self.imports.waiting.push_front(entry);
+                self.imports.put_back(entry);
                 self.look_again();
                 return failed.map_or_else(|| Ok(self.agents_waiting().unwrap_or(last)), Err);
             }
             if self.ui.dialog.is_some() && !entry.over_dialog {
-                self.imports.waiting.push_front(entry);
+                self.imports.put_back(entry);
                 self.refuse_waiting();
                 break;
             }
@@ -402,6 +417,7 @@ impl DesignApp {
             let persons = asking.roots.is_none();
             return Ok(self.agents_waiting().filter(|_| persons).unwrap_or(last));
         }
+        self.imports.taken = 0;
         let nothing_placed = std::mem::take(&mut self.imports.placed) == 0;
         let refused = std::mem::take(&mut self.imports.refused);
         let warnings = std::mem::take(&mut self.imports.warnings);
@@ -516,7 +532,7 @@ impl DesignApp {
     fn take_group(&mut self, first: String, document: Option<u64>, batch: Option<u64>, roots: Option<&Arc<AutomationRoots>>) -> Vec<Value> {
         let mut files = vec![json!({"path": first})];
         while let Some(path) = self.imports.waiting.front().and_then(|next| next.grouped_path(document, batch, roots)).map(str::to_string) {
-            self.imports.waiting.pop_front();
+            self.imports.take_next();
             files.push(json!({"path": path}));
         }
         files
@@ -578,7 +594,7 @@ impl DesignApp {
                 _ => false,
             };
             while self.imports.waiting.front().is_some_and(same) {
-                if let Some(Entry { file: Incoming::Delivered { file, .. }, .. }) = self.imports.waiting.pop_front() {
+                if let Some(Entry { file: Incoming::Delivered { file, .. }, .. }) = self.imports.take_next() {
                     group.push(file);
                 }
             }
@@ -837,6 +853,13 @@ impl DesignApp {
             self.end_imports();
         }
         self.look_again();
+    }
+
+    /// Which file of how many `d` asks about, counted from 1, when it is one of several that came or wait together.
+    pub(crate) fn import_turn(&self, d: &dialogs::Dialog) -> Option<(usize, usize)> {
+        let turn = self.imports.taken;
+        let count = turn.saturating_add(self.imports.waiting.len());
+        (self.imports.owns(d) && turn > 0 && count > 1).then_some((turn, count))
     }
 
     /// Whether `d` is the dialog a waiting file opened.
