@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use super::color::ColorMode;
 use crate::Result;
 use crate::cmd::{bad, str_param};
 
@@ -58,7 +59,7 @@ pub(crate) fn build_job(id: &str, p: &Value, title: String, backend: Option<craf
         },
         Some(_) => return Err(bad(id, "`scaling` must be a string (shrinkToFit, exact)")),
     };
-    let grayscale = bool_opt(id, p, "grayscale", false)?;
+    let mode = ColorMode::resolve(id, p)?;
     let mut options = match p.get("driverOptions") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Object(map)) => {
@@ -103,7 +104,9 @@ pub(crate) fn build_job(id: &str, p: &Value, title: String, backend: Option<craf
         }
         options.push(("media".into(), media.into()));
     }
-    Ok(craft_print::Job { printer, copies, collate, duplex, scaling, grayscale, title, options, ..craft_print::Job::default() })
+    let mut job = craft_print::Job { printer, copies, collate, duplex, scaling, title, options, ..craft_print::Job::default() };
+    mode.request(&mut job);
+    Ok(job)
 }
 
 /// The job the Print dialog's fields ask for, without looking up printers or exporting the document.
