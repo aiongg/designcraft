@@ -62,6 +62,8 @@ mod structure;
 mod style_delete;
 mod style_groups;
 mod style_load_save;
+#[cfg(not(target_arch = "wasm32"))]
+mod swatch_files;
 mod swatch_list;
 mod swatch_tints;
 mod table_layout;
