@@ -162,6 +162,7 @@ impl Default for RenderOptions {
             highlight_hj: false,
             highlight_keeps: false,
             highlight_custom_tracking: false,
+            highlight_substituted_glyphs: false,
             condition_indicators: false,
             note_indicators: false,
             change_markup: false,

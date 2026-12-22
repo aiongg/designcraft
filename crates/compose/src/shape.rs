@@ -88,6 +88,22 @@ pub struct Glyph {
     /// The zero-width stand-in of one character of hidden conditional text or a tracked
     /// deletion (see [`HIDDEN`]); a typed U+2060 is not one.
     pub hidden_text: bool,
+    pub marks: GlyphMarks,
+}
+
+/// What the screen highlights point out about one glyph, whatever run it is in (Preferences ›
+/// Composition › Highlight). Set where the glyph is chosen and carried to
+/// [`crate::PlacedGlyph::marks`]; no part of the composition reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GlyphMarks {
+    /// The face the text is set in, when it lacks the character and a fallback font draws it.
+    pub substituted_for: Option<FaceRef>,
+}
+
+/// Characters that show nothing (zero-width spaces, joiners, directional marks, variation
+/// selectors): a font without them lacks nothing the reader sees.
+fn shows_nothing(c: char) -> bool {
+    matches!(c, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}')
 }
 
 impl Glyph {
@@ -627,6 +643,7 @@ fn shape_pieces(input: &ShapeInput<'_, '_>, table: &mut StyleTable<'_>, pieces: 
                     let style = table.intern(db, &props);
                     let env = table.env_for(first.env, style);
                     let face = db.face(&props.font_family, &props.font_style);
+                    let from = glyphs.len();
                     shape_segment(
                         db,
                         &story.text,
@@ -639,6 +656,7 @@ fn shape_pieces(input: &ShapeInput<'_, '_>, table: &mut StyleTable<'_>, pieces: 
                         &mut glyphs,
                         sub.upright(),
                     );
+                    mark_substituted(&face, glyphs.get_mut(from..).unwrap_or_default());
                 }
                 for (index, glyph) in glyphs[begin..].iter_mut().enumerate() {
                     glyph.len = if index == 0 { first.range.len() } else { 0 };
@@ -914,6 +932,7 @@ fn shape_run_raw(
     out: &mut Vec<Glyph>,
 ) {
     let primary = db.face(&p.font_family, &p.font_style);
+    let begin = out.len();
     // The language picks the fallback for CJK characters the primary font lacks. Without
     // fallback, the primary font sets them: the shaper gives its .notdef (glyph 0).
     let lang = designcraft_doc::language_tag(&p.language);
@@ -1089,6 +1108,15 @@ fn shape_run_raw(
         }
     }
     flush(seg_start, range.end, &seg_face, out);
+    mark_substituted(&primary, out.get_mut(begin..).unwrap_or_default());
+}
+
+/// Marks the glyphs of `run`, text set in `primary`, that another face draws.
+fn mark_substituted(primary: &Arc<FontFace>, run: &mut [Glyph]) {
+    let primary = FaceRef::of(primary);
+    for g in run.iter_mut().filter(|g| g.face != primary && g.gid != 0 && !shows_nothing(g.rendered_char)) {
+        g.marks.substituted_for = Some(primary);
+    }
 }
 
 type WordMap = HashMap<Box<str>, Arc<[ShapedGlyph]>>;
@@ -1453,6 +1481,7 @@ fn control_glyph(face: &Arc<FontFace>, p: &CharProps, auto_leading: TypeEnv, sty
         upright: false,
         list_label: false,
         hidden_text: false,
+        marks: GlyphMarks::default(),
     }
 }
 
@@ -1734,6 +1763,7 @@ fn shape_segment(
             upright: up,
             list_label: false,
             hidden_text: false,
+            marks: GlyphMarks::default(),
         });
     }
 }

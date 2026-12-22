@@ -6,6 +6,7 @@ use super::*;
 
 mod framegrid;
 mod hyphen_ranks;
+mod para_grid;
 mod para_rules;
 
 #[test]
@@ -13735,7 +13736,8 @@ fn rotated_frames_skip_the_document_baseline_grid() {
         assert_eq!(all_lines(&cs_upright_grid).len(), 3);
     }
 
-    // 180°, arbitrary angles, vertical flip, and degenerate/non-finite transforms skip the grid.
+    // Arbitrary angles and degenerate/non-finite transforms skip the grid, 180° and a vertical flip only under the first
+    // composition rules.
     for (label, xf) in [
         ("180", Affine::rotate(std::f64::consts::PI)),
         ("1.75 deg", Affine::rotate(1.75_f64.to_radians())),
@@ -13745,9 +13747,13 @@ fn rotated_frames_skip_the_document_baseline_grid() {
         ("zero yy", Affine::scale_non_uniform(1.0, 0.0)),
         ("nan", Affine::new([f64::NAN, 0.0, 0.0, 1.0, 0.0, 0.0])),
     ] {
-        let mut d = new_doc();
-        let (_, sid) = add_frame(&mut d, 150.0, 66.0, five, 12.0, GridAlign::AllLines, Affine::translate((100.0, 100.0)) * xf);
-        assert_eq!(frame_specs(&d, sid)[0].grid, None, "{label} must not use document grid");
+        for revision in [1, 2] {
+            let mut d = new_doc();
+            d.settings.composition_revision = revision;
+            let (_, sid) = add_frame(&mut d, 150.0, 66.0, five, 12.0, GridAlign::AllLines, Affine::translate((100.0, 100.0)) * xf);
+            let takes = revision == 2 && matches!(label, "180" | "flipped y");
+            assert_eq!(frame_specs(&d, sid)[0].grid.is_some(), takes, "{label} at revision {revision}");
+        }
     }
 
     // Rotated parent group: upright child inside 90° group skips grid; -90° child inside +90° group aligns.

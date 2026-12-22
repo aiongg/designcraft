@@ -303,16 +303,27 @@ fn path_note_marks(st: &designcraft_doc::Story, ft: &FrameText, path: &BezPath, 
     note_anchors(st, ft).filter_map(|(l, g)| Some(map.place(g.x)? * note_hourglass(l, g.x))).collect()
 }
 
+/// Preferences › Composition › Highlight colours of single glyphs. Track Changes' added text is blue.
+const SUBSTITUTED_FONT_COLOR: [u8; 3] = [255, 166, 214];
+const CUSTOM_TRACKING_COLOR: [u8; 3] = [176, 236, 176];
+const SUBSTITUTED_GLYPH_COLOR: [u8; 3] = [208, 184, 255];
+
+/// A band of `color` behind each glyph of the frame that `marked` picks: its advance wide, as
+/// tall as its line. The lines are in the space of the context's transform.
+fn highlight_glyphs(ctx: &mut RenderContext, ft: &FrameText, color: [u8; 3], marked: impl Fn(&designcraft_compose::PlacedGlyph) -> bool) {
+    ctx.set_paint(screen_color(color, 255));
+    for l in &ft.lines {
+        for g in l.glyphs.iter().filter(|g| g.adv > 0.0 && marked(g)) {
+            ctx.fill_rect(&kurbo::Rect::new(g.x, l.baseline - l.ascent, g.x + g.adv, l.baseline + l.descent));
+        }
+    }
+}
+
 fn draw_text_indicators(ctx: &mut RenderContext, f: &Frame, cs: &ComposedStory, ft: &FrameText, m: Affine) {
     // Text in fonts that aren't installed: pink behind the glyphs (screen only).
     if f.opts.highlight_missing_fonts && cs.styles.iter().any(|s| s.missing_font) {
         ctx.set_transform(m);
-        ctx.set_paint(screen_color([255, 166, 214], 255));
-        for l in &ft.lines {
-            for g in l.glyphs.iter().filter(|g| g.adv > 0.0 && cs.styles.get(g.style as usize).is_some_and(|s| s.missing_font)) {
-                ctx.fill_rect(&kurbo::Rect::new(g.x, l.baseline - l.ascent, g.x + g.adv, l.baseline + l.descent));
-            }
-        }
+        highlight_glyphs(ctx, ft, SUBSTITUTED_FONT_COLOR, |g| cs.styles.get(g.style as usize).is_some_and(|s| s.missing_font));
     }
     if f.opts.highlight_keeps && ft.lines.iter().any(|l| l.keep_violation) {
         ctx.set_transform(m);
@@ -331,12 +342,11 @@ fn draw_text_indicators(ctx: &mut RenderContext, f: &Frame, cs: &ComposedStory, 
     }
     if f.opts.highlight_custom_tracking && cs.styles.iter().any(|s| s.custom_tracking) {
         ctx.set_transform(m);
-        ctx.set_paint(screen_color([176, 236, 176], 255));
-        for l in &ft.lines {
-            for g in l.glyphs.iter().filter(|g| g.adv > 0.0 && cs.styles.get(g.style as usize).is_some_and(|s| s.custom_tracking)) {
-                ctx.fill_rect(&kurbo::Rect::new(g.x, l.baseline - l.ascent, g.x + g.adv, l.baseline + l.descent));
-            }
-        }
+        highlight_glyphs(ctx, ft, CUSTOM_TRACKING_COLOR, |g| cs.styles.get(g.style as usize).is_some_and(|s| s.custom_tracking));
+    }
+    if f.opts.highlight_substituted_glyphs {
+        ctx.set_transform(m);
+        highlight_glyphs(ctx, ft, SUBSTITUTED_GLYPH_COLOR, |g| cs.substituted_for(g).is_some());
     }
     if f.opts.tag_markers && cs.styles.iter().any(|s| s.xml_tag.is_some()) {
         ctx.set_transform(m);
