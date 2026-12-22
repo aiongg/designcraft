@@ -284,6 +284,8 @@ pub struct Preview {
     pub last_ms: f64,
     /// The pixels per point the canvas last drew at (0 before it drew).
     ppp: f64,
+    /// The drag across the panel's eyes, from the press on one to its release.
+    pub(crate) eye_drag: Option<crate::panels::separations::EyeDrag>,
 }
 
 impl Preview {
