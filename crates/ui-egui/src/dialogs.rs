@@ -18,6 +18,7 @@ pub(crate) mod colormgmt_forms;
 mod command_form;
 pub(crate) mod document_forms;
 pub(crate) mod export;
+pub(crate) mod export_command;
 pub(crate) mod export_forms;
 pub(crate) mod find_forms;
 mod find_glyph;
@@ -4065,6 +4066,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "userDictionary" => crate::i18n::tr(&app.ui.language, "User Dictionary"),
         "newWorkspace" => crate::i18n::tr(&app.ui.language, "New Workspace"),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "Unsaved Changes"),
+        export_command::EXPORT => crate::i18n::tr(&app.ui.language, "Export"),
+        export_command::TEXT => crate::i18n::tr(&app.ui.language, "Export Text"),
         export::QUIT | export::CLOSE | export::PROGRESS | export::DETAILS => crate::i18n::tr(&app.ui.language, export::title(d)),
         "idmlLoss" => crate::i18n::tr(&app.ui.language, "Save as IDML"),
         "deletePages" => crate::i18n::tr(&app.ui.language, "Warning"),
@@ -4141,6 +4144,8 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
     let ok_label = match d.id.as_str() {
         "colorTheme" => crate::i18n::tr(&app.ui.language, "Add to Swatches").to_string(),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
+        export_command::EXPORT => crate::i18n::tr(&app.ui.language, export_command::accept_label(d)).to_string(),
+        export_command::TEXT => crate::i18n::tr(&app.ui.language, "Export").to_string(),
         export::QUIT => crate::i18n::tr(&app.ui.language, "Wait for Exports").to_string(),
         export::CLOSE => crate::i18n::tr(&app.ui.language, "Keep Open").to_string(),
         export::PROGRESS => crate::i18n::tr(&app.ui.language, "Cancel").to_string(),
@@ -5374,8 +5379,11 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             // A cover image file named in the dialog; empty, the first page is the cover.
             let cover = d.s("coverImage");
             let cover = cover.trim();
-            let params = if cover.is_empty() { json!({}) } else { json!({"coverImage": cover}) };
-            crate::menus::export_epub(app, &params)
+            // The first page is the cover otherwise.
+            let params = if cover.is_empty() { json!({"cover": true}) } else { json!({"cover": true, "coverImage": cover}) };
+            let request =
+                crate::export_jobs::ExportRequest { command: "file.exportEpub", params, extension: "epub", dialog: Some(d), files: None, done: None };
+            app.hand_over_export(request)
         }
         "exportImages" => image_export::confirm(app, d),
         link_forms::WARNING => link_forms::confirm_warning(app, d),
@@ -5993,6 +6001,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         "footnoteOptions" => confirm_footnote_options(app, d),
         "alert" | export::PROGRESS => Ok(Value::Null),
         export::QUIT | export::CLOSE | export::DETAILS => export::confirm(app, &d),
+        export_command::EXPORT | export_command::TEXT => export_command::confirm(app, &d),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
         // Done: the manager has nothing to apply; it goes back to Export Layouts when it came from there.
