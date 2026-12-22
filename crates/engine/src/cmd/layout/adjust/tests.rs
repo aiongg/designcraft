@@ -1142,3 +1142,14 @@ fn a_picture_over_four_pages_grows_with_one_between_its_edges() {
     near(pages[3].1 - pages[0].0, 2500.0);
     near_rect(bounds(&s, id), Rect::new(pages[0].0, 0.0, pages[3].1, 800.0));
 }
+
+/// Rule 10 prefers a ruler guide to a margin at the same place, on both sides of the spine.
+#[test]
+fn objects_on_both_sides_of_a_spread_guide_on_the_spine_stay_with_it() {
+    let mut s = open(json!({"pages": 3, "facingPages": true, "width": 600, "height": 800, "margins": 0}));
+    s.execute("guide.add", &json!({"spread": 1, "orientation": "vertical", "position": 600, "spreadGuide": true})).unwrap();
+    let [left, right] = [[300.0, 100.0, 600.0, 200.0], [600.0, 100.0, 900.0, 200.0]].map(|r| frame_on(&mut s, 1, r));
+    s.execute("layout.marginsAndColumns", &json!({"margins": 36, "adjustLayout": true})).unwrap();
+    near(bounds(&s, left).x1, 600.0);
+    near(bounds(&s, right).x0, 600.0);
+}
