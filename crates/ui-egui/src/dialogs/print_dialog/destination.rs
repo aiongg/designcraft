@@ -76,6 +76,11 @@ pub(super) fn pick(app: &mut DesignApp, d: &mut Dialog, name: String) -> Option<
     Some(tr(&app.ui.language, said).to_owned())
 }
 
+/// Switches the draft to Save as PDF, as the Printer menu does.
+pub(super) fn pick_file(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
+    pick(app, d, ENTRY.to_owned())
+}
+
 /// `rows` with the printer's settings disabled while the job goes to a file.
 pub(super) fn dim(lang: &str, d: &Dialog, rows: Vec<Param>) -> Vec<Param> {
     if !to_file(d) {

@@ -6,7 +6,9 @@
 //! [`PRINT_SECTIONS`] and one file here; a new one needs both and nothing else.
 
 use craft_ui::patterns::form_dialogs::Param;
-use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION, DEFAULT_PRINT_PLATE_RESOLUTION};
+use designcraft_engine::cmd::{
+    DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION, DEFAULT_PRINT_PLATE_RESOLUTION, is_print_sequence_refusal,
+};
 use serde_json::{Map, Value, json};
 
 use super::{Dialog, link_forms, page_numbering_param};
@@ -18,6 +20,12 @@ mod destination;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod destination_tests;
+#[cfg(any(windows, test))]
+mod driver_choices;
+mod failed;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod failed_tests;
 mod general;
 mod graphics;
 pub(crate) mod host;
@@ -28,6 +36,7 @@ mod parts;
 mod pass_through;
 mod pdf_preset;
 mod preview;
+mod printer_info;
 mod separations;
 mod settings;
 mod setup;
@@ -36,6 +45,9 @@ mod summary;
 mod tests;
 mod textures;
 mod unused;
+
+#[cfg(windows)]
+pub(super) use driver_choices::copy_back;
 
 /// The dialog's id.
 pub(crate) const ID: &str = "print";
@@ -222,6 +234,7 @@ pub(super) fn forget_printer(d: &mut Dialog) {
     d.fields.remove("media");
     d.fields.remove("driverOptions");
     d.fields.remove(pass_through::FIELD);
+    d.fields.remove(host::NOTICE);
     #[cfg(windows)]
     d.forget_printer_driver();
 }
@@ -326,15 +339,24 @@ fn refuse(app: &mut DesignApp, mut d: Dialog, spec: Option<&SectionSpec>, why: S
             d.fields.remove("statusSection");
         }
     }
+    let why = plain(&why).to_owned();
     d.fields.insert("status".into(), json!(why));
     d.announce_status = true;
     app.ui.dialog = Some(d);
     Err(why)
 }
 
+/// The refusal `why` of a command without the words that name the command.
+fn plain(why: &str) -> &str {
+    why.strip_prefix("invalid parameters for `").and_then(|rest| rest.split_once("`: ")).map_or(why, |(_, message)| message)
+}
+
 /// The section whose parameter the refusal `why` names in backquotes, as commands do; `None` when
-/// it names none, or keys of several sections.
+/// it names none, or keys of several sections. The one about Odd or Even Pages has no key in it.
 fn named_section(why: &str) -> Option<&'static SectionSpec> {
+    if is_print_sequence_refusal(plain(why)) {
+        return section("general");
+    }
     let quoted: Vec<&str> = why.split('`').skip(1).step_by(2).collect();
     let mut named = PRINT_SECTIONS.iter().filter(|spec| quoted.iter().any(|word| spec.keys.contains(word)));
     named.next().filter(|_| named.next().is_none())
@@ -371,7 +393,7 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
 
 /// Sends the job `params`, then keeps its settings with the document. A refusal keeps the dialog
 /// open and stores nothing.
-fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String> {
+fn submit(app: &mut DesignApp, mut d: Dialog, params: Value) -> Result<Value, String> {
     let kept = kept_params(app, &d);
     #[cfg(windows)]
     if let Some(error) = d.print_driver.error.clone() {
@@ -384,7 +406,10 @@ fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String
     app.session.stage_print_driver_settings(None);
     let r = match result {
         Ok(r) => r,
-        Err(why) => return refuse(app, d, named_section(&why), why),
+        Err(why) => {
+            failed::note(&mut d, app.session.take_print_failure());
+            return refuse(app, d, named_section(&why), why);
+        }
     };
     if let Some(printer) = params["printer"].as_str() {
         app.ui.print_printer = printer.to_owned();

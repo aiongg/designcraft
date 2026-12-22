@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
 use super::{
-    ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, destination, forget_printer, general, image_quality, listed, marks_bleed, pass_through, pdf_preset,
+    ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, destination, failed, forget_printer, general, image_quality, listed, marks_bleed, pass_through, pdf_preset,
     separations, system_printer,
 };
 use crate::DesignApp;
@@ -30,6 +30,8 @@ pub(crate) struct Runtime {
     /// The printers for which Send PDF as is was cleared, for as long as the app runs.
     declined: BTreeSet<String>,
     preview: Preview,
+    /// The [`NOTICE`] said last.
+    noticed: String,
 }
 
 impl Runtime {
@@ -48,9 +50,13 @@ impl Runtime {
 /// Craft words this dialog replaces: its third button keeps the settings with the document.
 const RENAMED: &[(&str, &str)] = &[("printDialog.done", "Save")];
 
+/// The draft's field for what the dialog has to say that is no refusal, in the interface language. An edit takes it away.
+pub(in crate::dialogs) const NOTICE: &str = "notice";
+
 /// Draft fields that no row has under their own name: the hosted dialog gets the others. The printer options' rows have
 /// one key each ([`advanced::row_key`]).
-const OWN_FIELDS: [&str; 12] = [
+const OWN_FIELDS: [&str; 13] = [
+    NOTICE,
     "driverOptions",
     "printers",
     "defaultPrinter",
@@ -88,7 +94,14 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     if pass_through::settle(&mut d, &host.declined) {
         announce(ctx, tr("Printer takes PDF directly"), Politeness::Polite);
     }
-    let status = tr(&d.s("status"));
+    let status = shown_error(&lang, &d.s("status"));
+    let notice = d.s(NOTICE);
+    if notice != host.noticed {
+        if !notice.is_empty() {
+            announce(ctx, notice.clone(), Politeness::Polite);
+        }
+        host.noticed.clone_from(&notice);
+    }
     if std::mem::take(&mut d.announce_status) && !status.is_empty() {
         announce(ctx, status.clone(), Politeness::Polite);
     }
@@ -131,6 +144,10 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     }
     if !status.is_empty() && !in_notice {
         header.push(notice_row(status));
+        header.extend(failed::row(&lang, &d));
+    }
+    if !notice.is_empty() {
+        header.push(Param::content_line(NOTICE, notice));
     }
     // The header is set only while building, so the dialog is taken out and put back.
     let idle = HostedPrint::new(State::default(), DialogFields::default(), Vec::new());
@@ -144,6 +161,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     fields.clone_into(hosted.fields_mut());
     let _ = hosted.set_json_field(ctx, "section", json!(tr(current.label)));
     host.preview.show_in(app, ctx, &mut d, hosted);
+    general::note_refusal(&lang, ctx, &mut d, host.preview.refusal());
 
     let words = crate::framework_host::words_with(&lang, if to_file { destination::RENAMED } else { RENAMED });
     let direction = if crate::i18n::is_rtl(&lang) { Direction::Rtl } else { Direction::Ltr };
@@ -185,6 +203,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         pdf_preset::follow(app, &before, &mut d);
         d.fields.remove("status");
         d.fields.remove("statusSection");
+        d.fields.remove(NOTICE);
     }
     if let Some(Destination::Printer(name)) = hosted.take_printer_chosen()
         && let Some(said) = destination::pick(app, &mut d, name)
@@ -198,7 +217,9 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     if hosted.take_setup() {
         d.print_driver.requested = true;
     }
-    if let Some(id) = hosted.requests_mut().take_action() {
+    if let Some(id) = hosted.requests_mut().take_action()
+        && !failed::act(app, ctx, &mut d, &id)
+    {
         (current.action)(app, &mut d, &id);
         // The action opened another dialog, which holds this draft.
         if app.ui.dialog.as_ref().is_some_and(|open| open.id != ID) {
@@ -224,7 +245,9 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     if answer.is_some() {
         let result = crate::dialogs::confirm(app);
         match (result, app.ui.dialog.as_ref().is_some_and(|d| d.id == ID)) {
-            (Err(why), true) => hosted.answer_ok(Err(tr(&why).into())),
+            // The message stands above the sections, with its buttons.
+            (Err(_), true) if app.ui.dialog.as_ref().is_some_and(failed::is_shown) => hosted.release_ok(),
+            (Err(why), true) => hosted.answer_ok(Err(shown_error(&lang, &why).into())),
             // The app is asking for the file to save to.
             (Ok(_), true) => hosted.release_ok(),
             // Done, or another dialog asks something first; the draft it holds opens a new one.
@@ -257,13 +280,18 @@ fn settle(d: &mut Dialog, ctx: &egui::Context) {
     #[cfg(windows)]
     {
         let printer = d.s("printer");
-        d.print_driver.poll_paper(ctx, &printer);
+        d.print_driver.poll(ctx, &printer);
     }
     #[cfg(not(any(unix, windows)))]
     let _ = ctx;
 }
 
-fn no_printers(d: &Dialog) -> bool {
+/// `why`, a refusal or a failure, as the dialog shows it; empty without one.
+fn shown_error(lang: &str, why: &str) -> String {
+    if why.is_empty() { String::new() } else { format!("{} {}", crate::i18n::tr(lang, "Error:"), crate::i18n::tr(lang, why)) }
+}
+
+pub(super) fn no_printers(d: &Dialog) -> bool {
     d.fields.get("printers").and_then(Value::as_array).is_none_or(Vec::is_empty)
 }
 

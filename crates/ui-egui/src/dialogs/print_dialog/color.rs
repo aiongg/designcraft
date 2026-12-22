@@ -21,7 +21,7 @@ use crate::i18n::tr;
 pub(super) const SECTION: SectionSpec =
     SectionSpec { keys: &["colorManagement"], seed, params, check, announcement, ..SectionSpec::new("colorManagement", "Color Management", rows) };
 
-const MODES: [(&str, &str); 5] = [
+pub(super) const MODES: [(&str, &str); 5] = [
     ("unchanged", "Composite Leave Unchanged"),
     ("gray", "Composite Gray"),
     ("rgb", "Composite RGB"),
@@ -39,7 +39,7 @@ fn chosen(d: &Dialog, key: &str, default: &'static str) -> String {
     d.fields.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or(default).to_owned()
 }
 
-fn mode(d: &Dialog) -> String {
+pub(super) fn mode(d: &Dialog) -> String {
     chosen(d, "colorMode", "unchanged")
 }
 
