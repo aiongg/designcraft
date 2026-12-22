@@ -354,7 +354,7 @@ pub(super) fn overprints(doc: &Document) -> bool {
 }
 
 fn all_objects(doc: &Document) -> Object {
-    Object::Array(doc.scan_objects().into_iter().map(|(r, _)| Object::Ref(r)).collect())
+    Object::Array(doc.scan_objects().map(|(r, _)| Object::Ref(r)).collect())
 }
 
 /// Whether the color spaces in `doc`, used or not, name more than `most` spot inks.
