@@ -63,6 +63,15 @@ fn tone_of(data: &AssetData, wait: bool) -> Prepared<Option<Tone>> {
     }
 }
 
+/// Whether a swatch colours the image `data`: a greyscale or bitmap one. `None` when its file can't be had. Remembered
+/// for each file, as drawing it does.
+pub fn takes_swatch(data: &AssetData) -> Option<bool> {
+    match tone_of(data, true) {
+        Prepared::Ready(tone) => Some(tone.is_some()),
+        Prepared::Failed | Prepared::Pending => None,
+    }
+}
+
 /// `pm` (decoded from `data`) coloured by `fill`, cached per image and on-screen colour; `None`
 /// when the image keeps its own colours: a colour image, an uncoloured greyscale image, or one
 /// whose file can't be had. A 1-bit (bitmap mode) raster always has transparent white pixels and

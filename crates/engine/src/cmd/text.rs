@@ -17,7 +17,7 @@ mod opentype;
 mod story;
 
 use asian::{auto_tcy_cmd, grid_settings_cmd, kenten_cmd, ruby_cmd, shatai_cmd, warichu_cmd};
-pub(crate) use caret::{char_under, story_of, text_between, validated_story_of};
+pub(crate) use caret::{char_shown_at, char_under, story_of, text_between, validated_story_of};
 use caret::{move_caret, para_bounds, place, release, select_around, select_at, sentence_bounds};
 pub use caret::{next_char, next_word, prev_char, prev_word};
 pub use edit::{PLACEHOLDER, quote_marks};

@@ -7409,7 +7409,8 @@ impl PickComp {
     }
 }
 
-/// The colour the picker shows, in each of its spaces (HSB keeps its hue through greys).
+/// The colour the picker holds, in each of its spaces: `rgb` and `hsb` in the document's own RGB numbers (HSB keeps its
+/// hue through greys).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Picked {
     pub rgb: [f32; 3],
@@ -7421,11 +7422,11 @@ impl Picked {
     pub fn from_rgb(rgb: [f32; 3], hue: f32) -> Picked {
         let rgb = rgb.map(|v| v.clamp(0.0, 1.0));
         let c = designcraft_color::Color::Rgb { r: rgb[0], g: rgb[1], b: rgb[2] };
-        let mut hsb = c.to_hsb();
+        let mut hsb = designcraft_color::Color::hsb_of(rgb);
         if hsb[1] <= 1e-4 || hsb[2] <= 1e-4 {
             hsb[0] = hue;
         }
-        let l = designcraft_color::cms::lab::srgb_to_lab(rgb);
+        let l = c.to_lab();
         Picked { rgb, hsb, lab: [l.l, l.a, l.b] }
     }
 
@@ -7438,24 +7439,33 @@ impl Picked {
 
     fn from_lab(lab: [f32; 3], hue: f32) -> Picked {
         let lab = [lab[0].clamp(0.0, 100.0), lab[1].clamp(-128.0, 127.0), lab[2].clamp(-128.0, 127.0)];
-        let mut p = Picked::from_rgb(designcraft_color::cms::lab::lab_to_srgb(designcraft_color::cms::Lab::new(lab[0], lab[1], lab[2])), hue);
+        let [r, g, b, _] = crate::color_entry::EntryMode::Rgb.values(&designcraft_color::Color::lab(lab[0], lab[1], lab[2]));
+        let mut p = Picked::from_rgb([r, g, b].map(|v| (v / 255.0) as f32), hue);
         p.lab = lab;
         p
     }
 
+    /// The colour as the screen shows it: a hex code is a colour of the screen, not the document's numbers.
     pub fn hex(&self) -> String {
-        let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-        format!("#{:02x}{:02x}{:02x}", q(self.rgb[0]), q(self.rgb[1]), q(self.rgb[2]))
+        designcraft_color::Color::rgb(self.rgb[0], self.rgb[1], self.rgb[2]).to_hex()
+    }
+
+    /// Whether `other` has the same RGB numbers, to one step in 255.
+    fn same_rgb(&self, other: &Picked) -> bool {
+        let q = |p: &Picked| p.rgb.map(|v| (v * 255.0).round());
+        q(self) == q(other)
     }
 }
 
-/// The colour in the dialog's fields: `hex`, with the HSB hue and the Lab values kept while
-/// they round-trip (`_hsb`, `_lab`).
+/// The colour in the dialog's fields: the document's RGB numbers (`rgb`) while they show as `hex`, else the document
+/// colour that does, with the HSB hue and the Lab values kept while they round-trip (`_hsb`, `_lab`).
 fn picked_of(d: &Dialog) -> Picked {
-    let mut rgb = designcraft_color::Color::from_hex(&d.s("hex")).map_or([0.0; 3], |c| c.to_rgb_uncalibrated());
+    let [r, g, b] = designcraft_color::Color::from_hex(&d.s("hex")).map_or([0.0; 3], |c| c.to_rgb_uncalibrated());
+    let hex = [r, g, b].map(|v| (v * 255.0).round() as u8);
+    let mut rgb = crate::color_entry::document_rgb(craft_theme::Srgba::rgb(r, g, b));
     if let Some(raw) = nums::<3>(d, "rgb") {
         let raw = raw.map(|x| (x / 255.0) as f32);
-        if Picked::from_rgb(raw, 0.0).hex() == Picked::from_rgb(rgb, 0.0).hex() {
+        if Picked::from_rgb(raw, 0.0).hex() == format!("#{:02x}{:02x}{:02x}", hex[0], hex[1], hex[2]) {
             rgb = raw;
         }
     }
@@ -7463,7 +7473,7 @@ fn picked_of(d: &Dialog) -> Picked {
     let mut p = Picked::from_rgb(rgb, hue);
     // The exact values the picker last set, while they still give this colour.
     if let Some(h) = nums::<3>(d, "_hsb").map(|h| h.map(|v| v as f32))
-        && Picked::from_hsb(h).hex() == p.hex()
+        && Picked::from_hsb(h).same_rgb(&p)
     {
         p.hsb = h;
     }

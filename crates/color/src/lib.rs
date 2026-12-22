@@ -72,6 +72,21 @@ impl Color {
         Color::Lab { l, a, b }
     }
 
+    /// This colour with each value in its range, 0 for one that isn't a number: a document file can hold anything, and
+    /// the commands refuse what is out of range.
+    pub fn in_range(self) -> Self {
+        let unit = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
+        match self {
+            Color::Rgb { r, g, b } => Color::rgb(unit(r), unit(g), unit(b)),
+            Color::Cmyk { c, m, y, k } => Color::cmyk(unit(c), unit(m), unit(y), unit(k)),
+            Color::Gray { k } => Color::gray(unit(k)),
+            Color::Lab { l, a, b } => {
+                let cms::Lab { l, a, b } = cms::Lab::stored(l, a, b);
+                Color::lab(l, a, b)
+            }
+        }
+    }
+
     /// Display (sRGB) colour through the active colour settings ([`cms::active`]): RGB is
     /// converted from the working RGB space, CMYK through the working CMYK profile (relative
     /// colorimetric). Grey is ink percentage (0 = white); Lab needs no profile.
