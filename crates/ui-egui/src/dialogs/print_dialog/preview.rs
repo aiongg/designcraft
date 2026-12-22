@@ -280,10 +280,13 @@ impl PreviewModel {
             .map(|((name, position), at)| PlacedPage { position: whole(position).saturating_sub(1), name: (*name).to_owned(), at })
             .collect();
         let (shown, count) = (whole(&sheet["number"]).max(1), whole(&layout["sheetCount"]).max(1));
-        let place = tr(lang, if names.len() > 1 { "sheet {n} of {count}: pages {names}" } else { "sheet {n} of {count}: page {names}" })
+        // Both pages of a parent spread have the parent's name.
+        let mut named = names.clone();
+        named.dedup();
+        let place = tr(lang, if named.len() > 1 { "sheet {n} of {count}: pages {names}" } else { "sheet {n} of {count}: page {names}" })
             .replace("{n}", &shown.to_string())
             .replace("{count}", &count.to_string())
-            .replace("{names}", &names.join("–"));
+            .replace("{names}", &named.join("–"));
         let mode_id = layout["outputMode"].as_str().unwrap_or_default();
         let mode = tr(lang, mode_name(mode_id));
         let label = source.paper.paper.as_ref().and_then(|paper| paper.label.clone());
