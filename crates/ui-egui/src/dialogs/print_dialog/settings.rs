@@ -9,7 +9,7 @@
 
 use designcraft_doc::OutputKind;
 use designcraft_engine::Session;
-use designcraft_engine::cmd::{UnknownOutputSetting, output_settings_from_params, print_stored_keys};
+use designcraft_engine::cmd::{UnknownOutputSetting, known_print_members, output_settings_from_params, print_stored_keys};
 use serde_json::{Map, Value, json};
 
 use super::{print_params, print_seed};
@@ -82,8 +82,8 @@ fn group(key: &str) -> Option<&'static [&'static str]> {
 }
 
 /// Fills the draft `d` from the document's stored print settings, and says which of them the dialog
-/// shows otherwise than they are stored. Those leave their controls at the defaults, except that `marks`
-/// shows the marks this build knows.
+/// shows otherwise than they are stored. A setting with members this build doesn't know is shown and
+/// printed as far as it is known; the others leave their controls at the defaults.
 pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     let stored = stored(app);
     let given_back = |settings: &Map<String, Value>| {
@@ -93,17 +93,20 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     };
     let (mut usable, mut otherwise) = usable(&app.session, &stored, given_back);
     let shown = given_back(&usable);
-    for (key, value) in stored.iter().filter(|(key, _)| usable.contains_key(*key)) {
-        if understood(key, value, &shown) {
-            continue;
+    usable.retain(|key, known| {
+        if stored.get(key).is_none_or(|value| understood(key, value, &shown)) {
+            return true;
         }
-        let mut alone = partners(key, &shown);
-        alone.insert(key.clone(), value.clone());
-        let why =
-            if understood(key, value, &given_back(&alone)) { "contradicts another saved setting" } else { "this version doesn't know all of it" };
+        let in_part = understood(key, known, &shown);
+        let contradicted = !in_part && {
+            let mut alone = partners(key, &shown);
+            alone.insert(key.clone(), known.clone());
+            understood(key, known, &given_back(&alone))
+        };
+        let why = if contradicted { "contradicts another saved setting" } else { "this version doesn't know all of it" };
         otherwise.push((key.clone(), format!("`{key}` ({why})")));
-    }
-    usable.retain(|key, _| key == "marks" || !otherwise.iter().any(|(name, _)| name == key));
+        in_part
+    });
     print_seed(d, &Value::Object(usable));
     let opened = result(d);
     d.fields.insert(OPENED.into(), opened);
@@ -147,8 +150,8 @@ fn partners(key: &str, shown: &Value) -> Map<String, Value> {
 }
 
 /// The members of `stored` the command accepts, each judged by itself or with its [`partners`], and the
-/// others with why each was refused. Of `marks` it is what this build knows, which [`recall`] compares with all that is
-/// stored. `given_back` says which parameters a draft of some of them has.
+/// others with why each was refused. Each is without the members this build doesn't know, so [`recall`] compares it with
+/// all that is stored. `given_back` says which parameters a draft of some of them has.
 fn usable(
     s: &Session,
     stored: &Map<String, Value>,
@@ -162,7 +165,7 @@ fn usable(
         let shown = given_back(&usable);
         for (key, value) in members {
             let mut one = partners(key, &shown);
-            one.insert(key.clone(), if key == "marks" { known_marks(value) } else { value.clone() });
+            one.insert(key.clone(), known_print_members(key, value));
             match output_settings_from_params(s, OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
                 Ok(valid) => usable.extend(valid.0.into_iter().filter(|(member, _)| member == key)),
                 Err(e) => refused.push((key.clone(), format!("`{key}` ({e})"))),
@@ -170,15 +173,6 @@ fn usable(
         }
     }
     (usable, refused)
-}
-
-/// The `marks` setting without the members this build doesn't know, which the command refuses.
-fn known_marks(marks: &Value) -> Value {
-    let mut known = marks.clone();
-    if let Value::Object(members) = &mut known {
-        members.retain(|member, _| designcraft_engine::cmd::MARK_MEMBERS.contains(&member.as_str()));
-    }
-    known
 }
 
 /// Whether a draft whose parameters are `shown` gives back the stored member `key` as the setting it

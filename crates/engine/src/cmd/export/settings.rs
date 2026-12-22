@@ -8,14 +8,17 @@
 //! of each kind that keeps it.
 
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
-use designcraft_doc::{Document, OutputKind, OutputParams};
+use designcraft_doc::{Document, FlattenerSettings, OutputKind, OutputParams};
+use designcraft_pdf::{CompressionSettings, ImageCompression, MonoCompression, OutputSettings};
 use serde_json::{Map, Value};
 
-use super::pdf::{PRINTS_OTHERWISE, check_export_options, check_pdf_options, exported_part, without_nulls};
+use super::marks_bleed::MARK_MEMBERS;
+use super::pdf::{PRINTS_OTHERWISE, check_export_options, check_pdf_options, exported_part, members_of, without_nulls};
 use super::presets::{DESCRIPTION, built_in_settings, find, not_available, preset_names, unknown_preset};
 use super::{EngineError, Result, Session, bad};
 use crate::cmd::book::unmergeable;
 use crate::cmd::output_scope;
+use crate::cmd::print::{color, paper, separation};
 use crate::presets::Source;
 
 /// The `file.exportPdf` keys a document or preset keeps.
@@ -150,6 +153,44 @@ pub(super) fn per_job(kind: OutputKind, key: &str) -> bool {
 /// parameters.
 pub fn print_stored_keys() -> &'static [&'static str] {
     PRINT_KEYS
+}
+
+/// `value` of the stored `file.print` setting `key` without the members this build doesn't know, at any depth: those of a
+/// later version, for which the command refuses the setting. A value without members is returned as it is.
+pub fn known_print_members(key: &str, value: &Value) -> Value {
+    fn keep(value: Option<&mut Value>, known: impl Fn(&str) -> bool) {
+        if let Some(Value::Object(members)) = value {
+            members.retain(|member, _| known(member));
+        }
+    }
+    fn one_of(known: &'static [&'static str]) -> impl Fn(&str) -> bool {
+        move |member| known.contains(&member)
+    }
+    let mut out = value.clone();
+    match key {
+        "marks" => keep(Some(&mut out), one_of(&MARK_MEMBERS)),
+        "flatten" => keep(Some(&mut out), |member| members_of::<FlattenerSettings>().contains_key(member)),
+        "output" => keep(Some(&mut out), |member| member == "profiles" || members_of::<OutputSettings>().contains_key(member)),
+        "compression" => {
+            keep(Some(&mut out), |member| member == "cropToFrames" || members_of::<CompressionSettings>().contains_key(member));
+            for class in ["color", "gray"] {
+                keep(out.get_mut(class), |member| members_of::<ImageCompression>().contains_key(member));
+            }
+            keep(out.get_mut("mono"), |member| members_of::<MonoCompression>().contains_key(member));
+        }
+        "guides" => keep(Some(&mut out), one_of(&output_scope::GUIDE_MEMBERS)),
+        "colorManagement" => {
+            keep(Some(&mut out), one_of(&color::MANAGEMENT_MEMBERS));
+            keep(out.get_mut("proof"), one_of(&crate::cmd::PROOF_KEYS));
+        }
+        "inks" => out.as_array_mut().into_iter().flatten().for_each(|entry| keep(Some(entry), one_of(&separation::INK_MEMBERS))),
+        "paper" => keep(Some(&mut out), one_of(&paper::PAPER_MEMBERS)),
+        "scale" => keep(Some(&mut out), one_of(&paper::SCALE_MEMBERS)),
+        "tile" => keep(Some(&mut out), one_of(&paper::TILE_MEMBERS)),
+        "thumbnails" => keep(Some(&mut out), one_of(&paper::THUMBNAIL_MEMBERS)),
+        _ => {}
+    }
+    out
 }
 
 /// The keys `kind` keeps.

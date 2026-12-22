@@ -16,7 +16,7 @@ pub const MAX_MARK_WEIGHT: f64 = Marks::MAX_WEIGHT;
 pub const DEFAULT_MARK_WEIGHT: f64 = Marks::NONE.weight;
 pub const DEFAULT_MARK_OFFSET: f64 = Marks::NONE.offset;
 /// The members of a `marks` object.
-pub const MARK_MEMBERS: [&str; 8] = ["crop", "bleed", "registration", "colorBars", "pageInfo", "type", "weight", "offset"];
+pub(super) const MARK_MEMBERS: [&str; 8] = ["crop", "bleed", "registration", "colorBars", "pageInfo", "type", "weight", "offset"];
 
 /// Top, bottom, inside, outside, in points.
 type Edges = [f64; 4];

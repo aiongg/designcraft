@@ -59,14 +59,19 @@ pub(super) fn without_nulls(v: &Value) -> Value {
     }
 }
 
+/// The members of the settings type `T`, with their defaults.
+pub(super) fn members_of<T: Default + serde::Serialize>() -> serde_json::Map<String, Value> {
+    match serde_json::to_value(T::default()) {
+        Ok(Value::Object(members)) => members,
+        _ => serde_json::Map::new(),
+    }
+}
+
 /// `v` (at `path`) deserialized as craft-pdf settings type `T`; an unknown key, an unknown choice
 /// id or a value of the wrong type is an error naming its key and what it takes, not the value.
 fn settings_object<T: Default + serde::Serialize + serde::de::DeserializeOwned>(id: &str, path: &str, v: &Value) -> Result<T> {
     let Value::Object(m) = v else { return Err(bad(id, format!("`{path}` must be an object"))) };
-    let known = match serde_json::to_value(T::default()) {
-        Ok(Value::Object(known)) => known,
-        _ => serde_json::Map::new(),
-    };
+    let known = members_of::<T>();
     for (k, v) in m {
         if !known.contains_key(k) {
             let keys: Vec<&str> = known.keys().map(String::as_str).collect();

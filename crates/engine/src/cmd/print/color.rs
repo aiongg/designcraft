@@ -30,6 +30,8 @@ pub const DOUBLE_CONVERSION: &str =
     "DesignCraft converts the colors. Turn off color management in the printer's own settings, or colors are converted twice.";
 /// The job warning for an `output.destination` nothing converts into.
 const IDLE_DESTINATION: &str = "`output.destination` has no effect without `output.conversion`.";
+/// The members of a `colorManagement` object.
+pub(crate) const MANAGEMENT_MEMBERS: [&str; 6] = ["handling", "profile", "preserveRgb", "preserveCmyk", "source", "proof"];
 /// The job warning for grey pages.
 const GRAY_PAGES: &str = "Composite Gray prints each page as an image, placed graphics included.";
 
@@ -170,14 +172,13 @@ impl ColorPlan {
         }
         let text_as_black = bool_opt(id, p, "textAsBlack", false)?;
         let none = Map::new();
-        const KEYS: [&str; 6] = ["handling", "profile", "preserveRgb", "preserveCmyk", "source", "proof"];
         let management = match p.get("colorManagement") {
             None | Some(Value::Null) => &none,
             Some(Value::Object(m)) => m,
-            Some(v) => return Err(bad(id, format!("bad `colorManagement`: {v} (an object with {})", KEYS.join(", ")))),
+            Some(v) => return Err(bad(id, format!("bad `colorManagement`: {v} (an object with {})", MANAGEMENT_MEMBERS.join(", ")))),
         };
-        if let Some(k) = management.keys().find(|k| !KEYS.contains(&k.as_str())) {
-            return Err(bad(id, format!("unknown `colorManagement.{k}` (one of {})", KEYS.join(", "))));
+        if let Some(k) = management.keys().find(|k| !MANAGEMENT_MEMBERS.contains(&k.as_str())) {
+            return Err(bad(id, format!("unknown `colorManagement.{k}` (one of {})", MANAGEMENT_MEMBERS.join(", "))));
         }
         let handling = match management.get("handling") {
             None | Some(Value::Null) => Handling::App,

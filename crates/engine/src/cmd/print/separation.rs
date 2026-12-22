@@ -144,6 +144,9 @@ impl Film {
     }
 }
 
+/// The members of an entry of `inks`.
+pub(crate) const INK_MEMBERS: [&str; 5] = ["ink", "print", "frequency", "angle", "dotShape"];
+
 /// An entry of `inks`: what the job sets for one ink.
 #[derive(Clone, Debug, PartialEq)]
 struct InkChoice {
@@ -156,10 +159,9 @@ struct InkChoice {
 
 impl InkChoice {
     fn parse(id: &str, entry: &Value) -> Result<Self> {
-        const KEYS: [&str; 5] = ["ink", "print", "frequency", "angle", "dotShape"];
-        let object = entry.as_object().ok_or_else(|| bad(id, format!("bad entry of `inks`: {entry} (an object with {})", KEYS.join(", "))))?;
-        if let Some(key) = object.keys().find(|key| !KEYS.contains(&key.as_str())) {
-            return Err(bad(id, format!("unknown `inks` setting `{key}` (one of {})", KEYS.join(", "))));
+        let object = entry.as_object().ok_or_else(|| bad(id, format!("bad entry of `inks`: {entry} (an object with {})", INK_MEMBERS.join(", "))))?;
+        if let Some(key) = object.keys().find(|key| !INK_MEMBERS.contains(&key.as_str())) {
+            return Err(bad(id, format!("unknown `inks` setting `{key}` (one of {})", INK_MEMBERS.join(", "))));
         }
         let ink = match object.get("ink") {
             Some(Value::String(name)) if (1..=127).contains(&name.len()) && name != "All" && name != "None" => name.clone(),

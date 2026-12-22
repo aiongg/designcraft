@@ -41,7 +41,7 @@ pub(crate) use flatten::{drawn_as_effects_image, effects_reach, printed_reach};
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
 pub(crate) use formats::write_file;
-pub use marks_bleed::{DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MARK_MEMBERS, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE};
+pub use marks_bleed::{DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE};
 pub use pdf::check_export_pdf;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use pdf::pdf_export;
@@ -64,7 +64,7 @@ pub use registry::specs;
 pub(crate) use settings::{
     PresetUse, Stored, book_page_numbering, book_params, effective_params, effective_params_with, ignore_spread_overrides, numbering, page_numbering,
 };
-pub use settings::{Unknown, from_params, print_stored_keys};
+pub use settings::{Unknown, from_params, known_print_members, print_stored_keys};
 
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]

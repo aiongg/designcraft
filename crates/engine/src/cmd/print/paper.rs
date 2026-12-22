@@ -88,6 +88,12 @@ pub fn paper_size(id: &str) -> Option<(&'static str, f64, f64)> {
     PAPER_SIZES.iter().find(|size| paper_id(size.name) == id).map(|size| (size.name, size.width, size.height))
 }
 
+/// The members of the settings that are objects.
+pub(crate) const PAPER_MEMBERS: [&str; 6] = ["size", "width", "height", "offset", "gap", "transverse"];
+pub(crate) const SCALE_MEMBERS: [&str; 2] = ["width", "height"];
+pub(crate) const TILE_MEMBERS: [&str; 2] = ["mode", "overlap"];
+pub(crate) const THUMBNAIL_MEMBERS: [&str; 1] = ["perSheet"];
+
 /// The members of the object `key` of `p`, all of them among `known`; `None` without it.
 fn members<'a>(id: &str, p: &'a Value, key: &str, known: &[&str]) -> Result<Option<&'a Map<String, Value>>> {
     match p.get(key) {
@@ -115,7 +121,7 @@ fn number(id: &str, members: &Map<String, Value>, (key, name): (&str, &str), ran
 impl PaperKey {
     fn parse(id: &str, p: &Value) -> Result<Self> {
         const SIDES: [&str; 5] = ["width", "height", "offset", "gap", "transverse"];
-        let Some(paper) = members(id, p, "paper", &["size", "width", "height", "offset", "gap", "transverse"])? else { return Ok(Self::Printer) };
+        let Some(paper) = members(id, p, "paper", &PAPER_MEMBERS)? else { return Ok(Self::Printer) };
         let ids = || PAPER_SIZES.iter().map(|size| paper_id(size.name)).chain([CUSTOM.to_owned(), DEFAULT.to_owned()]).collect::<Vec<_>>().join(", ");
         let size = match member(paper, "size") {
             None => DEFAULT,
@@ -178,7 +184,7 @@ const POSITIONS: [(&str, Position); 4] = [
 /// `scale` and `scaling`, and whether `scale` is given.
 fn scale(id: &str, p: &Value) -> Result<(ScaleMode, bool)> {
     let exact = p.get("scaling").and_then(Value::as_str) == Some("exact");
-    let Some(scale) = members(id, p, "scale", &["width", "height"])? else {
+    let Some(scale) = members(id, p, "scale", &SCALE_MEMBERS)? else {
         return Ok((if exact { ScaleMode::Percent { width: 100.0, height: 100.0 } } else { ScaleMode::Fit }, false));
     };
     let side = |name: &str| -> Result<f64> { Ok(number(id, scale, ("scale", name), SCALE_PERCENT, "percent")?.unwrap_or(100.0)) };
@@ -190,7 +196,7 @@ fn scale(id: &str, p: &Value) -> Result<(ScaleMode, bool)> {
 }
 
 fn tile(id: &str, p: &Value) -> Result<Tile> {
-    let Some(tile) = members(id, p, "tile", &["mode", "overlap"])? else { return Ok(Tile::Off) };
+    let Some(tile) = members(id, p, "tile", &TILE_MEMBERS)? else { return Ok(Tile::Off) };
     let overlap = number(id, tile, ("tile", "overlap"), 0.0..=MAX_SHEET_SIDE, "pt")?.unwrap_or(0.0);
     let modes = [("off", Tile::Off), ("auto", Tile::Auto { overlap }), ("autoJustified", Tile::Justified { overlap }), ("manual", Tile::Manual)];
     Ok(choice(id, member(tile, "mode"), "tile.mode", &modes)?.unwrap_or(Tile::Off))
@@ -200,7 +206,7 @@ fn thumbnails(id: &str, p: &Value) -> Result<Option<u8>> {
     if let Some(v) = p.get("thumbnails").filter(|v| !v.is_null() && !v.is_object()) {
         return Err(bad(id, format!("`thumbnails` prints several small pages on each sheet: {{\"perSheet\": how many}}, not {v}")));
     }
-    let Some(thumbnails) = members(id, p, "thumbnails", &["perSheet"])? else { return Ok(None) };
+    let Some(thumbnails) = members(id, p, "thumbnails", &THUMBNAIL_MEMBERS)? else { return Ok(None) };
     let count = member(thumbnails, "perSheet").and_then(Value::as_f64);
     let known = PER_SHEET.into_iter().find(|n| count == Some(f64::from(*n)));
     known.map(Some).ok_or_else(|| bad(id, format!("`thumbnails.perSheet` must be one of {}", PER_SHEET.map(|n| n.to_string()).join(", "))))

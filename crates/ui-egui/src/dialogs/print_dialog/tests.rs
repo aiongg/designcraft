@@ -1405,9 +1405,7 @@ fn variants() -> Vec<Variant> {
             strange.push(Value::Object(members));
         }
         for value in strange {
-            // The dialog has no control for `tagged` and none for a flattener of its own: it hands on what is stored.
-            let handed_on = key == "tagged" || (key == "flatten" && value.is_object());
-            add(key, json!({ key: value }), if handed_on { &[] } else { std::slice::from_ref(&key) });
+            add(key, json!({ key: value }), std::slice::from_ref(&key));
         }
     }
     let to_srgb = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
@@ -1425,6 +1423,8 @@ fn variants() -> Vec<Variant> {
     add("standard", json!({"standard": ""}), &[]);
     add("standard", json!({"standard": "  "}), &[]);
     add("copies", json!({"copies": 0}), &[]);
+    // A flattener of its own has no control: it shows as Custom, and prints.
+    add("flatten", json!({"flatten": {"outlineText": true}}), &[]);
     // The dialog would write its neighbor in another way, so it shows when the two become one group.
     add("colorMode", json!({"standard": -7, "colorMode": "gray"}), &["standard"]);
     add("colorMode", json!({"colorMode": "separations", "output": to_srgb}), &["output"]);
@@ -1621,6 +1621,54 @@ fn settings_understood_in_part_stay_until_their_control_changes() {
     let kept = stored(app);
     assert_eq!((&kept["marks"]["crop"], &kept["marks"]["pageInfo"], kept["marks"].get("fold")), (&json!(true), &json!(true), None));
     assert_eq!(kept["bleed"], later["bleed"]);
+}
+
+/// Of a setting with members of a later version, at any depth, the dialog shows and prints what this one knows.
+#[test]
+fn the_known_part_of_a_later_setting_prints() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    fn add_later(value: &mut Value) {
+        match value {
+            Value::Object(members) => {
+                members.values_mut().for_each(add_later);
+                members.insert("fromLater".into(), json!([1]));
+            }
+            Value::Array(list) => list.iter_mut().for_each(add_later),
+            _ => {}
+        }
+    }
+    let opened = |settings: &Value| {
+        let mut app = kit::app(1, false);
+        store_unchecked(&mut app, settings);
+        crate::dialogs::open_print(&mut app);
+        let d = app.ui.dialog.as_ref().unwrap();
+        (print_params(d), d.s("status"))
+    };
+    let (plain, _) = opened(&json!({}));
+    for (key, value, beside) in [
+        ("marks", json!({"crop": true, "weight": 1}), json!({})),
+        ("flatten", json!({"outlineText": true}), json!({})),
+        ("output", json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB, "profiles": "destination"}), json!({})),
+        ("compression", json!({"color": {"ppi": 200}, "gray": {"ppi": 200}, "mono": {"ppi": 600}, "cropToFrames": true}), json!({})),
+        ("guides", json!({"baselineGrid": true}), json!({})),
+        ("colorManagement", json!({"handling": "printer"}), json!({})),
+        ("colorManagement", json!({"source": "proof", "proof": {"target": "srgb"}}), json!({})),
+        ("inks", json!([{"ink": "Cyan", "frequency": 85}, {"ink": "Black", "print": false}]), json!({"colorMode": "separations"})),
+        ("paper", json!({"size": "custom", "width": 400, "height": 500}), json!({})),
+        ("scale", json!({"width": 50}), json!({})),
+        ("tile", json!({"mode": "auto", "overlap": 9}), json!({"scaling": "exact"})),
+        ("thumbnails", json!({"perSheet": 9}), json!({})),
+    ] {
+        let mut settings = beside;
+        settings[key] = value;
+        let (known, said) = opened(&settings);
+        assert_eq!(said, "", "{settings}");
+        assert_ne!(known[key], plain[key], "{settings} shows");
+        add_later(&mut settings[key]);
+        let (shown, said) = opened(&settings);
+        assert_eq!(shown, known, "{settings}");
+        assert!(said.contains(&format!("`{key}` (this version")), "{settings}: {said}");
+    }
 }
 
 /// The draft belongs to the document it was opened on: with another one active it neither prints nor stores, shows

@@ -41,10 +41,12 @@ pub(crate) fn scope(id: &str, p: &Value) -> Result<ExportScope> {
     Ok(ExportScope { layers, non_printing: bool_opt(id, p, "includeNonPrinting", false)? })
 }
 
+/// The members of a `guides` object.
+pub(crate) const GUIDE_MEMBERS: [&str; 3] = ["rulers", "baselineGrid", "documentGrid"];
+
 /// The guides `p` asks command `id` to draw, `None` for none: `true` is the ruler guides, margins and columns, and an
 /// object names the kinds one by one.
 pub(crate) fn guides(id: &str, p: &Value) -> Result<Option<ShownGuides>> {
-    const KINDS: [&str; 3] = ["rulers", "baselineGrid", "documentGrid"];
     let members = match p.get("guides") {
         None | Some(Value::Null | Value::Bool(false)) => return Ok(None),
         Some(Value::Bool(true)) => return Ok(Some(ShownGuides::default())),
@@ -54,8 +56,8 @@ pub(crate) fn guides(id: &str, p: &Value) -> Result<Option<ShownGuides>> {
     if members.contains_key("guides") {
         return Err(bad(id, "unknown `guides.guides`: use `guides.rulers`"));
     }
-    if let Some(key) = members.keys().find(|key| !KINDS.contains(&key.as_str())) {
-        return Err(bad(id, format!("unknown `guides.{key}` (one of {})", KINDS.join(", "))));
+    if let Some(key) = members.keys().find(|key| !GUIDE_MEMBERS.contains(&key.as_str())) {
+        return Err(bad(id, format!("unknown `guides.{key}` (one of {})", GUIDE_MEMBERS.join(", "))));
     }
     let on = |key: &str| match members.get(key) {
         None | Some(Value::Null) => Ok(false),
