@@ -1,12 +1,17 @@
-//! `file.exportPng` and `file.exportJpeg`: pages or spreads as image files, one file each.
+//! `file.exportPng` and `file.exportJpeg`: pages, spreads, selected objects or an area as image
+//! files, one file each.
 
-use designcraft_doc::{ItemId, SpreadRef};
+use std::collections::HashSet;
+
+use designcraft_doc::{AnchoredSel, Content, Document, Item, ItemId, SpreadRef};
 use designcraft_geom::Rect;
 use designcraft_render::{ImageColor, MAX_PAGE_PIXELS, MAX_SIDE, Renderer};
 
 use super::formats::write_file;
+use super::jobs::{ExportErrorKind, Step, blame, step};
 use super::pdf::pages_param;
 use super::{Result, Session, Value, bad, json};
+use crate::cmd::preflight;
 
 const MIN_PPI: f64 = 72.0;
 const MAX_PPI: f64 = 1200.0;
@@ -26,6 +31,13 @@ enum Kind {
     Jpeg,
 }
 
+impl Kind {
+    /// Whether an image in `color` can be transparent.
+    fn has_alpha(self, _color: ImageColor) -> bool {
+        self == Kind::Png
+    }
+}
+
 /// One image: a page, a spread, the selected objects on a spread, or a custom area on a spread.
 struct Target {
     /// The spread rendered.
@@ -34,7 +46,9 @@ struct Target {
     rect: Rect,
     /// Validated output pixel dimensions `(width, height)`.
     pixels: (u32, u32),
-    /// Print resolution `(x, y)` in ppi matching `pixels` over `rect`, or `None` when omitted
+    /// Resolution `(x, y)` in ppi of `pixels` over `rect`.
+    ppi: (f64, f64),
+    /// The same as the file records it, or `None` when omitted
     /// (for example, outside JPEG's representable density range).
     dpi: Option<(f64, f64)>,
     /// When `Some`, draw only these items (and their descendants).
@@ -47,6 +61,8 @@ struct Target {
     pages: Vec<usize>,
     /// Label used when numbering several files (`3`, `2-3`, `parent-1`).
     label: String,
+    /// What it shows, as a message names it (`page 3`, `the selection`).
+    subject: String,
 }
 
 fn page_range_label(pages: &[usize]) -> Option<String> {
@@ -55,6 +71,80 @@ fn page_range_label(pages: &[usize]) -> Option<String> {
         (Some(a), _) => Some((a + 1).to_string()),
         _ => None,
     }
+}
+
+/// Pixel size of an export of objects, and the area it covers: whole pixels at `ppi`, so the area
+/// grows right and down to the pixel grid and nothing of the objects is cut or scaled. With a
+/// `width` or `height` the area stays and is scaled to them.
+fn selection_pixels(r: Rect, ppi: f64, width: Option<u32>, height: Option<u32>) -> Option<(Rect, (u32, u32))> {
+    if width.is_some() || height.is_some() {
+        return Some((r, target_pixels(r, ppi, width, height)?));
+    }
+    // An edge that lies on the grid but for rounding noise takes no further pixel.
+    let whole = |points: f64| ((points * ppi / 72.0 - 1e-6).ceil().max(1.0)) * 72.0 / ppi;
+    let grown = Rect::new(r.x0, r.y0, r.x0 + whole(r.width()), r.y0 + whole(r.height()));
+    Some((grown, target_pixels(grown, ppi, None, None)?))
+}
+
+/// The objects to export on their own: those of `items`, or the session's selection. A text
+/// selection isn't one of objects.
+enum Objects {
+    Items(Vec<ItemId>),
+    Anchored(AnchoredSel),
+}
+
+fn objects_param(s: &Session, id: &str, p: &Value) -> Result<Option<Objects>> {
+    let st = s.doc()?;
+    let selection = flag(id, p, "selection")?;
+    let items = match p.get("items") {
+        None | Some(Value::Null) => {
+            if !selection {
+                return Ok(None);
+            }
+            if let (true, Some(anchored)) = (st.selection.items.is_empty(), st.selection.anchored) {
+                return Ok(Some(Objects::Anchored(anchored)));
+            }
+            st.selection.items.clone()
+        }
+        Some(v) => {
+            let ids: Option<Vec<ItemId>> = v.as_array().and_then(|a| a.iter().map(|v| v.as_u64().map(ItemId)).collect());
+            let ids = ids.ok_or_else(|| bad(id, format!("items must be a list of object ids, not {v}")))?;
+            if let Some(gone) = ids.iter().find(|i| st.doc.find(**i).is_none()) {
+                return Err(bad(id, format!("no object with id {}", gone.0)));
+            }
+            ids
+        }
+    };
+    if items.is_empty() {
+        return Err(bad(id, "nothing is selected"));
+    }
+    Ok(Some(Objects::Items(items)))
+}
+
+/// Every object drawn with `roots`: them, what they contain and what is anchored in their text.
+fn with_contents<'a>(doc: &'a Document, roots: impl IntoIterator<Item = &'a Item>) -> HashSet<ItemId> {
+    let mut seen = HashSet::new();
+    let mut pending: Vec<&Item> = roots.into_iter().collect();
+    while let Some(root) = pending.pop() {
+        root.walk(&mut |it| {
+            if seen.insert(it.id)
+                && let Content::Text(tf) = &it.content
+                && let Some(story) = doc.story(tf.story)
+            {
+                pending.extend(anchored_in(story));
+            }
+        });
+    }
+    seen
+}
+
+fn anchored_in(story: &designcraft_doc::Story) -> Vec<&Item> {
+    let mut found: Vec<&Item> = story.objects.iter().map(|o| &o.item).collect();
+    let cells = story.tables.values().flat_map(|t| t.cells.iter().map(|c| &c.text));
+    for text in cells.chain(story.notes.iter().map(|n| &n.text)) {
+        found.extend(anchored_in(text));
+    }
+    found
 }
 
 fn spread_pages(doc: &designcraft_doc::Document, sr: SpreadRef) -> Vec<usize> {
@@ -248,6 +338,8 @@ struct Plan {
     transparent: bool,
     path: Option<String>,
     warnings: Vec<String>,
+    /// For an export of objects, every object it draws.
+    drawn: Option<HashSet<ItemId>>,
 }
 
 fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
@@ -270,8 +362,12 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
             .ok_or_else(|| bad(id, format!("quality must be a whole number from 1 to 100, not {v}")))?,
     };
     let color = color_param(id, p, kind)?;
-    let (transparent, bleed, spreads, selection) =
-        (flag(id, p, "transparent")?, flag(id, p, "bleed")?, flag(id, p, "spreads")?, flag(id, p, "selection")?);
+    for key in ["includeHiddenSpreads", "simulateOverprint"] {
+        if flag(id, p, key)? {
+            return Err(bad(id, format!("{key} isn't available yet")));
+        }
+    }
+    let (bleed, spreads) = (flag(id, p, "bleed")?, flag(id, p, "spreads")?);
     let width = pixel_dim_param(id, p, "width")?;
     let height = pixel_dim_param(id, p, "height")?;
     let area = area_param(id, p)?;
@@ -285,18 +381,13 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         Some(v) => return Err(bad(id, format!("path must be a file name, not {v}"))),
     };
 
-    if selection && area.is_some() {
-        return Err(bad(id, "choose either selection or area, not both"));
-    }
-    if selection {
-        if has_pages {
-            return Err(bad(id, "pages cannot be used with selection"));
+    let objects_wanted = flag(id, p, "selection")? || p.get("items").is_some_and(|v| !v.is_null());
+    if objects_wanted {
+        if area.is_some() {
+            return Err(bad(id, "choose either selection or area, not both"));
         }
-        if has_spread {
-            return Err(bad(id, "spread cannot be used with selection"));
-        }
-        if spreads {
-            return Err(bad(id, "spreads cannot be used with selection"));
+        if has_pages || has_spread || spreads {
+            return Err(bad(id, "selection can't be combined with pages or spreads"));
         }
         if bleed {
             return Err(bad(id, "bleed cannot be used with selection"));
@@ -316,29 +407,36 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         return Err(bad(id, "spread applies only with area"));
     }
 
+    let objects = objects_param(s, id, p)?;
+    // Objects on their own have no paper behind them, unless white is asked for or the format
+    // has no alpha.
+    let transparent = match p.get("transparent") {
+        None | Some(Value::Null) => objects.is_some() && kind.has_alpha(color),
+        _ => flag(id, p, "transparent")?,
+    };
     let mut plan_warnings = Vec::new();
-    let targets: Vec<Target> = if selection {
-        let mut ids = st.selection.items.clone();
-        if ids.is_empty()
-            && let Some(t) = &st.selection.text
-            && let Some(frame) = t.frame.or_else(|| st.doc.story(t.story).and_then(|story| story.frames.first().copied()))
-        {
-            ids.push(frame);
-        }
+    let mut drawn = None;
+    let targets: Vec<Target> = if let Some(objects) = objects {
+        const NOTHING: &str = "nothing to export: the selected objects are hidden or don't print";
         let bounds_opts = designcraft_render::RenderOptions { printing_only: true, ..Default::default() };
-        if ids.is_empty() {
-            let Some(anchored) = st.selection.anchored else {
-                return Err(bad(id, "nothing is selected"));
-            };
+        let (ids, anchored) = match objects {
+            Objects::Items(ids) => (ids, None),
+            Objects::Anchored(anchored) => (Vec::new(), Some(anchored)),
+        };
+        let in_text = anchored.and_then(|a| a.object(&st.doc)).map(|o| &o.item);
+        drawn = Some(with_contents(&st.doc, ids.iter().filter_map(|i| st.doc.item(*i)).chain(in_text)));
+        let subject = "the selection";
+        if let Some(anchored) = anchored {
             let Some((sr, rect)) = designcraft_render::anchored_visual_bounds(&st.doc, &s.cache, anchored, &bounds_opts) else {
-                return Err(bad(id, "the selected objects have nothing printable to export"));
+                return Err(bad(id, NOTHING));
             };
             let pages = spread_pages(&st.doc, sr);
             let label = target_label(sr, &pages, "selection");
-            let subject = format!("selection on {label}");
-            let pixels = target_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
-            let dpi = checked_dpi(&subject, target_dpi(rect, pixels, ppi, width, height), kind, color, &mut plan_warnings);
-            vec![Target { spread: sr, rect, pixels, dpi, only: None, only_anchored: Some(anchored), paper: false, pages, label }]
+            let (rect, pixels) = selection_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(subject, ppi, width, height)))?;
+            let ppi = target_dpi(rect, pixels, ppi, width, height);
+            let dpi = checked_dpi(subject, ppi, kind, color, &mut plan_warnings);
+            let subject = subject.to_string();
+            vec![Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: Some(anchored), paper: false, pages, label, subject }]
         } else {
             let mut by_spread: Vec<(SpreadRef, Vec<ItemId>)> = Vec::new();
             for item_id in ids {
@@ -363,13 +461,14 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
                     plan_warnings.push(format!("Selection on {label} has nothing printable and was skipped."));
                     continue;
                 };
-                let subject = format!("selection on {label}");
-                let pixels = target_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
-                let dpi = checked_dpi(&subject, target_dpi(rect, pixels, ppi, width, height), kind, color, &mut plan_warnings);
-                out.push(Target { spread: sr, rect, pixels, dpi, only: Some(spread_ids), only_anchored: None, paper: false, pages, label });
+                let (rect, pixels) = selection_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(subject, ppi, width, height)))?;
+                let ppi = target_dpi(rect, pixels, ppi, width, height);
+                let dpi = checked_dpi(subject, ppi, kind, color, &mut plan_warnings);
+                let (only, subject) = (Some(spread_ids), subject.to_string());
+                out.push(Target { spread: sr, rect, pixels, ppi, dpi, only, only_anchored: None, paper: false, pages, label, subject });
             }
             if out.is_empty() {
-                return Err(bad(id, "the selected objects have nothing printable to export"));
+                return Err(bad(id, NOTHING));
             }
             out
         }
@@ -397,9 +496,11 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
             (sr, area, spread_pages(&st.doc, sr))
         };
         let label = target_label(sr, &pages, "area");
-        let pixels = target_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error("area", ppi, width, height)))?;
-        let dpi = checked_dpi("area", target_dpi(rect, pixels, ppi, width, height), kind, color, &mut plan_warnings);
-        vec![Target { spread: sr, rect, pixels, dpi, only: None, only_anchored: None, paper: !transparent, pages, label }]
+        let subject = "the area".to_string();
+        let pixels = target_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
+        let ppi = target_dpi(rect, pixels, ppi, width, height);
+        let dpi = checked_dpi(&subject, ppi, kind, color, &mut plan_warnings);
+        vec![Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: None, paper: !transparent, pages, label, subject }]
     } else {
         let pages = pages_param(id, p, count)?.unwrap_or_else(|| (0..count).collect());
         if pages.is_empty() {
@@ -425,8 +526,10 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
                 let subject = format!("page {label}");
                 let (sr, rect) = Renderer::spread_export_rect(&st.doc, si, bleed).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
                 let pixels = target_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
-                let dpi = checked_dpi(&subject, target_dpi(rect, pixels, ppi, width, height), kind, color, &mut plan_warnings);
-                out.push(Target { spread: sr, rect, pixels, dpi, only: None, only_anchored: None, paper: !transparent, pages: shown, label });
+                let ppi = target_dpi(rect, pixels, ppi, width, height);
+                let dpi = checked_dpi(&subject, ppi, kind, color, &mut plan_warnings);
+                let paper = !transparent;
+                out.push(Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: None, paper, pages: shown, label, subject });
             }
             out
         } else {
@@ -437,13 +540,15 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
                 let subject = format!("page {label}");
                 let (sr, rect) = Renderer::page_export_rect(&st.doc, abs, bleed).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
                 let pixels = target_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
-                let dpi = checked_dpi(&subject, target_dpi(rect, pixels, ppi, width, height), kind, color, &mut plan_warnings);
-                out.push(Target { spread: sr, rect, pixels, dpi, only: None, only_anchored: None, paper: !transparent, pages: shown, label });
+                let ppi = target_dpi(rect, pixels, ppi, width, height);
+                let dpi = checked_dpi(&subject, ppi, kind, color, &mut plan_warnings);
+                let paper = !transparent;
+                out.push(Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: None, paper, pages: shown, label, subject });
             }
             out
         }
     };
-    Ok(Plan { targets, quality, color, transparent, path, warnings: plan_warnings })
+    Ok(Plan { targets, quality, color, transparent, path, warnings: plan_warnings, drawn })
 }
 
 /// The labels (`3`, `2-3`) the images of an export of `p` are numbered by, once its options are
@@ -455,24 +560,49 @@ pub fn image_labels(s: &Session, png: bool, p: &Value) -> Result<Vec<String>> {
     Ok(plan(s, p, id, kind)?.targets.into_iter().map(|t| t.label).collect())
 }
 
+fn color_name(color: ImageColor) -> &'static str {
+    match color {
+        ImageColor::Rgb => "rgb",
+        ImageColor::Cmyk => "cmyk",
+        ImageColor::Gray => "gray",
+    }
+}
+
+/// `file.imagePreview`: how large the first file of an image export is, without rendering it. An
+/// export it can't size is refused as the export is.
+pub(super) fn image_preview(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "file.imagePreview";
+    let kind = match p.get("format").and_then(Value::as_str) {
+        Some("png") => Kind::Png,
+        Some("jpeg" | "jpg") => Kind::Jpeg,
+        _ => return Err(bad(ID, format!("format must be png or jpeg, not {}", p.get("format").unwrap_or(&Value::Null)))),
+    };
+    let targets = plan(s, p, ID, kind)?.targets;
+    let t = targets.first().ok_or_else(|| bad(ID, "no pages to export"))?;
+    Ok(json!({
+        "width": t.pixels.0, "height": t.pixels.1, "widthPt": t.rect.width(), "heightPt": t.rect.height(), "ppi": t.ppi.0, "images": targets.len()
+    }))
+}
+
 fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Value> {
     let st = s.doc()?;
-    let Plan { targets, quality, color, transparent, path, warnings: plan_warnings } = plan(s, p, id, kind)?;
+    let Plan { targets, quality, color, transparent, path, warnings: plan_warnings, drawn } = plan(s, p, id, kind)?;
 
     let shown: Vec<usize> = targets.iter().flat_map(|t| t.pages.iter().copied()).collect();
     let mut warnings = plan_warnings;
     if !shown.is_empty() {
-        warnings.extend(crate::cmd::preflight::overset_warnings(s, Some(&shown)));
-        warnings.extend(crate::cmd::preflight::missing_glyph_warnings(s, Some(&shown)));
+        warnings.extend(preflight::overset_warnings_among(&st.doc, &s.cache, Some(&shown), drawn.as_ref()));
+        warnings.extend(preflight::missing_glyph_warnings_among(&st.doc, &s.cache, Some(&shown), drawn.as_ref()));
     }
 
     let mut renderer = Renderer::new();
     let mut out = Vec::new();
     let mut inline = 0;
     let numbered = targets.len() > 1;
-    for t in &targets {
+    for (at, t) in targets.iter().enumerate() {
         let made = (|| -> Result<Value> {
-            let label = &t.label;
+            let (label, subject) = (&t.label, &t.subject);
+            step(Step::Page { number: at + 1, of: targets.len() })?;
             // Paper is artwork: a transparent background (or selection export) means not drawing
             // it either, or every page would be an opaque rectangle of paper colour.
             let opts = designcraft_render::RenderOptions {
@@ -487,34 +617,42 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
             // The rendered pixels are let go once encoded, before the file is written or turned
             // into base64, so an image never holds both at once.
             let (width, height, bytes) = {
-                let img = renderer
-                    .render_spread_rect_size(&st.doc, &s.cache, t.spread, t.rect, t.pixels, &opts)
-                    .ok_or_else(|| bad(id, format!("page {label} is too large to render at {}\u{00d7}{} pixels", t.pixels.0, t.pixels.1)))?;
+                let img = renderer.render_spread_rect_size(&st.doc, &s.cache, t.spread, t.rect, t.pixels, &opts).ok_or_else(|| {
+                    blame(ExportErrorKind::Memory, None);
+                    bad(id, format!("{subject} is too large to render at {}\u{00d7}{} pixels", t.pixels.0, t.pixels.1))
+                })?;
                 let bytes = match kind {
                     Kind::Png => img.to_png_with_dpi(color, t.dpi),
                     Kind::Jpeg => img.to_jpeg_with_dpi(quality, color, t.dpi, &designcraft_color::cms::for_document(&st.doc.color_profiles)),
                 }
-                .map_err(|e| bad(id, format!("page {label}: {e}")))?;
+                .map_err(|e| bad(id, format!("{subject}: {e}")))?;
                 (img.width, img.height, bytes)
             };
             let pages: Vec<usize> = t.pages.iter().map(|p| p + 1).collect();
             let page = pages.first().copied().map(Value::from).unwrap_or(Value::Null);
+            let mut entry = json!({
+                "page": page, "pages": pages, "label": label, "bytes": bytes.len(), "width": width, "height": height,
+                "ppi": t.ppi.0, "colorSpace": color_name(color)
+            });
+            if t.only.is_some() || t.only_anchored.is_some() {
+                let anchored = t.only_anchored.and_then(|a| a.object(&st.doc)).map(|o| o.item.id);
+                entry["items"] = t.only.iter().flatten().copied().chain(anchored).map(|i| i.0).collect();
+                entry["rect"] = json!([t.rect.x0, t.rect.y0, t.rect.x1, t.rect.y1]);
+            }
             match &path {
                 Some(path) => {
                     let file = file_name(path, label, numbered);
                     // Through the helper, which says there is no file system on the web.
                     write_file(&file, &bytes)?;
-                    Ok(json!({"path": file, "page": page, "pages": pages, "label": label, "bytes": bytes.len(), "width": width, "height": height}))
+                    entry["path"] = file.into();
                 }
                 None => {
                     // Before keeping it: an export with no path holds every image's base64 at once.
                     inline = inline_total(id, inline, bytes.len(), MAX_INLINE_BYTES)?;
-                    Ok(json!({
-                        "page": page, "pages": pages, "label": label, "base64": crate::cmd::file::base64_encode(&bytes),
-                        "bytes": bytes.len(), "width": width, "height": height
-                    }))
+                    entry["base64"] = crate::cmd::file::base64_encode(&bytes).into();
                 }
             }
+            Ok(entry)
         })();
         match made {
             Ok(entry) => out.push(entry),
@@ -920,6 +1058,72 @@ mod tests {
         assert_eq!((r["images"][0]["width"].as_u64(), r["images"][0]["height"].as_u64()), (Some(52), Some(52)));
     }
 
+    /// `items` exports the named objects whatever is selected, on transparent unless white is
+    /// asked for; edges between pixels grow the image instead of scaling it, and
+    /// `file.imagePreview` gives the same size.
+    #[test]
+    fn named_objects_export_alone_at_the_size_the_preview_gives() {
+        let mut s = pages_with_a_box(1);
+        let item = s.execute("frame.create", &json!({"rect": [20, 5, 50.5, 25.2]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [item], "swatch": "[Black]"})).unwrap();
+        // A second object on top leaves no mark: only the first is asked for.
+        let over = s.execute("frame.create", &json!({"rect": [20, 5, 30, 25]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [over], "swatch": "[Paper]"})).unwrap();
+
+        let params = json!({"items": [item], "ppi": 72});
+        let r = s.execute("file.exportPng", &params).unwrap();
+        let image = r["images"][0].clone();
+        assert_eq!((image["width"].as_u64(), image["height"].as_u64()), (Some(31), Some(21)), "{image}");
+        assert_eq!((image["items"].clone(), image["ppi"].as_f64()), (json!([item]), Some(72.0)));
+        let mut preview = params.clone();
+        preview["format"] = json!("png");
+        let size = s.execute("file.imagePreview", &preview).unwrap();
+        assert_eq!((size["width"].clone(), size["height"].clone()), (image["width"].clone(), image["height"].clone()));
+        assert_eq!(size["widthPt"].as_f64(), Some(image["rect"][2].as_f64().unwrap() - image["rect"][0].as_f64().unwrap()));
+
+        let pixels = |r: &serde_json::Value| designcraft_images::decode_rgba(&base64_decode(r["images"][0]["base64"].as_str().unwrap())).unwrap();
+        let img = pixels(&r);
+        let (inside, edge) = (img.get_pixel(5, 10).0, img.get_pixel(30, 10).0);
+        assert!(inside[3] == 255 && inside[0] < 60, "the object on top isn't drawn: {inside:?}");
+        assert!(edge[3] > 0 && edge[3] < 255, "half a pixel of the object, over nothing: {edge:?}");
+        let r = s.execute("file.exportPng", &json!({"items": [item], "ppi": 72, "transparent": false})).unwrap();
+        assert_eq!(pixels(&r).get_pixel(30, 10).0[3], 255, "white behind it when asked for");
+    }
+
+    /// Text being edited is no selected object, and objects that print nothing export nothing.
+    #[test]
+    fn text_and_unprinted_objects_are_nothing_to_export() {
+        let mut s = pages_with_a_box(1);
+        let frame = s.execute("frame.create", &json!({"rect": [10, 10, 90, 40], "content": "text", "text": "ab"})).unwrap();
+        s.execute("text.select", &json!({"story": frame["story"], "anchor": 0, "focus": 1})).unwrap();
+        let err = s.execute("file.exportPng", &json!({"selection": true})).unwrap_err().to_string();
+        assert!(err.contains("nothing is selected"), "{err}");
+        s.execute("object.attributes", &json!({"ids": [frame["id"]], "nonprinting": true})).unwrap();
+        let err = s.execute("file.exportPng", &json!({"items": [frame["id"]]})).unwrap_err().to_string();
+        assert!(err.contains("nothing to export"), "{err}");
+        for (items, says) in
+            [(json!([999_999]), "no object with id 999999"), (json!(["1"]), "list of object ids"), (json!([]), "nothing is selected")]
+        {
+            let err = s.execute("file.exportPng", &json!({"items": items})).unwrap_err().to_string();
+            assert!(err.contains(says), "{items}: {err}");
+        }
+    }
+
+    /// Only the warnings of what is exported: another object's overset text is not in the file.
+    #[test]
+    fn an_export_of_objects_warns_only_about_them() {
+        let mut s = pages_with_a_box(1);
+        let long = "word ".repeat(200);
+        let full = s.execute("frame.create", &json!({"rect": [10, 10, 60, 30], "content": "text", "text": long})).unwrap()["id"].clone();
+        let plain = s.execute("frame.create", &json!({"rect": [70, 10, 90, 30]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [plain], "swatch": "[Black]"})).unwrap();
+        let warnings = |s: &mut Session, item: &serde_json::Value| {
+            s.execute("file.exportPng", &json!({"items": [item], "ppi": 72})).unwrap()["warnings"].as_array().unwrap().len()
+        };
+        assert!(warnings(&mut s, &full) > 0);
+        assert_eq!(warnings(&mut s, &plain), 0);
+    }
+
     /// Custom area export renders only the requested rectangle on the chosen page or spread.
     #[test]
     fn custom_area_export_crops_to_the_requested_rectangle() {
@@ -977,8 +1181,8 @@ mod tests {
         refused(&mut s, "file.exportPng", json!({"selection": true}), "nothing is selected");
         refused(&mut s, "file.exportPng", json!({"selection": "yes"}), "selection must be true or false");
         refused(&mut s, "file.exportPng", json!({"selection": true, "area": [0, 0, 10, 10]}), "not both");
-        refused(&mut s, "file.exportPng", json!({"selection": true, "pages": "1"}), "pages cannot be used with selection");
-        refused(&mut s, "file.exportPng", json!({"selection": true, "spreads": true}), "spreads cannot be used with selection");
+        refused(&mut s, "file.exportPng", json!({"selection": true, "pages": "1"}), "selection can't be combined with pages or spreads");
+        refused(&mut s, "file.exportPng", json!({"items": [1], "spreads": true}), "selection can't be combined with pages or spreads");
         refused(&mut s, "file.exportPng", json!({"selection": true, "bleed": true}), "bleed cannot be used with selection");
         refused(&mut s, "file.exportPng", json!({"area": [10, 10, 10, 20]}), "positive width and height");
         refused(&mut s, "file.exportPng", json!({"area": [20, 10, 10, 20]}), "positive width and height");
@@ -1178,6 +1382,12 @@ mod tests {
         let r = s.execute("file.exportPng", &json!({"selection": true, "ppi": 72, "transparent": true})).unwrap();
         let width = r["images"][0]["width"].as_u64().unwrap();
         assert!(width > 120, "table cell anchored object extends exported bounds beyond host frame (80 pt): {width}");
+
+        // Selected in its cell, the object exports on its own.
+        let table = *s.doc().unwrap().doc.story(host_sid).unwrap().tables.keys().next().unwrap();
+        s.execute("anchored.select", &json!({"story": host_sid.0, "table": table, "row": 0, "col": 0, "index": 0})).unwrap();
+        let r = s.execute("file.exportPng", &json!({"selection": true, "ppi": 72})).unwrap();
+        assert_eq!((r["images"][0]["width"].as_u64(), r["images"][0]["items"].clone()), (Some(20), json!([badge_id])), "{r}");
     }
 
     /// JPEG exports whose computed DPI falls outside JFIF's 1–65535 ppi range keep their pixel

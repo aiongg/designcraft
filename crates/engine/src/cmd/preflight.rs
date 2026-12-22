@@ -3,8 +3,10 @@
 //! text frames, white or [Paper] set to overprint, hyphenation asked for in a language with no
 //! patterns, ruby and kenten that some exports leave out; and, when asked for, total ink over a limit.
 
+use std::collections::HashSet;
+
 use designcraft_compose::{Cache, ComposedStory};
-use designcraft_doc::{Content, Document, Intent, Item, SpreadRef};
+use designcraft_doc::{Content, Document, Intent, Item, ItemId, SpreadRef};
 use designcraft_fonts::FaceRef;
 use designcraft_geom::Affine;
 use serde::Serialize;
@@ -136,6 +138,11 @@ pub fn missing_glyph_warnings(s: &Session, pages: Option<&[usize]>) -> Vec<Strin
 
 /// [`missing_glyph_warnings`] for a document that need not be open.
 pub(crate) fn missing_glyph_warnings_in(d: &Document, cache: &Cache, pages: Option<&[usize]>) -> Vec<String> {
+    missing_glyph_warnings_among(d, cache, pages, None)
+}
+
+/// [`missing_glyph_warnings_in`] for an export that draws only `frames` (`None`: every frame).
+pub(crate) fn missing_glyph_warnings_among(d: &Document, cache: &Cache, pages: Option<&[usize]>, frames: Option<&HashSet<ItemId>>) -> Vec<String> {
     type Found = Vec<(FaceRef, Vec<char>, designcraft_doc::ItemId, Vec<usize>)>;
     // One report per frame, font and characters, with every page it is on.
     fn add(found: &mut Found, face: FaceRef, chars: Vec<char>, item: designcraft_doc::ItemId, on: &[usize]) {
@@ -154,13 +161,14 @@ pub(crate) fn missing_glyph_warnings_in(d: &Document, cache: &Cache, pages: Opti
     let exported = |p: &usize| pages.is_none_or(|sel| sel.contains(p));
     // The text frames PDF export draws, anchored ones included.
     let (_, printed) = white_overprint::printed(cache, d);
+    let drawn = |item: &ItemId| printed.contains_key(item) && frames.is_none_or(|f| f.contains(item));
     let mut found = Found::new();
     for story in d.stories.values() {
         let parents: Vec<_> = story.frames.iter().filter_map(|f| parent_item_pages(d, *f).map(|ps| (*f, ps))).collect();
         if parents.is_empty() {
             let mut missing = Vec::new();
             missing_glyphs(&cache.get(d, story.id, None), None, 0, &mut missing);
-            for (face, chars, item) in missing.into_iter().filter(|(_, _, item)| printed.contains_key(item)) {
+            for (face, chars, item) in missing.into_iter().filter(|(_, _, item)| drawn(item)) {
                 // `Document::find` has no anchored frames: they are found through their host, which
                 // can itself be on a parent page.
                 let on = match overset_location(d, cache, item) {
@@ -182,7 +190,7 @@ pub(crate) fn missing_glyph_warnings_in(d: &Document, cache: &Cache, pages: Opti
             missing_glyphs(&cache.get(d, story.id, Some(page)), None, 0, &mut missing);
             for (face, chars, item) in missing {
                 let on_page = parents.iter().any(|(f, ps)| *f == item && ps.contains(&page));
-                if on_page && printed.contains_key(&item) {
+                if on_page && drawn(&item) {
                     add(&mut found, face, chars, item, &[page]);
                 }
             }
@@ -298,9 +306,18 @@ pub fn overset_warnings(s: &Session, pages: Option<&[usize]>) -> Vec<String> {
 
 /// [`overset_warnings`] for a document that need not be open.
 pub(crate) fn overset_warnings_in(d: &Document, cache: &Cache, pages: Option<&[usize]>) -> Vec<String> {
+    overset_warnings_among(d, cache, pages, None)
+}
+
+/// [`overset_warnings_in`] for an export that draws only `frames` (`None`: every frame): a story
+/// counts when the frame its text runs out in is one of them.
+pub(crate) fn overset_warnings_among(d: &Document, cache: &Cache, pages: Option<&[usize]>, frames: Option<&HashSet<ItemId>>) -> Vec<String> {
     let mut out = Vec::new();
     for story in d.stories.values() {
         let last = story.frames.last().copied();
+        if frames.is_some_and(|f| last.is_none_or(|last| !f.contains(&last))) {
+            continue;
+        }
         // A story on a parent page is composed once per page that shows it: its page number
         // markers and variables are that page's, so the same frame can fit on one page and
         // overset on another, and a parent page no exported page uses puts nothing in the file
