@@ -501,7 +501,7 @@ pub(super) fn with_selection_ctx<T>(app: &DesignApp, xf: &Xf, f: impl FnOnce(&de
         unit: vi.unit,
         stroke_in_front: vi.stroke_in_front,
         type_converts_frames: app.session.prefs.type_tool_converts_frames,
-        loaded: app.session.loaded.map(|l| l.size),
+        loaded: app.session.loaded.as_ref().map(designcraft_engine::LoadedPlace::cursor),
     };
     Some(f(&cx))
 }

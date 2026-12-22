@@ -17,7 +17,8 @@ mod frame;
 mod gradient;
 pub mod layout;
 mod nav;
-pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN};
+pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN, place_text_story};
+pub use thread::FlowMode;
 mod pen;
 mod pencil;
 pub mod select;
@@ -242,6 +243,15 @@ pub struct SnapRequest<'a> {
     pub pointer: Point,
 }
 
+/// What the place cursor currently holds, as the tool needs to know it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LoadedCursor {
+    /// A graphic with its natural size in points.
+    Graphic((f64, f64)),
+    /// Imported text ready to flow into a text frame.
+    Text,
+}
+
 /// Read-only context a tool sees.
 pub struct ToolContext<'a> {
     pub doc: &'a Document,
@@ -258,8 +268,8 @@ pub struct ToolContext<'a> {
     pub stroke_in_front: bool,
     /// Preferences › Type › Type Tool Converts Frames to Text Frames.
     pub type_converts_frames: bool,
-    /// Natural size, in points, of the graphic loaded in the place cursor.
-    pub loaded: Option<(f64, f64)>,
+    /// What is loaded in the place cursor.
+    pub loaded: Option<LoadedCursor>,
 }
 
 impl ToolContext<'_> {
@@ -594,6 +604,8 @@ pub enum Cursor {
     ZoomOut,
     Eyedropper,
     LoadedText,
+    /// Loaded text over a frame a click puts it in.
+    LoadedTextInFrame,
     /// Loaded text over a frame a click threads to.
     ThreadLink,
     /// Loaded text over the frame a click unthreads from.
@@ -638,6 +650,12 @@ pub trait Tool: Send {
     fn clear_document_gesture(&mut self) -> bool {
         false
     }
+    /// The frame whose port loaded text into the pointer: a click or drag places the text there on.
+    fn loaded_frame(&self, _doc: &Document) -> Option<ItemId> {
+        None
+    }
+    /// The text loaded from a port is all placed: semi-autoflow doesn't load it again.
+    fn loaded_text_placed(&mut self) {}
     /// The tool takes typed text (Type tool with a caret): single-key shortcuts are suppressed.
     fn wants_text(&self, _cx: &ToolContext) -> bool {
         false

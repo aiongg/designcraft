@@ -3,6 +3,7 @@ use super::column_guides::{COLUMN_DRAG, ColumnDrag, column_guide_drag};
 use super::guides::guide_drag;
 use super::ime::{finish_pending_ime_delete, ime_event, japanese_input_source, typed_text};
 use super::marks::{MEASURE_BG, MEASURE_TEXT};
+use super::place_cursor::{TextBadge, draw_mode_mark, draw_text_badge};
 use super::rulers::zero_point_drag;
 use super::scroll::{mods, navigation_space, pan, spring_zoom_input, spring_zoom_mode, wheel_alt};
 use super::view::zoom_at;
@@ -21,32 +22,29 @@ pub(super) fn pointer_elsewhere(app: &DesignApp, ctx: &egui::Context) -> bool {
     crate::cursors::pointer_elsewhere(ctx, &others)
 }
 
-/// The loaded text cursor's badge beside the system cursor: lines of text, a closed chain
-/// (a click threads) or a broken one (a click unthreads). Drawn in code.
-pub(super) fn draw_cursor_badge(painter: &egui::Painter, p: Pos2, c: Cursor) {
-    if !matches!(c, Cursor::LoadedText | Cursor::ThreadLink | Cursor::Unthread) {
+/// The loaded text cursor's badge beside the system cursor: lines of text ([`super::place_cursor::draw_text_badge`]),
+/// a closed chain (a click threads) or a broken one (a click unthreads). Drawn in code.
+pub(super) fn draw_cursor_badge(painter: &egui::Painter, p: Pos2, c: Cursor, badge: TextBadge) {
+    if !matches!(c, Cursor::LoadedText | Cursor::LoadedTextInFrame | Cursor::ThreadLink | Cursor::Unthread) {
         return;
     }
     let r = Rect::from_min_size(p + vec2(12.0, 12.0), vec2(20.0, 16.0));
+    if matches!(c, Cursor::LoadedText | Cursor::LoadedTextInFrame) {
+        draw_text_badge(painter, r, badge);
+        return;
+    }
     painter.rect_filled(r, 3.0, MEASURE_BG);
     let ink = Stroke::new(1.5, MEASURE_TEXT);
     let c0 = r.center();
-    match c {
-        Cursor::LoadedText => {
-            for (dy, w) in [(-4.0, 12.0), (0.0, 12.0), (4.0, 8.0)] {
-                painter.line_segment([pos2(c0.x - 6.0, c0.y + dy), pos2(c0.x - 6.0 + w, c0.y + dy)], ink);
-            }
-        }
-        _ => {
-            let gap = if c == Cursor::Unthread { 2.5 } else { -2.0 };
-            for side in [-1.0, 1.0] {
-                let link = Rect::from_center_size(pos2(c0.x + side * (3.5 + gap / 2.0), c0.y), vec2(9.0, 6.0));
-                painter.rect_stroke(link, 3.0, ink, StrokeKind::Middle);
-            }
-            if c == Cursor::Unthread {
-                painter.line_segment([pos2(c0.x + 2.0, c0.y - 6.0), pos2(c0.x - 2.0, c0.y + 6.0)], ink);
-            }
-        }
+    let gap = if c == Cursor::Unthread { 2.5 } else { -2.0 };
+    for side in [-1.0, 1.0] {
+        let link = Rect::from_center_size(pos2(c0.x + side * (3.5 + gap / 2.0), c0.y), vec2(9.0, 6.0));
+        painter.rect_stroke(link, 3.0, ink, StrokeKind::Middle);
+    }
+    if c == Cursor::Unthread {
+        painter.line_segment([pos2(c0.x + 2.0, c0.y - 6.0), pos2(c0.x - 2.0, c0.y + 6.0)], ink);
+    } else {
+        draw_mode_mark(painter, r, badge);
     }
 }
 
@@ -572,6 +570,8 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
                     let text = crate::i18n::tr(&app.ui.language, text).to_string();
                     app.status_announced(text);
                 }
+                // A refused placement leaves the page and the cursor as they were.
+                None if app.session.loaded.is_some() => app.status_announced(err),
                 None => app.status(err),
             }
         } else if let Some(g) = gesture
@@ -808,11 +808,23 @@ fn tool_key(app: &mut DesignApp, key: egui::Key, modifiers: egui::Modifiers, vi:
     let m = Mods { shift: modifiers.shift, alt: modifiers.alt, cmd: modifiers.command, ctrl: modifiers.ctrl, space: false };
     // An Escape the tool did not take deselects, as everywhere else, only with no gesture in progress.
     let busy = app.session.tool_busy();
-    let handled = app.session.tool_key(k, m, vi).unwrap_or(false);
+    let place_gun_loaded = app.session.tool_id() == "placeGun" && app.session.loaded.is_some();
+    let handled = match app.session.tool_key(k, m, vi) {
+        Ok(handled) => handled,
+        // A place that takes nothing: the item stays loaded.
+        Err(e) if place_gun_loaded => {
+            app.status_announced(e.to_string());
+            true
+        }
+        Err(_) => false,
+    };
     if !handled && k == ToolKey::Escape && !busy {
         let _ = app.run("edit.deselectAll", json!({}));
     }
     app.after_engine();
+    if place_gun_loaded && handled && (k == ToolKey::Escape || (!busy && matches!(k, ToolKey::Left | ToolKey::Right | ToolKey::Up | ToolKey::Down))) {
+        super::announce_loaded_cursor(app);
+    }
 }
 
 /// The keys a floating panel's own OS window left over once the shortcuts took theirs: the

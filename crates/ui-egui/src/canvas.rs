@@ -54,6 +54,7 @@ use input::{press_count, release_clicks};
 #[cfg(test)]
 use page_decor::{MAX_BASELINES, baseline_grid_lines};
 use page_decor::{dashed, draw_flattener_preview, draw_guides, shown_area};
+pub(crate) use place_cursor::{announce_loaded_cursor, inspect_place_cursor, text_placed_message};
 use render::render_texture;
 pub use render::{DisplayKey, color_at};
 #[cfg(test)]
@@ -352,6 +353,12 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         swatch_drop::take(app, ui, rect, screen);
         view::follow_caret(app, ui.ctx(), rect);
     }
+    place_cursor::flow_mode_notice(app, ui.ctx());
+    if let Some(status) = place_cursor::loaded_cursor_status(app, ui.ctx()) {
+        ui.ctx().accesskit_node_builder(resp.id, |node| {
+            node.set_label(status);
+        });
+    }
     if bars {
         scrollbars(app, ui, outer, screen, rect, &t);
     }
@@ -467,9 +474,11 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         let c = table_cursor::cursor(app, c);
         let icon = crate::cursors::show(ui.ctx(), &mut app.cursors, c, p);
         ui.ctx().set_cursor_icon(icon);
-        draw_cursor_badge(&painter, p, c);
-        if c == Cursor::LoadedGraphic {
-            draw_loaded_thumbnail(app, &painter, p);
+        let badge = place_cursor::TextBadge::at(app, ui.ctx(), xf.to_canvas(p), c);
+        if c == Cursor::LoadedGraphic || (matches!(c, Cursor::LoadedText | Cursor::LoadedTextInFrame) && app.session.loaded.is_some()) {
+            draw_loaded_preview(app, &painter, p, badge, &t);
+        } else {
+            draw_cursor_badge(&painter, p, c, badge);
         }
     }
     table_cursor::draw(app, &painter, &xf);
@@ -526,10 +535,24 @@ fn pointer_cursor(app: &mut DesignApp, ui: &egui::Ui, xf: &Xf, p: Pos2) -> Curso
 /// Longest side of the loaded place cursor's thumbnail, in points.
 const LOADED_THUMB: f32 = 128.0;
 
+/// The loaded place cursor's preview under the pointer: a thumbnail for graphics, or a preview
+/// card for text.
+fn draw_loaded_preview(app: &DesignApp, painter: &egui::Painter, p: Pos2, badge: place_cursor::TextBadge, t: &Tokens) {
+    match app.session.loaded.as_ref() {
+        Some(designcraft_engine::LoadedPlace::Graphic(l)) => draw_loaded_thumbnail(app, painter, p, l),
+        Some(loaded) => {
+            if let Some(preview) = loaded.text_preview() {
+                place_cursor::draw_loaded_text_preview(app, painter, p, preview, badge, t);
+            }
+        }
+        None => {}
+    }
+}
+
 /// The loaded place cursor's thumbnail, as InDesign shows it: the graphic, at most 128 pt on its
 /// longer side, hanging from the pointer, with an image badge in its corner.
-fn draw_loaded_thumbnail(app: &DesignApp, painter: &egui::Painter, p: Pos2) {
-    let (Some(l), Ok(st)) = (app.session.loaded.as_ref(), app.session.doc()) else { return };
+fn draw_loaded_thumbnail(app: &DesignApp, painter: &egui::Painter, p: Pos2, l: &designcraft_engine::LoadedGraphic) {
+    let Ok(st) = app.session.doc() else { return };
     let (w, h) = (l.size.0 as f32, l.size.1 as f32);
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
         return;

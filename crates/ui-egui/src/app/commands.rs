@@ -64,6 +64,7 @@ impl DesignApp {
         Self::ask_paste_profiles(id, &mut params, !self.in_control);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
         self.after_engine();
+        self.announce_place_command(id, r.is_ok());
         if self.ask_paste_question(id, &params, &r, dropped) {
             return r;
         }
@@ -186,6 +187,10 @@ impl DesignApp {
                 UiRequest::Dialog { id, params } => dialogs::replace_dialog(self, dialogs::Dialog::new(&id, params)),
                 UiRequest::View { params } => canvas::apply_view_request(self, &params),
                 UiRequest::Status { text, params } => self.say(&text, &params),
+                UiRequest::TextPlaced { frames, pages, left, from_first_frame } => {
+                    let said = canvas::text_placed_message(&self.ui.language, frames, pages, left, from_first_frame);
+                    self.status_announced(said);
+                }
                 UiRequest::Pick { purpose, params } => {
                     let _ = params;
                     let _ = self.pick_and_open(&purpose);
@@ -280,6 +285,12 @@ impl DesignApp {
             None => said.to_owned(),
         };
         self.status_announced(said);
+    }
+
+    fn announce_place_command(&self, id: &str, ok: bool) {
+        if ok && matches!(id, "place.cycle" | "place.skip" | "place.cancel") {
+            canvas::announce_loaded_cursor(self);
+        }
     }
 
     /// A Start Row change from a shortcut happens away from focus: say it in the status bar.

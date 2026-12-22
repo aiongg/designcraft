@@ -534,7 +534,7 @@ mod tests {
     }
 
     /// OK places the workbook into the document the dialog opened on: after a switch to another document it is
-    /// refused, the dialog stays, and switching back lets it place.
+    /// refused, the dialog stays, and switching back lets it load the place cursor.
     #[test]
     fn spreadsheet_import_options_place_only_into_their_own_document() {
         use std::io::Write;
@@ -560,7 +560,8 @@ mod tests {
         assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("spreadsheetImportOptions"), "the dialog stays");
         app.run("file.activate", json!({"index": 0})).unwrap();
         crate::dialogs::confirm(&mut app).unwrap();
-        assert!(stories(&app, 0) > before.0, "back on its document, OK places");
+        app.run("place.drop", json!({"x": 72, "y": 72})).unwrap();
+        assert!(stories(&app, 0) > before.0, "back on its document, OK loads the cursor for a click to place");
     }
 
     /// A picked range name whose cells equal the sheet's used range keeps its bounds; the used range the dialog filled

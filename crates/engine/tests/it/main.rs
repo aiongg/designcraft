@@ -30,11 +30,13 @@ mod image_color_settings;
 mod insert_break;
 mod insert_pages_bounds;
 mod insert_pages_parent;
+mod jump_line;
 #[cfg(not(target_arch = "wasm32"))]
 mod layer_delete_unused;
 #[cfg(not(target_arch = "wasm32"))]
 mod layer_merge_descendants;
 mod list_deletes;
+mod loaded_text;
 #[cfg(not(target_arch = "wasm32"))]
 mod output_settings;
 mod para_grid;
@@ -73,6 +75,7 @@ mod table_style_levels;
 mod table_style_load;
 mod table_styles;
 mod text_decorations;
+mod text_flow;
 mod text_frame_options_enabled;
 mod text_insert_memory;
 mod text_move_markers;

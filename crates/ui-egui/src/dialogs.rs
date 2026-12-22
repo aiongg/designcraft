@@ -5569,8 +5569,7 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             crate::menus::save_then(app, close)
         }
         "loadStyles" => framework::style_forms::confirm_load(app, d),
-        "importOptions" => app.open_file(
-            "file.place",
+        "importOptions" => app.place_file(
             json!({"path": d.s("path"), "removeStyles": d.b("removeStyles"), "styleConflicts": d.s("styleConflicts"), "styleMap": d.fields.get("map").cloned().unwrap_or(json!({}))}),
         ),
         "spreadsheetImportOptions" => {
@@ -5606,7 +5605,7 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 "quotes": d.b("quotes"),
             });
             let path = d.s("path");
-            match app.run("file.place", json!({"path": path, "sheet": sheet})) {
+            match app.run("file.place", json!({"path": path, "sheet": sheet, "loadCursor": true})) {
                 Ok(placed) => {
                     let file = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().to_string());
                     app.show_warnings("Import Warnings", &file, &placed);

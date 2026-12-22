@@ -248,6 +248,8 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "cmd:text.insert|Next Page Number|{\"text\": \"\u{e007}\", \"raw\": true}",
             "cmd:text.insert|Previous Page Number|{\"text\": \"\u{e008}\", \"raw\": true}",
             "cmd:text.insert|Section Marker|{\"text\": \"\u{e001}\", \"raw\": true}",
+            "cmd:text.jumpLine|Jump Line: Continued On|{\"kind\": \"on\"}",
+            "cmd:text.jumpLine|Jump Line: Continued From|{\"kind\": \"from\"}",
             "<",
             ">Hyphens and Dashes",
             "cmd:text.insert|Em Dash|{\"text\": \"\u{2014}\", \"raw\": true}",

@@ -43,7 +43,7 @@ pub use cmd::{CommandInfo, CommandSpec, command_specs, find_command};
 pub use designcraft_compose as compose;
 pub use designcraft_doc as doc;
 pub use designcraft_tools as tools;
-pub use tooling::{ImeMutation, ImeTextContext, SnapView, UiRequest, ViewInfo, ime_delete_ranges};
+pub use tooling::{ImeMutation, ImeTextContext, LoadedTextLook, LoadedTextState, SnapView, UiRequest, ViewInfo, ime_delete_ranges};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -134,10 +134,12 @@ pub struct DocState {
     /// has touched since is not serialized and rewritten on every recovery tick. A revision names
     /// a document state (see [`DocState::bump_revision`]), so an equal revision is equal content.
     pub(crate) recovery_revisions: Vec<recovery::CheckpointRecord>,
-    /// The document as each deliberate removal of a primary frame or page left it. Smart Text
-    /// Reflow holds back while the primary story's inputs match one of these (several, so that
-    /// undoing a later removal keeps an earlier one).
-    pub(crate) reflow_holds: Vec<Arc<Document>>,
+    /// The stories Smart Text Reflow leaves as they are, each with the document as a deliberate
+    /// removal of a frame or page, or Fixed-page autoflow, left it. It holds back while the
+    /// story's inputs match (several, so that undoing a later hold keeps an earlier one).
+    pub(crate) reflow_holds: Vec<(StoryId, Arc<Document>)>,
+    /// The steps that placed text from the place cursor, oldest first.
+    pub(crate) placed_texts: Vec<PlacedText>,
     /// Unfilled document while data-merge preview is showing a record. Not saved.
     pub preview_stash: Option<Arc<Document>>,
     /// 1-based record currently previewed.
@@ -208,6 +210,117 @@ pub struct LoadedGraphic {
     pub size: (f64, f64),
 }
 
+/// Link metadata captured when a text file is read from disk into the place cursor.
+#[derive(Clone, Debug)]
+pub struct LoadedTextLink {
+    pub path: String,
+    pub size: u64,
+    pub hash: String,
+    pub mtime: i64,
+}
+
+/// Text loaded in the place cursor (`place.load`, File › Place of a text file with no frame or
+/// insertion point to fill).
+#[derive(Clone, Debug)]
+pub struct LoadedText {
+    /// Owning `DocState::uid` at load time so deferred text cannot commit to a different document.
+    pub doc_uid: u64,
+    pub name: String,
+    pub imported: designcraft_textimport::Imported,
+    pub style_conflicts: String,
+    pub style_map: std::collections::HashMap<String, String>,
+    pub remove_styles: bool,
+    pub autoflow: bool,
+    /// The import options of a spreadsheet.
+    pub sheet: Option<Box<designcraft_doc::SheetImport>>,
+    pub link: Option<LoadedTextLink>,
+    /// Bounded visible text snippet shown beside the loaded text cursor.
+    pub preview: String,
+}
+
+/// The rest of a story placed from the cursor one frame at a time (semi-autoflow): the next click
+/// threads a frame after its last one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedRest {
+    pub doc_uid: u64,
+    pub story: StoryId,
+    /// The name of the file it came from.
+    pub name: Arc<str>,
+    /// The start of the text still to place.
+    pub preview: Arc<str>,
+}
+
+/// An item waiting in the place cursor: a graphic, an imported text file or the rest of a story.
+#[derive(Clone, Debug)]
+pub enum LoadedPlace {
+    Graphic(LoadedGraphic),
+    Text(Arc<LoadedText>),
+    Rest(LoadedRest),
+}
+
+/// An undo step that placed text from the place cursor. Undoing it puts the text back there.
+#[derive(Clone, Debug)]
+pub(crate) struct PlacedText {
+    /// The document the step changed.
+    before: Arc<Document>,
+    /// The document the step made, known once it is undone.
+    after: Option<Arc<Document>>,
+    /// The texts it took from the cursor, in order.
+    texts: Vec<LoadedPlace>,
+    /// What semi-autoflow loaded in their place.
+    rest: Option<LoadedPlace>,
+}
+
+impl LoadedPlace {
+    pub fn as_graphic(&self) -> Option<LoadedGraphic> {
+        match self {
+            Self::Graphic(graphic) => Some(*graphic),
+            Self::Text(_) | Self::Rest(_) => None,
+        }
+    }
+
+    pub fn as_text(&self) -> Option<&LoadedText> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Graphic(_) | Self::Rest(_) => None,
+        }
+    }
+
+    /// The start of the loaded text, shown at the pointer.
+    pub fn text_preview(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(&text.preview),
+            Self::Rest(rest) => Some(&rest.preview),
+            Self::Graphic(_) => None,
+        }
+    }
+
+    /// Whether `other` is this same item, not another one loaded from the same file.
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Text(a), Self::Text(b)) => Arc::ptr_eq(a, b),
+            (Self::Rest(a), Self::Rest(b)) => a == b,
+            (Self::Graphic(a), Self::Graphic(b)) => a.asset == b.asset,
+            _ => false,
+        }
+    }
+
+    pub fn cursor(&self) -> designcraft_tools::LoadedCursor {
+        match self {
+            Self::Graphic(graphic) => designcraft_tools::LoadedCursor::Graphic(graphic.size),
+            Self::Text(_) | Self::Rest(_) => designcraft_tools::LoadedCursor::Text,
+        }
+    }
+
+    pub fn name<'a>(&'a self, doc: &'a designcraft_doc::Document) -> &'a str {
+        match self {
+            Self::Graphic(graphic) => doc.assets.get(&graphic.asset).map_or("", |asset| asset.name.as_str()),
+            Self::Text(text) => text.name.as_str(),
+            Self::Rest(rest) => &rest.name,
+        }
+    }
+}
+
 impl Drop for FontScope {
     fn drop(&mut self) {
         designcraft_fonts::FontDb::global().close_scope(self.0);
@@ -258,6 +371,7 @@ impl DocState {
             recovery_entries: Vec::new(),
             recovery_revisions: Vec::new(),
             reflow_holds: Vec::new(),
+            placed_texts: Vec::new(),
             preview_stash: None,
             preview_record: None,
             button_runtime: None,
@@ -406,6 +520,7 @@ impl DocState {
             recovery_entries: self.recovery_entries.clone(),
             recovery_revisions: self.recovery_revisions.clone(),
             reflow_holds: self.reflow_holds.clone(),
+            placed_texts: self.placed_texts.clone(),
             preview_stash: self.preview_stash.clone(),
             preview_record: self.preview_record,
             button_runtime: self.button_runtime.clone(),
@@ -904,10 +1019,10 @@ pub struct Session {
     /// pasteboards (the oldest one until the UI takes it): a refresh can push later spreads down,
     /// so the UI uses it to keep each saved view on the same part of the canvas.
     pub view_shifts: Vec<(u64, designcraft_tools::CanvasLayout)>,
-    /// Graphic loaded in the place cursor.
-    pub loaded: Option<LoadedGraphic>,
-    /// Remaining graphics, in source-selection order, after `loaded`.
-    pub loaded_queue: std::collections::VecDeque<LoadedGraphic>,
+    /// Graphic or text loaded in the place cursor.
+    pub loaded: Option<LoadedPlace>,
+    /// Remaining items, in source-selection order, after `loaded`.
+    pub loaded_queue: std::collections::VecDeque<LoadedPlace>,
     pub(crate) untitled: u32,
     /// Transforms applied to the current selection, oldest first (Transform Again / Sequence
     /// Again), with the selection they were applied to and whether the last one came from a
@@ -1243,20 +1358,25 @@ impl Session {
         }
         if i < self.docs.len() {
             let prev_uid = self.active().map(|d| d.uid);
-            // A background document's closing leaves the active document's place cursor alone.
-            if self.active == Some(i) {
-                self.unload_place_cursor();
-            }
             self.reset_find_scope();
             let removed = self.docs.remove(i);
             let removed_uid = removed.uid;
             self.guard_save_removed_history(removed.uid, removed.history);
-            self.active = if self.docs.is_empty() { None } else { Some(i.min(self.docs.len() - 1)) };
+            self.active = match self.active {
+                _ if self.docs.is_empty() => None,
+                Some(a) if a == i => Some(i.min(self.docs.len() - 1)),
+                Some(a) if a > i => Some(a - 1),
+                Some(a) => Some(a),
+                None => Some(i.min(self.docs.len() - 1)),
+            };
             self.view_shifts.retain(|(uid, _)| *uid != removed_uid);
-            if let Some(a) = self.active
-                && self.docs.get(a).is_some_and(|d| Some(d.uid) != prev_uid)
-            {
-                self.refresh_pasteboards_of(a);
+            if self.active().map(|d| d.uid) != prev_uid {
+                // A background close that keeps the active document leaves its place cursor alone; any
+                // active-document change unloads the cursor so pending items never leak across documents.
+                self.unload_place_cursor();
+                if let Some(a) = self.active {
+                    self.refresh_pasteboards_of(a);
+                }
             }
             self.sync_tool_doc();
             if self.docs.is_empty() {
@@ -1633,6 +1753,35 @@ impl Session {
         }
     }
 
+    /// Leave story `sid` as the document has it now: Smart Text Reflow adds and removes no pages for
+    /// it until one of its layout inputs changes. `before`: the document before the command that
+    /// asks, which is not in the history yet.
+    pub(crate) fn hold_reflow(&mut self, sid: StoryId, before: Option<&Document>) {
+        let Some(st) = self.active() else { return };
+        // Drop the holds no state shows any more: a redo branch an edit threw away, steps that
+        // fell off the history.
+        let states: Vec<&Document> =
+            st.history.undo.iter().chain(&st.history.redo).map(|e| &*e.doc).chain([&*st.doc]).chain(before).collect();
+        let mut reachable: std::collections::HashMap<StoryId, Vec<Vec<usize>>> = std::collections::HashMap::new();
+        let keep: Vec<bool> = st
+            .reflow_holds
+            .iter()
+            .map(|(held, doc)| {
+                let shown = reachable.entry(*held).or_insert_with(|| states.iter().filter_map(|d| Cache::inputs_of(d, *held)).collect());
+                Cache::inputs_of(doc, *held).is_some_and(|inputs| shown.contains(&inputs))
+            })
+            .collect();
+        let hold = (sid, st.doc.clone());
+        if let Some(st) = self.active_mut() {
+            let mut keep = keep.into_iter();
+            st.reflow_holds.retain(|_| keep.next().unwrap_or(true));
+            st.reflow_holds.push(hold);
+            if st.reflow_holds.len() > st.history.limit.max(1) {
+                st.reflow_holds.remove(0);
+            }
+        }
+    }
+
     /// Smart Text Reflow for the primary story: add threaded pages while it oversets; remove
     /// trailing pages whose only object is an empty frame of it. After a command removes a
     /// primary frame or a page, do neither until one of the story's layout inputs changes.
@@ -1655,39 +1804,14 @@ impl Session {
             })
         });
         if removed {
-            let held = st.doc.clone();
-            // Drop the holds no state shows any more (the document before this command is not in
-            // the history yet): a redo branch an edit threw away, steps that fell off the history.
-            let reachable: Vec<_> = st
-                .history
-                .undo
-                .iter()
-                .chain(&st.history.redo)
-                .map(|e| &*e.doc)
-                .chain([&*st.doc])
-                .chain(before)
-                .filter_map(|d| Some((d.settings.primary_story?, Cache::inputs_of(d, d.settings.primary_story?)?)))
-                .collect();
-            let keep: Vec<bool> = st
-                .reflow_holds
-                .iter()
-                .map(|h| h.settings.primary_story.and_then(|p| Some((p, Cache::inputs_of(h, p)?))).is_some_and(|inputs| reachable.contains(&inputs)))
-                .collect();
-            if let Some(st) = self.active_mut() {
-                let mut keep = keep.into_iter();
-                st.reflow_holds.retain(|_| keep.next().unwrap_or(true));
-                st.reflow_holds.push(held);
-                if st.reflow_holds.len() > st.history.limit.max(1) {
-                    st.reflow_holds.remove(0);
-                }
-            }
+            self.hold_reflow(sid, before);
             return;
         }
         // Use the renderer's existing dependency policy, including when its cache is cold.
         // No composition or independent document comparison is needed.
         if !st.reflow_holds.is_empty()
             && let Some(current) = Cache::inputs_of(&st.doc, sid)
-            && st.reflow_holds.iter().any(|held| held.settings.primary_story == Some(sid) && Cache::inputs_of(held, sid).as_ref() == Some(&current))
+            && st.reflow_holds.iter().any(|(held, doc)| *held == sid && Cache::inputs_of(doc, sid).as_ref() == Some(&current))
         {
             return;
         }
@@ -1699,7 +1823,7 @@ impl Session {
         }
         let mut d = (*st.doc).clone();
         if overset {
-            let _ = cmd::place_text_autoflow(&mut d, sid, 500, "Smart Text Reflow", true);
+            let _ = cmd::place_text_autoflow(&mut d, sid, cmd::flow::FlowOptions::primary(500), "Smart Text Reflow");
             // The rest fits on no page: no new revision or undo step for it.
             if d.page_count() == st.doc.page_count() && d.story(sid).is_some_and(|s| s.frames == story.frames) {
                 return;
