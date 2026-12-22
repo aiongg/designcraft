@@ -2086,3 +2086,64 @@ fn relink_one_placement_to_a_linked_file_already_placed_takes_its_graphic() {
     assert_eq!(AssetId(r["asset"].as_u64().unwrap()), existing_b, "{r}");
     assert_eq!(s.doc().unwrap().doc.assets.len(), assets, "no second graphic for b.png");
 }
+
+/// A graphic on a page copied to a document in another folder is linked from there, also when its record named the file
+/// from the first document, and it is still found after that document was saved and opened again. The copy says which
+/// graphics' files are missing, without the ones the document keeps a copy of.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn graphics_of_copied_pages_are_linked_from_the_other_document() {
+    let dir = TempDir::new("copied-pages");
+    for folder in ["work/a", "work/b/sub", "work/shared"] {
+        std::fs::create_dir_all(dir.0.join(folder)).unwrap();
+    }
+    let (first, second) = same_size_pngs();
+    let (art, small) = (dir.0.join("work/shared/art.png"), dir.0.join("work/shared/small.png"));
+    std::fs::write(&art, crate::tests::past_auto_embed(&first)).unwrap();
+    std::fs::write(&small, &second).unwrap();
+    let there = dir.0.join("work/b/sub/there.designcraft");
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("file.saveAs", &json!({"path": there.to_string_lossy()})).unwrap();
+    s.execute("file.new", &json!({})).unwrap();
+    let linked = placed(&mut s, json!({"path": art.to_string_lossy()}));
+    placed(&mut s, json!({"path": small.to_string_lossy(), "x": 200}));
+    s.execute("file.saveAs", &json!({"path": dir.0.join("work/a/here.designcraft").to_string_lossy()})).unwrap();
+    s.edit(|d, _| {
+        Arc::make_mut(d.assets.get_mut(&linked).unwrap()).link = Some("../shared/art.png".into());
+        Ok(())
+    })
+    .unwrap();
+
+    let copy = json!({"document": 1, "pages": [0]});
+    s.set_active(0);
+    let r = s.execute("layout.pages.copyFromDocument", &copy).unwrap();
+    assert_eq!(r["links"], json!({"missing": [], "modified": []}));
+    let named = |s: &Session, name: &str| s.doc().unwrap().doc.assets.values().find(|a| a.name == name).cloned().unwrap();
+    let check = |s: &Session| {
+        for (name, file) in [("art.png", &art), ("small.png", &small)] {
+            let a = named(s, name);
+            assert_eq!((a.link.as_deref(), a.link_relative), (file.to_str(), Some(format!("../../shared/{name}"))), "{name}");
+            assert_eq!(a.auto_embedded, name == "small.png");
+        }
+    };
+    check(&s);
+    s.execute("file.save", &json!({})).unwrap();
+    s.execute("file.close", &json!({})).unwrap();
+    s.execute("file.open", &json!({"path": there.to_string_lossy()})).unwrap();
+    crate::cmd::native_links::wait(&mut s);
+    check(&s);
+    let id = named(&s, "art.png").id;
+    assert_eq!(row(&mut s, id)["status"], "ok");
+
+    // Into a document that has neither graphic, once their files are gone.
+    std::fs::remove_file(&art).unwrap();
+    std::fs::remove_file(&small).unwrap();
+    s.execute("file.new", &json!({})).unwrap();
+    let from = s.documents().iter().position(|st| st.path.as_deref().is_some_and(|p| p.ends_with("here.designcraft"))).unwrap();
+    let r = s.execute("layout.pages.copyFromDocument", &json!({"document": from, "pages": [0]})).unwrap();
+    let missing = r["links"]["missing"].as_array().unwrap();
+    assert_eq!(missing.iter().map(|m| m["name"].as_str().unwrap()).collect::<Vec<_>>(), ["art.png"]);
+    assert_eq!(missing[0]["asset"], named(&s, "art.png").id.0);
+    assert_eq!(named(&s, "art.png").link_relative, None, "an unsaved document has no folder to name the file from");
+}

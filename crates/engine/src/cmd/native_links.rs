@@ -343,6 +343,26 @@ pub(crate) fn link_from(d: &mut Document, document: Option<&Path>) {
     }
 }
 
+/// [`link_from`] for a document read from the file `from` (`None`: never saved): a link stored relative to it is made
+/// absolute first, and the graphics that keep a copy of their file name it from `to` too.
+pub(crate) fn rebase(d: &mut Document, from: Option<&Path>, to: Option<&Path>) {
+    for asset in d.assets.values_mut() {
+        let Some(path) = asset.link.as_deref().and_then(|link| crate::io::document_path(link, from).ok()) else { continue };
+        let link = Some(path.to_string_lossy().into_owned());
+        let relative = to.and_then(|to| relative_to(to, &path));
+        if asset.link == link && asset.link_relative == relative {
+            continue;
+        }
+        let a = Arc::make_mut(asset);
+        (a.link, a.link_relative) = (link, relative);
+        if a.data.is_linked()
+            && let Some(source) = LinkedSource::of(a, to)
+        {
+            a.data = AssetData::linked_under(a.data.key(), source);
+        }
+    }
+}
+
 /// An embedded asset of a document saved before linked storage: it has a link and no content
 /// hash, which every link recorded since carries.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]

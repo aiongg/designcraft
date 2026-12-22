@@ -274,9 +274,10 @@ fn run_move(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     Ok(result)
 }
 
-/// Says how many pages went to the open document `document`, and where they are there.
-fn say_moved(app: &mut DesignApp, document: usize, delete: bool, result: &Value) {
-    let Some((title, doc)) = app.session.documents().get(document).map(|st| (st.title(), st.doc.clone())) else { return };
+/// Says how many pages went to the open document `document`, where they are there, and how many of their linked graphics are
+/// missing, which the status bar then offers to find.
+pub(crate) fn say_moved(app: &mut DesignApp, document: usize, delete: bool, result: &Value) {
+    let Some((uid, title, doc)) = app.session.documents().get(document).map(|st| (st.uid, st.title(), st.doc.clone())) else { return };
     let number = |key: &str| result.get(key).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
     let (n, first) = (number("pages"), number("page"));
     let label = match typed_page_numbering(app) {
@@ -289,8 +290,14 @@ fn say_moved(app: &mut DesignApp, document: usize, delete: bool, result: &Value)
         (false, 1) => "Copied 1 page to {title}, page {label}",
         (false, _) => "Copied {n} pages to {title}, from page {label}",
     };
-    let text = tr(app, text).replace("{n}", &n.to_string()).replace("{label}", &label).replace("{title}", &title);
+    let mut text = tr(app, text).replace("{n}", &n.to_string()).replace("{label}", &label).replace("{title}", &title);
+    let missing = result.pointer("/links/missing").and_then(Value::as_array).map_or(0, Vec::len);
+    if missing > 0 {
+        let note = if missing == 1 { "1 linked graphic is missing" } else { "{n} linked graphics are missing" };
+        text = format!("{text}; {}", tr(app, note).replace("{n}", &missing.to_string()));
+    }
     say(app, text, result);
+    app.ui.missing_links_offer = (missing > 0).then(|| (uid, app.ui.status.clone()));
 }
 
 #[cfg(test)]
@@ -367,6 +374,20 @@ mod tests {
             assert!(app.ui.status.contains(if delete { "Moved 2 pages" } else { "Copied 2 pages" }), "{}", app.ui.status);
             assert_eq!(app.session.active_index(), Some(1));
         }
+    }
+
+    /// Missing graphics that came with the pages are said with them, and the status bar offers to find them while it does.
+    #[test]
+    fn missing_graphics_of_moved_pages_are_said_and_offered() {
+        let mut app = kit::app(1, false);
+        let uid = app.session.active().unwrap().uid;
+        let missing = json!([{"asset": 7, "name": "x.png"}]);
+        say_moved(&mut app, 0, false, &json!({"page": 0, "pages": 1, "links": {"missing": missing, "modified": []}}));
+        assert!(app.ui.status.contains("1 linked graphic is missing"), "{}", app.ui.status);
+        assert_eq!(app.ui.status_announce.as_ref(), Some(&app.ui.status));
+        assert_eq!(app.ui.missing_links_offer, Some((uid, app.ui.status.clone())));
+        say_moved(&mut app, 0, false, &json!({"page": 0, "pages": 1, "links": {"missing": [], "modified": []}}));
+        assert_eq!(app.ui.missing_links_offer, None);
     }
 
     #[test]

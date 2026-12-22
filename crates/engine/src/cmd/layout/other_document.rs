@@ -2,9 +2,10 @@
 //! objects and what those need there: stories, graphics, swatches, styles, layers and parents.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 
-use designcraft_doc::{Content, Document, Item, ItemId, LayerId, PageId, SpreadId, SpreadRef, Story, StoryId, StyleKind};
+use designcraft_doc::{AssetId, Content, Document, Item, ItemId, LayerId, Page, PageId, SpreadId, SpreadRef, Story, StoryId, StyleKind};
 use designcraft_doc::vars::{TextVariable, VarKind};
 use designcraft_geom::Vec2;
 
@@ -24,7 +25,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Move Pages to Document…",
             ["Layout", "Pages"],
             None,
-            "{pages: [0-based page indices] | 1-based range string (\"1-3, 5\", \"all\"), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, by the names the page box shows), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, text variables, lists, stroke styles, graphics, layers and parents those use that the other document lacks (one of the same name there is used as it is, and so is a copy that was made there of the same parent before, whatever it is called now; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document",
+            "{pages: [0-based page indices] | 1-based range string (\"1-3, 5\", \"all\"), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, by the names the page box shows), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, links: {missing: [{asset, name}], modified: [{asset, name}]} (of the graphics that came along, as `links.summary` has them), droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, text variables, lists, stroke styles, graphics, layers and parents those use that the other document lacks (one of the same name there is used as it is, and so is a copy that was made there of the same parent before, whatever it is called now; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document",
             has_other_document,
             move_to_document
         ),
@@ -33,7 +34,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Copy Pages from Document",
             [],
             None,
-            "{document: index of the open document they come from (not this one), pages: [0-based page indices of that document] | 1-based range string, pageNumbering?: absolute|section (as `layout.pages.moveToDocument`), before?: 0-based page index (0: at the start), after?: 0-based page index (neither: at the end)} → {page: the first copy (0-based), pages: how many, droppedActions?: as `layout.pages.moveToDocument`, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — as `layout.pages.moveToDocument` brings them",
+            "{document: index of the open document they come from (not this one), pages: [0-based page indices of that document] | 1-based range string, pageNumbering?: absolute|section (as `layout.pages.moveToDocument`), before?: 0-based page index (0: at the start), after?: 0-based page index (neither: at the end)} → {page: the first copy (0-based), pages: how many, links, droppedActions?: as `layout.pages.moveToDocument`, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — as `layout.pages.moveToDocument` brings them",
             has_other_document,
             copy_from_document
         ),
@@ -110,6 +111,7 @@ fn move_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(w) = copied.get("warnings") {
         out["warnings"] = w.clone();
     }
+    out["links"] = copied["links"].clone();
     Ok(out)
 }
 
@@ -178,17 +180,24 @@ fn copy_from_document(s: &mut Session, p: &Value) -> Result<Value> {
     let at = insert_at(COPY, s.doc()?.doc.page_count(), p)?;
     no_change_in_progress(COPY, s, from)?;
     let title = s.documents().get(from).map(crate::DocState::title);
-    let source = crate::cmd::object::CopySource::other(&src, s.documents().get(from).and_then(|st| st.path.as_deref()), s.doc()?.path.as_deref());
-    s.edit(|d, _| {
+    let (there, here) = (s.documents().get(from).and_then(|st| st.path.clone()), s.doc()?.path.clone());
+    let source = crate::cmd::object::CopySource::other(&src, there.as_deref(), here.as_deref());
+    let mut src = Arc::unwrap_or_clone(src);
+    crate::cmd::native_links::rebase(&mut src, there.as_deref().map(Path::new), here.as_deref().map(Path::new));
+    let had: BTreeSet<AssetId> = s.doc()?.doc.assets.keys().copied().collect();
+    let mut done = s.edit(|d, _| {
         let mut op = CopiedFieldNames::from_source(source);
-        let (page, warnings) = copy_pages(d, (&src, title.as_deref()), &pages, at, &mut op)?;
+        let (page, warnings) = copy_pages(d, (src, title.as_deref()), &pages, at, &mut op)?;
         let mut out = crate::cmd::object::with_dropped_actions(json!({"page": page, "pages": distinct_pages(&pages)}), &op);
         // Only when a shortcut was not kept.
         if !warnings.is_empty() {
             out["warnings"] = json!(warnings);
         }
         Ok(out)
-    })
+    })?;
+    let came: BTreeSet<AssetId> = s.doc()?.doc.assets.keys().copied().filter(|id| !had.contains(id)).collect();
+    done["links"] = crate::cmd::links::summary_of(s, &came)?;
+    Ok(done)
 }
 
 /// Copy pages `pages` of `src` (in their order) into `d` before its page `at`, with the objects on
@@ -198,7 +207,7 @@ fn copy_from_document(s: &mut Session, p: &Value) -> Result<Value> {
 /// counts the ones they lost.
 fn copy_pages(
     d: &mut Document,
-    (src, source): (&Document, Option<&str>),
+    (mut src, source): (Document, Option<&str>),
     pages: &[usize],
     at: usize,
     op: &mut CopiedFieldNames,
@@ -209,8 +218,6 @@ fn copy_pages(
     if let Some(&gone) = pages.iter().find(|&&p| p >= src.page_count()) {
         return Err(bad(COPY, format!("no page {gone} in that document")));
     }
-    // The copies are made from a version of `src` whose copied objects name this document's layers.
-    let mut src = src.clone();
     src.fix_parent_bases();
     let of_pages: Vec<SpreadId> = pages.iter().filter_map(|&abs| src.page(abs)?.parent).collect();
     let plan = Plan::new(d, &src, source, of_pages, Clash::Use);
@@ -244,12 +251,16 @@ fn copy_pages(
         }
         let Some((si, pi)) = page_loc_by_id(d, id) else { continue };
         let pg = &mut Arc::make_mut(&mut d.spreads[si]).pages[pi];
-        pg.parent = from.parent.and_then(|id| parents.get(&id).copied());
-        let columns = pg.columns_from(from);
-        (pg.margins, pg.local_margins, pg.columns, pg.liquid) = (from.margins, from.local_margins, columns, from.liquid);
-        (pg.show_parent_items, pg.show_parent_overlay, pg.transition, pg.view_rotation) =
-            (from.show_parent_items, from.show_parent_overlay, from.transition, from.view_rotation);
-        pg.overridden = from.overridden.iter().filter_map(|i| parent_items.get(i).copied()).collect();
+        *pg = Page {
+            id: pg.id,
+            x: pg.x,
+            side: pg.side,
+            columns: pg.columns_from(from),
+            parent: from.parent.and_then(|id| parents.get(&id).copied()),
+            overridden: from.overridden.iter().filter_map(|i| parent_items.get(i).copied()).collect(),
+            guides: Vec::new(),
+            ..from.clone()
+        };
     }
     // A page that follows its parent's margins and columns takes the ones of the parent it has here.
     d.sync_parent_margins();
