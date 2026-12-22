@@ -355,6 +355,30 @@ fn written_version(opts: &PdfOptions) -> PdfVersion {
     }
 }
 
+/// `bytes` with the pages of the spreads [`PdfOptions::flatten`] names flattened, and what was done
+/// to each page (nothing without such spreads). PDF/X-1a's own step flattens later: its pages are
+/// only looked at. `cmyk_icc`: the CMYK profile of print output.
+fn flatten_sheets(
+    doc: &Document,
+    opts: &PdfOptions,
+    bytes: Vec<u8>,
+    sheets: &[Sheet],
+    cmyk_icc: Option<&[u8]>,
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<u8>, Vec<crate::PageFlattening>)> {
+    if opts.flatten.is_empty() || !print_color(doc, opts) {
+        return Ok((bytes, Vec::new()));
+    }
+    let settings: Vec<_> = sheets.iter().map(|sh| opts.flatten.get(&sh.spread).copied()).collect();
+    if opts.standard == Standard::PdfX1a {
+        let pages = settings.iter().enumerate().map(|(i, s)| crate::flatten::analyze_x1a(&bytes, i, s.as_ref(), opts.flatten_dpi)).collect();
+        return Ok((bytes, pages));
+    }
+    let labels: Vec<String> = sheets.iter().map(|sh| sh.label.clone()).collect();
+    let run = crate::flatten::Run { version: written_version(opts), cmyk_icc, must: opts.version() == Compatibility::Pdf13, labels: &labels };
+    crate::flatten::flatten_pages(bytes, &settings, &run, warnings)
+}
+
 /// `hide_field_text`: leave a form-field frame's text out of the page for its widget, and draw it
 /// instead when the fields can't be added (the export is redone once without this). The redo
 /// also writes buttons as links, without push-button fields or show/hide groups.
@@ -554,6 +578,10 @@ fn export_with_form_fields(
         // drawn, so the page shows the text rather than nothing (#2810).
         return export_with_form_fields(doc, cache, opts, cms, false);
     }
+    // Before the CMYK profile is attached to the pages, so the flattener reads their CMYK numbers
+    // as they are and the flattened pages get the profile too.
+    let flattened;
+    (bytes, flattened) = flatten_sheets(doc, opts, bytes, &sheets, cmyk_icc.as_deref(), &mut warnings)?;
     if opts.standard == Standard::PdfX4 {
         // The XMP dates krilla doesn't write, then check the result after DefaultCMYK is attached.
         match crate::pdfx::make_pdfx4(&bytes, created) {
@@ -581,7 +609,7 @@ fn export_with_form_fields(
         bytes = crate::mark_pdf13(&bytes).ok_or_else(|| PdfError::Write("PDF/X-1a: the file couldn't be marked as PDF 1.3".into()))?;
     }
     warnings.dedup();
-    Ok(ExportReport { bytes, pages: sheets.len(), warnings })
+    Ok(ExportReport { bytes, pages: sheets.len(), warnings, flattened })
 }
 
 /// Each sheet's name and the names of the graphics placed on it, for PDF/X-1a's errors.

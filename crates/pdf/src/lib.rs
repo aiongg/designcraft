@@ -75,7 +75,7 @@ pub use export::{
     BookletKind, BookletOptions, GrayPage, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report, gray_pdf,
     item_exported, layer_exported, merge_pdfs, print_color, sheet_areas, sheet_spreads, shown_parent_items,
 };
-pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page};
+pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, to_pdf13};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
@@ -238,9 +238,9 @@ pub struct PdfOptions {
     pub bleed: bool,
     pub marks: Marks,
     pub standard: Standard,
-    /// The PDF version asked for; `None` is the standard's. Read [`Self::version`]. PDF 1.3 has no
-    /// transparency and this writer doesn't flatten (except for PDF/X-1a): it writes the file with
-    /// the PDF 1.4 settings, and the caller flattens it and then calls [`mark_pdf13`].
+    /// The PDF version asked for; `None` is the standard's. Read [`Self::version`]. At PDF 1.3, except
+    /// for PDF/X-1a, the writer writes the file with
+    /// the PDF 1.4 settings, and the caller then calls [`to_pdf13`].
     pub compatibility: Option<Compatibility>,
     /// Write colour and greyscale images whose class's codec is `auto` as JPEG quality 90 when
     /// they have no transparency. A JPEG is passed through unchanged unless it is downsampled or
@@ -270,6 +270,10 @@ pub struct PdfOptions {
     /// PDF/X-1a: the resolution (pixels per inch) craft-prepress's flattener rasterizes complex
     /// transparent regions at.
     pub flatten_dpi: f32,
+    /// The settings each spread (its index in the document) is flattened with; the others keep
+    /// their transparency. For CMYK print output ([`print_color`]), whose pages this writer
+    /// flattens itself; PDF/X-1a flattens every page at [`Self::flatten_dpi`].
+    pub flatten: std::collections::BTreeMap<usize, designcraft_doc::FlattenerSettings>,
     /// Soft drop shadows drawn as their shadow color through a coverage mask, by item id (spread
     /// items only). Items without one draw the simple offset silhouette.
     pub shadows: std::sync::Arc<std::collections::HashMap<designcraft_doc::ItemId, ShadowMask>>,
@@ -304,6 +308,7 @@ impl Default for PdfOptions {
             tagged: false,
             media: false,
             flatten_dpi: 300.0,
+            flatten: Default::default(),
             shadows: Default::default(),
         }
     }
@@ -315,6 +320,8 @@ pub struct ExportReport {
     pub bytes: Vec<u8>,
     pub pages: usize,
     pub warnings: Vec<String>,
+    /// What flattening did to each PDF page ([`PdfOptions::flatten`]); empty when none was asked for.
+    pub flattened: Vec<PageFlattening>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]

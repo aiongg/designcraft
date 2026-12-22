@@ -544,13 +544,15 @@ fn an_anchored_placement_in_a_rasterised_frame_still_warns_of_its_layer_choice()
     );
     assert!(
         warned(&json!({"flatten": "high"}), &|s, frame| {
-            std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc).item_mut(designcraft_doc::ItemId(frame)).unwrap().opacity = 0.5;
+            let d = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc);
+            d.settings.blend_space = designcraft_doc::BlendSpace::Rgb;
+            d.item_mut(designcraft_doc::ItemId(frame)).unwrap().opacity = 0.5;
         }),
         "replaced by an image by the transparency flattener"
     );
 }
 
-/// A placed PDF that the transparency flattener paints into an image stays in the copy, drawn
+/// In an export that blends in RGB, a placed PDF that the transparency flattener paints into an image stays in the copy, drawn
 /// with its choice under an image that shows its default layers. The export says so, where it
 /// applies the choice without a warning when nothing is flattened over the placement.
 #[test]
@@ -595,6 +597,7 @@ fn a_placement_under_a_flattened_region_still_warns_of_its_layer_choice() {
             color: None,
         });
         d.insert_item(SpreadRef::Doc(0), placed, None).unwrap();
+        d.settings.blend_space = designcraft_doc::BlendSpace::Rgb;
         let mut glass = Item::new(designcraft_doc::ItemId(d.alloc()), layer, Shape::Rectangle, shapes::rectangle(over));
         glass.opacity = 0.5;
         d.insert_item(SpreadRef::Doc(0), glass, None).unwrap();

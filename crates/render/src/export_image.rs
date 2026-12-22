@@ -60,6 +60,13 @@ impl Rendered {
         self.encoded(img, ppi, Format::Png, &EncodeOptions::default())
     }
 
+    /// A PNG laid over white, without an alpha channel.
+    pub fn to_opaque_png(&self) -> Result<Vec<u8>, String> {
+        let rgb = self.rgb_on_white("PNG encode").ok_or("the image is empty or too large")?;
+        let img = Image::from_u8(self.width, self.height, ChannelLayout::Rgb, rgb).map_err(|e| e.to_string())?;
+        self.encoded(img, None, Format::Png, &EncodeOptions::default())
+    }
+
     /// A JPEG of `quality` (1–100) in `color`, laid over white, that records `ppi` as its print
     /// resolution. CMYK is converted into, and carries, the CMYK profile of `cms` (the colour
     /// context of the document exported).
