@@ -393,6 +393,20 @@ fn restart_caret_blink(ctx: &egui::Context, e: &egui::Event) {
 }
 
 /// Give an open menu priority, then handle wheel/zoom/pan, spring Zoom, guide drags and primary pointer routing.
+/// A new primary press over the canvas targets the page it is on, before the tool sees it, so an
+/// object is still where it is pressed. The Hand and Zoom tools only move the view.
+fn target_press(app: &mut DesignApp, ui: &egui::Ui, resp: &egui::Response, rect: Rect, xf: &Xf) {
+    let tool = app.session.tool_id();
+    if !ui.input(|i| i.pointer.primary_pressed()) || !resp.hovered() || matches!(tool, "hand" | "zoom") {
+        return;
+    }
+    let at = ui.input(|i| i.pointer.press_origin()).or_else(|| recent_primary_press(ui));
+    let Some(at) = at.filter(|p| if xf.rot == 0 { rect.contains(*p) } else { resp.rect.contains(*p) }) else { return };
+    let p = xf.to_canvas(at);
+    let picked = if matches!(tool, "selection" | "directSelection" | "freeTransform") { pick_at(app, p, xf.zoom).map(|(id, _)| id) } else { None };
+    super::view::target_pressed_page(app, p, picked);
+}
+
 pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::Response, rect: Rect) {
     // A selection change made by a menu command or a forwarded key is announced here, ahead of
     // every gate below, so a focused panel field does not hold it back.
@@ -423,6 +437,9 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
     }
     if ruler_drags(app, ui, resp, rect, &xf, space, menu_open) {
         return;
+    }
+    if !space && !menu_open {
+        target_press(app, ui, resp, rect, &xf);
     }
     if super::table_cursor::handle(app, ui, resp, rect, &xf) {
         return;

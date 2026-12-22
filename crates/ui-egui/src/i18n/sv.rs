@@ -1074,6 +1074,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Options for Black on RGB and Grayscale Devices", "Alternativ för svart på RGB- och gråskaleenheter"),
     ("Orientation:", "Orientering:"),
     ("Page Numbering", "Sidnumrering"),
+    ("Section Numbering", "Avsnittsnumrering"),
+    ("Absolute Numbering", "Absolut numrering"),
     ("Page · PPI", "Sida · PPI"),
     ("Pages:", "Sidor:"),
     ("Part of the ArtCraft suite of open creative tools.", "Del av ArtCraft-sviten av öppna kreativa verktyg."),

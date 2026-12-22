@@ -2156,6 +2156,14 @@ How to read an entry:
 {pages: [0-based page indices] | 1-based range string ("1-5, 8", "8-", "all"), parent: id|"A-Parent"|"A"|null (null or "[None]" clears)} → {applied: how many pages took the parent}
 ```
 
+### `layout.pages.colorLabel`
+
+**Color Label** · menu: Layout › Pages
+
+```text
+{pages?: [0-based page indices] | parent?: id|"A-Parent"|"A" (one of the two), color: "none" | "parent" (pages only: the label of the page's parent) | Light Blue|Red|Green|Blue|Yellow|Magenta|Cyan|Gray|Black|Orange|Dark Green|Teal|Tan|Brown|Violet|Gold} → {labelled} — the colour label the Pages panel shows under a page; a parent's label shows on every page based on it that has none of its own
+```
+
 ### `layout.pages.copyFromDocument`
 
 **Copy Pages from Document**

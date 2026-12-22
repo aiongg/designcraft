@@ -1293,6 +1293,23 @@ fn round_trips_small_document() {
 }
 
 #[test]
+fn page_colour_labels_round_trip_and_an_own_none_becomes_the_parents() {
+    use designcraft_doc::PageLabel;
+    let mut d = small_doc();
+    std::sync::Arc::make_mut(&mut d.parents[0]).parent.as_mut().unwrap().color_label = PageLabel::named("Dark Green");
+    let labels = [PageLabel::named("Red"), Some(PageLabel::None), None];
+    assert!(d.page_count() >= labels.len());
+    for (abs, l) in labels.iter().enumerate() {
+        let (si, pi) = d.page_loc(abs).unwrap();
+        std::sync::Arc::make_mut(&mut d.spreads[si]).pages[pi].color_label = l.clone();
+    }
+    let back = import_idml(&export_idml(&d)).unwrap();
+    let own = |abs: usize| back.page(abs).unwrap().color_label.clone();
+    assert_eq!([own(0), own(1), own(2)], [PageLabel::named("Red"), None, None]);
+    assert_eq!(back.parents[0].parent.as_ref().unwrap().color_label, PageLabel::named("Dark Green"));
+}
+
+#[test]
 fn gradient_stops_keep_their_swatches_through_a_round_trip() {
     use designcraft_color::{ColorType, Gradient, GradientKind, GradientStop};
     let mut d = Document::new(&NewDocument::default());

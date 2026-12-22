@@ -686,6 +686,19 @@ pub fn layer_color_in(s: &str) -> Option<[u8; 3]> {
     designcraft_doc::LAYER_COLORS.iter().find(|(n, _)| n.replace(' ', "") == s).map(|(_, v)| *v)
 }
 
+/// A page's `PageColor`: the label colour's enumeration name, or `UseMasterColor` for a page
+/// without a label of its own. An own "no label" is also written `UseMasterColor`: no other value
+/// is known, so it doesn't survive IDML.
+pub fn page_label_out(label: Option<&designcraft_doc::PageLabel>) -> String {
+    label.and_then(|l| l.rgb()).and_then(layer_color_out).unwrap_or_else(|| "UseMasterColor".into())
+}
+/// The own label a `PageColor` value gives; `None` for `UseMasterColor` and colours outside the
+/// label table.
+pub fn page_label_in(s: &str) -> Option<designcraft_doc::PageLabel> {
+    let (name, _) = designcraft_doc::LAYER_COLORS.iter().find(|(n, _)| n.replace(' ', "") == s)?;
+    designcraft_doc::PageLabel::named(name)
+}
+
 /// Format a number compactly (no trailing zeros, no `-0`).
 pub fn num(v: f64) -> String {
     if !v.is_finite() {

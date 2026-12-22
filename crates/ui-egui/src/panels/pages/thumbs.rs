@@ -1,9 +1,10 @@
 //! Thumbnails of pages and parent spreads: the cache and the background worker that draws them.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use designcraft_doc::{Document, PageId, SpreadId, SpreadRef};
+use designcraft_engine::DocState;
 use designcraft_render::{RenderOptions, Rendered};
 
 use crate::DesignApp;
@@ -49,8 +50,28 @@ pub(super) const THUMB_QUIET_SECS: f64 = 0.4;
 /// Thumbnails of an older revision drawn again in one frame.
 pub(super) const THUMB_REFRESHES_PER_FRAME: usize = 1;
 
-/// When the active document's revision last changed, and how many thumbnails were drawn again in
-/// the current frame.
+/// The document state thumbnails show: the one an open interaction (a drag, a dialog's preview, an
+/// input method's marked text) began at, and the document itself when none is open.
+///
+/// Cancelling an interaction puts back the revision it began at, so a thumbnail drawn from one of
+/// its previews would have replaced the one that is right again. Thumbnails are never drawn from a
+/// preview, so it makes no difference how the preview ends, or that a drawing started during it
+/// finishes later.
+struct Committed {
+    uid: u64,
+    revision: u64,
+    doc: Arc<Document>,
+}
+
+impl Committed {
+    fn of(st: &DocState) -> Committed {
+        let (revision, doc) = st.interaction.as_ref().map_or((st.revision, &st.doc), |it| (it.revision, &it.doc));
+        Committed { uid: st.uid, revision, doc: Arc::clone(doc) }
+    }
+}
+
+/// When the active document's revision (a preview's included) last changed, and how many thumbnails
+/// were drawn again in the current frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ThumbClock {
     pub(super) doc: (u64, u64),
@@ -68,16 +89,18 @@ thread_local! {
 /// The thumbnail of `of`, `h` points high, or `None` until one is ready. A thumbnail of an older
 /// revision stays on screen until the document has been unchanged for [`THUMB_QUIET_SECS`]; after
 /// that, at most [`THUMB_REFRESHES_PER_FRAME`] of them are drawn again per frame, on a background
-/// thread so the panel never waits for pixels.
+/// thread so the panel never waits for pixels. A preview shows once it is committed ([`Committed`]).
 pub(super) fn thumb(app: &DesignApp, ctx: &egui::Context, of: ThumbOf, h: f32) -> Option<egui::TextureHandle> {
-    let st = app.session.active()?;
+    let live = app.session.active()?;
+    let st = Committed::of(live);
     let key = (st.uid, of, h.round() as u32);
     let clock_id = egui::Id::unique("pages_thumb_clock");
     let (now, frame) = (ctx.input(|i| i.time), ctx.cumulative_frame_nr());
     let mut clock = ctx.data(|d| d.get_temp::<ThumbClock>(clock_id)).unwrap_or_default();
-    let changed = clock.doc != (st.uid, st.revision);
+    // Each preview starts the wait again: no older thumbnail is drawn again while the pointer drags.
+    let changed = clock.doc != (live.uid, live.revision);
     if changed {
-        clock = ThumbClock { doc: (st.uid, st.revision), changed_at: now, frame, refreshed: 0 };
+        clock = ThumbClock { doc: (live.uid, live.revision), changed_at: now, frame, refreshed: 0 };
     }
     if clock.frame != frame {
         clock.frame = frame;
@@ -136,15 +159,7 @@ pub(super) fn thumb(app: &DesignApp, ctx: &egui::Context, of: ThumbOf, h: f32) -
         if begin(key) {
             worker::submit(
                 ctx,
-                worker::Job {
-                    key,
-                    rev: st.revision,
-                    images,
-                    at: now,
-                    doc: std::sync::Arc::clone(&st.doc),
-                    cache: std::sync::Arc::clone(&app.session.cache),
-                    px,
-                },
+                worker::Job { key, rev: st.revision, images, at: now, doc: Arc::clone(&st.doc), cache: Arc::clone(&app.session.cache), px },
             );
         }
         return older;

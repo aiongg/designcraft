@@ -35,7 +35,7 @@ mod tooling;
 use std::sync::Arc;
 
 use designcraft_compose::Cache;
-use designcraft_doc::{Document, LayerId, Selection, StoryId};
+use designcraft_doc::{Document, LayerId, Selection, SpreadId, StoryId};
 use serde_json::Value;
 
 pub use cmd::params::{check_keys, check_params};
@@ -825,6 +825,17 @@ fn runs_beside_document(id: &str) -> bool {
     matches!(id, "button.press" | "button.resetPreview")
 }
 
+/// The longest text [`Session::resolve_destination`] reads, in characters.
+pub const MAX_DESTINATION_CHARS: usize = 256;
+
+/// Where a typed page or parent name leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    /// A document page, by absolute index.
+    Page(usize),
+    Parent(SpreadId),
+}
+
 pub struct Session {
     docs: Vec<DocState>,
     active: Option<usize>,
@@ -1112,6 +1123,33 @@ impl Session {
         let d = self.active()?;
         let numbering = if self.prefs.absolute_page_numbers { PageNumbering::Absolute } else { PageNumbering::Section };
         resolve_page_reference(Some(&d.doc), s, d.doc.page_count(), numbering).ok().map(|pages| *pages.start())
+    }
+
+    /// Where Go to Page goes for what is typed in it: a page as [`Self::resolve_page`] reads it,
+    /// else a parent. Without case, a parent's whole label (`B-Chapter`) comes before a parent's
+    /// prefix (`B`), and that before the start of a label (`B-Ch`); of several, the first parent
+    /// in the document's order. Text over [`MAX_DESTINATION_CHARS`] goes nowhere.
+    pub fn resolve_destination(&self, s: &str) -> Option<Destination> {
+        let t = s.trim();
+        if t.is_empty() || t.chars().nth(MAX_DESTINATION_CHARS).is_some() {
+            return None;
+        }
+        if let Some(abs) = self.resolve_page(t) {
+            return Some(Destination::Page(abs));
+        }
+        let t = t.to_lowercase();
+        let parents: Vec<(SpreadId, String, String)> = self
+            .active()?
+            .doc
+            .parents
+            .iter()
+            .filter_map(|p| p.parent.as_ref().map(|i| (p.id, i.label().to_lowercase(), i.prefix.to_lowercase())))
+            .collect();
+        let by_label = parents.iter().find(|(_, label, _)| *label == t);
+        by_label
+            .or_else(|| parents.iter().find(|(_, _, prefix)| *prefix == t))
+            .or_else(|| parents.iter().find(|(_, label, _)| label.starts_with(&t)))
+            .map(|(id, ..)| Destination::Parent(*id))
     }
 
     pub fn active(&self) -> Option<&DocState> {

@@ -995,6 +995,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Other", "אחר"),
     ("Output", "פלט"),
     ("Page Numbering", "מספור עמודים"),
+    ("Section Numbering", "מספור לפי מקטע"),
+    ("Absolute Numbering", "מספור מוחלט"),
     (
         "Page layout for print and screen — fast, open and scriptable.",
         "עימוד עמודים לדפוס ולמסך — מהיר, פתוח וניתן לתיכנות.",

@@ -121,6 +121,7 @@ impl DesignApp {
             services,
             views: HashMap::new(),
             page_history: HashMap::new(),
+            page_targets: HashMap::new(),
             pdf_export_names: HashMap::new(),
             pdf_export_file_keys: HashMap::new(),
             preset_rows: Default::default(),

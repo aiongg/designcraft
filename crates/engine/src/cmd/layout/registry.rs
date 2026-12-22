@@ -1,3 +1,4 @@
+mod labels;
 mod layers;
 mod pages;
 mod parents;
@@ -16,6 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(sizes::specs());
     v.extend(sections::specs());
     v.extend(layers::specs());
+    v.extend(labels::specs());
     v
 }
 
