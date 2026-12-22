@@ -173,7 +173,8 @@ pub(super) fn check(s: &mut Session, p: &Value) -> Result<Value> {
             items.extend(changed_links(s, &images)?);
             items.extend(checked.bleed());
             items.extend(without_effect(&params)?);
-            // PRE-P08 adds `preflight` here: its counts of errors and warnings on the exported pages.
+            // An item `preflight`, its counts of errors and warnings on the exported pages, belongs here
+            // once output can run a preflight profile.
         }
         Workflow::Screen => items.extend(checked.screen()?),
         Workflow::Review => items.extend(checked.review()),
