@@ -314,7 +314,7 @@ fn find_missing_with(s: &mut Session, p: &Value, images: &mut ImageChecks) -> Re
         "truncated": truncated,
     });
     if !fresh.is_empty() {
-        s.edit(|d, _| put_relinked(d, fresh, preserve, CMD))?;
+        s.edit(|d, _| put_relinked(d, fresh, preserve, CMD, &mut Default::default()))?;
         images.clear();
         designcraft_doc::asset_data::links_changed();
     }

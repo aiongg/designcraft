@@ -25,6 +25,7 @@ use designcraft_compose::Cache;
 use designcraft_doc::{Asset, AssetData, AssetId, Content, Document, Fingerprint, Item, ItemId, LinkedSource, Storage, Story, StoryId, TextFileLink};
 use serde_json::{Value, json};
 
+use super::graphic_layers::LayerFiles;
 use super::import_param::ImportParam;
 use super::{CommandSpec, bad, bool_or, cmd, has_doc, str_param};
 use crate::{EngineError, Result, Session};
@@ -48,7 +49,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Relink…",
             ["Window", "Links"],
             None,
-            "{path: string, asset|item|story (exactly one, an id), preserveDimensions?: bool (default: the Relink Preserves Image Dimensions preference), findOthers?: bool (default false), import?: {pages?: one page, crop?, transparentBackground?, layers?, updateLayers?, clip?, png?} (as in file.place), showImportOptions?: bool (accepted and ignored: no dialog opens here, give the options as `import`)} → {name, warnings, asset?, item?, others?: {relinked, notFound: [names]}} — asset relinks every placement of a graphic; item relinks only that placed graphic; asset/item graphic relink from one PDF (or .ai) to another keeps the selected page, crop and import options and errors if the page is missing; a file of another type is read as when it is placed (page 1, the default crop of its kind, no import options), and a PNG's options stay for a PNG. `import` changes those named, for the chosen graphic only (not the others found); its layers and clip go to every placement relinked, each keeping its own choice of the layers not named (clip \"none\" removes the clip; without `clip` a clip stays), and options the new file doesn't have are refused, changing nothing; `warnings` says what the file lacked (a page box, a clip that can't be made). A placement goes on hiding the layers chosen for it only when the new file is of the same type and has one of them. Each relinked placement takes the new file's size: a frame with auto-fit fits it again; else with preserveDimensions it fits the old graphic's box, centred and undistorted; else it keeps its scale, rotation and top-left corner and the frame crops it. A relink to a flat raster (JPEG, PNG, GIF, WebP, BMP, by the file's bytes; a TIFF may have layers) clears the relinked placements' layer options, and an asset relink fails, changing nothing, when a placement of the graphic nests too deeply in the document to be reached. story imports another text file into the linked story and takes no `import`. findOthers, when the relinked graphic was missing: every other missing graphic is relinked in the same undo step, with the same size and layer-options rules, to the first file found where the relink's folder change moves its link, else to a file of its name in the new file's folder; a file counts when it is a regular file this session may read and holds the bytes the graphic recorded (a same-named file with other contents stays missing); `others` counts those relinked and names those still missing",
+            "{path: string, asset|item|story (exactly one, an id), preserveDimensions?: bool (default: the Relink Preserves Image Dimensions preference), findOthers?: bool (default false), import?: {pages?: one page, crop?, transparentBackground?, layers?, layerComp?, updateLayers?, clip?, png?} (as in file.place), showImportOptions?: bool (accepted and ignored: no dialog opens here, give the options as `import`)} → {name, warnings, asset?, item?, others?: {relinked, notFound: [names]}} — asset relinks every placement of a graphic; item relinks only that placed graphic; asset/item graphic relink from one PDF (or .ai) to another keeps the selected page, crop and import options and errors if the page is missing; a file of another type is read as when it is placed (page 1, the default crop of its kind, no import options), and a PNG's options stay for a PNG. `import` changes those named, for the chosen graphic only (not the others found); its layers and clip go to every placement relinked, each keeping its own choice of the layers not named (clip \"none\" removes the clip; without `clip` a clip stays), and options the new file doesn't have are refused, changing nothing; `warnings` says what the file lacked (a page box, a clip that can't be made). A placement goes on hiding the layers chosen for it only when the new file is of the same type and has one of them. Each relinked placement takes the new file's size: a frame with auto-fit fits it again; else with preserveDimensions it fits the old graphic's box, centred and undistorted; else it keeps its scale, rotation and top-left corner and the frame crops it. A relink to a flat raster (JPEG, PNG, GIF, WebP, BMP, by the file's bytes; a TIFF may have layers) clears the relinked placements' layer options, and an asset relink fails, changing nothing, when a placement of the graphic nests too deeply in the document to be reached. story imports another text file into the linked story and takes no `import`. findOthers, when the relinked graphic was missing: every other missing graphic is relinked in the same undo step, with the same size and layer-options rules, to the first file found where the relink's folder change moves its link, else to a file of its name in the new file's folder; a file counts when it is a regular file this session may read and holds the bytes the graphic recorded (a same-named file with other contents stays missing); `others` counts those relinked and names those still missing",
             has_doc,
             relink
         ),
@@ -1484,6 +1485,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     if let LinkSelector::Item(iid) = selector {
         // Validate the target and source asset before reading or allocating anything. A failed
         // item check must leave both the asset map and the document id counter untouched.
+        let mut files = LayerFiles::default();
         let (aid, old_mime, only_use, fresh, natural, chosen) = {
             let st = s.doc()?;
             let it = placed_item(&st.doc, iid, "links.relink")?;
@@ -1492,7 +1494,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             let aid = g.asset;
             let only_use = st.doc.asset_ref_count(aid) == Some(1);
             let (fresh, natural) = relinked_file(a, Path::new(&path), st.path.as_deref().map(Path::new), false, import.as_ref())?;
-            let chosen = import::Chosen::of(import.as_ref(), &fresh, natural)?;
+            let chosen = import::Chosen::of(import.as_ref(), &fresh, natural, &mut files)?;
             (aid, a.mime.clone(), only_use, fresh, natural, chosen)
         };
         let flat = flat_raster(&fresh.mime);
@@ -1535,7 +1537,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
                 g.layer_options = None;
             }
             size::resize(g, designcraft_doc::assets::GraphicBox::Fixed(frame), natural, preserve);
-            import::keep_item_layers(it, &fresh, &old_mime);
+            import::keep_item_layers(it, &fresh, &old_mime, &mut files);
             chosen.give(it);
 
             // Repeated placement-only relinks must not accumulate unused intermediate assets.
@@ -1547,7 +1549,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
                 // A graphic already showing the new file took this placement; it isn't another.
                 others.found.retain(|(id, ..)| *id != replacement_id);
                 r["others"] = others_result(&others);
-                put_relinked(d, others.found, preserve, "links.relink")?;
+                put_relinked(d, others.found, preserve, "links.relink", &mut files)?;
             }
             Ok(r)
         })?;
@@ -1563,7 +1565,8 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     let a = st.doc.assets.get(&aid).ok_or_else(|| bad("links.relink", "no such graphic"))?;
     // Build the replacement before the edit: a file that cannot be read leaves the document as it was.
     let (fresh, natural) = relinked_file(a, Path::new(&path), st.path.as_deref().map(Path::new), false, import.as_ref())?;
-    let chosen = import::Chosen::of(import.as_ref(), &fresh, natural)?;
+    let mut files = LayerFiles::default();
+    let chosen = import::Chosen::of(import.as_ref(), &fresh, natural, &mut files)?;
     let others = if find_others { others::find_others(s, aid, Path::new(&path))? } else { None };
     let r = s.edit(|d, _| {
         let mut r = json!({"name": fresh.name.clone(), "asset": aid.0});
@@ -1572,7 +1575,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             r["others"] = others_result(&others);
             batch.extend(others.found);
         }
-        put_relinked(d, batch, preserve, "links.relink")?;
+        put_relinked(d, batch, preserve, "links.relink", &mut files)?;
         r["warnings"] = json!(chosen.give_all(d, aid, "links.relink")?);
         Ok(r)
     })?;
@@ -1597,10 +1600,17 @@ pub(crate) fn flat_raster(mime: &str) -> bool {
 /// Puts relinked graphics into `d`: each asset of `fresh` takes the place of the one with its id,
 /// its placements take the new file's natural size (the size rule), and the placements of a
 /// graphic relinked to a flat raster lose their layer options, in one walk for the whole batch.
-/// A placement's own choice of layers stays only when the new file has them ([`import::keep_layers`]).
+/// A placement's own choice of layers stays only when the new file has them ([`import::keep_layers`]). `files`: those
+/// whose layers were read already.
 /// Fails when a placement nests too deeply to be reached (`cmd` names the command); the
 /// caller's edit then changes nothing.
-fn put_relinked(d: &mut Document, fresh: Vec<(AssetId, Arc<Asset>, (f64, f64))>, preserve: bool, cmd: &str) -> Result<()> {
+fn put_relinked(
+    d: &mut Document,
+    fresh: Vec<(AssetId, Arc<Asset>, (f64, f64))>,
+    preserve: bool,
+    cmd: &str,
+    files: &mut LayerFiles,
+) -> Result<()> {
     let (mut flat, mut natural, mut old) = (BTreeSet::new(), BTreeMap::new(), BTreeMap::new());
     for (aid, a, n) in fresh {
         if flat_raster(&a.mime) {
@@ -1615,7 +1625,7 @@ fn put_relinked(d: &mut Document, fresh: Vec<(AssetId, Arc<Asset>, (f64, f64))>,
     if !d.drop_layer_options(&flat) {
         return Err(too_deep(cmd));
     }
-    import::keep_layers(d, &old, cmd)
+    import::keep_layers(d, &old, cmd, files)
 }
 
 /// The `others` of a `links.relink` result.
@@ -1746,7 +1756,7 @@ fn relink_folder_with(s: &mut Session, p: &Value, images: &mut ImageChecks) -> R
     }
     let n = fresh.len();
     if n > 0 {
-        s.edit(|d, _| put_relinked(d, fresh, preserve, "links.relinkFolder"))?;
+        s.edit(|d, _| put_relinked(d, fresh, preserve, "links.relinkFolder", &mut LayerFiles::default()))?;
         images.clear();
         designcraft_doc::asset_data::links_changed();
     }
@@ -1837,6 +1847,7 @@ fn relink_files(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(ID, "`import` is for the graphic `asset` names"));
     }
     let mut chosen = import::Chosen::default();
+    let mut layer_files = LayerFiles::default();
     let st = s.doc()?;
     let (d, document) = (&st.doc, st.path.as_deref().map(Path::new));
     // Every replacement is built before the edit: a bad file leaves the document as it was.
@@ -1847,7 +1858,7 @@ fn relink_files(s: &mut Session, p: &Value) -> Result<Value> {
         let a = d.assets.get(&aid).ok_or_else(|| bad(ID, "no such graphic"))?;
         let ((name, _), b64) = files.first().zip(data.first()).ok_or_else(|| bad(ID, "no file"))?;
         let (asset, natural) = relinked_bytes(a, name, super::base64_decode(b64), import.as_ref())?;
-        chosen = import::Chosen::of(import.as_ref(), &asset, natural)?;
+        chosen = import::Chosen::of(import.as_ref(), &asset, natural, &mut layer_files)?;
         fresh.push((aid, asset, natural));
         if let Some(u) = used.first_mut() {
             *u = true;
@@ -1885,7 +1896,7 @@ fn relink_files(s: &mut Session, p: &Value) -> Result<Value> {
     let mut warnings = Vec::new();
     if n > 0 {
         warnings = s.edit(|d, _| {
-            put_relinked(d, fresh, preserve, ID)?;
+            put_relinked(d, fresh, preserve, ID, &mut layer_files)?;
             one.map_or(Ok(Vec::new()), |aid| chosen.give_all(d, aid, ID))
         })?;
         s.link_checks.images.clear();
