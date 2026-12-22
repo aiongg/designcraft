@@ -295,11 +295,8 @@ fn tree(
                     let (color, gradient) = swatch.chip;
                     let label = row_label(lang, data.key.name(), swatch.marks);
                     let lines = spot_lines(rows, doc, lang, data.key.name());
-                    let row = if lines.is_empty() {
-                        row
-                    } else {
-                        row.tooltip(format!("{label}\n{}", lines.join("\n"))).description(lines.join(", "))
-                    };
+                    let row =
+                        if lines.is_empty() { row } else { row.tooltip(format!("{label}\n{}", lines.join("\n"))).description(lines.join(", ")) };
                     let row = row.accessible_name(label);
                     let row = row.lead_painter(move |cx: &ContentPainterCx<'_>, slot: Rect| {
                         let well = Rect::from_center_size(slot.center(), Vec2::splat(slot.width().min(slot.height()).min(most)));
