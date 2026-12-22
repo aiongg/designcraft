@@ -298,26 +298,6 @@ pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     super::pdf_job::run(&source, p, &mut super::jobs::pdf_progress, &super::jobs::cancelled)
 }
 
-/// The PDF `file.exportPdf` writes for `p`, with its warnings: the print PDF
-/// ([`pdf_report`]) with its view options, timings and transitions, plus the overset text the
-/// exported pages have no room for. `flatten_with` is what [`flatten_settings`] made of `p`.
-pub(super) fn pdf_export_report_with_progress(
-    doc: &designcraft_doc::Document,
-    cache: &designcraft_compose::Cache,
-    p: &Value,
-    flatten_with: Option<&FlattenerSettings>,
-    progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
-    should_cancel: &dyn Fn() -> bool,
-) -> Result<designcraft_pdf::ExportReport> {
-    let mut r = pdf_report_with_progress(doc, cache, p, flatten_with, progress, should_cancel)?;
-    if should_cancel() {
-        return Err(EngineError::Other("export cancelled".into()));
-    }
-    r.warnings.extend(content_warnings(doc, cache, p)?);
-    r.warnings.extend(crate::cmd::buttons::export_warnings(doc, designcraft_doc::ExportTarget::Pdf));
-    Ok(r)
-}
-
 /// The settings the `flatten` parameter of command `id` asks for ([`crate::flattener::resolve`]);
 /// `None` keeps transparency live.
 pub(crate) fn flatten_settings(s: &Session, id: &str, p: &Value) -> Result<Option<FlattenerSettings>> {
