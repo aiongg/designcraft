@@ -144,7 +144,11 @@ fn export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                 let extension = format.extensions.first().map_or_else(|| tr("folder"), |e| format!(".{e}"));
                 let row = ListRow::new(tr(format.label)).trailing(extension).state(icx.row.clone());
                 match reason {
-                    Some(reason) => row.below(Text::new(tr(reason)).shade(Shade::Muted), |_| {}),
+                    // The source keeps the row from being picked; the row itself has to say so to a screen reader.
+                    Some(reason) => {
+                        let reason = tr(reason);
+                        row.enabled(false).description(reason.clone()).below(Text::new(reason).shade(Shade::Muted), |_| {})
+                    }
                     None => row,
                 }
             });
@@ -419,5 +423,33 @@ mod tests {
         let options = app.ui.dialog.as_ref().unwrap();
         assert_eq!(options.s(EXPORT_PATH), dir.path().join("Draft.pdf").to_string_lossy());
         assert!(!dir.path().join("Draft.pdf").exists(), "nothing is written yet");
+    }
+
+    /// A format that can't be exported now is disabled in the accessibility tree and gives its reason there; the others
+    /// are neither.
+    #[test]
+    fn a_format_that_cant_be_used_says_so() {
+        use crate::dialogs::table_layout_kit as kit;
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+        const ROW: &[Role] = &[Role::ListBoxOption, Role::ListItem, Role::Row];
+        let mut app = kit::app(1, false);
+        open(&mut app).unwrap();
+        let h = kit::harness(app);
+        let usable = |f: &ExportFormat| f.unavailable(&h.state().session);
+        assert!(usable(format("text")).is_some() && usable(format("pdf")).is_none(), "there is one of each kind");
+        for format in export_formats() {
+            let node = h
+                .query_all_by_label(format.label)
+                .find(|node| ROW.contains(&node.accesskit_node().role()))
+                .unwrap_or_else(|| panic!("no row for {}", format.label));
+            let node = node.accesskit_node();
+            let reason = usable(format);
+            assert_eq!(node.is_disabled(), reason.is_some(), "{}", format.label);
+            if let Some(reason) = reason {
+                assert!(node.description().is_some_and(|said| said.contains(reason)), "{}: {:?}", format.label, node.description());
+            }
+        }
     }
 }
