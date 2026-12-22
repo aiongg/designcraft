@@ -293,6 +293,7 @@ impl Document {
             liquid: Default::default(),
             transition: None,
             view_rotation: 0,
+            color_label: None,
             show_parent_overlay: false,
         }
     }
@@ -333,7 +334,7 @@ impl Document {
             id,
             pages: spread_pages,
             items: crate::ItemList::new(),
-            parent: Some(ParentInfo { prefix: prefix.into(), name: name.into(), based_on: None }),
+            parent: Some(ParentInfo { prefix: prefix.into(), name: name.into(), based_on: None, color_label: None }),
             allow_shuffle: true,
         };
         sp.relayout();

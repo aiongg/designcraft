@@ -205,6 +205,9 @@ pub struct Page {
     /// page holds it).
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub view_rotation: u8,
+    /// Pages panel › Page Attributes › Color Label. `None` shows the parent's label.
+    #[serde(default, deserialize_with = "crate::page_label::read", skip_serializing_if = "Option::is_none")]
+    pub color_label: Option<crate::PageLabel>,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -379,6 +382,9 @@ pub struct ParentInfo {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub based_on: Option<SpreadId>,
+    /// The colour label the parent gives every page based on it that has none of its own.
+    #[serde(default, deserialize_with = "crate::page_label::read", skip_serializing_if = "Option::is_none")]
+    pub color_label: Option<crate::PageLabel>,
 }
 
 impl ParentInfo {
@@ -605,6 +611,7 @@ mod tests {
             liquid: Default::default(),
             transition: None,
             view_rotation: 0,
+            color_label: None,
             show_parent_overlay: false,
         }
     }
@@ -762,7 +769,7 @@ mod tests {
         let mut sp = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true };
         sp.relayout();
         assert!(sp.pages[0].x < sp.pages[1].x && sp.pages[1].x < sp.pages[2].x);
-        sp.parent = Some(ParentInfo { prefix: "A".into(), name: "Parent".into(), based_on: None });
+        sp.parent = Some(ParentInfo { prefix: "A".into(), name: "Parent".into(), based_on: None, color_label: None });
         sp.relayout();
         assert!(sp.pages[0].x > sp.pages[1].x && sp.pages[1].x > sp.pages[2].x, "a parent spread is bound right to left");
     }

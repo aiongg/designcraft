@@ -115,6 +115,11 @@ impl<'a> Ex<'a> {
                 overrides.push(uid(parent.0));
                 overrides.push(copy);
             }
+            let label = match &sp.parent {
+                Some(info) => info.color_label.as_ref(),
+                None => pg.color_label.as_ref(),
+            };
+            let label = names::page_label_out(label);
             let pe = El::new("Page")
                 .attr("Self", uid(pg.id.0))
                 .attr("Name", name)
@@ -123,6 +128,7 @@ impl<'a> Ex<'a> {
                 .attr("OverrideList", overrides.join(" "))
                 .attr("GeometricBounds", format!("0 0 {} {}", num(pg.height), num(pg.width)))
                 .attr("ItemTransform", format!("1 0 0 1 {} {}", num(pg.x - ox), num(-oy)))
+                .child(El::new("Properties").child(El::new("PageColor").attr("type", "enumeration").text(label)))
                 .child(margin_el(pg));
             let mut pe = pe;
             push_page_guides(d, sp, pg, &mut pe, first_page + i);
