@@ -266,7 +266,7 @@ fn paste_copied_cells(s: &mut Session, slice: &Arc<Story>, source: &Arc<Document
     let own = s.copied_table.as_ref().filter(|c| Arc::ptr_eq(&c.slice, slice) && c.regions.len() == copy.cells.len());
     let regions = own.map_or_else(|| source.styles.region_names(&copy, copy.track_range(false, 0, rows)), |c| (*c.regions).clone());
     let chains = source.styles.copied_chains(&regions, &copy.cells);
-    let (mut slice, source) = ((**slice).clone(), source.clone());
+    let (mut slice, source) = ((**slice).clone(), super::super::native_links::for_paste(s, source.clone(), None));
     let story = target.story;
     paste_over_with(
         s,
