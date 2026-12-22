@@ -169,15 +169,6 @@ pub(crate) fn targets(app: &DesignApp) -> Vec<designcraft_doc::ItemId> {
     designcraft_engine::cmd::text_frame_options_frames(&app.session)
 }
 
-/// Moves the Effects panel's current level with the selection, whose levels are `info` (`UiState::follow_effects_level`):
-/// whether it changed.
-fn follow_selection(app: &mut DesignApp, info: &LevelsInfo) -> bool {
-    let (text, content) =
-        app.session.active().map(|st| (st.selection.items.is_empty() && st.selection.text.is_some(), st.selection.content)).unwrap_or_default();
-    let doc = app.session.active().map(|st| st.identity_epoch);
-    app.ui.follow_effects_level(doc, text, content, &info.available)
-}
-
 /// The current level follows the selection: Text when the Type tool starts a text selection, Graphic when Direct
 /// Selection selects a placed graphic, Object when the selection lacks the level. The Effects panel and the Control bar
 /// both call it in every pass; the one that sees the change first says it aloud, in a pass that is shown. `group`:
@@ -185,7 +176,7 @@ fn follow_selection(app: &mut DesignApp, info: &LevelsInfo) -> bool {
 pub(crate) fn follow_level(app: &mut DesignApp, ui: &egui::Ui, info: &LevelsInfo, group: bool) {
     // An announcement waiting for a pass that is shown.
     let waiting = egui::Id::unique("effects-level-announcement");
-    if follow_selection(app, info) {
+    if crate::panels::properties::effects_menu::follow(app, &info.available) {
         let level = crate::i18n::tr(&app.ui.language, level_label(app.ui.effects_level, group));
         let said = crate::i18n::tr(&app.ui.language, "Effects level: {level}").replace("{level}", level);
         ui.data_mut(|d| d.insert_temp(waiting, said));

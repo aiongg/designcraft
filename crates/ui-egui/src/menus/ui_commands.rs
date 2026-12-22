@@ -88,6 +88,42 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{} — the Global Light dialog: the light's angle and altitude for every effect that uses Global Light; an error with no document open or while the document has an action in progress",
     ),
     (
+        "effects.showOptions",
+        "Show Effects Options",
+        None,
+        "{on?: bool} → {on} — shows or hides the Effects panel's Isolate Blending and Knockout Group; without `on` it switches",
+    ),
+    (
+        "effects.clearEffects",
+        "Clear Effects",
+        None,
+        "{} → {changed} — `object.clearEffects` for the levels selected in the Effects panel; each keeps its opacity and blend mode",
+    ),
+    (
+        "effects.clearAll",
+        "Clear All Transparency",
+        None,
+        "{} → {changed} — the Effects panel's Clear All: no effects on any level, and every level Normal 100 %",
+    ),
+    (
+        "effects.copyEffects",
+        "Copy Effects",
+        None,
+        "{} — remembers the current Effects level of the first selected object for effects.pasteEffects; an error when it has no effects",
+    ),
+    (
+        "effects.pasteEffects",
+        "Paste Effects",
+        None,
+        "{} → {changed} — copies the effects of the level effects.copyEffects took, as it is now, onto the same level of the selected objects",
+    ),
+    (
+        "effects.transferTo",
+        "Copy Effects To",
+        None,
+        "{level: object|fill|stroke|text, move?: bool (default false)} → {changed} — copies or moves the effects of the first selected object's current Effects level to another of its levels",
+    ),
+    (
         "objectStyle.dialog",
         "Object Style…",
         None,

@@ -5791,6 +5791,84 @@ fn enlarged_pasteboard_clips_liquid_guide_dashes_and_preserves_viewed_spread_in_
     assert!(out.shapes.len() < 200, "expected visible-only dashes, got {} shapes", out.shapes.len());
 }
 
+/// An fx badge dragged from the Effects panel onto an object of the page, through the installed framework.
+mod effects_drop_tests {
+    use designcraft_doc::{ItemId, Level};
+    use egui::Modifiers;
+
+    use super::*;
+    use crate::panels::properties::effects_drag::drag_kit::{Window, drop_badge, steps};
+
+    /// The Effects panel on the left and the canvas on the right, on the installed framework.
+    fn window(mut app: DesignApp) -> Window {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, "");
+        app.install_framework(&ctx);
+        app.raw_input_hook(&ctx, &mut egui::RawInput::default());
+        let mut h = Harness::builder().with_context(ctx).with_size(vec2(1200.0, 800.0)).with_step_dt(0.05).build_ui_state(
+            |ui, app: &mut DesignApp| {
+                let (left, right) = ui.max_rect().split_left_right_at_x(ui.max_rect().left() + 320.0);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| crate::panels::properties::effects_panel(app, ui));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| super::show(app, ui));
+            },
+            app,
+        );
+        h.input_mut().max_texture_side = Some(8192);
+        steps(&mut h, 4);
+        h
+    }
+
+    /// A drop on another object copies the dragged level's effects to its same level in one undo step, and the object keeps
+    /// that level's opacity. The source itself, a locked object and one without the level take nothing, and the last two
+    /// say why.
+    #[test]
+    fn a_badge_dropped_on_an_object_copies_the_level_unless_it_cannot() {
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let mut frame = |rect: [i32; 4], content: &str| {
+            let made = app.run("frame.create", json!({"rect": rect, "content": content, "text": "Words"})).unwrap();
+            ItemId(made["id"].as_u64().unwrap())
+        };
+        let source = frame([72, 72, 200, 160], "text");
+        let text = frame([240, 72, 400, 160], "text");
+        let shape = frame([72, 240, 200, 340], "graphic");
+        let locked = frame([240, 240, 400, 340], "text");
+        app.run("object.setFlags", json!({"ids": [locked.0], "locked": true})).unwrap();
+        for level in ["fill", "text"] {
+            app.run("object.dropShadow", json!({"ids": [source.0], "level": level, "on": true, "distance": 7.0})).unwrap();
+        }
+        app.run("object.opacity", json!({"ids": [shape.0], "level": "fill", "opacity": 0.4})).unwrap();
+        app.run("selection.set", json!({"ids": [source.0]})).unwrap();
+        let mut h = window(app);
+        for (what, row, level, onto, takes, status) in [
+            ("a shape's fill", "Fill:", Level::Fill, shape, true, "Effects copied to"),
+            ("a text frame's text", "Text:", Level::Text, text, true, "Effects copied to"),
+            ("the source", "Fill:", Level::Fill, source, false, ""),
+            ("a locked object", "Fill:", Level::Fill, locked, false, "is locked."),
+            ("a shape without text", "Text:", Level::Text, shape, false, "has no Text level."),
+        ] {
+            let undo = |h: &Window| h.state().session.active().unwrap().history.undo.len();
+            let item = |h: &Window| h.state().session.active().unwrap().doc.item(onto).unwrap().clone();
+            let (steps_before, before) = (undo(&h), item(&h));
+            h.state_mut().ui.status.clear();
+            let to = on_screen(h.state(), before.bounds().center());
+            drop_badge(&mut h, row, to, Modifiers::NONE);
+            let after = item(&h);
+            if takes {
+                let level = |it: &Item| it.transparency(level).unwrap();
+                assert!(level(&after).effects.drop_shadow.on, "{what}");
+                assert_eq!(level(&after).opacity, level(&before).opacity, "{what}: its opacity stays");
+            } else {
+                assert_eq!(after, before, "{what} takes nothing");
+            }
+            assert_eq!(undo(&h), steps_before + usize::from(takes), "{what}: undo steps");
+            let said = &h.state().ui.status;
+            assert!(said.contains(status) && said.is_empty() == status.is_empty(), "{what}: {said:?}");
+        }
+        assert_eq!(h.state().session.active().unwrap().selection.items, vec![source], "the selection stays");
+    }
+}
+
 /// A swatch dragged from the Swatches panel onto the canvas, through the installed framework (#3955).
 mod swatch_drop_tests {
     use egui::accesskit::Role;

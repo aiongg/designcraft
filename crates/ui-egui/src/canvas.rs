@@ -16,6 +16,7 @@ use crate::{DesignApp, ScreenMode, View, theme::Tokens};
 
 mod caret;
 mod column_guides;
+mod effects_drop;
 mod frames;
 mod guides;
 pub(crate) mod hidden_marks;
@@ -349,6 +350,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         }
         handle_input(app, ui, &resp, rect);
         swatch_drop::take(app, ui, rect, screen);
+        effects_drop::take(app, ui, rect, screen);
         view::follow_caret(app, ui.ctx(), rect);
     }
     if bars {

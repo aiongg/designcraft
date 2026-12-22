@@ -1837,6 +1837,7 @@ fn the_framework_effects_panel_shows_the_level_and_group_blending_options() {
     let g = app.run("object.group", json!({"ids": [a, b]})).unwrap()["id"].as_u64().unwrap();
     app.run("selection.set", json!({"ids": [g]})).unwrap();
     app.run("object.opacity", json!({"opacity": 1.0, "blend": "colorDodge"})).unwrap();
+    app.run("effects.showOptions", json!({"on": true})).unwrap();
     let mut h = ln::open(app, crate::panels::properties::effects_panel);
     for expected in ["Group", "Isolate Blending", "Knockout Group"] {
         assert!(named_like(&h, expected), "{expected} is shown");
@@ -1868,6 +1869,7 @@ fn the_framework_effects_panel_keeps_a_frame_with_pasted_content_an_object() {
     app.run("selection.set", json!({"ids": [container]})).unwrap();
     app.run("edit.pasteInto", json!({})).unwrap();
     app.run("selection.set", json!({"ids": [container]})).unwrap();
+    app.run("effects.showOptions", json!({"on": true})).unwrap();
     let mut h = ln::open(app, crate::panels::properties::effects_panel);
     assert!(named_like(&h, "Object"), "a frame remains an object after Paste Into");
     let undo = ln::undo_steps(&h);
@@ -1880,6 +1882,256 @@ fn the_framework_effects_panel_keeps_a_frame_with_pasted_content_an_object() {
     assert!(it.has_nested_items());
     assert!(!it.isolate && !it.knockout, "group-only options stay disabled for a frame holding content");
     assert_eq!(ln::undo_steps(&h), undo, "disabled controls do not create undo steps");
+}
+
+/// Whether `id`'s stroke and its fill have a drop shadow.
+fn shadows(h: &Window, id: u64) -> (bool, bool) {
+    use designcraft_doc::Level;
+    let it = ln::item(h, id);
+    let on = |level| it.transparency(level).is_some_and(|t| t.effects.drop_shadow.on);
+    (on(Level::Stroke), on(Level::Fill))
+}
+
+/// A selected rectangle with a drop shadow on each of `levels`, its fill Multiply 40 %; its id.
+fn shadowed(app: &mut DesignApp, levels: &[&str]) -> u64 {
+    let id = ln::rectangle(app);
+    app.run("object.opacity", json!({"level": "fill", "opacity": 0.4, "blend": "multiply"})).unwrap();
+    for level in levels {
+        app.run("object.dropShadow", json!({"level": level, "on": true, "distance": 7.0})).unwrap();
+    }
+    id
+}
+
+/// The panel hides Isolate Blending and Knockout Group until Show Options, and a group's row then says which are on. The
+/// choice is an interface setting: it is saved with the others and is no change of the document.
+#[test]
+fn show_options_shows_and_hides_the_effects_panels_group_options() {
+    use crate::panels::properties::effects_drag::drag_kit::level_row;
+    use egui::accesskit::Role;
+    let mut app = ln::document();
+    let ids = [ln::rectangle(&mut app), ln::rectangle(&mut app)];
+    let g = app.run("object.group", json!({"ids": ids})).unwrap()["id"].as_u64().unwrap();
+    app.run("selection.set", json!({"ids": [g]})).unwrap();
+    app.run("object.transparencyGroup", json!({"knockout": true})).unwrap();
+    let mut h = ln::open(app, crate::panels::properties::effects_panel);
+    let undo = ln::undo_steps(&h);
+    assert!(!ln::has(&h, Role::CheckBox, "Knockout Group"), "hidden by default");
+    let name = level_row(&h, "Group:").0;
+    assert!(name.contains("knockout group") && !name.contains("isolate blending"), "{name}");
+    h.state_mut().run("effects.showOptions", json!({})).unwrap();
+    ln::steps(&mut h, 3);
+    assert!(ln::has(&h, Role::CheckBox, "Knockout Group") && ln::has(&h, Role::CheckBox, "Isolate Blending"));
+    assert!(!level_row(&h, "Group:").0.contains("knockout group"), "the check box says it");
+    let saved = serde_json::to_value(&h.state().ui).unwrap();
+    let restored: crate::state::UiState = serde_json::from_value(saved).unwrap();
+    assert!(restored.effects_show_options, "kept for the next start");
+    h.state_mut().run("effects.showOptions", json!({})).unwrap();
+    ln::steps(&mut h, 3);
+    assert!(!ln::has(&h, Role::CheckBox, "Knockout Group"));
+    assert_eq!(ln::undo_steps(&h), undo);
+}
+
+/// Every drop of a dragged fx badge inside the panel: onto another level it moves the effects, with Alt it copies them;
+/// onto Remove Effects it clears every level it carries. Each is one undo step, the fill keeps its blend and opacity, and
+/// a drop that changes nothing makes no undo step.
+#[test]
+fn dropping_a_dragged_fx_badge_moves_copies_or_clears_effects() {
+    use crate::panels::properties::effects_drag::drag_kit::{drop_badge, level_row};
+    use designcraft_doc::Level::{Fill, Object, Stroke};
+    use egui::Modifiers;
+    const REMOVE: &str = "Remove effects from the selected target";
+    // (what it is, the levels with a shadow, the selected rows, where Stroke's badge goes, Alt, then: the shadows on stroke
+    // and fill, the undo steps, the status line)
+    let cases = [
+        ("a move", vec!["stroke"], vec![Stroke], "Fill:", false, (false, true), 1, "Effects moved to Fill"),
+        ("a copy", vec!["stroke"], vec![Stroke], "Fill:", true, (true, true), 1, "Effects copied to Fill"),
+        ("an unselected row's", vec!["stroke", "fill"], vec![Object], REMOVE, false, (false, true), 1, "Effects removed from Stroke"),
+        ("its own row", vec!["stroke"], vec![Stroke], "Stroke:", false, (true, false), 0, ""),
+        ("two at once", vec!["stroke", "fill"], vec![Stroke, Fill], "Object:", false, (true, true), 0, "Drag one level at a time to another level."),
+        ("two removed", vec!["stroke", "fill"], vec![Stroke, Fill], REMOVE, false, (false, false), 1, "Effects removed from Stroke, Fill"),
+        ("nowhere", vec!["stroke"], vec![Stroke], "", false, (true, false), 0, ""),
+    ];
+    for (what, levels, selected, target, alt, after, steps, status) in cases {
+        let mut app = ln::document();
+        let id = shadowed(&mut app, &levels);
+        let mut h = ln::open(app, crate::panels::properties::effects_panel);
+        h.state_mut().ui.effects_level = selected[0];
+        h.state_mut().ui.effects_levels = selected;
+        h.state_mut().ui.status.clear();
+        ln::steps(&mut h, 2);
+        let undo = ln::undo_steps(&h);
+        let to = match target {
+            "" => egui::pos2(160.0, 1900.0),
+            REMOVE => h.get_by_label(REMOVE).rect().center(),
+            row => level_row(&h, row).1.center(),
+        };
+        drop_badge(&mut h, "Stroke:", to, if alt { Modifiers::ALT } else { Modifiers::NONE });
+        assert_eq!(shadows(&h, id), after, "{what}");
+        let fill = ln::item(&h, id).transparency(Fill).unwrap();
+        assert!((fill.opacity - 0.4).abs() < 1e-6 && fill.blend == designcraft_color::BlendMode::Multiply, "{what}: the fill's own settings stay");
+        assert_eq!(ln::undo_steps(&h), undo + steps, "{what}: undo steps");
+        assert_eq!(h.state().ui.status, status, "{what}");
+        if steps > 0 {
+            assert_eq!(h.state().ui.status_announce.as_deref(), Some(status), "{what}: said aloud");
+        }
+    }
+}
+
+/// While a badge is held over a level that takes it, the status line says what a drop does and the level is marked as the
+/// target; away from it both are gone, and Escape ends the drag without a drop.
+#[test]
+fn an_fx_badge_held_over_a_level_says_what_a_drop_does() {
+    use crate::panels::properties::effects_drag::drag_kit::{button, events, grab, hold_over, level_row, steps};
+    use egui::Modifiers;
+    let mut app = ln::document();
+    let id = shadowed(&mut app, &["stroke"]);
+    let mut h = ln::open(app, crate::panels::properties::effects_panel);
+    let fill = level_row(&h, "Fill:").1.center();
+    grab(&mut h, "Stroke:");
+    hold_over(&mut h, fill, Modifiers::NONE);
+    assert_eq!(h.state().ui.status, "Move effects to Fill");
+    assert!(named_like(&h, "Drop target: Fill level"));
+    hold_over(&mut h, fill, Modifiers::ALT);
+    assert_eq!(h.state().ui.status, "Copy effects to Fill");
+    hold_over(&mut h, egui::pos2(160.0, 1900.0), Modifiers::NONE);
+    assert_eq!(h.state().ui.status, "");
+    hold_over(&mut h, fill, Modifiers::NONE);
+    ln::key(&mut h, egui::Key::Escape);
+    events(&mut h, [button(fill, false, Modifiers::NONE)]);
+    steps(&mut h, 3);
+    assert_eq!(shadows(&h, id), (true, false), "Escape ends the drag");
+}
+
+/// A double click on a level row opens the Effects dialog at that level on Transparency, on its fx badge at the level's
+/// first effect; one click only selects the row.
+#[test]
+fn a_double_click_on_a_level_row_opens_transparency_and_on_its_badge_the_effect() {
+    use crate::panels::properties::effects_drag::drag_kit::{button, events, grab, level_row, steps};
+    use designcraft_doc::Level;
+    use egui::{Event, Modifiers};
+    let mut app = ln::document();
+    shadowed(&mut app, &["stroke"]);
+    let mut h = ln::open(app, crate::panels::properties::effects_panel);
+    // Where the badge is; the drag that finds it is let go over nothing.
+    let badge = grab(&mut h, "Stroke:");
+    let away = egui::pos2(160.0, 1900.0);
+    events(&mut h, [Event::PointerMoved(away)]);
+    events(&mut h, [button(away, false, Modifiers::NONE)]);
+    steps(&mut h, 4);
+    let row = level_row(&h, "Stroke:").1;
+    for (at, page) in [(egui::pos2(row.left() + 12.0, row.center().y), "transparency"), (badge, "dropShadow")] {
+        h.state_mut().ui.select_effects_level(Level::Object);
+        ln::click_at(&mut h, at);
+        assert!(h.state().ui.dialog.is_none(), "one click opens nothing");
+        assert_eq!(h.state().ui.effects_level, Level::Stroke, "it selects the row");
+        // Past the double-click time, so these two clicks count from one.
+        steps(&mut h, 4);
+        events(&mut h, [Event::PointerMoved(at)]);
+        for _ in 0..2 {
+            events(&mut h, [button(at, true, Modifiers::NONE), button(at, false, Modifiers::NONE)]);
+        }
+        steps(&mut h, 2);
+        let dialog = h.state_mut().ui.dialog.take().unwrap_or_else(|| panic!("{page}: the dialog opens"));
+        assert_eq!((dialog.s("page").as_str(), dialog.s("level").as_str()), (page, "stroke"));
+        steps(&mut h, 4);
+    }
+}
+
+/// The level rows without a pointer: Shift+F10 opens the focused row's menu, whose Move Effects To moves the row's effects
+/// to another level, and Delete clears the selected rows' effects.
+#[test]
+fn a_level_rows_menu_and_delete_work_from_the_keyboard() {
+    use crate::panels::properties::effects_drag::drag_kit::level_row;
+    use designcraft_doc::Level;
+    use egui::{Event, Key, Modifiers};
+    let mut app = ln::document();
+    let id = shadowed(&mut app, &["stroke", "fill"]);
+    let mut h = ln::open(app, crate::panels::properties::effects_panel);
+    let row = level_row(&h, "Stroke:").1;
+    ln::click_at(&mut h, egui::pos2(row.left() + 12.0, row.center().y));
+    let undo = ln::undo_steps(&h);
+    for pressed in [true, false] {
+        ln::event(&mut h, Event::Key { key: Key::F10, physical_key: None, pressed, repeat: false, modifiers: Modifiers::SHIFT });
+    }
+    ln::steps(&mut h, 3);
+    assert!(named_like(&h, "Move Effects To"), "the row's menu is open");
+    // From its last row, Clear Effects, up to Move Effects To, whose first level is Object.
+    for key in [Key::End, Key::ArrowUp, Key::ArrowRight, Key::Enter] {
+        ln::key(&mut h, key);
+    }
+    assert_eq!(shadows(&h, id), (false, true), "the stroke's effects moved");
+    assert!(ln::item(&h, id).transparency(Level::Object).unwrap().effects.drop_shadow.on, "to the object");
+    assert_eq!(ln::undo_steps(&h), undo + 1);
+    // The focus is back on the rows: Up to Object, with Shift from there to Stroke and Fill, and Delete.
+    ln::key(&mut h, Key::ArrowUp);
+    assert_eq!(h.state().ui.effects_level, Level::Object);
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            ln::event(&mut h, Event::Key { key: Key::ArrowDown, physical_key: None, pressed, repeat: false, modifiers: Modifiers::SHIFT });
+        }
+    }
+    ln::key(&mut h, Key::Delete);
+    assert_eq!(shadows(&h, id), (false, false));
+    assert!(!ln::item(&h, id).transparency(Level::Object).unwrap().effects.drop_shadow.on);
+    assert_eq!(ln::undo_steps(&h), undo + 2, "one undo step for the three rows");
+}
+
+/// Copy Effects and Paste Effects carry a level's effects to the same level of another object. A level without effects
+/// isn't copied, since it would empty the destination, and a deleted source is refused by name.
+#[test]
+fn copied_effects_paste_onto_the_same_level_of_another_object() {
+    use crate::panels::properties::effects_menu::{MenuEntry, panel_menu};
+    use designcraft_doc::Level;
+    let enabled = |app: &DesignApp, title: &str| {
+        let mut rows = panel_menu(app).into_iter().filter_map(|entry| if let MenuEntry::Row(row) = entry { Some(row) } else { None });
+        rows.find(|row| row.title == title).unwrap_or_else(|| panic!("the menu has {title}")).enabled
+    };
+    let mut app = ln::document();
+    let b = shadowed(&mut app, &["fill"]);
+    let a = shadowed(&mut app, &["stroke"]);
+    assert!(!enabled(&app, "Copy Effects") && !enabled(&app, "Paste Effects"), "Object has no effects");
+    assert!(app.run("effects.copyEffects", json!({})).is_err());
+    app.ui.select_effects_level(Level::Stroke);
+    app.run("effects.copyEffects", json!({})).unwrap();
+    app.run("selection.set", json!({"ids": [b]})).unwrap();
+    assert!(enabled(&app, "Paste Effects"));
+    let undo = |app: &DesignApp| app.session.active().unwrap().history.undo.len();
+    let before = undo(&app);
+    app.run("effects.pasteEffects", json!({})).unwrap();
+    let shadow = |app: &DesignApp, id: u64, level| {
+        app.session.active().unwrap().doc.item(designcraft_doc::ItemId(id)).unwrap().transparency(level).unwrap().effects.drop_shadow
+    };
+    assert_eq!(shadow(&app, b, Level::Stroke), shadow(&app, a, Level::Stroke), "the stroke's shadow, as it is on the source");
+    assert!(shadow(&app, b, Level::Fill).on, "the other level stays");
+    assert_eq!(undo(&app), before + 1);
+    app.run("selection.set", json!({"ids": [a]})).unwrap();
+    app.run("edit.clear", json!({})).unwrap();
+    app.run("selection.set", json!({"ids": [b]})).unwrap();
+    app.run("object.clearEffects", json!({"level": "stroke"})).unwrap();
+    let before = undo(&app);
+    assert!(enabled(&app, "Paste Effects"), "it can be chosen, to say why it does nothing");
+    let error = app.run("effects.pasteEffects", json!({})).unwrap_err();
+    assert_eq!((error.as_str(), app.ui.status.as_str()), ("The object the effects were copied from is gone.", error.as_str()));
+    assert_eq!(undo(&app), before);
+}
+
+/// Clear Effects clears the rows selected in the panel for the objects they were selected for; with another object selected
+/// since, only the current level.
+#[test]
+fn clear_effects_forgets_rows_selected_for_another_object() {
+    use designcraft_doc::Level;
+    let mut app = ln::document();
+    let other = shadowed(&mut app, &["stroke", "fill"]);
+    let id = shadowed(&mut app, &["stroke", "fill"]);
+    let mut h = ln::open(app, crate::panels::properties::effects_panel);
+    h.state_mut().ui.effects_level = Level::Stroke;
+    h.state_mut().ui.effects_levels = vec![Level::Stroke, Level::Fill];
+    h.state_mut().run("effects.clearEffects", json!({})).unwrap();
+    assert_eq!(shadows(&h, id), (false, false), "both rows");
+    h.state_mut().ui.effects_levels = vec![Level::Stroke, Level::Fill];
+    h.state_mut().run("selection.set", json!({"ids": [other]})).unwrap();
+    h.state_mut().run("effects.clearEffects", json!({})).unwrap();
+    assert_eq!(shadows(&h, other), (false, true), "the current level alone");
 }
 
 /// Successor of `the_text_wrap_panel_shows_each_offset_and_invert`: the Text Wrap panel shows Top, Left, Bottom and Right with

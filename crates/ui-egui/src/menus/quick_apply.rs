@@ -474,6 +474,13 @@ const NOT_SEARCHED: &[&str] = &[
     "window.preferences",
     // The dialog `object.globalLight` opens, which search lists.
     "effects.globalLight",
+    // The Effects panel's menu rows, which act on the levels selected in it; search lists `object.clearEffects`.
+    "effects.showOptions",
+    "effects.clearEffects",
+    "effects.clearAll",
+    "effects.copyEffects",
+    "effects.pasteEffects",
+    "effects.transferTo",
     // The Special Characters panel's view and the Paragraph panel's menu rows, which their panel menus run.
     "window.specialCharactersView",
     "window.paragraphMenu",
