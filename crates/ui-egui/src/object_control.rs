@@ -258,7 +258,7 @@ pub(crate) mod framework {
                     if *page == "dropShadow" {
                         (FxRow::DropShadow, name.clone(), applied)
                     } else {
-                        (FxRow::Page(*page), format!("{name}…"), applied)
+                        (FxRow::Page(page), format!("{name}…"), applied)
                     }
                 })
                 .collect();
