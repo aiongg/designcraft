@@ -455,6 +455,14 @@ fn apply_drop(app: &mut DesignApp, doc: &designcraft_doc::Document, drop: Option
     }
 }
 
+/// Adds `count` pages after page `after`, in spreads of their own: the pages of a spread that doesn't shuffle are not
+/// parted, and none joins it.
+pub(crate) fn add_pages(app: &mut DesignApp, after: usize, count: usize) {
+    let kept = app.session.active().and_then(|st| st.doc.spreads.get(st.doc.page_loc(after)?.0)).is_some_and(|sp| !sp.allow_shuffle);
+    let params = if kept { json!({"after": after, "count": count, "join": false}) } else { json!({"after": after, "count": count}) };
+    let _ = app.run("layout.pages.insert", params);
+}
+
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     reconcile_selection(app);
     let Some(st) = app.session.active() else {
@@ -612,9 +620,12 @@ pub(crate) fn open_parent_options(app: &mut DesignApp, doc: &designcraft_doc::Do
 
 mod flow;
 mod framework;
+mod island;
 mod label_bar;
 mod menu;
+mod moved;
 mod selection;
+mod spread_rows;
 mod state_icons;
 mod thumbs;
 

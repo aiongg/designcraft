@@ -33,13 +33,15 @@ use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, v
 use serde_json::json;
 
 use super::flow::{HEAD_H, flow};
+use super::island::{ShownLabel, shown_label};
 use super::label_bar::{BAR_H, LabelBar};
+use super::menu::Checked;
 use super::state_icons::{self, Slots, StateIcon, paint_slots};
 use super::{
     Act, BADGE, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, PageDrag, PageDrop, ParentRow, Plan, SELECTED_TINT, ThumbOf,
     apply_drop, clear_page_selection, empty_entries, explicit_selection, is_noop_move, layout_entries, layout_index, layout_size,
     open_create_alternate, open_layout_options, page_entries, parent_menu_entries, select_page_range, select_parent, select_single_page,
-    select_spread_pages, spread_label, spread_range, thumb, tile_width, toggle_page_selection, truncate,
+    select_spread_pages, spread_range, thumb, tile_width, toggle_page_selection, truncate,
 };
 use crate::DesignApp;
 use crate::theme::Tokens;
@@ -542,13 +544,17 @@ fn menu_rows(ui: &mut Ui, entries: &[MenuEntry], picked: &mut Option<Act>) {
                 Divider::horizontal().show(ui);
             }
             MenuEntry::Item { label, enabled, check, hint, act } => {
-                let mut item = MenuItem::new(crate::menus::row_label(label)).id_salt(at).enabled(*enabled);
-                if let Some(on) = check {
-                    item = item.check(*on);
-                }
-                if let Some(hint) = hint {
-                    item = item.tooltip(hint.clone());
-                }
+                let item = MenuItem::new(crate::menus::row_label(label)).id_salt(at).enabled(*enabled);
+                let item = match check {
+                    None => item,
+                    Some(Checked::Mixed) => item.check(false).mixed(),
+                    Some(check) => item.check(*check == Checked::On),
+                };
+                let item = match hint {
+                    None => item,
+                    Some(hint) if *enabled => item.tooltip(hint.clone()),
+                    Some(reason) => item.disabled_reason(reason.clone()),
+                };
                 if item.show(ui).ran {
                     *picked = Some(act.clone());
                 }
@@ -1268,11 +1274,10 @@ fn section_marker(app: &mut DesignApp, ui: &mut Ui, p: &Plan, abs: usize, center
 }
 
 /// A spread's label under its thumbnails, with the badge on the spread of the targeted page and that page's name
-/// underlined; a click selects its pages
-/// and goes to the spread (Shift/Cmd adjusts selection without navigating). A label wider than `room` is cut short and
+/// underlined; a click selects its pages and goes to the spread (Shift/Cmd adjusts selection without navigating). A label wider than `room` is cut short and
 /// shown whole in its tooltip.
 fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &Plan, (si, first): (usize, usize), center: Pos2, room: f32) {
-    let (label, target) = spread_label(app, doc, (first, doc.spreads[si].pages.len()), p.target);
+    let ShownLabel { text: label, target, spoken } = shown_label(app, doc, si, p.target);
     // White on the badge; the theme's text colour elsewhere, so it reads on a light panel.
     let badge = p.cur_spread == Some(si) && !p.editing_parents;
     let ink = if badge { Color32::WHITE } else { Tokens::get(ui.ctx()).text_strong };
@@ -1285,7 +1290,7 @@ fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
         a.min(b)..=a.max(b)
     });
     let at = Rect::from_center_size(center, vec2(galley.size().x + 7.0, 12.5));
-    let mut cell = PageCell::button(label.clone()).id_salt(("pages_spread_label", si));
+    let mut cell = PageCell::button(spoken.unwrap_or_else(|| label.clone())).id_salt(("pages_spread_label", si));
     if galley.elided {
         cell = cell.tooltip(label);
     }
@@ -1416,7 +1421,7 @@ fn footer_contents(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Docu
                 None => {
                     if plus.clicked() {
                         let after = fallback_targets.last().copied().unwrap_or(cur);
-                        let _ = app.run("layout.pages.insert", json!({"after": after, "count": 1}));
+                        super::add_pages(app, after, 1);
                     }
                 }
             }

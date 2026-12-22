@@ -126,7 +126,7 @@ pub(super) fn page_sections(app: &mut DesignApp, ui: &mut Ui, spread: designcraf
 fn resize_document(app: &mut DesignApp, n: usize, nv: f64) {
     let want = (nv.round() as usize).clamp(1, 9999);
     if want > n {
-        let _ = app.run("layout.pages.insert", json!({"count": want - n, "after": n - 1}));
+        crate::panels::pages::add_pages(app, n - 1, want - n);
     } else if want < n {
         let _ = app.run("layout.pages.delete", json!({"pages": (want..n).collect::<Vec<_>>()}));
     }
@@ -413,7 +413,7 @@ mod framework {
         let id = cid(ui, "delete-page");
         let del = icon_button(ui, sub(b, 198.0, 0.0, 22.0, FIELD_H), id, "trash", crate::i18n::tr(&lang, "Delete Page"), false);
         if add {
-            let _ = app.run("layout.pages.insert", json!({"after": cur, "count": 1}));
+            crate::panels::pages::add_pages(app, cur, 1);
         }
         if del {
             let _ = crate::dialogs::delete_pages(app, vec![cur]);
@@ -474,7 +474,7 @@ mod framework {
         }
         let id = cid(ui, "quick-insert-page");
         if button(ui, Some(sub(b, half + 10.0, 0.0, half, h)), id, crate::i18n::tr(&lang, "Insert Page"), true).clicked() {
-            let _ = app.run("layout.pages.insert", json!({"after": cur, "count": 1}));
+            crate::panels::pages::add_pages(app, cur, 1);
         }
     }
 }
