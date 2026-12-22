@@ -249,6 +249,12 @@ impl ParentRow {
         }
     }
 
+    /// Whether the row's parent is the one the panel has chosen: the targeted one while parents are edited, else the one
+    /// clicked.
+    fn chosen(&self, p: &Plan) -> bool {
+        self.parent.is_some_and(|(i, id)| p.cur_parent == Some(i) || p.selected_parent == Some(id))
+    }
+
     fn none(aspect: f32) -> ParentRow {
         ParentRow { label: "[None]".into(), prefix: None, parent: None, pages: vec![(0.0, aspect)], unit_w: aspect }
     }

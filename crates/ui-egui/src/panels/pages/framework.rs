@@ -16,7 +16,7 @@ use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::contract::overlay::Anchor;
 use craft_ui_widgets::contract::{
     Access, Bind, CollectionEvent, Common, Component, Cx, DisabledLook, DropMark, DropOperation, DropTarget, Focus as _, LeadSource, ListDrag,
-    MeasureCx, NoValue, Outcome, PaintUi, Pointer as _, PopupKind, Props as _, Role, Scroll, SelectMode, Show as _, ShowCollection as _,
+    MeasureCx, NoValue, Outcome, PaintUi, Pointer as _, PopupKind, Props, Role, Scroll, SelectMode, Show as _, ShowCollection as _,
     ShowContainer as _, Sizing, Trigger,
 };
 use craft_ui_widgets::display::{Divider, Shade, Text};
@@ -28,14 +28,14 @@ use craft_ui_widgets::primitives::PaintShape;
 use craft_ui_widgets::runtime::drag::{self, DragPreview, DropZone};
 use craft_ui_widgets::runtime::env::{Direction, Label, with_env};
 use craft_ui_widgets::style::{ComponentStyle, Flags, FocusLook, StyleColor, StyleCx, TypeRole, Variant};
-use designcraft_doc::{LabelSource, SpreadId, SpreadRef};
+use designcraft_doc::{LabelSource, PageLabel, SpreadId, SpreadRef};
 use egui::text::{CCursor, LayoutJob, TextWrapping};
 use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde_json::json;
 
 use super::flow::{HEAD_H, flow};
 use super::label_bar::{BAR_H, LabelBar};
-use super::state_icons::{self, Slots, paint_slots};
+use super::state_icons::{self, Slots, StateIcon, paint_slots};
 use super::{
     Act, BADGE, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, PageDrag, PageDrop, ParentRow, Plan, SELECTED_TINT, ThumbOf,
     apply_drop, clear_page_selection, empty_entries, explicit_selection, is_noop_move, layout_entries, layout_index, layout_size,
@@ -474,6 +474,8 @@ struct ParentIcon {
     slots: Slots,
     label: Option<LabelBar>,
     label_room: f32,
+    /// What it shows, in words ([`Told`]).
+    told: String,
 }
 
 impl ParentIcon {
@@ -481,6 +483,10 @@ impl ParentIcon {
         let parent = row.parent.filter(|_| visible);
         let slots = parent.map(|(i, _)| state_icons::shown(ctx, doc, p.version, SpreadRef::Parent(i), &p.opts)).unwrap_or_default();
         let label = parent.and_then(|(i, _)| doc.parents.get(i)?.parent.as_ref()?.color_label.as_ref());
+        let label = label.map(|l| (l, LabelSource::Own));
+        let icons = state_icons::any(&slots);
+        let targeted = row.parent.is_some_and(|(i, _)| p.cur_parent == Some(i));
+        let told = Told { selected: row.chosen(p), targeted, label, icons }.words(&app.ui.language);
         let t = Tokens::get(ctx);
         ParentIcon {
             tex: parent.filter(|_| p.parent_thumbnails).and_then(|(_, id)| thumb(app, ctx, ThumbOf::Parent(id), p.icon_h)),
@@ -488,9 +494,10 @@ impl ParentIcon {
             unit_w: row.unit_w,
             h: p.icon_h,
             border: t.border,
-            slots: state_icons::any(&slots),
-            label: label.and_then(|l| LabelBar::new(l, &t)),
+            slots: icons,
+            label: label.and_then(|(l, _)| LabelBar::new(l, &t)),
             label_room: if p.parent_labels { BAR_H } else { 0.0 },
+            told,
         }
     }
 
@@ -684,8 +691,8 @@ fn parents_list(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
     keys.push(ParentKey::New);
     let source = ParentRows { keys, row_h: p.row_h };
     let active = p.rows.iter().find_map(|row| {
-        let (i, id) = row.parent?;
-        (p.cur_parent == Some(i) || p.selected_parent == Some(id)).then_some(ParentKey::Parent(id))
+        let (_, id) = row.parent?;
+        row.chosen(p).then_some(ParentKey::Parent(id))
     });
     let mut selected = active.map_or_else(Selection::default, Selection::single);
     let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), p.parents_h));
@@ -714,12 +721,13 @@ fn parents_list(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
                         _ => p.rows.first(),
                     };
                     let Some(row) = row else { return ListRow::new(Label::Empty) };
-                    let icon = ParentIcon::new(app, &ctx, doc, p, row, true);
+                    let mut icon = ParentIcon::new(app, &ctx, doc, p, row, true);
+                    let told = std::mem::take(&mut icon.told);
                     let icon = PageCell::plain()
                         .id_salt("pages_parent_icon")
                         .sized(icon.size())
                         .painted(move |painter, rect, _| icon.paint(painter, rect.min));
-                    ListRow::new(row.label.clone()).trailing_field(icon, |_| {})
+                    described(ListRow::new(row.label.clone()), told).trailing_field(icon, |_| {})
                 })
         })
         .inner;
@@ -823,11 +831,12 @@ fn parent_tile(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document
     let ctx = ui.ctx().clone();
     let t = Tokens::get(&ctx);
     let id = row.parent.map(|(_, id)| id);
-    let active = row.parent.is_some_and(|(i, id)| p.cur_parent == Some(i) || p.selected_parent == Some(id));
-    let icon = ParentIcon::new(app, &ctx, doc, p, row, ui.is_rect_visible(tile));
+    let active = row.chosen(p);
+    let mut icon = ParentIcon::new(app, &ctx, doc, p, row, ui.is_rect_visible(tile));
     let short = row.prefix.clone().unwrap_or_else(|| row.label.clone());
     let (hover_fill, ink) = (t.hover, t.text_strong);
-    let out = PageCell::button(row.label.clone())
+    let cell = described(PageCell::button(row.label.clone()), std::mem::take(&mut icon.told));
+    let out = cell
         .id_salt(("pages_parent", id.map(|id| id.0)))
         .chosen(active)
         .fills_selection(Vec2::ZERO, 0)
@@ -1104,8 +1113,38 @@ fn spreads(
     last_edge
 }
 
+/// `shown` with `words` as its accessible description, when there are any.
+fn described<C: Props>(shown: C, words: String) -> C {
+    if words.is_empty() { shown } else { shown.description(words) }
+}
+
 /// The height of the parent's prefix in a thumbnail's corner.
 const PREFIX_H: f32 = 10.0;
+
+/// What a thumbnail shows about its page or parent, in words for a screen reader.
+struct Told<'a> {
+    selected: bool,
+    targeted: bool,
+    label: Option<(&'a PageLabel, LabelSource)>,
+    icons: Slots,
+}
+
+impl Told<'_> {
+    fn words(&self, lang: &str) -> String {
+        let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+        let label = self.label.filter(|(label, _)| **label != PageLabel::None).map(|(label, from)| {
+            let pattern = if from == LabelSource::Parent { "colour label {name} from parent" } else { "colour label {name}" };
+            tr(pattern).replace("{name}", &tr(label.name()))
+        });
+        let icons = StateIcon::ALL.into_iter().zip(self.icons).filter_map(|(icon, on)| on.then(|| tr(icon.words())));
+        let mut words: Vec<String> = Vec::new();
+        words.extend(self.selected.then(|| tr("selected")));
+        words.extend(self.targeted.then(|| tr("targeted")));
+        words.extend(label);
+        words.extend(icons);
+        words.join(", ")
+    }
+}
 
 /// A page's thumbnail as the panel places it: the page and its spread, where it lies, its parent's prefix with
 /// whether the badge is at the left, and its state icons.
@@ -1129,9 +1168,12 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
     let badge = if drag_pages.len() > 1 { crate::i18n::count_label(&app.ui.language, "pages", drag_pages.len()) } else { name.clone() };
     let shown_page = doc.page(abs);
     let id = shown_page.map(|page| page.id);
-    let label = shown_page.map(|page| doc.page_color_label(page)).and_then(|(label, from)| Some((LabelBar::new(label?, &Tokens::get(&ctx))?, from)));
+    let label = shown_page.map(|page| doc.page_color_label(page)).and_then(|(label, from)| Some((label?, from)));
+    let told = Told { selected, targeted: p.target == Some(abs), label, icons }.words(&app.ui.language);
+    let label = label.and_then(|(label, from)| Some((LabelBar::new(label, &Tokens::get(&ctx))?, from)));
     let tex = (p.thumbnails && ui.is_rect_visible(at)).then_some(id).flatten().and_then(|id| thumb(app, &ctx, ThumbOf::Page(id), p.th));
-    let out = PageCell::button(format!("Page {name}"))
+    let cell = described(PageCell::button(format!("Page {name}")), told);
+    let out = cell
         .id_salt(("pages_page", abs))
         .chosen(selected)
         .drags(PageDrag::Pages(drag_pages), badge)
