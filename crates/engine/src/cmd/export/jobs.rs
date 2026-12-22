@@ -235,12 +235,14 @@ fn now() -> Option<f64> {
 // ---------- open documents and files being written ----------
 
 /// The files of the open documents, and those unfinished jobs are about to write. An export never
-/// replaces an open document's file behind its back, whichever comes first: opening or saving
-/// there is refused once a job is to write it ([`claim`]), and a job stops at a file that is open
-/// ([`Files::take`]). One lock guards both lists.
+/// replaces an open document's file behind its back, whichever comes first: a document neither
+/// opens from nor is saved to a file a job is to write ([`claim`]), and a job stops at a file that
+/// is open ([`Files::take`]). One lock guards both lists.
 #[derive(Default)]
 struct Files {
     open: Vec<PathBuf>,
+    /// The paths `open` was made from. `None`: a file has been claimed since.
+    named: Option<Vec<String>>,
     /// By job. A job of several files adds each when it makes it.
     writing: Vec<(u64, PathBuf)>,
 }
@@ -249,7 +251,7 @@ impl Files {
     /// Notes that job `id` writes `path`, unless that is an open document's file.
     fn take(&mut self, id: u64, path: &Path) -> std::result::Result<(), String> {
         let path = real(path);
-        if self.open.contains(&path) {
+        if self.open.iter().any(|open| same_file(open, &path)) {
             return Err(format!("{}: a document opened from this file is open: export to another one", path.display()));
         }
         if !self.writing.iter().any(|(job, p)| *job == id && *p == path) {
@@ -266,36 +268,50 @@ fn real(path: &Path) -> PathBuf {
     real(&absolute).or_else(|| Some(real(absolute.parent()?)?.join(absolute.file_name()?))).unwrap_or(absolute)
 }
 
+/// Whether two real paths lead to one file, also where they are spelled in different case.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    let same = {
+        let target = |path: &Path| crate::io::WriteTarget { path: path.to_path_buf(), existed: true };
+        crate::io::same_existing_write_file(&target(a), &target(b))
+    };
+    #[cfg(target_arch = "wasm32")]
+    let same = false;
+    a == b || same
+}
+
 fn lock(files: &Mutex<Files>) -> MutexGuard<'_, Files> {
     files.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Commands that change which files the open documents have, or write one.
-fn moves_files(id: &str) -> bool {
-    matches!(id, "file.open" | "file.openIdml" | "file.save" | "file.saveAs" | "file.saveACopy" | "file.close")
-}
-
-/// Before the command `id` opens or saves a document: refused for a file an unfinished export is
-/// to write. From here on no export takes that file.
-pub(crate) fn claim(s: &Session, id: &str, params: &Value) -> Result<()> {
-    if !moves_files(id) || !s.exporting(None) {
+/// Called where a document gets the file `path`, opened or about to be written: refused for one an
+/// unfinished export is to write. From here on no export takes that file.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn claim(s: &Session, path: &str) -> Result<()> {
+    if !s.exporting(None) {
         return Ok(());
     }
-    let own = s.active().and_then(|st| st.path.as_deref()).filter(|_| id == "file.save");
-    let Some(path) = params.get("path").and_then(Value::as_str).or(own) else { return Ok(()) };
     let mut files = lock(&s.export_jobs.files);
     let path = real(Path::new(path));
-    if files.writing.iter().any(|(_, p)| *p == path) {
-        return Err(bad(id, format!("{}: an export is writing this file; wait for it or cancel it in Background Tasks", path.display())));
+    if files.writing.iter().any(|(_, writing)| same_file(writing, &path)) {
+        let why = "an export is writing this file; wait for it or cancel it in Background Tasks";
+        return Err(EngineError::Other(format!("{}: {why}", path.display())));
     }
     files.open.push(path);
+    files.named = None;
     Ok(())
 }
 
-/// After such a command: the files of the documents open now.
-pub(crate) fn note_open(s: &Session, id: &str) {
-    if moves_files(id) && s.exporting(None) {
-        lock(&s.export_jobs.files).open = open_files(s);
+/// After every command: the files of the documents open now.
+pub(crate) fn note_open(s: &Session) {
+    if !s.exporting(None) {
+        return;
+    }
+    let mut files = lock(&s.export_jobs.files);
+    let named = s.documents().iter().filter_map(|st| st.path.as_deref());
+    if !files.named.as_ref().is_some_and(|known| known.iter().map(String::as_str).eq(named.clone())) {
+        files.named = Some(named.map(str::to_owned).collect());
+        files.open = open_files(s);
     }
 }
 
@@ -661,6 +677,7 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
     {
         let mut files = lock(&jobs.files);
         files.open = open;
+        files.named = None;
         files.take(jobs.last, Path::new(&path)).map_err(|e| bad(id, e))?;
     }
     let info = JobInfo {

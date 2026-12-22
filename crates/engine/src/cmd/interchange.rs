@@ -879,6 +879,8 @@ pub(crate) fn open_idml(s: &mut Session, p: &Value) -> Result<Value> {
     let b: Vec<u8> = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     let disk_version = crate::disk_version::DiskVersion::read(path, &b)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    super::export_jobs::claim(s, path)?;
     let result = open_idml_file(s, b, path)?;
     #[cfg(not(target_arch = "wasm32"))]
     {

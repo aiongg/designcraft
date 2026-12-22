@@ -170,6 +170,34 @@ fn an_export_never_replaces_an_open_documents_file() {
     s.execute("file.saveAs", &json!({"path": waiting, "allowLoss": true})).unwrap();
 }
 
+/// Every way to open a document asks: Open Recent names its file by a number. The refusal leaves the undo steps of the
+/// commands after it whole.
+#[test]
+fn no_command_opens_a_file_an_export_is_to_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session_with_pages(1);
+    s.prefs.save_format = crate::SaveFormat::Idml;
+    let shared = file(&dir, "shared.idml");
+    s.execute("file.saveACopy", &json!({"path": shared, "allowLoss": true})).unwrap();
+    s.prefs.recent_files = vec![shared.clone()];
+    let hold = file(&dir, "hold.pdf");
+    let gate = gate::Gate::hold(&hold, Step::Preparing);
+    queue(&mut s, "pdf", &hold);
+    gate.reached();
+    queue(&mut s, "idml", &shared);
+    for (id, params) in [("file.open", json!({"path": shared})), ("file.openIdml", json!({"path": shared})), ("file.openRecent", json!({"index": 0}))]
+    {
+        let e = s.execute(id, &params).unwrap_err().to_string();
+        assert!(e.contains("an export is writing this file"), "{id}: {e}");
+    }
+    let undo = |s: &Session| s.doc().unwrap().history.undo.len();
+    let before = undo(&s);
+    s.execute("frame.create", &json!({"rect": [20, 20, 180, 180]})).unwrap();
+    assert_eq!(undo(&s), before + 1);
+    drop(gate);
+    s.wait_for_exports();
+}
+
 /// A user preset named in a queued export is read when the export starts, not when its turn comes.
 #[test]
 fn a_waiting_export_keeps_the_presets_it_started_with() {
