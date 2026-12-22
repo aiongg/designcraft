@@ -12,6 +12,8 @@ mod formats;
 mod images;
 pub use images::file_name as image_file_name;
 pub use images::image_labels;
+mod names;
+pub use names::{NameParts, file_names};
 mod pdf;
 mod presets;
 mod registry;

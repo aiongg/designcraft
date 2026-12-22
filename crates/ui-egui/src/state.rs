@@ -584,6 +584,9 @@ pub struct UiState {
     pub flattener: String,
     /// File › Export PDF… options (persisted; see `PdfExportSettings`).
     pub pdf_export: PdfExportSettings,
+    /// Use Document Name as Output Filename, one choice for every export format, for this session.
+    #[serde(skip)]
+    pub export_use_doc_name: bool,
     /// File › Export Layouts and Versions…: the last job exported (persisted).
     pub export_batch: Option<designcraft_engine::cmd::export_batch::ExportJob>,
     /// The Preview checkbox of Paragraph/Character Style Options, remembered between openings.
@@ -865,6 +868,7 @@ impl Default for UiState {
             language: String::new(),
             flattener: String::new(),
             pdf_export: PdfExportSettings::default(),
+            export_use_doc_name: true,
             export_batch: None,
             style_preview: false,
             separations: None,
