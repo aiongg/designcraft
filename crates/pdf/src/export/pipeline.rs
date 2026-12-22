@@ -164,7 +164,7 @@ pub(crate) fn mark_start(opts: &PdfOptions, bleed: [f64; 4]) -> f64 {
 
 /// Whether an export is CMYK print output: transparency blends in CMYK, in the document's CMYK
 /// working space or the Output destination when converting (which PDF/X also carries as its
-/// output intent). True when the document blends in CMYK, in PDF/X, and with an Output colour
+/// output intent, unless Output names another). True when the document blends in CMYK, in PDF/X, and with an Output colour
 /// conversion to CMYK; RGB exports ([`crate::rgb_output`]: PDF/A, sRGB Output) are not.
 pub fn print_color(doc: &Document, opts: &PdfOptions) -> bool {
     !crate::rgb_output(opts)
@@ -418,6 +418,8 @@ fn export_with_form_fields(
     let archival = (opts.standard == Standard::PdfA2b).then_some(Archival::A2_B);
     let configuration = write::configuration(version, archival)?;
     let mut warnings = Vec::new();
+    warnings.extend(crate::pdfx::unused_intent(opts));
+    warnings.extend(crate::profiles::overridden(opts));
     // Output: colour conversion to a CMYK destination; PDF/A stays RGB. Into sRGB the export
     // writes RGB only (`rgb_only`), which PDF/X can't be.
     let srgb = crate::srgb_destination(&opts.output);
@@ -438,9 +440,18 @@ fn export_with_form_fields(
     let mut x1a_process = None;
     let (base, cmyk_icc) = if print_color(doc, opts) {
         // An output intent only for PDF/X, as in InDesign; a converting export blends in, and
-        // names as its output intent, the destination.
-        let intent_cms = to_cmyk.as_ref().map_or(cms, |conv| conv.destination());
+        // names as its output intent, the destination, unless Output names another profile.
+        let written = to_cmyk.as_ref().map_or(cms, |conv| conv.destination());
+        let named = crate::pdfx::named_intent(opts, cms)?;
+        let intent_cms = named.as_ref().unwrap_or(written);
         let (settings, icc, warning) = crate::pdfx::print_settings_and_profile_with(intent_cms, opts.standard.is_pdfx())?;
+        if named.is_some() {
+            if warning.is_some() {
+                let name = opts.output.output_intent.trim();
+                return Err(PdfError::Unsupported(format!("output.outputIntent: the profile `{name}` can't be written to a PDF")));
+            }
+            warnings.extend(crate::pdfx::intent_mismatch(written, intent_cms));
+        }
         // The profile written then no longer names the space the colours were converted for.
         let warning = match (warning, &to_cmyk) {
             (Some(_), Some(conv)) => Some(format!(
@@ -463,6 +474,7 @@ fn export_with_form_fields(
         (krilla::SerializeSettings::default(), None)
     };
     let settings = krilla::SerializeSettings { compress_content_streams: opts.compress, configuration, ..base };
+    let converter = to_cmyk.clone();
     let title = opts.title.clone().unwrap_or_else(|| doc.title.clone());
     let created = opts.created.or_else(export_time);
     let metadata = Metadata { created: created.map(date_time), ..file_info_metadata(doc, opts.title.as_deref(), opts.author.as_deref()) };
@@ -626,13 +638,16 @@ fn export_with_form_fields(
             None => warnings.push("PDF/X-4: the XMP metadata date couldn't be added".into()),
         }
     }
-    bytes = crate::default_cmyk::attach(bytes, cmyk_icc.as_deref(), cms, opts.standard, &mut warnings)?;
+    let written = converter.as_ref().map_or(cms, |conv| conv.destination());
+    bytes = crate::profiles::attach(bytes, cmyk_icc.as_deref(), cms, written, opts, &mut warnings)?;
     if opts.standard == Standard::PdfX4 {
+        bytes = crate::pdfx::write_condition(bytes, &opts.output)?;
         standard_issues = crate::pdfx::check_pdfx4(&bytes);
         warnings.extend(standard_issues.iter().map(|issue| format!("PDF/X-4: {issue}")));
     }
     if opts.standard == Standard::PdfX1a {
         bytes = crate::pdfx1a::flatten_x1a(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &mut warnings)?;
+        bytes = crate::pdfx1a::write_condition(bytes, &opts.output)?;
         // The flattener has made each of these a warning.
         standard_issues = crate::pdfx1a::check_pdfx1a(&bytes);
     }

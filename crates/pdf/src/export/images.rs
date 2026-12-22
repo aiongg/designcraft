@@ -141,7 +141,7 @@ fn is_cmyk_icc(icc: &[u8]) -> bool {
 /// and Image Color Settings profiles as ICC 4.3, which krilla would drop to `/DeviceRGB`. ICC 4.3
 /// only corrects the 4.2 text, so such a profile is marked 4.2, with its profile ID cleared (the ID
 /// is a digest over the header, version included; zero means "not computed").
-fn icc_for_pdf17(icc: Arc<Vec<u8>>) -> Arc<Vec<u8>> {
+pub(crate) fn icc_for_pdf17(icc: Arc<Vec<u8>>) -> Arc<Vec<u8>> {
     if icc.len() < 100 || icc[8] != 4 || (icc[9] >> 4) <= 2 {
         return icc;
     }
@@ -278,33 +278,45 @@ pub(super) struct GreyImage {
 }
 
 /// A CMYK raster as a krilla image: its samples are written unchanged as DeviceCMYK. A CMYK TIFF's
-/// or PSD's embedded ICC profile is left out: the inks are meant for the output intent's press,
-/// and tagging them with another CMYK profile would let a RIP convert 100% K to four-colour
-/// black. The profile (`.1`) is a CMYK JPEG's own, which its resampled inks keep as the JPEG
-/// passed through does.
+/// or PSD's embedded ICC profile is left out, unless the profile inclusion policy asks for tagged
+/// CMYK ([`Compression::tagged_cmyk`]): the inks are meant for the output intent's press, and
+/// tagging them with another CMYK profile would let a RIP convert 100% K to four-colour black. The
+/// profile (`.1`) is a CMYK JPEG's own, which its resampled inks keep as the JPEG passed through
+/// does, or that tag.
 #[derive(Clone, Hash)]
 pub(super) struct CmykImage(pub(super) Arc<designcraft_images::CmykRaster>, pub(super) Option<Arc<Vec<u8>>>);
 
 /// A CMYK TIFF as a DeviceCMYK image (see [`cmyk_inks`]). `None` when it can't be read as CMYK.
 pub(super) fn cmyk_tiff(data: &[u8], mode: RasterMode, c: &Compression) -> Option<OrientedImage> {
-    cmyk_inks(designcraft_images::decode_cmyk_tiff(data)?, mode, c)
+    cmyk_inks(designcraft_images::decode_cmyk_tiff(data)?, own_cmyk(data, c), mode, c)
 }
 
 /// A CMYK Photoshop file as a DeviceCMYK image of its composite's inks (see [`cmyk_inks`]).
 /// `None` when it can't be read as CMYK.
 pub(super) fn cmyk_psd(data: &[u8], mode: RasterMode, c: &Compression) -> Option<OrientedImage> {
-    cmyk_inks(designcraft_images::decode_cmyk_psd(data)?, mode, c)
+    cmyk_inks(designcraft_images::decode_cmyk_psd(data)?, own_cmyk(data, c), mode, c)
 }
 
-/// A placed raster's inks as a DeviceCMYK image: downsampled when the colour class asks for it,
+/// The CMYK profile a CMYK TIFF or Photoshop file is tagged with: its own, under a profile
+/// inclusion policy that keeps it.
+fn own_cmyk(data: &[u8], c: &Compression) -> Option<Vec<u8>> {
+    use designcraft_images::colour::{ImageKind, usable_embedded_icc};
+    if !c.tagged_cmyk {
+        return None;
+    }
+    usable_embedded_icc(data, ImageKind::Cmyk).map(|icc| icc_for_pdf17(Arc::new(icc)).to_vec())
+}
+
+/// A placed raster's inks as a DeviceCMYK image (ICCBased with `icc`): downsampled when the colour class asks for it,
 /// into the Output destination when it converts CMYK, then a CMYK JPEG at the class's own
 /// quality or lossless. The legacy `compress_images` switch never makes these JPEG: it kept
 /// their inks exact, and callers rely on that.
-fn cmyk_inks(r: designcraft_images::CmykRaster, mode: RasterMode, c: &Compression) -> Option<OrientedImage> {
+fn cmyk_inks(r: designcraft_images::CmykRaster, icc: Option<Vec<u8>>, mode: RasterMode, c: &Compression) -> Option<OrientedImage> {
     let plan = c.plan(Class::Color, (r.width, r.height), false);
     let quality = class_quality(&c.settings.color, false, false);
     let conv = c.to_cmyk.as_deref().and_then(|v| v.cmyk_transform(None));
-    cmyk_image(r, None, Some(&plan), quality, conv.as_deref(), mode, false).map(OrientedImage::upright)
+    let marked = icc.is_some();
+    cmyk_image(r, icc, Some(&plan), quality, conv.as_deref(), mode, marked).map(OrientedImage::upright)
 }
 
 /// A CMYK JPEG: passed through (its inks as they are) unless it is downsampled or converted into
@@ -411,6 +423,9 @@ pub(super) struct Compression<'a> {
     pub(super) to_cmyk: Option<Arc<crate::color_out::CmykConverter>>,
     /// PDF/A: no CMYK raster goes in, a CMYK JPEG included.
     pub(super) rgb_only: bool,
+    /// The profile inclusion policy keeps a CMYK TIFF's or Photoshop file's own CMYK profile. Such
+    /// a policy never comes with a conversion.
+    pub(super) tagged_cmyk: bool,
     /// Set when an image to convert into `to_cmyk` went in unconverted (it couldn't be decoded,
     /// or is past the decoding budget), for the export's warning.
     pub(super) unconverted: std::cell::Cell<bool>,
@@ -931,6 +946,25 @@ impl ImageColour {
             own => own,
         };
         Self { own, intent }
+    }
+
+    /// This colour of the raster `data` under the export's profile inclusion policy.
+    pub(super) fn under_policy(self, data: &[u8], opts: &crate::PdfOptions) -> Self {
+        use designcraft_images::colour::{ImageKind, image_kind};
+        let own = match &self.own {
+            OwnProfile::DocumentRgb(_) if crate::profiles::untags_document_rgb(opts) => {
+                if self.intent.is_none() && embedded_icc(data).is_none() {
+                    OwnProfile::Stored
+                } else {
+                    OwnProfile::Untagged
+                }
+            }
+            // Another CMYK raster is stored without its profile.
+            OwnProfile::Stored if crate::profiles::untags_cmyk(opts) && designcraft_images::is_cmyk_jpeg(data) => OwnProfile::Untagged,
+            OwnProfile::Icc(_) if crate::profiles::untags_cmyk(opts) && image_kind(data) == Some(ImageKind::Cmyk) => OwnProfile::Untagged,
+            _ => return self,
+        };
+        Self { own, ..self }
     }
 
     /// Part of the content cache key: 0 for the file as stored.
@@ -1792,6 +1826,7 @@ mod recompress_tests {
             placed: None,
             to_cmyk: None,
             rgb_only: false,
+            tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
         };
@@ -1912,6 +1947,7 @@ mod recompress_tests {
                     placed: Some(400.0),
                     to_cmyk: None,
                     rgb_only: false,
+                    tagged_cmyk: false,
                     unconverted: Default::default(),
                     downsample_skipped: Default::default(),
                 }
@@ -1931,6 +1967,7 @@ mod recompress_tests {
                     placed: Some(400.0),
                     to_cmyk: None,
                     rgb_only: false,
+                    tagged_cmyk: false,
                     unconverted: Default::default(),
                     downsample_skipped: Default::default(),
                 }
@@ -2003,6 +2040,7 @@ mod recompress_tests {
             placed: Some(placed),
             to_cmyk: None,
             rgb_only: false,
+            tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
         }
@@ -2088,6 +2126,7 @@ mod recompress_tests {
             placed: Some(16.0),
             to_cmyk,
             rgb_only: false,
+            tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
         };

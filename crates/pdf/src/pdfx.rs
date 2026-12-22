@@ -61,6 +61,105 @@ pub(crate) fn print_settings_and_profile_with(
     }
 }
 
+/// The CMYK space that `output.outputIntent` names as a PDF/X file's output intent: `None` when it
+/// is empty (the intent is then the space the colours are written for) or the file isn't PDF/X.
+/// Refuses a name this export can't embed as one, `document` being the document's colour context.
+pub(crate) fn named_intent(opts: &crate::PdfOptions, document: &designcraft_color::cms::Cms) -> crate::Result<Option<designcraft_color::cms::Cms>> {
+    use designcraft_color::cms::{Cms, ColorSettings, ProfileKind, profiles};
+    let name = opts.output.output_intent.trim();
+    if name.is_empty() || !opts.standard.is_pdfx() {
+        return Ok(None);
+    }
+    if name == crate::DOCUMENT_CMYK {
+        return Ok(Some(document.clone()));
+    }
+    let refuse = |why: String| crate::PdfError::Unsupported(format!("output.outputIntent: {why}"));
+    if let Ok(cms) = Cms::new(&ColorSettings { cmyk: name.to_string(), ..document.settings().clone() }) {
+        // A PDF 1.4 file, and only the FOGRA39 profile can be left out of it for its registered name.
+        let version = cms.output_intent().ok().filter(|i| i.identifier == "Custom").and_then(|i| i.icc.get(8).copied()).unwrap_or(2);
+        if opts.standard == crate::Standard::PdfX1a && version != 2 {
+            return Err(refuse(format!("PDF/X-1a files take only ICC v2 profiles, and `{name}` is ICC v{version}")));
+        }
+        return Ok(Some(cms));
+    }
+    let label = opts.standard.label();
+    let why = match profiles().into_iter().find(|p| p.name == name).map(|p| p.kind) {
+        Some(ProfileKind::Rgb) if opts.standard == crate::Standard::PdfX1a => format!("{label} files print in CMYK, and `{name}` is an RGB profile"),
+        Some(ProfileKind::Rgb) => format!("this export writes {label} files for CMYK printing, and `{name}` is an RGB profile"),
+        Some(ProfileKind::Gray) => format!("`{name}` is a grey profile, which can't be the output intent of a {label} file"),
+        _ => format!("no CMYK profile is called `{name}`, and a {label} file needs its output intent's profile"),
+    };
+    Err(refuse(why))
+}
+
+/// The warning when the output intent `intent` isn't the space `written` that the CMYK colours are
+/// written for: the file then prints their numbers as that other condition's.
+pub(crate) fn intent_mismatch(written: &designcraft_color::cms::Cms, intent: &designcraft_color::cms::Cms) -> Option<String> {
+    let (written, intent) = (written.output_intent().ok()?, intent.output_intent().ok()?);
+    (written.icc != intent.icc).then(|| {
+        format!(
+            "Output: the output intent is `{}`, but the CMYK colours are written for `{}`, so they and transparency blending may print differently",
+            intent.condition, written.condition
+        )
+    })
+}
+
+/// Whether the settings give the output intent's text (its condition, identifier or registry).
+pub(crate) fn has_condition(o: &crate::OutputSettings) -> bool {
+    [&o.output_condition, &o.output_condition_id, &o.registry].iter().any(|v| !v.trim().is_empty())
+}
+
+/// The warning for output intent fields on a file that isn't PDF/X.
+pub(crate) fn unused_intent(opts: &crate::PdfOptions) -> Option<String> {
+    let given = has_condition(&opts.output) || !opts.output.output_intent.trim().is_empty();
+    (given && !opts.standard.is_pdfx()).then(|| "Output intent fields apply to PDF/X files.".to_string())
+}
+
+fn intent_unwritten() -> crate::PdfError {
+    crate::PdfError::Write("the output intent's condition, identifier and registry couldn't be written to the exported PDF".into())
+}
+
+/// Writes the condition, identifier and registry the settings give into the file's PDF/X output
+/// intent, as an incremental update; what they leave empty stays. PDF/X-1a needs this after
+/// flattening, which replaces the output intent of the FOGRA39 profile. A registry goes with the
+/// identifier it registers: another identifier without one names no registry.
+pub(crate) fn write_condition(pdf: Vec<u8>, o: &crate::OutputSettings) -> crate::Result<Vec<u8>> {
+    if !has_condition(o) {
+        return Ok(pdf);
+    }
+    let file = craft_pdf::syntax::Pdf::new(pdf.clone()).map_err(|_| intent_unwritten())?;
+    let xref = file.xref();
+    let intents = xref.get::<Dict<'_>>(xref.root_id()).and_then(|catalog| catalog.get::<Array<'_>>(b"OutputIntents")).ok_or_else(intent_unwritten)?;
+    let [condition, identifier, registry] = [&o.output_condition, &o.output_condition_id, &o.registry].map(|v| v.trim());
+    let mut entries: Vec<(&[u8], Vec<u8>)> = Vec::new();
+    for (key, value) in [(&b"OutputCondition"[..], condition), (&b"OutputConditionIdentifier"[..], identifier), (&b"RegistryName"[..], registry)] {
+        if !value.is_empty() {
+            entries.push((key, crate::forms::pdf_string(value).into_bytes()));
+        }
+    }
+    let mut changes = Vec::new();
+    for id in intents.raw_iter().filter_map(|item| item.as_obj_ref()).map(ObjectIdentifier::from) {
+        let Some(intent) = xref.get::<Dict<'_>>(id) else { continue };
+        if intent.get::<Name<'_>>(b"S").is_none_or(|s| s.as_ref() != b"GTS_PDFX") {
+            continue;
+        }
+        let same_identifier = identifier.is_empty()
+            || intent
+                .get::<craft_pdf::syntax::object::String<'_>>(b"OutputConditionIdentifier")
+                .is_some_and(|own| own.as_bytes() == identifier.as_bytes());
+        let mut replacements: Vec<(&[u8], &[u8])> = entries.iter().map(|(key, value)| (*key, value.as_slice())).collect();
+        if registry.is_empty() && !same_identifier {
+            // An empty value removes the entry.
+            replacements.push((b"RegistryName", b""));
+        }
+        changes.push((id, crate::optional_content::edited_with(&intent, &replacements, intent_unwritten)?));
+    }
+    if changes.is_empty() {
+        return Err(intent_unwritten());
+    }
+    crate::optional_content::append_with(&pdf, &changes, None, intent_unwritten, intent_unwritten)
+}
+
 /// The CMYK profile [`print_settings_with`] writes as the output intent for `cms`: the working
 /// space's, else Coated FOGRA39 (also when `replaced`: its warning said the working space's
 /// profile couldn't be written).

@@ -8,4 +8,5 @@ mod image_colour;
 mod image_content_cache;
 mod include;
 mod page_entry_search_contract;
+mod profiles;
 mod spot_gradients;

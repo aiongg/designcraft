@@ -68,6 +68,7 @@ mod forms;
 mod optional_content;
 mod pdfx;
 mod pdfx1a;
+mod profiles;
 mod svg_options;
 mod transitions;
 mod version;
@@ -192,26 +193,27 @@ pub fn check_compression_values(c: &CompressionSettings) -> Result<()> {
     craft_pdf::settings::PdfSettings { compression: c.clone(), ..Default::default() }.check_values().map_err(|e| PdfError::Unsupported(e.message))
 }
 
-/// Refuse Output settings this export doesn't honour, naming the setting: it converts colours
-/// (`conversion`, `destination`, a CMYK profile or sRGB) and names a CMYK destination, or the
-/// working CMYK, as the PDF/X output intent; it writes no other profiles, output condition or trapping key.
+/// The longest output condition, identifier and registry name, in characters.
+const MAX_CONDITION_TEXT: usize = 100;
+
+/// Refuse Output settings this export doesn't honour, naming the setting. It converts colours
+/// (`conversion`, `destination`, a CMYK profile or sRGB), writes the profiles `profiles` asks for
+/// when the policy goes with the conversion, and in PDF/X the output intent (`outputIntent`,
+/// `outputCondition`, `outputConditionId`, `registry`: up to 100 characters each, without control
+/// characters; whether the profile is one a PDF/X file takes is checked when exporting). It
+/// writes no trapping key.
 pub fn check_output(o: &OutputSettings) -> Result<()> {
-    let refuse = |key: &str, what: &str| Err(PdfError::Unsupported(format!("output.{key} can't be honoured: {what}")));
-    if let Some(p) = o.profiles {
-        return refuse("profiles", &format!("`{}` (profile inclusion follows the standard; leave it unset)", p.id()));
-    }
-    for (key, v) in [
-        ("outputIntent", &o.output_intent),
-        ("outputCondition", &o.output_condition),
-        ("outputConditionId", &o.output_condition_id),
-        ("registry", &o.registry),
-    ] {
-        if !v.trim().is_empty() {
-            return refuse(key, "the PDF/X output intent is the destination, or the working CMYK without a conversion; leave it empty");
+    profiles::check(o)?;
+    for (key, v) in [("outputCondition", &o.output_condition), ("outputConditionId", &o.output_condition_id), ("registry", &o.registry)] {
+        if v.chars().any(char::is_control) {
+            return Err(PdfError::Unsupported(format!("output.{key} can't have line breaks or other control characters")));
+        }
+        if v.trim().chars().count() > MAX_CONDITION_TEXT {
+            return Err(PdfError::Unsupported(format!("output.{key} can have up to {MAX_CONDITION_TEXT} characters")));
         }
     }
     if o.trapped {
-        return refuse("trapped", "this export doesn't trap, so it doesn't mark the file trapped");
+        return Err(PdfError::Unsupported("output.trapped can't be honoured: this export doesn't trap, so it doesn't mark the file trapped".into()));
     }
     Ok(())
 }
