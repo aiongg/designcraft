@@ -8,6 +8,7 @@ use serde_json::json;
 use super::graphics::{Fonts, SendData};
 #[cfg(not(target_arch = "wasm32"))]
 use super::grayscale;
+use super::order::ALL_HIDDEN;
 use super::{PageOrder, bitmap, build_job, color::ColorMode, groups};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::cmd::export_batch;
@@ -18,12 +19,15 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     {
         let p = &export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
-        let page_count = s.doc()?.doc.page_count();
-        let opts = export::options(p, page_count)?;
+        let d = &s.doc()?.doc;
+        let opts = export::options(p, d.page_count())?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
-        order.apply(opts.pages.as_deref(), page_count)?;
+        let job_pages = order.job_pages(d, opts.pages.as_deref())?;
         let job = build_job("file.print", p, String::new(), craft_print::backend())?;
         check(p, &job)?;
+        if job_pages.all_hidden() {
+            return Err(bad("file.print", ALL_HIDDEN));
+        }
         Err(bad("file.print", "printing isn't available on the web: export a PDF and print it"))
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -107,11 +111,19 @@ pub(super) fn print_with_backend(
             }
         }
     };
-    // The pages of each job in print order, in groups of `pagesPerJob`.
+    // The visible pages of each job in print order, in groups of `pagesPerJob`. A layout with
+    // none is left out.
     let mut parts = Vec::new();
+    let mut skipped_hidden = 0;
     for (title, pages) in jobs {
-        let pages = order.apply(pages.as_deref().or(opts.pages.as_deref()), page_count)?;
-        parts.extend(groups::split(d, title, pages, per_job, opts.spreads));
+        let job = order.job_pages(d, pages.as_deref().or(opts.pages.as_deref()))?;
+        skipped_hidden += job.skipped;
+        if !job.all_hidden() {
+            parts.extend(groups::split(d, title, job.pages, per_job, opts.spreads));
+        }
+    }
+    if parts.is_empty() && skipped_hidden > 0 {
+        return Err(bad("file.print", ALL_HIDDEN));
     }
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut out = Value::Null;
@@ -201,6 +213,7 @@ pub(super) fn print_with_backend(
     out["fonts"] = json!({"mode": fonts.id(), "subsetFallbacks": subset_fallbacks});
     out["bitmap"] = bitmap.map_or(Value::Null, |dpi| json!({"dpi": dpi, "pages": bitmap_pages}));
     out["pages"] = json!(total_pages);
+    out["skippedHidden"] = json!(skipped_hidden);
     out["bytes"] = json!(total_bytes);
     out["warnings"] = json!(warnings);
     out["jobs"] = json!(titles);

@@ -1,5 +1,6 @@
 //! Which pages of a job print and in what order: `sequence` and `reverseOrder`.
 
+use designcraft_doc::Document;
 use serde_json::Value;
 
 use super::bool_opt;
@@ -31,6 +32,25 @@ impl PageSequence {
     }
 }
 
+/// What [`PageOrder::job_pages`] leaves of a job's pages.
+pub(super) struct JobPages {
+    /// The pages (0-based) in print order, none when all are hidden; `None`: the whole document as
+    /// it is.
+    pub(super) pages: Option<Vec<usize>>,
+    /// How many pages were left out because their spread is hidden.
+    pub(super) skipped: usize,
+}
+
+impl JobPages {
+    /// Whether every page was left out, so there is nothing to print.
+    pub(super) fn all_hidden(&self) -> bool {
+        self.skipped > 0 && self.pages.as_ref().is_some_and(Vec::is_empty)
+    }
+}
+
+/// The refusal of a print whose pages are all on hidden spreads.
+pub(super) const ALL_HIDDEN: &str = "every page of the range is on a hidden spread";
+
 pub(crate) struct PageOrder {
     sequence: PageSequence,
     reverse_order: bool,
@@ -55,13 +75,32 @@ impl PageOrder {
         Ok(Self { sequence, reverse_order })
     }
 
-    pub(super) fn apply(&self, base: Option<&[usize]>, page_count: usize) -> Result<Option<Vec<usize>>> {
+    /// The pages of a job that asks for `base` (0-based; every page without a list), in print
+    /// order, without those on hidden spreads. Odd and even count the document's visible pages.
+    pub(super) fn job_pages(&self, d: &Document, base: Option<&[usize]>) -> Result<JobPages> {
+        let (shown, skipped) = d.visible_pages(base);
+        if skipped == 0 {
+            return Ok(JobPages { pages: self.apply(base, d.page_count(), |page| page)?, skipped });
+        }
+        if shown.is_empty() {
+            return Ok(JobPages { pages: Some(shown), skipped });
+        }
+        let visible = d.visible_pages(None).0;
+        // The visible pages are in document order.
+        let position = |page| visible.partition_point(|&before| before < page);
+        Ok(JobPages { pages: self.apply(Some(&shown), d.page_count(), position)?, skipped })
+    }
+
+    /// The pages of `base` that `sequence` takes by `position` (0-based), in print order. `None`
+    /// is every page, unchanged.
+    fn apply(&self, base: Option<&[usize]>, page_count: usize, position: impl Fn(usize) -> usize) -> Result<Option<Vec<usize>>> {
         if base.is_none() && self.sequence == PageSequence::All && !self.reverse_order {
             return Ok(None);
         }
+        let taken = |&page: &usize| self.sequence.matches(position(page));
         let mut pages: Vec<usize> = match base {
-            Some(list) => list.iter().copied().filter(|&p| self.sequence.matches(p)).collect(),
-            None => (0..page_count).filter(|&p| self.sequence.matches(p)).collect(),
+            Some(list) => list.iter().copied().filter(taken).collect(),
+            None => (0..page_count).filter(taken).collect(),
         };
         if pages.is_empty() {
             return Err(bad("file.print", format!("no pages match `sequence` \"{}\"", self.sequence.label())));

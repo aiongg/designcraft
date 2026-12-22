@@ -360,6 +360,8 @@ mod print_tests;
 #[cfg(test)]
 mod rtl_tests;
 #[cfg(test)]
+mod send_data_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod x1a_tests;
