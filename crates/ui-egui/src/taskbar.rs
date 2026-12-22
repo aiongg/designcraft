@@ -13,13 +13,19 @@ pub const HEIGHT: f32 = 36.0;
 /// The grip that moves the bar.
 const GRIP: &str = "task_bar_grip";
 
+/// Whether the next click on the page places something: a loaded place cursor, a caption, the Content Placer's item or
+/// the table cursor.
+fn cursor_waits(app: &DesignApp) -> bool {
+    app.session.loaded_cursor().is_some() || app.ui.table_cursor.is_some()
+}
+
 /// Show the bar under `sel` (screen rect of the selection), or where it is pinned, kept inside
-/// `canvas`.
+/// `canvas`. While something waits in the cursor it is hidden: it would take the clicks meant for the page.
 pub fn show(app: &mut DesignApp, ctx: &egui::Context, sel: Rect, canvas: Rect) {
     let grip_id = egui::Id::unique((GRIP, ctx.viewport_id(), app.pane));
     // (Two separate context calls: `is_pointer_over_egui` inside an `input` closure deadlocks.)
     let dragging = ctx.dragged_id() == Some(grip_id);
-    if !app.ui.task_bar || (ctx.input(|i| i.pointer.any_down()) && !ctx.is_pointer_over_egui() && !dragging) {
+    if !app.ui.task_bar || cursor_waits(app) || (ctx.input(|i| i.pointer.any_down()) && !ctx.is_pointer_over_egui() && !dragging) {
         return;
     }
     let Some(st) = app.session.active() else { return };
@@ -507,6 +513,44 @@ mod tests {
 
     fn bar(h: &Harness<'static, Window>) -> egui::Rect {
         h.ctx.memory(|m| m.area_rect(egui::Id::unique(("task_bar", h.ctx.viewport_id(), h.state().app.pane)))).unwrap()
+    }
+
+    /// Whether the bar draws its buttons, at the place it last had.
+    fn shows(h: &Harness<'static, Window>) -> bool {
+        let bar = bar(h);
+        h.query_all_by_role(egui::accesskit::Role::Button).any(|button| bar.contains(button.rect().center()))
+    }
+
+    /// A click where the bar hangs reaches the page while something waits in the cursor, and the bar is back afterwards.
+    #[test]
+    fn the_bar_leaves_the_page_to_a_loaded_cursor() {
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"9\" height=\"9\"/></svg>";
+        let file = |caption: bool| json!({"base64": designcraft_engine::cmd::base64_encode(svg.as_bytes()), "name": "a.svg", "caption": caption});
+        for caption in [false, true] {
+            let (mut h, id) = window();
+            assert!(shows(&h), "the bar of the selected frame");
+            h.state_mut().app.run("place.load", file(caption)).unwrap();
+            if caption {
+                h.state_mut().app.run("place.drop", json!({"x": 320, "y": 72})).unwrap();
+                assert!(h.state().app.session.waiting_caption().is_some());
+            }
+            h.state_mut().app.run("selection.set", json!({"ids": [id]})).unwrap();
+            let tool = h.state().app.session.tool_id();
+            assert_eq!(tool, "placeGun", "caption: {caption}");
+            let count = |h: &Harness<'static, Window>| h.state().app.session.doc().unwrap().doc.spreads[0].items.len();
+            let before = count(&h);
+            // The place of the bar measured before the file was loaded.
+            let at = bar(&h).center();
+            h.run_steps(4);
+            assert!(!shows(&h), "caption: {caption}: no bar over the page");
+            click_at(&mut h, at);
+            h.run_steps(4);
+            assert_eq!(count(&h), before + 1, "caption: {caption}: the click placed what waited");
+            assert!(h.state().app.session.loaded_cursor().is_none(), "caption: {caption}");
+            h.state_mut().app.run("selection.set", json!({"ids": [id]})).unwrap();
+            h.run_steps(4);
+            assert!(shows(&h), "caption: {caption}: the bar is back");
+        }
     }
 
     fn grip(h: &Harness<'static, Window>) -> egui::Pos2 {
