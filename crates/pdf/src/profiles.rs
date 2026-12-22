@@ -123,12 +123,16 @@ pub(crate) fn tags_cmyk_images(opts: &PdfOptions) -> bool {
 /// Whether an RGB image without a profile of its own is left untagged in a document whose RGB
 /// profile isn't sRGB. Not when it is converted, which reads it with that profile.
 pub(crate) fn untags_document_rgb(opts: &PdfOptions) -> bool {
-    opts.standard == Standard::None && !converts_to_cmyk(opts) && matches!(ProfilePolicy::in_effect(opts), Some(ProfilePolicy::None | ProfilePolicy::TaggedSource))
+    opts.standard == Standard::None
+        && !converts_to_cmyk(opts)
+        && matches!(ProfilePolicy::in_effect(opts), Some(ProfilePolicy::None | ProfilePolicy::TaggedSource))
 }
 
 /// Whether CMYK images leave out their own profile: their preserved numbers are the destination's.
 pub(crate) fn untags_cmyk(opts: &PdfOptions) -> bool {
-    ProfilePolicy::in_effect(opts) == Some(ProfilePolicy::Destination) && opts.output.conversion == ColorConversion::PreserveNumbers && converts_to_cmyk(opts)
+    ProfilePolicy::in_effect(opts) == Some(ProfilePolicy::Destination)
+        && opts.output.conversion == ColorConversion::PreserveNumbers
+        && converts_to_cmyk(opts)
 }
 
 /// The document's RGB profile, as a PDF takes it.

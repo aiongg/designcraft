@@ -134,7 +134,8 @@ fn each_policy_writes_its_own_profiles() {
     assert_eq!(written(ProfilePolicy::All), ((2, 2), (true, true)));
 
     // Everything is converted into the document's CMYK: no profile, or that one.
-    let converted = |profiles_asked| profiles(&export_policy(&d, Standard::None, converting(ColorConversion::Destination), Some(profiles_asked)).bytes);
+    let converted =
+        |profiles_asked| profiles(&export_policy(&d, Standard::None, converting(ColorConversion::Destination), Some(profiles_asked)).bytes);
     assert_eq!(converted(ProfilePolicy::None), (0, 0));
     assert_eq!(converted(ProfilePolicy::Destination), (0, 1));
 
