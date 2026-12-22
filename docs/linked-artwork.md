@@ -112,3 +112,19 @@ The status line reports once: "N images will be saved as links to their files (L
 ## Web builds
 
 The web build cannot read files, so it embeds everything it places (none of it auto-embedded), cannot unembed and cannot search folders for missing links (`links.findMissing` fails with "the web version can't search folders; use Relink to Folder…"). Links › Relink… and Relink to Folder… take files from the browser's file and folder pickers instead (`links.relinkFiles`): a missing graphic takes the file whose path ends most like its link, and the bytes become the document's copy. A document with linked assets opens with their proxies. Saving it on the web keeps the link records as version 5 and warns: "N linked files are saved as links only: the web version can't read them to embed them".
+
+## Import options
+
+With **Show Import Options** on, a placed file first opens a dialog with what its format offers. The same choices are the `import` parameter of `file.place` and `place.load` ([multi-image-placement.md](multi-image-placement.md)).
+
+The Image tab of a PSD, TIFF or JPEG:
+
+- **Apply Saved Clipping Path** clips the picture to the path the file marks as its clipping path. It is on when the file marks one, so OK clips without another click.
+- **Alpha Channel** (PSD and TIFF) clips to the outline of a channel, or of the picture's own transparency. With a clipping path applied too, the path clips and the dialog says so.
+
+The Image tab of a PNG:
+
+- **Use Transparency Information** off makes every pixel opaque. With it on, the transparent pixels stay so or lie on white or on the background colour the file names.
+- **Apply Gamma Correction** corrects the colours by **Gamma Value**, 0.01 to 3.0; 2.2 changes nothing. It is on when the file names a gamma in that range and has no colour profile, with the file's gamma as the value.
+
+The Layers tab of a PDF or `.ai` file with layers chooses the ones the placement shows. **Update Link Options** says what Update Link does with that choice: keep it, or show the layers as the updated file does. **Bounding Box (Visible Layers Only)** measures the layers the file shows, not the ones chosen here.

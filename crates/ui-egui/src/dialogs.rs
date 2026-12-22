@@ -25,13 +25,16 @@ pub(crate) mod frame_forms;
 pub(crate) mod framework;
 pub(crate) mod graphic_import;
 pub(crate) mod import_forms;
+mod layer_list;
 mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
 mod object_format;
+pub(crate) mod object_layers;
 mod options;
 pub(crate) mod paragraph_forms;
+mod placements;
 pub(crate) mod preferences;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod print_controls;
@@ -4823,20 +4826,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             app.run("object.color", params)
         }
-        "layerOptions" => {
-            let hidden: Vec<Value> = d
-                .fields
-                .get("layers")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter(|l| l["visible"] == false).map(|l| l["name"].clone()).collect())
-                .unwrap_or_default();
-            // A dialog opened without the menu's fields has no `useDefaults` at all: confirming it
-            // with no layer unticked resets file defaults, as it did before all-on existed, rather
-            // than making every layer explicitly visible. Only an explicit `false` means all-on.
-            let use_defaults = d.fields.get("useDefaults").and_then(Value::as_bool).unwrap_or(hidden.is_empty());
-            let hidden = if use_defaults { Vec::new() } else { hidden };
-            app.run("object.layerOptions", json!({"hidden": hidden, "useDefaults": use_defaults}))
-        }
+        "layerOptions" => object_layers::confirm(app, d),
         "colorSettings" => {
             let mut params = json!({"rgb": d.s("rgb"), "cmyk": d.s("cmyk"), "intent": d.s("intent"), "bpc": d.b("bpc")});
             for key in ["enabled", "rgbPolicy", "cmykPolicy", "askOpenMismatch", "askPasteMismatch", "askOpenMissing"] {

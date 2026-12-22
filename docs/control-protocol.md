@@ -72,9 +72,15 @@ are not checked; the package it writes is), as is input it queues that would, an
 
 - `page`: the page in the preview, as text, from 1. `pageChoice`: `previewed` (that page), `all` or `range`, the pages `range` lists (`"3, 1-2"`).
 - `crop`: a `pdfCrop` name. `transparent`: false puts the page of a PDF or .ai file on white.
+- `clip`: true applies the path a PSD, TIFF or JPEG marks as its clipping path (the default when it marks one). `alpha`: `none`, `transparency` or the index of an alpha channel to clip to, used without `clip`.
+- `pngTransparency` (default true), `pngBackground` (`none`, `white` or `file`), `pngGammaOn` and `pngGamma` (0.01 to 3.0): how a PNG is read. The gamma defaults to the file's.
+- `layers`: `[{name, visible}]`, the layers of a PDF or .ai file to show and hide; the ones left out show as in the file. Read back, each row also has its `depth` and `original`, what the file shows. `updateLayers`: `keep` or `file`, what Update Link does with the choice.
+- `tab`: `general`, `image` or `layers`, the tab shown.
 - `target`: the document's uid. `append`: queue after what the place cursor holds. `frame`: the frame to place into.
 
-`ui.dialog.confirm` with pages the file doesn't have returns the reason and keeps the dialog open. `{replace: true, ids, page, crop, pages}` shows another page in placed PDFs (Object > Placed PDF Page). With **Show Import Options** on, each placed file opens this dialog in turn: `ui.dialog.confirm` places it and `ui.dialog.cancel` skips it, and either goes on to the next file. `ui.dialog.open` ends the files that wait.
+`ui.dialog.confirm` with pages the file doesn't have, or a gamma out of range, returns the reason and keeps the dialog open. `{replace: true, ids, page, crop, pages}` shows another page in placed PDFs (Object > Placed PDF Page). With **Show Import Options** on, each placed file opens this dialog in turn: `ui.dialog.confirm` places it and `ui.dialog.cancel` skips it, and either goes on to the next file. `ui.dialog.open` ends the files that wait.
+
+`layerOptions` is Object Layer Options. `app.layerOptions` opens it over the selected graphics, with `ids`, `target` and `revision` naming them and `layers` as `[{name, depth, visible, original, shown}]`: OK sends the rows whose `visible` differs from `shown`, or a reset to the files' layers with `useDefaults: true`. Opened without `ids`, over `{layers: [{name, visible}], useDefaults?}`, its OK gives the selection the whole list.
 
 A window started with `--control`, or one that lets agents in, keeps its dialogs inside the main window, so `ui.click`,
 `ui.key` and `ui.screenshot` reach them. Otherwise dialogs open in OS windows of their own on the desktop.
