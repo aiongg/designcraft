@@ -500,14 +500,16 @@ fn plain(why: &str) -> &str {
 
 /// The section whose parameter, or a member of it, the refusal `why` is about: after the command's own
 /// name, a refusal has it in backquotes before any value, which could itself read like a parameter.
-/// `None` when it names none. The refusal about Odd or Even Pages names no key.
+/// The checks of the job's PDF name Export PDF as the command. `None` when it names none. The refusal
+/// about Odd or Even Pages names no key.
 fn named_section(why: &str) -> Option<&'static SectionSpec> {
     let why = plain(why);
     if is_print_sequence_refusal(why) {
         return section("general");
     }
     let mut quoted = why.split('`').skip(1).step_by(2);
-    let key = quoted.find(|name| !["file.print", "book.print", settings::COMMAND].contains(name))?.split('.').next()?;
+    let commands = ["file.print", "book.print", "file.exportPdf", settings::COMMAND];
+    let key = quoted.find(|name| !commands.contains(name))?.split('.').next()?;
     PRINT_SECTIONS.iter().find(|spec| spec.keys.contains(&key))
 }
 
