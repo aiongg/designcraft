@@ -32,6 +32,7 @@ How to read an entry:
 - [conveyor](#conveyor)
 - [data](#data)
 - [dictionary](#dictionary)
+- [doc](#doc)
 - [document](#document)
 - [edit](#edit)
 - [endnote](#endnote)
@@ -814,6 +815,16 @@ How to read an entry:
 
 ```text
 {} → {added, removed, exceptions}: copy every user dictionary's added words, removed words and hyphenation exceptions into the document's lists; the document's own entry for a word wins
+```
+
+## doc
+
+### `doc.setCompositionRevision`
+
+**Set Composition Revision**
+
+```text
+{revision: 1|2 (which composition rules lay out the document's text; 1: what the current release draws, 2: a new document's), allowDowngrade?: bool (lets 1 replace a higher revision, for testing)} — the same revision changes nothing; a document stored above 2, by a later version, refuses 2 → {revision, previous}
 ```
 
 ## document
@@ -2097,7 +2108,7 @@ How to read an entry:
 **Document Setup…** · menu: File · shortcut: `Cmd+Alt+P`
 
 ```text
-{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (unlocked objects and ruler guides follow the new page size and margins; locked items, items on locked layers and locked guides keep their size and their place on the page)} → the document setup (margins: the first page's)
+{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (unlocked objects and ruler guides follow the new page size and margins; locked items, items on locked layers and locked guides keep their size and their place on the page), compositionRevision?: 2 (as doc.setCompositionRevision sets it)} → the document setup (margins: the first page's; compositionRevision: which composition rules lay out its text)
 ```
 
 ### `layout.marginsAndColumns`
