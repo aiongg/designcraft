@@ -18,7 +18,8 @@ use crate::{Result, Session};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plates;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests;
 
 /// `plateResolution`'s range, in dpi.

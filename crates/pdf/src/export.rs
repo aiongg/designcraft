@@ -39,7 +39,7 @@ mod page_images;
 mod paint;
 mod pipeline;
 mod raster_pdf;
-mod sheets;
+pub mod sheets;
 mod walk;
 
 pub use booklet::{
@@ -59,9 +59,10 @@ pub(crate) use metadata::civil;
 pub use page_images::{RgbPage, rgb_pdf};
 #[cfg(test)]
 pub(crate) use pipeline::export_pdf_with_cms;
-pub(crate) use pipeline::{MARK_CLEARANCE, MARK_LEN, Sheet, exported_items, mark_start, used_bleed};
+pub(crate) use pipeline::{MARK_CLEARANCE, MARK_LEN, exported_items, mark_start, used_bleed};
 pub use pipeline::{
-    drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, page_is_blank, print_color, sheet_spreads, shown_parent_items,
+    Sheet, drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, page_is_blank, page_sheets, print_color, sheet_spreads,
+    shown_parent_items,
 };
 pub use raster_pdf::{Mirror, RasterPdf, RasterRows, RasterSpace};
 pub use walk::drawn_graphics;
