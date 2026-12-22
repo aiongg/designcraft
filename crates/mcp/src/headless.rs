@@ -256,17 +256,20 @@ impl Headless {
         let page = page_index(p, st.doc.page_count())?;
         let scale = p.get("scale").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.05, 16.0);
         let bleed = p.get("bleed").and_then(Value::as_bool).unwrap_or(false);
+        let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&st.doc, Some(&[page]), &|| false);
         let img = self
             .renderer
-            .render_page(&st.doc, &self.session.cache, page, scale, bleed, &RenderOptions { printing_only: true, ..Default::default() })
+            .render_page(&doc, &self.session.cache, page, scale, bleed, &RenderOptions { printing_only: true, ..Default::default() })
             .ok_or_else(|| format!("no page {page} (the document has {} pages, indices are 0-based)", st.doc.page_count()))?;
         let png = img.to_png();
         match s(p, "path") {
             Some(path) => {
                 designcraft_engine::io::write_file(path, &png)?;
-                Ok(json!({"path": path, "width": img.width, "height": img.height}))
+                Ok(json!({"path": path, "width": img.width, "height": img.height, "warnings": warnings}))
             }
-            None => Ok(json!({"width": img.width, "height": img.height, "pngBase64": designcraft_engine::cmd::base64_encode(&png)})),
+            None => Ok(json!({
+                "width": img.width, "height": img.height, "pngBase64": designcraft_engine::cmd::base64_encode(&png), "warnings": warnings
+            })),
         }
     }
 

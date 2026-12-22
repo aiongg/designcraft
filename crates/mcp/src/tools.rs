@@ -548,7 +548,12 @@ fn render_page(b: &mut dyn Backend, a: &Args) -> Result<ToolResult, String> {
         let png = designcraft_engine::cmd::base64_decode(&b64);
         b.write_file(path, &png)?;
     }
-    Ok(ToolResult::image(b64, &json!({"width": r.get("width"), "height": r.get("height"), "path": path})))
+    let mut about = json!({"width": r.get("width"), "height": r.get("height"), "path": path});
+    // What the picture doesn't show as the document has it.
+    if let Some(warnings) = r.get("warnings").filter(|w| w.as_array().is_some_and(|w| !w.is_empty())) {
+        about["warnings"] = warnings.clone();
+    }
+    Ok(ToolResult::image(b64, &about))
 }
 
 fn screenshot(b: &mut dyn Backend, a: &Args) -> Result<ToolResult, String> {
