@@ -218,7 +218,7 @@ fn the_check_and_the_export_agree_on_a_file_that_cannot_be_read() {
     let dir = Dir::new("unreadable");
     let file = dir.0.join("art.png");
     let (mut s, _) = linked_session(&file, &png(40, 20, false));
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
     if std::fs::read(&file).is_ok() {
         return;
     } // root
