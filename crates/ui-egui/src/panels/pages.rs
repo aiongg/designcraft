@@ -587,3 +587,5 @@ mod tests;
 mod pages_footer_workflow_tests;
 #[cfg(test)]
 mod spread_label_tests;
+#[cfg(test)]
+mod thumb_tests;
