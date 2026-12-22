@@ -49,9 +49,35 @@ fn found(r: &Value) -> Vec<(String, String, Value, Value)> {
     r["members"].as_array().unwrap().iter().map(row).collect()
 }
 
+/// The status of the document `name`, which the rows of `book.list`, kept between calls, agree on.
 fn status(s: &mut Session, name: &str) -> String {
+    let member = member(s, name);
+    let list = run(s, "book.list", json!({}));
+    let row = &list["documents"][member["index"].as_u64().unwrap() as usize]["preflight"];
+    for key in ["status", "errors", "warnings", "stale", "profileDiffers"] {
+        assert_eq!(row[key], member[key], "{key} of {name}: {list}");
+    }
+    member["status"].as_str().unwrap().to_owned()
+}
+
+/// What `book.preflightResult` says of the document `name`.
+fn member(s: &mut Session, name: &str) -> Value {
     let r = run(s, "book.preflightResult", json!({}));
-    found(&r).into_iter().find(|m| m.0 == name).unwrap_or_else(|| panic!("{name}: {r}")).1
+    let is = |m: &&Value| Path::new(m["file"].as_str().unwrap()).file_stem().unwrap() == name;
+    r["members"].as_array().unwrap().iter().find(is).unwrap_or_else(|| panic!("{name}: {r}")).clone()
+}
+
+/// Writes a document that `fill` makes over `path`, as another program does.
+fn overwrite(path: &Path, fill: impl FnOnce(&mut Session)) {
+    let mut other = Session::new();
+    write(&mut other, path.parent().unwrap(), path.file_name().unwrap().to_str().unwrap(), fill);
+}
+
+/// The book of [`book`], with the clean document open.
+fn clean_open() -> (tempfile::TempDir, Session, [PathBuf; 3]) {
+    let (dir, mut s, paths) = book();
+    run(&mut s, "book.openDocument", json!({"index": 0}));
+    (dir, s, paths)
 }
 
 fn is_dirty(s: &Session) -> bool {
@@ -247,7 +273,196 @@ fn a_report_covers_every_document_and_replaces_none() {
     assert!(at("Overset text") < at("warning.designcraft\n") && at("warning.designcraft\n") < at("Empty text frame"), "{text}");
     at("Documents not checked: 1");
 
+    // A report that can't be written leaves the results.
+    run(&mut s, "book.preflight", json!({"documents": [2]}));
+    assert!(s.execute("book.preflight", &json!({"report": {"path": dir.path().join("none/check.txt")}})).is_err());
+    assert_eq!(status(&mut s, "error"), "errors");
+
     let r = run(&mut s, "book.preflight", json!({"report": {"format": "pdf"}}));
     let pdf = designcraft_engine::cmd::base64_decode(r["report"]["base64"].as_str().unwrap());
     assert!(designcraft_render::pdf_page_count(&pdf).is_some_and(|n| n > 0));
+}
+
+/// A result is about the content that was checked. However a document changes hands afterwards, the result holds only
+/// while the document's window or its file has that content.
+#[test]
+fn a_result_goes_with_its_content_from_window_to_file_and_back() {
+    let check = |s: &mut Session| run(s, "book.preflight", json!({}));
+    let close = |s: &mut Session| run(s, "file.close", json!({}));
+
+    // Closed or saved elsewhere, nothing about the file changed.
+    let (dir, mut s, _) = clean_open();
+    check(&mut s);
+    run(&mut s, "file.saveAs", json!({"path": dir.path().join("elsewhere.designcraft")}));
+    assert_eq!(status(&mut s, "clean"), "clean");
+    close(&mut s);
+    assert_eq!(status(&mut s, "clean"), "clean");
+    run(&mut s, "book.openDocument", json!({"index": 0}));
+    assert_eq!(status(&mut s, "clean"), "clean", "opened again");
+
+    // The file was another version already when the window was checked, or became one afterwards.
+    for before in [true, false] {
+        let (_dir, mut s, paths) = clean_open();
+        if before {
+            overwrite(&paths[0], overset);
+        }
+        check(&mut s);
+        if !before {
+            overwrite(&paths[0], overset);
+        }
+        assert_eq!(status(&mut s, "clean"), "clean", "the window shows what was checked");
+        close(&mut s);
+        assert_eq!(status(&mut s, "clean"), "unknown", "the file was never checked");
+    }
+
+    // The other way round: the file was checked, and the window shows an older version of it.
+    let (dir, mut s, paths) = clean_open();
+    overwrite(&paths[0], overset);
+    run(&mut s, "book.exportPdf", json!({"path": dir.path().join("out.pdf"), "preflight": "warn"}));
+    assert_eq!(status(&mut s, "clean"), "unknown");
+    close(&mut s);
+    assert_eq!(status(&mut s, "clean"), "errors");
+
+    // Unsaved changes are the window's alone, and a copy written over the file makes them the file's, not the saved state's.
+    let (_dir, mut s, paths) = clean_open();
+    check(&mut s);
+    overset(&mut s);
+    run(&mut s, "file.saveACopy", json!({"path": paths[0]}));
+    run(&mut s, "edit.undo", json!({}));
+    close(&mut s);
+    assert_eq!(status(&mut s, "clean"), "unknown");
+}
+
+/// A document that was not checked has no result to go out of date: its reason stays, or says that it is an old one.
+#[test]
+fn a_document_that_was_never_checked_does_not_say_it_changed_since() {
+    use designcraft_engine::cmd::book::preflight::{begin, finish};
+    let (_dir, mut s, paths) = book();
+    std::fs::remove_file(&paths[2]).unwrap();
+    let first = begin(&mut s, &json!({"documents": [0, 2]})).unwrap();
+    finish(&mut s, first.id());
+    let stopped = member(&mut s, "clean")["error"].clone();
+    overwrite(&paths[0], overset);
+    assert_eq!(member(&mut s, "clean")["error"], stopped);
+
+    run(&mut s, "book.preflight", json!({"documents": [2]}));
+    let missing = member(&mut s, "warning")["error"].as_str().unwrap().to_owned();
+    overwrite(&paths[2], overset);
+    let now = member(&mut s, "warning");
+    let error = now["error"].as_str().unwrap();
+    assert!(error.starts_with(&missing) && error.len() > missing.len(), "{now}");
+    assert_eq!(now["stale"], false, "{now}");
+}
+
+/// Checking a book changes nothing in the window, as preflight.run doesn't.
+#[test]
+fn checking_a_book_leaves_a_data_merge_preview_on() {
+    let (_dir, mut s, _) = clean_open();
+    run(&mut s, "data.source.select", json!({"bytes": designcraft_engine::cmd::base64_encode(b"Name\nAda\n"), "name": "people.csv"}));
+    run(&mut s, "data.preview", json!({"record": 1}));
+    let before = s.doc().unwrap().revision;
+    run(&mut s, "book.preflight", json!({}));
+    assert_eq!((s.doc().unwrap().preview_record, s.doc().unwrap().revision), (Some(1), before));
+}
+
+/// Whoever asked for a report gets it: no other preflight ends the run that writes it.
+#[test]
+fn a_run_with_a_report_is_not_replaced() {
+    use designcraft_engine::cmd::book::preflight::{begin, finish, running};
+    let (dir, mut s, _) = book();
+    let report = dir.path().join("check.txt");
+    let mut first = begin(&mut s, &json!({"report": {"path": report}})).unwrap();
+    let e = s.execute("book.preflight", &json!({})).unwrap_err().to_string();
+    assert!(e.contains("report"), "{e}");
+    let r = run(&mut s, "book.exportPdf", json!({"path": dir.path().join("out.pdf"), "preflight": "warn"}));
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().starts_with("Preflight:")), "the gate still checks: {r}");
+    assert!(running(&s, first.id()));
+    while first.check_next().is_some() {}
+    first.write_report().unwrap().unwrap();
+    finish(&mut s, first.id());
+    assert!(report.exists());
+    run(&mut s, "book.preflight", json!({}));
+}
+
+/// One file under two names in the book is one document for its errors, and is found open under either.
+#[cfg(unix)]
+#[test]
+fn a_file_reached_through_a_link_counts_once() {
+    let (dir, mut s, paths) = book();
+    let alias = dir.path().join("alias.designcraft");
+    std::os::unix::fs::symlink(&paths[1], &alias).unwrap();
+    run(&mut s, "book.add", json!({"path": alias}));
+    let r = run(&mut s, "book.preflight", json!({}));
+    assert_eq!([&r["checked"], &r["documentsWithErrors"], &r["errors"]], [3, 1, 1], "{r}");
+    assert_eq!([status(&mut s, "error"), status(&mut s, "alias")], ["errors", "errors"]);
+
+    run(&mut s, "file.open", json!({"path": paths[1]}));
+    overset(&mut s);
+    let r = run(&mut s, "book.preflight", json!({"documents": [3]}));
+    assert_eq!([&r["members"][0]["usedOpenDocument"], &r["members"][0]["errors"]], [&json!(true), &json!(2)], "{r}");
+
+    // A report is not written through a link either.
+    let link = dir.path().join("report.txt");
+    std::os::unix::fs::symlink(&paths[0], &link).unwrap();
+    let before = std::fs::read(&paths[0]).unwrap();
+    assert!(s.execute("book.preflight", &json!({"report": {"path": link}})).is_err());
+    assert_eq!(std::fs::read(&paths[0]).unwrap(), before);
+}
+
+#[test]
+fn a_run_includes_what_it_is_asked_to_whatever_the_options_say() {
+    let (dir, mut s, _) = book();
+    let layers = write(&mut s, dir.path(), "layers.designcraft", |s| {
+        run(s, "frame.create", json!({"rect": [-400, 72, -300, 100], "content": "text", "text": ""}));
+        let hidden = run(s, "layer.new", json!({"name": "Hidden"}))["id"].clone();
+        run(s, "layer.activate", json!({"id": hidden}));
+        text(s, "");
+        run(s, "layer.set", json!({"id": hidden, "visible": false}));
+    });
+    run(&mut s, "book.add", json!({"path": layers}));
+    let options = run(&mut s, "preflight.options", json!({}));
+    for (include, warnings) in [
+        (json!({"layers": "visiblePrintable", "pasteboard": false}), 0),
+        (json!({"layers": "all", "pasteboard": false}), 1),
+        (json!({"layers": "all", "pasteboard": true}), 2),
+    ] {
+        let mut p = include.clone();
+        p["documents"] = json!([3]);
+        let r = run(&mut s, "book.preflight", p);
+        assert_eq!(r["warnings"], warnings, "{include}: {r}");
+    }
+    assert_eq!(run(&mut s, "preflight.options", json!({})), options);
+}
+
+#[test]
+fn block_refuses_a_book_with_a_document_that_cannot_be_checked() {
+    let (dir, mut s, paths) = book();
+    run(&mut s, "book.remove", json!({"index": 1}));
+    std::fs::remove_file(&paths[2]).unwrap();
+    let pdf = dir.path().join("out.pdf");
+    std::fs::write(&pdf, "kept").unwrap();
+    let e = s.execute("book.exportPdf", &json!({"path": pdf, "preflight": "block"})).unwrap_err().to_string();
+    assert!(e.contains("warning.designcraft"), "{e}");
+    assert_eq!(std::fs::read(&pdf).unwrap(), b"kept");
+}
+
+/// The book's order changes and a document is replaced while a run goes on.
+#[test]
+fn a_late_result_stays_with_its_file() {
+    use designcraft_engine::cmd::book::preflight::{begin, finish, store};
+    let (dir, mut s, _) = book();
+    let new = write(&mut s, dir.path(), "new.designcraft", |s| text(s, "Fits"));
+    let mut first = begin(&mut s, &json!({})).unwrap();
+    let clean = first.check_next().unwrap();
+    run(&mut s, "book.move", json!({"from": 1, "to": 0}));
+    run(&mut s, "book.replace", json!({"index": 1, "path": new}));
+    store(&mut s, first.id(), clean);
+    while let Some(checked) = first.check_next() {
+        store(&mut s, first.id(), checked);
+    }
+    finish(&mut s, first.id());
+    let r = run(&mut s, "book.preflightResult", json!({}));
+    let statuses: Vec<_> = found(&r).into_iter().map(|m| (m.0, m.1)).collect();
+    let expected = [("error", "errors"), ("warning", "clean")].map(|(n, s)| (n.to_owned(), s.to_owned()));
+    assert_eq!(statuses, expected, "the new document was not checked: {r}");
 }

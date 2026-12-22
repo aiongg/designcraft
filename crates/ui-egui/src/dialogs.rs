@@ -4916,8 +4916,8 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                     return Err(e);
                 }
             };
-            // Missing or modified links are said before the booklet is printed or saved.
-            let d = match link_forms::hold_output(app, d) {
+            // Missing or modified links and preflight errors are said before the booklet is printed or saved.
+            let d = match crate::preflight_output::hold_links_and_preflight(app, d) {
                 Ok(d) => d,
                 Err(held) => return held,
             };

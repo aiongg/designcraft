@@ -115,7 +115,7 @@ impl Tree {
         };
         let all = keys(&of.issues);
         let on = match &of.pages {
-            Some(wanted) => pages::listed(&st.doc, &of.issues, wanted),
+            Some(wanted) => pages::listed(&st.doc, &app.session.cache, &of.issues, wanted),
             None => vec![true; of.issues.len()],
         };
         // Places in the whole list, of the issues listed.
@@ -256,9 +256,20 @@ fn rules(app: &DesignApp) -> Rules {
 }
 
 /// The panel's page range as `preflight.run` and `preflight.report` take it: `None` for all pages.
+/// Once a page it names is gone, the pages left of it, which the panel goes on to list.
 pub(crate) fn page_range(app: &DesignApp) -> Option<String> {
     let range = &app.ui.preflight_list.range;
-    (range.doc.is_some() && range.doc == doc_key(app) && !range.valid.trim().is_empty()).then(|| range.valid.clone())
+    let doc = &app.session.active()?.doc;
+    if range.doc != doc_key(app) || range.valid.trim().is_empty() {
+        return None;
+    }
+    let numbering = crate::dialogs::typed_page_numbering(app);
+    if pages::read_range(doc, &range.valid, numbering).is_ok() {
+        return Some(range.valid.clone());
+    }
+    let left: Vec<usize> = range.pages.iter().flatten().copied().filter(|p| *p < doc.page_count()).collect();
+    // With none left the command says why it can't check them.
+    Some(if left.is_empty() { range.valid.clone() } else { designcraft_doc::page_range::format_page_range(doc, &left, numbering) })
 }
 
 /// Sets the field to `text` (`app.preflightPageRange`). Text that names no pages keeps the filter

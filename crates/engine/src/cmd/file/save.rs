@@ -58,6 +58,7 @@ pub(super) fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         st.disk_version = Some(disk_version);
+        st.saved_stamp = crate::disk_version::FileStamp::written(&path, &bytes);
     }
     // Images saved as links let go of their bytes; linked files resolve against the new file.
     let doc = crate::cmd::native_links::after_save(&saved, destination).map_or(saved, Arc::new);
@@ -167,6 +168,7 @@ pub(super) fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
     let path = s.doc()?.path.clone().ok_or_else(|| bad("file.revert", "the document has never been saved"))?;
     #[cfg(not(target_arch = "wasm32"))]
     {
+        let stamp = crate::disk_version::FileStamp::of(&path);
         let bytes = crate::io::read_file(&path).map_err(EngineError::Other)?;
         let disk_version = crate::disk_version::DiskVersion::read(&path, &bytes)?;
         // As opened again: the fonts beside it now (unchanged files are shared, not read again),
@@ -189,6 +191,7 @@ pub(super) fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
         let index = s.active_index().ok_or(EngineError::NoDocument)?;
         let mut fresh = DocState::new(d, Some(path.clone()));
         fresh.disk_version = Some(disk_version);
+        fresh.saved_stamp = stamp;
         fresh.fonts = fonts;
         fresh.uid = uid;
         // How the document is preflighted is no part of the edits a revert discards.

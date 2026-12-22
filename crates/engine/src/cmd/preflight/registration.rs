@@ -1,27 +1,23 @@
 //! [Registration] on objects of the page. It prints at full strength on every plate, which is
 //! meant for printer's marks.
 //!
-//! What counts is what prints. Text is looked at as composed: its runs have the colours of the
-//! nested, GREP, bullet and table styles that apply, its rules, shading, borders and separators are
-//! there as drawn, and text no page shows is not there. The places a document names a swatch are
-//! those `Document::rename_swatch_refs` visits, and the effects of an object's fill, stroke, text
-//! and graphic levels.
+//! What counts is what the PDF export paints with it: the objects of [`drawn::walk`] that reach a
+//! page or its bleed, each with what the export draws of it. Text is looked at as composed: its
+//! runs have the colours of the nested, GREP, bullet and table styles that apply, its rules,
+//! shading, borders and separators are there as drawn, and text no page shows is not there. The
+//! places a document names a swatch are those `Document::rename_swatch_refs` visits, and the
+//! effects of an object's fill, stroke, text and graphic levels.
 
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use designcraft_color::{Swatch, SwatchValue};
 use designcraft_compose::{Cache, ComposedStory, FrameText, RunStyle};
 use designcraft_doc::{CellStroke, Content, Document, Effects, Graphic, Item, ItemId, Level, StrokeType};
-use designcraft_geom::Affine;
 
-use super::{Issue, overset_location, page_of, rules, white_overprint};
+use super::{Issue, drawn, rules, scope, white_overprint};
 use crate::preflight_profile::{PreflightProfile, Rule};
 
 const KIND: &str = "registrationUsed";
-/// Swatches made of other swatches (tints, gradients), followed before giving up (as
-/// `swatch::resolve` does).
-const MAX_SWATCH_DEPTH: usize = 8;
 /// Tables and notes in one another, followed before giving up.
 const MAX_TEXT_DEPTH: usize = 16;
 
@@ -63,15 +59,48 @@ impl Part {
 
 type Parts = BTreeSet<Part>;
 
-/// Whether swatch `name` is [Registration], a tint of it, or a gradient with a stop of either.
-fn prints_on_every_plate(swatches: &[Swatch], name: &str, depth: usize) -> bool {
-    let inner = |name: &str| depth < MAX_SWATCH_DEPTH && prints_on_every_plate(swatches, name, depth + 1);
-    match swatches.iter().find(|s| s.name == name).map(|s| &s.value) {
-        Some(SwatchValue::Registration) => true,
-        Some(SwatchValue::Tint { base, .. }) => inner(base),
-        Some(SwatchValue::Gradient { gradient }) => gradient.stops.iter().filter_map(|stop| stop.swatch.as_deref()).any(inner),
-        _ => false,
+/// Whether a paint at `tint` lays down ink: one at 0% does not. A tint that is no number counts.
+fn inks(tint: f32) -> bool {
+    tint > 0.0 || tint.is_nan()
+}
+
+/// The styles of the glyphs `frame` draws, by their place in the story's styles.
+fn glyph_styles(frame: &FrameText) -> impl Iterator<Item = usize> {
+    let drawn = frame.lines.iter().flat_map(|l| &l.glyphs).filter(|g| g.visible && !g.rendered_char.is_whitespace());
+    drawn.map(|g| g.style as usize)
+}
+
+/// The names of the swatches that print on every plate: [Registration], its tints, and gradients
+/// with a stop of any of these. Each swatch and each reference between two is followed once,
+/// whatever the file says they are made of.
+fn on_every_plate(swatches: &[Swatch]) -> HashSet<&str> {
+    // A name means the first swatch that has it.
+    let mut values: HashMap<&str, &SwatchValue> = HashMap::new();
+    for s in swatches {
+        values.entry(&s.name).or_insert(&s.value);
     }
+    let mut pending = Vec::new();
+    // The swatches made of each swatch.
+    let mut users: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (name, value) in values {
+        match value {
+            SwatchValue::Registration => pending.push(name),
+            SwatchValue::Tint { base, tint } if inks(*tint) => users.entry(base).or_default().push(name),
+            SwatchValue::Gradient { gradient } => {
+                for stop in gradient.stops.iter().filter_map(|stop| stop.swatch.as_deref()) {
+                    users.entry(stop).or_default().push(name);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = HashSet::new();
+    while let Some(name) = pending.pop() {
+        if out.insert(name) {
+            pending.extend(users.remove(name).into_iter().flatten());
+        }
+    }
+    out
 }
 
 struct Finder<'a> {
@@ -85,37 +114,37 @@ struct Finder<'a> {
 /// One issue for each object that uses it. An object of a parent page has no page; text in a table
 /// or a note counts for the frame that shows it.
 pub(super) fn check(d: &Document, cache: &Cache, profile: &PreflightProfile, out: &mut Vec<Issue>) {
-    let swatches: HashSet<&str> = d.swatches.iter().map(|s| s.name.as_str()).filter(|name| prints_on_every_plate(&d.swatches, name, 0)).collect();
+    let swatches = on_every_plate(&d.swatches);
     if swatches.is_empty() {
         return;
     }
     let finder = Finder { d, swatches, lines_up_to: profile.number(Rule::Registration, "strokeAllowedUpTo") };
-    let text = finder.text(cache);
-    let parts = |it: &Item, xf: Affine| {
-        let mut parts = finder.item(it, xf);
-        parts.extend(text.get(&it.id).into_iter().flatten());
-        parts
-    };
-    super::walk_items(d, &mut |at, it, parent| {
-        let parts = parts(it, parent * it.xf);
+    drawn::walk(d, cache, &mut |it, place| {
+        // The export draws no more of a spread than its pages with their bleed.
+        let bounds = place.parent.transform_rect_bbox(it.bounds());
+        if place.spread.and_then(|si| d.spreads.get(si)).is_some_and(|sp| !scope::reaches_output(d, sp, bounds)) {
+            return;
+        }
+        // Under uneven scaling, the thickest lines count.
+        let scale = rules::scales(place.parent * it.xf).1;
+        let mut parts = finder.item(it, scale);
+        if let Content::Text(tf) = &it.content {
+            let story = cache.get(d, tf.story, place.composed);
+            match story.frame(it.id) {
+                // Of text on a path the export draws the letters' fill only.
+                Some(frame) if tf.options.path.is_some() => {
+                    if glyph_styles(frame).any(|g| story.styles.get(g).is_some_and(|s| finder.is(&s.fill, s.fill_tint))) {
+                        parts.insert(Part::Text);
+                    }
+                }
+                Some(frame) => finder.frame(&story, frame, scale, 0, &mut parts),
+                None => {}
+            }
+        }
         if !parts.is_empty() {
-            out.push(issue(&parts, it.id, page_of(d, at, it, parent)));
+            out.push(issue(&parts, it.id, place.page.filter(|_| !place.on_parent)));
         }
     });
-    // Objects anchored in text, on the page of the frame that shows them.
-    let mut anchored = BTreeMap::new();
-    for (_, it) in d.anchored_items() {
-        let parts = parts(it, it.xf);
-        if !parts.is_empty() {
-            anchored.insert(it.id, parts);
-        }
-    }
-    for (id, parts) in anchored {
-        // None: the text around it is overset.
-        if let Some((_, page, _)) = overset_location(d, cache, id) {
-            out.push(issue(&parts, id, page));
-        }
-    }
 }
 
 fn issue(parts: &Parts, item: ItemId, page: Option<usize>) -> Issue {
@@ -136,46 +165,32 @@ fn effects(it: &Item, level: Level) -> Option<&Effects> {
     }
 }
 
-/// The most a length in a frame is scaled by on the page, worked out when a line's weight matters.
-struct Scale<'a> {
-    d: &'a Document,
-    frame: ItemId,
-    held: OnceCell<f64>,
-}
-
-impl Scale<'_> {
-    fn get(&self) -> f64 {
-        *self.held.get_or_init(|| {
-            let found = self.d.find(self.frame).zip(self.d.item(self.frame));
-            found.map_or(1.0, |(loc, it)| rules::scales(self.d.parent_xf(&loc) * it.xf).1)
-        })
-    }
-}
-
 impl Finder<'_> {
-    fn is(&self, swatch: &str) -> bool {
-        self.swatches.contains(swatch)
+    /// Whether `swatch`, at `tint`, prints on every plate.
+    fn is(&self, swatch: &str, tint: f32) -> bool {
+        inks(tint) && self.swatches.contains(swatch)
     }
 
     /// Whether a line of `weight`, scaled by `scale` on the page, is one to report.
-    fn heavy(&self, weight: f64, scale: impl FnOnce() -> f64) -> bool {
-        weight > 0.0 && (self.lines_up_to <= 0.0 || weight * scale() > self.lines_up_to)
+    fn heavy(&self, weight: f64, scale: f64) -> bool {
+        weight > 0.0 && (self.lines_up_to <= 0.0 || weight * scale > self.lines_up_to)
     }
 
-    /// What of `it` itself is in it; `xf` takes the item's coordinates to the spread's.
-    fn item(&self, it: &Item, xf: Affine) -> Parts {
+    /// What the export draws of `it` itself in it, its text aside; `scale` is the item's on the page.
+    fn item(&self, it: &Item, scale: f64) -> Parts {
         let mut parts = Parts::new();
-        if self.is(&it.fill.swatch) {
-            parts.insert(Part::Fill);
-        }
-        let stroke = &it.stroke;
-        // Under uneven scaling, the thickest lines count.
-        if self.heavy(stroke.weight, || rules::scales(xf).1) {
-            if self.is(&stroke.swatch) {
-                parts.insert(Part::Stroke);
+        if drawn::paints_itself(it) {
+            if self.is(&it.fill.swatch, it.fill.tint) {
+                parts.insert(Part::Fill);
             }
-            if !stroke.is_none() && self.is(&stroke.gap_swatch) && self.has_gaps(&stroke.kind) {
-                parts.insert(Part::Gap);
+            let stroke = &it.stroke;
+            if !stroke.is_none() && self.heavy(stroke.weight, scale) {
+                if self.is(&stroke.swatch, stroke.tint) {
+                    parts.insert(Part::Stroke);
+                }
+                if self.is(&stroke.gap_swatch, stroke.gap_tint) && self.has_gaps(&stroke.kind) {
+                    parts.insert(Part::Gap);
+                }
             }
         }
         if let Content::Graphic(g) = &it.content
@@ -192,15 +207,15 @@ impl Finder<'_> {
     /// Whether an effect of `e` that is on has a colour in it.
     fn colors_effects(&self, e: &Effects) -> bool {
         let colors = [
-            (e.drop_shadow.on, &e.drop_shadow.color),
-            (e.inner_shadow.on, &e.inner_shadow.color),
-            (e.outer_glow.on, &e.outer_glow.color),
-            (e.inner_glow.on, &e.inner_glow.color),
-            (e.satin.on, &e.satin.color),
-            (e.bevel.on, &e.bevel.highlight),
-            (e.bevel.on, &e.bevel.shadow),
+            (e.drop_shadow.on, &e.drop_shadow.color, e.drop_shadow.opacity),
+            (e.inner_shadow.on, &e.inner_shadow.color, e.inner_shadow.opacity),
+            (e.outer_glow.on, &e.outer_glow.color, e.outer_glow.opacity),
+            (e.inner_glow.on, &e.inner_glow.color, e.inner_glow.opacity),
+            (e.satin.on, &e.satin.color, e.satin.opacity),
+            (e.bevel.on, &e.bevel.highlight, e.bevel.highlight_opacity),
+            (e.bevel.on, &e.bevel.shadow, e.bevel.shadow_opacity),
         ];
-        colors.into_iter().any(|(on, color)| on && self.is(color))
+        colors.into_iter().any(|(on, color, opacity)| on && self.is(color, opacity))
     }
 
     /// The gap colour shows between dashes, dots and stripes only.
@@ -211,58 +226,39 @@ impl Finder<'_> {
     /// Whether `g` is an image that takes the swatch applied to it: greyscale and bitmap images do.
     /// An image that can't be read counts as one.
     fn colors_image(&self, g: &Graphic) -> bool {
-        if !self.is(&g.fill.swatch) {
+        if !self.is(&g.fill.swatch, g.fill.tint) {
             return false;
         }
         let bytes = self.d.assets.get(&g.asset).and_then(|a| a.data.load().ok());
         bytes.is_none_or(|b| designcraft_images::tone(&b).is_some())
     }
 
-    /// What of the text in each frame is in it, by frame.
-    fn text(&self, cache: &Cache) -> BTreeMap<ItemId, Parts> {
-        let mut out = BTreeMap::new();
-        for story in self.d.stories.values().filter(|s| !s.frames.is_empty()) {
-            let composed = cache.get(self.d, story.id, None);
-            for frame in &composed.frames {
-                let scale = Scale { d: self.d, frame: frame.frame, held: OnceCell::new() };
-                let mut parts = Parts::new();
-                self.frame(&composed, frame, &scale, 0, &mut parts);
-                if !parts.is_empty() {
-                    out.insert(frame.frame, parts);
-                }
-            }
-        }
-        out
-    }
-
     /// The text `frame` of `story` shows, its tables and its notes.
-    fn frame(&self, story: &ComposedStory, frame: &FrameText, scale: &Scale, depth: usize, parts: &mut Parts) {
+    fn frame(&self, story: &ComposedStory, frame: &FrameText, scale: f64, depth: usize, parts: &mut Parts) {
         if depth > MAX_TEXT_DEPTH {
             return;
         }
         // What a glyph of each style draws, and the bars across it. Most text uses none of it.
         let styles: Vec<(Parts, bool)> = story.styles.iter().map(|s| (self.glyph(s, &story.styles, scale), self.bars(s, scale))).collect();
         if styles.iter().any(|(glyph, bars)| *bars || !glyph.is_empty()) {
-            for g in frame.lines.iter().flat_map(|l| &l.glyphs) {
-                let Some((glyph, bars)) = styles.get(g.style as usize) else { continue };
-                if g.visible && !g.rendered_char.is_whitespace() {
-                    parts.extend(glyph);
-                }
-                if *bars && g.spans_rules() {
-                    parts.insert(Part::Bar);
-                }
+            for style in glyph_styles(frame) {
+                parts.extend(styles.get(style).into_iter().flat_map(|(glyph, _)| glyph));
+            }
+            let mut ruled = frame.lines.iter().flat_map(|l| &l.glyphs).filter(|g| g.spans_rules());
+            if ruled.any(|g| styles.get(g.style as usize).is_some_and(|(_, bars)| *bars)) {
+                parts.insert(Part::Bar);
             }
         }
-        for deco in frame.decos.iter().filter(|deco| !deco.nonprinting && self.is(&deco.color)) {
+        for deco in frame.decos.iter().filter(|deco| !deco.nonprinting && self.is(&deco.color, deco.tint)) {
             // An area as thin as an allowed line is one. A shape with corners has no one weight.
             let weight = if deco.path.is_some() { f64::INFINITY } else { deco.rect.width().min(deco.rect.height()) };
-            if self.heavy(weight, || scale.get()) {
+            if self.heavy(weight, scale) {
                 parts.insert(Part::Rule);
             }
         }
         for table in &frame.tables {
             for cell in &table.cells {
-                if cell.fill.as_ref().is_some_and(|(fill, _)| self.is(fill)) {
+                if cell.fill.as_ref().is_some_and(|(fill, tint)| self.is(fill, *tint)) {
                     parts.insert(Part::CellFill);
                 }
                 if cell.graphic.as_ref().is_some_and(|g| self.colors_image(g)) {
@@ -284,28 +280,34 @@ impl Finder<'_> {
         }
     }
 
-    fn cell_stroke(&self, s: &CellStroke, scale: &Scale) -> bool {
-        let used = self.is(&s.color) || (self.is(&s.gap_color) && self.has_gaps(&s.kind));
-        used && self.heavy(s.weight, || scale.get())
+    fn cell_stroke(&self, s: &CellStroke, scale: f64) -> bool {
+        let used = self.is(&s.color, s.tint) || (self.is(&s.gap_color, s.gap_tint) && self.has_gaps(&s.kind));
+        used && self.heavy(s.weight, scale)
     }
 
     /// What a glyph set in `s` draws, with its ruby and kenten; `styles` are its story's. Ruby and
     /// kenten in the text's own colour are not named beside it.
-    fn glyph(&self, s: &RunStyle, styles: &[RunStyle], scale: &Scale) -> Parts {
+    fn glyph(&self, s: &RunStyle, styles: &[RunStyle], scale: f64) -> Parts {
         let mut parts = Parts::new();
-        let paints = |fill: &str, stroke: &str, weight: f64| self.is(fill) || (self.is(stroke) && self.heavy(weight, || scale.get()));
-        if paints(&s.fill, &s.stroke, s.stroke_weight) {
+        let paints = |fill: (&str, f32), stroke: (&str, f32), weight: f64| {
+            self.is(fill.0, fill.1) || (self.is(stroke.0, stroke.1) && self.heavy(weight, scale))
+        };
+        if paints((&s.fill, s.fill_tint), (&s.stroke, s.stroke_tint), s.stroke_weight) {
             parts.insert(Part::Text);
         }
         if s.ruby.is_some()
             && let Some(ruby) = &s.ruby_spec
-            && paints(&ruby.fill, &ruby.stroke, ruby.stroke_weight.unwrap_or(s.stroke_weight))
+            && paints(
+                (&ruby.fill, ruby.fill_tint.unwrap_or(1.0)),
+                (&ruby.stroke, ruby.stroke_tint.unwrap_or(1.0)),
+                ruby.stroke_weight.unwrap_or(s.stroke_weight),
+            )
         {
             parts.insert(Part::Ruby);
         }
         if let Some(mark) = s.kenten_mark.as_ref().and_then(|mark| styles.get(mark.style as usize))
             && (&mark.fill, &mark.stroke) != (&s.fill, &s.stroke)
-            && paints(&mark.fill, &mark.stroke, mark.stroke_weight)
+            && paints((&mark.fill, mark.fill_tint), (&mark.stroke, mark.stroke_tint), mark.stroke_weight)
         {
             parts.insert(Part::Kenten);
         }
@@ -313,8 +315,8 @@ impl Finder<'_> {
     }
 
     /// Whether the underline or strikethrough of `s` is in it, in a colour of its own.
-    fn bars(&self, s: &RunStyle, scale: &Scale) -> bool {
+    fn bars(&self, s: &RunStyle, scale: f64) -> bool {
         let bars = [(s.underline, &s.underline_rule), (s.strikethrough, &s.strike_rule)];
-        bars.into_iter().any(|(on, rule)| on && rule.color != s.fill && self.is(&rule.color) && self.heavy(rule.weight, || scale.get()))
+        bars.into_iter().any(|(on, rule)| on && rule.color != s.fill && self.is(&rule.color, rule.tint) && self.heavy(rule.weight, scale))
     }
 }

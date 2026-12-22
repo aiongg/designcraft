@@ -392,7 +392,7 @@ How to read an entry:
 **Synchronize Options**
 
 ```text
-{paragraphStyles?: bool, characterStyles?: bool, swatches?: bool, trapPresets?: bool (off in a new book)} — the kinds book.syncStyles copies from the style source; stored in the book, at least one on (no params: the stored options) → {paragraphStyles, characterStyles, swatches, trapPresets}
+{paragraphStyles?: bool, characterStyles?: bool, swatches?: bool, trapPresets?: bool (off in a new book; the window has no control for these options yet)} — the kinds book.syncStyles copies from the style source; stored in the book, at least one on (no params: the stored options) → {paragraphStyles, characterStyles, swatches, trapPresets}
 ```
 
 ### `book.syncStyles`
@@ -400,7 +400,7 @@ How to read an entry:
 **Synchronize Book**
 
 ```text
-{allowOutside?: bool} — the kinds book.syncOptions turns on (paragraph styles, character styles, swatches, trap presets) go from the style source into every document (by name; no page is assigned a trap preset) (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {synced, categories, outsideFolder, warnings?: [the trap presets that were left out]}
+{allowOutside?: bool} — the kinds book.syncOptions turns on (paragraph styles, character styles, swatches, trap presets) go from the style source into every document (by name; no page is assigned a trap preset) (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {synced: how many documents changed, unchanged: how many had nothing to take (their files aren't written), categories, outsideFolder, warnings?: [text]}. A trap preset that this version can't read is neither copied nor replaced, and a warning names it
 ```
 
 ### `book.tocFreshness`
@@ -2036,7 +2036,7 @@ How to read an entry:
 **Separations Preview**
 
 ```text
-{page?: 1-based page position (default 1; its spread is separated), dpi?: 9–300 (default 72; lowered to fit 4 megapixels and 8192 pixels a side per plate, as for an A5 page or larger at 300; `dpi` then gives the value used, and a warning says so when it is more than 0.1 dpi lower), inkLimit?: percent (0–3600), richBlack?: percent (50–100; marks areas with Black from this percentage and any Cyan, Magenta or Yellow under it; not with inkLimit), standard?: none|x4|a2b, compressImages?: bool, flatten?: high|medium|low|ppi (as file.exportPdf), show?: [ink names] (only these count as shown; statistics, the ink limit and rich black still cover every ink)} — the spread exported as Export PDF prints it and separated → {spread, dpi, width, height, conversion, inks: [{name, spot, print (the Ink Manager's print setting, which separated output will honour; this preview still shows and measures the plate), max, mean, area} (percent)], shown?: [names of the plates `show` shows], unseparated: [spot names past 32], maxTotal, maxTotalAt?: [x, y] (pt, spread), overLimit?: {limit, pixels, severe (pixels 50 points or more over), worst (the highest total percent over the limit; null when none is), regions: [{x, y, width, height}] (pt, spread; the largest 256)}, richBlack?: {start, pixels, regions (as overLimit)}, warnings}
+{page?: 1-based page position (default 1; its spread is separated), dpi?: 9–300 (default 72; lowered to fit 4 megapixels and 8192 pixels a side per plate, as for an A5 page or larger at 300; `dpi` then gives the value used, and a warning says so when it is more than 0.1 dpi lower), inkLimit?: percent (0–3600; inks entered at percentages that add up to it are not over it, though a plate, which holds 255 steps per ink, can read a little more), richBlack?: percent (50–100; marks areas with Black from this percentage and any Cyan, Magenta or Yellow under it; not with inkLimit), standard?: none|x4|a2b, compressImages?: bool, flatten?: high|medium|low|ppi (as file.exportPdf), show?: [ink names] (only these count as shown; statistics, the ink limit and rich black still cover every ink)} — the spread exported as Export PDF prints it and separated → {spread, dpi, width, height, conversion, inks: [{name, spot, print (the Ink Manager's print setting, which separated output will honour; this preview still shows and measures the plate), max, mean, area} (percent)], shown?: [names of the plates `show` shows], unseparated: [spot names past 32], maxTotal, maxTotalAt?: [x, y] (pt, spread), overLimit?: {limit, pixels, severe (pixels 50 points or more over), worst (the highest total percent over the limit; null when none is), regions: [{x, y, width, height}] (pt, spread; the largest 256)}, richBlack?: {start, pixels, regions (as overLimit)}, warnings}
 ```
 
 ## layer
@@ -2272,7 +2272,7 @@ How to read an entry:
 **Duplicate Spread** · menu: Layout › Pages
 
 ```text
-{spread, atEnd?: bool (Duplicate Spread at End of Document; the Pages panel's New Page button takes a dropped page there), to?: page index the copied pages move to in the same undo step (the Pages panel's Alt-drag)} or {spreads: [0-based spread indices], atEnd?: bool (Duplicate Spreads at End of Document)} → {page: the copy's first page (0-based)} — the spread's pages (size, margins, columns, guides, liquid rule) and items
+{spread, atEnd?: bool (Duplicate Spread at End of Document; the Pages panel's New Page button takes a dropped page there), to?: page index the copied pages move to in the same undo step (the Pages panel's Alt-drag)} or {spreads: [0-based spread indices], atEnd?: bool (Duplicate Spreads at End of Document)} → {page: the copy's first page (0-based)} — the spread's pages (size, margins, columns, guides, liquid rule, trap preset) and items
 ```
 
 ### `layout.pages.insert`
@@ -2296,7 +2296,7 @@ How to read an entry:
 **Move Pages to Document…** · menu: Layout › Pages
 
 ```text
-{pages: [0-based page indices] | 1-based range string ("1-3, 5", "all"), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, graphics, layers, parents and trap presets those use that the other document lacks (one of the same name there is used as it is; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document
+{pages: [0-based page indices] | 1-based range string ("1-3, 5", "all"), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, graphics, layers, parents and trap presets those use that the other document lacks (one of the same name there is used as it is; a page without a trap preset assigned follows the `[Default]` there; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document
 ```
 
 ### `layout.pages.splitSpread`
@@ -3506,7 +3506,7 @@ How to read an entry:
 **Embed Preflight Profile**
 
 ```text
-{name?: a user profile (default: the document's profile), replace?: bool = false} → {name}: keeps a copy of the profile in the document, which has room for one; `replace` lets it take the place of another
+{name?: a user profile (default: the document's profile), replace?: bool = false} → {name}: keeps a copy of the profile in the document, which has room for one; `replace` lets it take the place of another, but never of one this version can't read
 ```
 
 ### `preflight.info`
@@ -3614,7 +3614,7 @@ How to read an entry:
 **Duplicate Preset**
 
 ```text
-{kind, name, source?: builtIn|user|document, newName?} → {name}: copies a preset to a user preset named `newName`, or `<name> copy`, `<name> copy 2`…
+{kind, name, source?: builtIn|user|document, newName?} → {name, warning?}: copies a preset to a user preset named `newName`, or `<name> copy`, `<name> copy 2`…. `warning` says when this version does nothing with presets of the kind
 ```
 
 ### `preset.embed`
@@ -3622,7 +3622,7 @@ How to read an entry:
 **Embed Preset**
 
 ```text
-{kind, name, source?: user|builtIn} → {name}: keeps a copy of a user preset in the active document, replacing one of that name (kinds that travel only)
+{kind, name, source?: user|builtIn} → {name, warning?}: keeps a copy of a user preset in the active document, replacing one of that name unless this version can't read it (kinds that travel only). `warning` says when this version does nothing with presets of the kind
 ```
 
 ### `preset.export`
@@ -3646,7 +3646,7 @@ How to read an entry:
 **Import Presets**
 
 ```text
-{kind?, path?|base64?, name? (the file name; its stem names the preset), onConflict?: rename|replace|skip = rename, into?: user|document = user} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}]}: a preset file (`kind` defaults to the file's), or the presets of `kind` a DesignCraft document keeps. A name a built-in has is always renamed; a preset with the same name and settings is left (`unchanged`). Importing into the document is an undo step
+{kind?, path?|base64?, name? (the file name; its stem names the preset), onConflict?: rename|replace|skip = rename, into?: user|document = user} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}], warning?}: a preset file (`kind` defaults to the file's), or the presets of `kind` a DesignCraft document keeps. A name a built-in has is always renamed. A preset that this version can't read is never replaced: the incoming one takes another name, or is left out with `skip`. A preset with the same name and settings is left (`unchanged`). Importing into the document is an undo step. `warning` says when this version does nothing with presets of the kind
 ```
 
 ### `preset.kinds`
@@ -3678,7 +3678,7 @@ How to read an entry:
 **Save Preset**
 
 ```text
-{kind, name, settings, replace?: bool = true, into?: user|document = user} → {name}: saves a user preset, or one kept in the active document (kinds that travel; an undo step); `replace: false` refuses a name a preset there has. Built-in names are refused, except in a document whose kind lets it hold its own (`trap`: `[Default]`)
+{kind, name, settings, replace?: bool = true, into?: user|document = user} → {name, warning?}: saves a user preset, or one kept in the active document (kinds that travel; an undo step); `replace: false` refuses a name a preset there has. Built-in names are refused, except in a document whose kind lets it hold its own (`trap`: `[Default]`), and a preset in the document that this version can't read is not replaced. `warning` says when this version does nothing with presets of the kind
 ```
 
 ### `preset.setDefault`
@@ -4128,7 +4128,7 @@ How to read an entry:
 **New Character Style…**
 
 ```text
-{name, basedOn?: style | "[None]", chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, fromSelection?: bool (default false), shortcut?: chord text such as "Cmd+Alt+1" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; "" clears)} — if true, capture the first selected character's style/local overrides (caret: typing format), then overlay chars (null unsets); only explicit fill names are validated; paragraph formatting stays inherited; no text target: chars only → {name} (made unique)
+{name, basedOn?: style | "[None]", chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, fromSelection?: bool (default false), shortcut?: chord text such as "Cmd+Alt+1" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; a chord the app uses runs the app's command, not the style: Cmd+Alt+Shift+1 to 7 show plates in Separations Preview; "" clears)} — if true, capture the first selected character's style/local overrides (caret: typing format), then overlay chars (null unsets); only explicit fill names are validated; paragraph formatting stays inherited; no text target: chars only → {name} (made unique)
 ```
 
 ### `style.character.delete`
@@ -4144,7 +4144,7 @@ How to read an entry:
 **Character Style Options…**
 
 ```text
-{name, rename?, basedOn?: style | "[None]" | null, chars?: {character attribute (as type.char names them: fontFamily, fontStyle, size, …): value | null (no longer set)}, shortcut?: chord text such as "Cmd+Alt+1" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; "" clears)} — renaming updates every use
+{name, rename?, basedOn?: style | "[None]" | null, chars?: {character attribute (as type.char names them: fontFamily, fontStyle, size, …): value | null (no longer set)}, shortcut?: chord text such as "Cmd+Alt+1" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; a chord the app uses runs the app's command, not the style: Cmd+Alt+Shift+1 to 7 show plates in Separations Preview; "" clears)} — renaming updates every use
 ```
 
 ### `style.character.redefine`
@@ -4320,7 +4320,7 @@ How to read an entry:
 **New Paragraph Style…**
 
 ```text
-{name, basedOn?, nextStyle?, para?: {paragraph attributes, as type.para names them: align, leftIndent, firstLineIndent, spaceBefore, spaceAfter, ignoreOpticalMargin, …; startAt?: null = continue numbering; grepStyles?: [{style, pattern}]: a pattern that can't compile is an error}, chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, fromSelection?: bool, shortcut?: chord text such as "Cmd+Alt+1" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; "" clears)}
+{name, basedOn?, nextStyle?, para?: {paragraph attributes, as type.para names them: align, leftIndent, firstLineIndent, spaceBefore, spaceAfter, ignoreOpticalMargin, …; startAt?: null = continue numbering; grepStyles?: [{style, pattern}]: a pattern that can't compile is an error}, chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, fromSelection?: bool, shortcut?: chord text such as "Cmd+Alt+1" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; a chord the app uses runs the app's command, not the style: Cmd+Alt+Shift+1 to 7 show plates in Separations Preview; "" clears)}
 ```
 
 ### `style.paragraph.delete`
@@ -4336,7 +4336,7 @@ How to read an entry:
 **Paragraph Style Options…**
 
 ```text
-{name, rename?, basedOn?, nextStyle?: style | null ([Same style]), resetToBase?: bool (Reset To Base: the style sets nothing of its own; `para`/`chars` then apply over its Based On), para?: {paragraph attributes, as type.para names them: align, leftIndent, spaceBefore, ignoreOpticalMargin, …; ruleAbove?/ruleBelow?: {on, weight, color, tint, columnWidth, offset, leftIndent, rightIndent, type, gapColor, gapTint, keepInFrame, overprint, gapOverprint}, only the named rule fields change; startAt?: null = continue numbering; kinsoku?: set | null (default rules); a grepStyles pattern that can't compile is an error}, chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, shortcut?: chord text such as "Cmd+Alt+1" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; "" clears)}
+{name, rename?, basedOn?, nextStyle?: style | null ([Same style]), resetToBase?: bool (Reset To Base: the style sets nothing of its own; `para`/`chars` then apply over its Based On), para?: {paragraph attributes, as type.para names them: align, leftIndent, spaceBefore, ignoreOpticalMargin, …; ruleAbove?/ruleBelow?: {on, weight, color, tint, columnWidth, offset, leftIndent, rightIndent, type, gapColor, gapTint, keepInFrame, overprint, gapOverprint}, only the named rule fields change; startAt?: null = continue numbering; kinsoku?: set | null (default rules); a grepStyles pattern that can't compile is an error}, chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, shortcut?: chord text such as "Cmd+Alt+1" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; a chord the app uses runs the app's command, not the style: Cmd+Alt+Shift+1 to 7 show plates in Separations Preview; "" clears)}
 ```
 
 ### `style.paragraph.redefine`
@@ -5358,7 +5358,7 @@ How to read an entry:
 **Trap Assignments**
 
 ```text
-{} → [{page: 1-based position, label: the page's name, preset: the assigned name, or null, effective: the preset used, trapped: bool, missing?: true (the document has no preset of the assigned name), unreadable?: true (it has one that this version can't read), warning?}], one per document page. A page without an assignment, or whose preset is missing or unreadable, uses `[Default]`
+{} → [{page: 1-based position, label: the page's name, preset: the assigned name, or null, effective: the preset used, trapped: bool, missing?: true (the document has no preset of the assigned name), unreadable?: true (it has one that this version can't read), defaultUnreadable?: true (the page uses `[Default]`, and this version can't read the document's own settings for it, so the built-in ones apply), warning?}], one per document page. A page without an assignment, or whose preset is missing or unreadable, uses `[Default]`
 ```
 
 ### `trap.bookConflicts`
@@ -5390,7 +5390,7 @@ How to read an entry:
 **Load Trap Presets**
 
 ```text
-{path?|base64?, name? (the file name; a preset file's stem names its preset), onConflict?: rename|replace|skip = rename, dryRun?: bool} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}], warnings?}: adds the trap presets a DesignCraft document keeps, or the one in a preset file (.json), to the active document. The built-ins aren't loaded: a document's own `[Default]` is skipped, and a warning says so. IDML trap presets aren't read. `dryRun: true` loads nothing and returns {conflicts: [names]}, the names the active document has with other settings
+{path?|base64?, name? (the file name; a preset file's stem names its preset), onConflict?: rename|replace|skip = rename, dryRun?: bool} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}], warnings?}: adds the trap presets a DesignCraft document keeps, or the one in a preset file (.json), to the active document. The built-ins aren't loaded: a document's own `[Default]` is skipped, and a warning says so. IDML trap presets aren't read. A preset of the document that this version can't read is never replaced: the incoming one takes another name, or is left out with `skip`. `dryRun: true` loads nothing and returns {conflicts: [names]}, the names the active document has with other settings
 ```
 
 ### `trap.presetReset`
@@ -5406,7 +5406,7 @@ How to read an entry:
 **Save Trap Preset**
 
 ```text
-{name, settings?: {widthDefault?, widthBlack? (pt, 0–100; 0: no such trap), joinStyle?: miter|round|bevel, endStyle?: miter|overlap, placement?: center|choke|spread|neutralDensity, objectsToImages?, imagesToImages?, imagesInternally?, oneBitImages?: bool, step?, blackColor? (%, 1–100), blackDensity? (0.001–10), slidingTrap?, colorReduction? (%, 0–100)}, newName?, basedOn?: preset name (default `[Default]`), replace?: bool = true} → {name, warnings?}: changes the given settings of a trap preset of the document, and its name with `newName`; pages assigned to it follow. A name the document doesn't have makes a preset with the settings of `basedOn`. `[Default]` takes settings of its own in this document but keeps its name; `[No Trap Preset]` can't be changed. `replace: false` refuses a name that exists
+{name, settings?: {widthDefault?, widthBlack? (pt, 0–100; 0: no such trap), joinStyle?: miter|round|bevel, endStyle?: miter|overlap, placement?: center|choke|spread|neutralDensity, objectsToImages?, imagesToImages?, imagesInternally?, oneBitImages?: bool, step?, blackColor? (%, 1–100), blackDensity? (0.001–10), slidingTrap?, colorReduction? (%, 0–100)}, newName?, basedOn?: preset name (default `[Default]`, or its built-in settings when this version can't read the document's own), replace?: bool = true} → {name, warnings?}: changes the given settings of a trap preset of the document, and its name with `newName`; pages assigned to it follow. A name the document doesn't have makes a preset with the settings of `basedOn`. `[Default]` takes settings of its own in this document but keeps its name; `[No Trap Preset]` can't be changed. `replace: false` refuses a name that exists
 ```
 
 ### `trap.presetUnused`
@@ -5430,7 +5430,7 @@ How to read an entry:
 **Trap Areas of a Sheet**
 
 ```text
-{spread: 0-based index} → [{page: 1-based position, rect: [x, y, width, height] (pt, in the spread), preset: the preset used, trapped: bool, missing?: true, unreadable?: true}]: the parts of the spread's sheet, left to right, that its pages' trap presets govern. Together they cover the pages, the bleed and the slug; two pages meet at the spine
+{spread: 0-based index} → [{page: 1-based position, rect: [x, y, width, height] (pt, in the spread), preset: the preset used, trapped: bool, missing?: true, unreadable?: true, defaultUnreadable?: true (as in trap.assignments)}]: the parts of the spread's sheet, left to right, that its pages' trap presets govern. Together they cover the pages, the bleed and the slug; two pages meet at the spine
 ```
 
 ### `trap.status`
@@ -5438,7 +5438,7 @@ How to read an entry:
 **Trapping Status**
 
 ```text
-{} → {engine: none|builtIn (what traps separated output: `none` means trap presets are saved but change no output), presets: how many the active document has of its own}
+{} → {engine: none|builtIn (what traps separated output: `none` means trap presets are saved but change no output), presets: how many the active document has of its own, unreadable?: how many more it holds that this version can't read}
 ```
 
 ## type

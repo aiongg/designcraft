@@ -20,3 +20,8 @@ impl PreflightState {
         *self == PreflightState::default()
     }
 }
+
+/// The state as it is, or none when it can't be read: how a document is checked never keeps it from opening.
+pub(crate) fn readable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<PreflightState, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
+}

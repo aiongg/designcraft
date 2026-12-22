@@ -8,22 +8,25 @@ use std::ops::Range;
 use std::path::Path;
 
 use designcraft_compose::{Cache, ComposedStory};
-use designcraft_doc::{ChangeMark, CharFormat, CharProps, Content, Document, Intent, Item, ItemId, ParaFormat, ParaProps, SpreadRef, Story};
+use designcraft_doc::{ChangeMark, CharFormat, CharProps, Content, Document, Graphic, Intent, Item, ItemId, ParaFormat, ParaProps, SpreadRef, Story};
 use designcraft_fonts::FaceRef;
 use designcraft_geom::Affine;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{CommandSpec, LinkListChecks, always, bad, cmd, has_doc, str_param};
+use super::{CommandSpec, LinkListChecks, always, bad, cmd, has_doc};
 use crate::preflight_profile::{PreflightProfile, Rule, Severity, UNPLACED_STORY};
 use crate::{Result, Session};
 
+use objects::Object;
 use overset::{Overset, Shown};
 
+mod drawn;
 mod gate;
 mod hyphenation;
 pub mod info;
 pub(crate) mod ink_limit;
+mod objects;
 mod overset;
 pub mod pages;
 mod registration;
@@ -37,10 +40,10 @@ mod white_overprint;
 pub use gate::Gate;
 pub(crate) use gate::gate;
 pub use scope::{Layers, Scope};
-pub use state::{DEFAULT_ROW_LIMIT, DocPreflight, OnOpen, PreflightPrefs, ROW_LIMITS, Resolved, embedded, resolved, working_name};
+pub use state::{DEFAULT_ROW_LIMIT, DocPreflight, OnOpen, PreflightPrefs, ROW_LIMITS, Resolved, embedded, readable, resolved, working_name};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::{Kept, Profiles, in_window, profile_json, scope_params};
-pub(crate) use state::{embed_working, renamed};
+pub(crate) use state::{embed_working, moved};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,7 +83,7 @@ fn severity_of(kind: &str, rule: Severity) -> &'static str {
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = vec![
         cmd!(query "preflight.run", "Preflight Document", ["Window", "Output", "Preflight"], None,
-        "{profile?: name (default: the document's), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), pages?: \"1-8, 3\" (list only the issues on these pages, and those that belong to no page; the whole document is checked. `errors` and `warnings` count the ones listed), pageNumbering?: absolute|section (how `pages` names pages, as in file.exportPdf), rowLimit?: 1-10000 (list at most this many issues of each kind; the counts stay), minPpi?: number (reports images below it, whatever the profile says), inkLimit?: percent (reports total ink over it, whatever the profile says; each spread is separated at 72 dpi as ink.separations does)} → {errors, warnings, profile: {name, source: builtIn|user|document, missing? (the name chosen for the document, when no profile has it)}, outOfRange? (with `pages`: how many issues are on other pages), capped?: [{kind, total, shown}] (with `rowLimit`: the kinds with issues left out), issues: [{severity, category, rule, kind, message, item?, page?}]}. An object on a parent page is reported once, without a page. It runs whether or not live preflight is on", has_doc, run),
+        "{profile?: name (default: the document's), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), pages?: \"1-8, 3\" (list only the issues of objects that touch these pages, and those that belong to no page; the whole document is checked. `errors` and `warnings` count the ones listed), pageNumbering?: absolute|section (how `pages` names pages, as in file.exportPdf), rowLimit?: whole number (list at most this many issues of each kind; the counts stay), minPpi?: number (reports images below it, whatever the profile says), inkLimit?: percent (reports total ink over it, whatever the profile says; each spread is separated at 72 dpi as ink.separations does)} → {errors, warnings, profile: {name, source: builtIn|user|document, missing? (the name chosen for the document, when no profile has it), unreadable? (the document's own profile, when this version can't read it)}, outOfRange? (with `pages`: how many issues are on other pages), capped?: [{kind, total, shown}] (with `rowLimit`: the kinds with issues left out), issues: [{severity, category, rule, kind, message, item?, page?}]}. `minPpi` and `inkLimit` apply as given, also beyond the range a profile takes. An object on a parent page is reported once, without a page; one anchored in text is on the page of the frame that shows it. It runs whether or not live preflight is on", has_doc, run),
         cmd!(query "preflight.info", "Preflight Info", [], None,
             "{kind?: an issue's kind} → {kind, label, why, fix: [string], fromStyle: bool}, or the list of them for every kind without `kind`: what the issue means, why it is reported and how to fix it. `fromStyle`: its cause is usually a style or swatch, and `fix` ends with where to change it (the book's style source too, for a document of the open book)",
             always, info_query),
@@ -513,13 +516,12 @@ pub fn check_document_with(
         let page = d.find(item).zip(d.item(item)).and_then(|(loc, it)| page_of(d, loc.spread, it, d.parent_xf(&loc)));
         out.push(Issue::new(Rule::MissingGlyphs, "missingGlyphs", message, Some(item), page));
     }
-    page_items(d, document, profile, links, &mut out);
+    page_items(d, cache, document, profile, links, &mut out);
     if profile.on(Rule::RgbSwatches) && d.settings.intent == Intent::Print {
         rgb_swatches(d, &mut out);
     }
-    // Nested graphic cells and anchored/parent items may not have a page frame
-    // in the walk above. Keep the warning visible after a native save/reopen.
-    if profile.on(Rule::LayerOverrides) && d.has_unwalked_graphic_layer_visibility_overrides() {
+    // The graphics of table cells are no items: one warning stands for them all.
+    if profile.on(Rule::LayerOverrides) && d.cell_graphics().into_iter().any(has_layer_changes) {
         out.push(Issue::new(Rule::LayerOverrides, "unsupportedGraphicLayers", designcraft_doc::GRAPHIC_LAYER_RENDERING_WARNING.into(), None, None));
     }
     rules::check(d, cache, &shown, profile, &mut out);
@@ -528,7 +530,7 @@ pub fn check_document_with(
     }
     settle(profile, &mut out);
     scope::retain(d, cache, scope, &mut out);
-    pages::retain_shown_parent_items(d, scope, &mut out);
+    pages::retain_shown_parent_items(d, cache, scope, &mut out);
     out
 }
 
@@ -769,33 +771,32 @@ fn walk_items(d: &Document, f: &mut dyn FnMut(SpreadRef, &Item, Affine)) {
     }
 }
 
-/// The items of the document's pages and parent pages, in order: strokes, placed graphics and
-/// empty text frames.
-fn page_items(d: &Document, document: Option<&Path>, profile: &PreflightProfile, links: &mut LinkListChecks, out: &mut Vec<Issue>) {
-    walk_items(d, &mut |at, it, parent| {
-        let xf = parent * it.xf;
-        let page = page_of(d, at, it, parent);
-        let on_page = matches!(at, SpreadRef::Doc(_));
-        if profile.on(Rule::StrokeWeight) {
+/// The rules about objects, in the order [`objects::walk_objects`] comes by them: strokes, placed
+/// graphics (a table cell's too) and empty text frames.
+fn page_items(d: &Document, cache: &Cache, document: Option<&Path>, profile: &PreflightProfile, links: &mut LinkListChecks, out: &mut Vec<Issue>) {
+    objects::walk_objects(d, cache, &mut |placed| {
+        let page = placed.page;
+        let it = match placed.object {
+            Object::Item(it) => it,
+            Object::Cell { frame, graphic } => {
+                placed_graphic(d, &PlacedGraphic { graphic, item: frame, xf: placed.parent, page }, document, profile, links, out);
+                return;
+            }
+        };
+        let xf = placed.parent * it.xf;
+        if profile.on(Rule::StrokeWeight) && drawn::paints_itself(it) {
             out.extend(rules::thin_stroke(it, xf, page, profile));
         }
         match &it.content {
-            Content::Graphic(g) => {
-                // Those of parent pages are `Document::has_unwalked_graphic_layer_visibility_overrides`'s.
-                if on_page && g.layer_options.as_deref().is_some_and(designcraft_doc::GraphicLayerOptions::has_visibility_overrides) {
+            Content::Graphic(graphic) => {
+                if has_layer_changes(graphic) {
                     let message = designcraft_doc::GRAPHIC_LAYER_RENDERING_WARNING.into();
                     out.push(Issue::new(Rule::LayerOverrides, "unsupportedGraphicLayers", message, Some(it.id), page));
                 }
-                if profile.on(Rule::ModifiedLinks) {
-                    out.extend(modified_link(d, it, page, document, links));
-                }
-                if profile.on(Rule::MissingLinks) {
-                    out.extend(missing_link(d, it, page, document));
-                }
-                resolution(d, it, xf, page, profile, out);
+                placed_graphic(d, &PlacedGraphic { graphic, item: it.id, xf, page }, document, profile, links, out);
             }
             // An empty frame of a parent page waits for the text of the pages.
-            Content::Text(tf) if on_page && d.story(tf.story).is_some_and(|s| s.is_empty()) => {
+            Content::Text(tf) if matches!(placed.spread, SpreadRef::Doc(_)) && d.story(tf.story).is_some_and(|s| s.is_empty()) => {
                 out.push(Issue::new(Rule::EmptyFrames, "emptyText", "Empty text frame".into(), Some(it.id), page));
             }
             _ => {}
@@ -803,21 +804,51 @@ fn page_items(d: &Document, document: Option<&Path>, profile: &PreflightProfile,
     });
 }
 
+fn has_layer_changes(g: &Graphic) -> bool {
+    g.layer_options.as_deref().is_some_and(designcraft_doc::GraphicLayerOptions::has_visibility_overrides)
+}
+
+/// A graphic on a page.
+struct PlacedGraphic<'a> {
+    graphic: &'a Graphic,
+    /// The item to show for it: its frame, or the text frame with the table it is in.
+    item: ItemId,
+    /// From the space `graphic` is placed in to the spread's.
+    xf: Affine,
+    page: Option<usize>,
+}
+
+/// The file and the resolution of a placed graphic.
+fn placed_graphic(
+    d: &Document,
+    g: &PlacedGraphic,
+    document: Option<&Path>,
+    profile: &PreflightProfile,
+    links: &mut LinkListChecks,
+    out: &mut Vec<Issue>,
+) {
+    if profile.on(Rule::ModifiedLinks) {
+        out.extend(modified_link(d, g, document, links));
+    }
+    if profile.on(Rule::MissingLinks) {
+        out.extend(missing_link(d, g, document));
+    }
+    resolution(d, g, profile, out);
+}
+
 /// A linked file that is not the one placed: exports use the file as it is now.
-fn modified_link(d: &Document, it: &Item, page: Option<usize>, document: Option<&Path>, links: &mut LinkListChecks) -> Option<Issue> {
-    let Content::Graphic(g) = &it.content else { return None };
-    let a = d.assets.get(&g.asset)?;
+fn modified_link(d: &Document, g: &PlacedGraphic, document: Option<&Path>, links: &mut LinkListChecks) -> Option<Issue> {
+    let a = d.assets.get(&g.graphic.asset)?;
     if !a.data.is_linked() || !super::links::link_modified(a, document, links) {
         return None;
     }
     let message = format!("Modified link: {} (exports use the file as it is now)", a.link.as_deref().unwrap_or(&a.name));
-    Some(Issue::new(Rule::ModifiedLinks, "modifiedLink", message, Some(it.id), page))
+    Some(Issue::new(Rule::ModifiedLinks, "modifiedLink", message, Some(g.item), g.page))
 }
 
 /// A placed graphic whose asset or linked file is not there.
-fn missing_link(d: &Document, it: &Item, page: Option<usize>, document: Option<&Path>) -> Option<Issue> {
-    let Content::Graphic(g) = &it.content else { return None };
-    let message = match d.assets.get(&g.asset) {
+fn missing_link(d: &Document, g: &PlacedGraphic, document: Option<&Path>) -> Option<Issue> {
+    let message = match d.assets.get(&g.graphic.asset) {
         None => "Missing graphic".into(),
         Some(a) if link_gone(a, document) => {
             let name = a.link.as_deref().unwrap_or(&a.name);
@@ -828,7 +859,7 @@ fn missing_link(d: &Document, it: &Item, page: Option<usize>, document: Option<&
         }
         Some(_) => return None,
     };
-    Some(Issue::new(Rule::MissingLinks, "missingLink", message, Some(it.id), page))
+    Some(Issue::new(Rule::MissingLinks, "missingLink", message, Some(g.item), g.page))
 }
 
 /// An auto-embedded graphic outputs its copy whether or not its file is there.
@@ -836,26 +867,27 @@ fn link_gone(a: &designcraft_doc::Asset, document: Option<&Path>) -> bool {
     a.data.is_empty() || (!a.auto_embedded && super::links::link_missing(a, document))
 }
 
-/// The effective resolution of a placed image in a print document; `xf` takes the item's
-/// coordinates to the spread's.
-fn resolution(d: &Document, it: &Item, xf: Affine, page: Option<usize>, profile: &PreflightProfile, out: &mut Vec<Issue>) {
-    let Content::Graphic(g) = &it.content else { return };
-    let Some(a) = d.assets.get(&g.asset).filter(|_| d.settings.intent == Intent::Print) else { return };
+/// The effective resolution of a placed image in a print document.
+fn resolution(d: &Document, g: &PlacedGraphic, profile: &PreflightProfile, out: &mut Vec<Issue>) {
+    let Some(a) = d.assets.get(&g.graphic.asset).filter(|_| d.settings.intent == Intent::Print) else { return };
     // Placed PDF and SVG pages export as vectors; `pixels` is only the preview's.
     let vector = a.mime == "application/pdf" || a.mime == "image/svg+xml";
     let Some((pw, ph)) = a.pixels.filter(|_| !vector) else { return };
     // Measure each image axis in points, not its rotated bounding box or
     // cropped frame. Either axis can fall below the minimum resolution.
-    let [xx, yx, xy, yy, _, _] = (xf * g.xf).as_coeffs();
+    let [xx, yx, xy, yy, _, _] = (g.xf * g.graphic.xf).as_coeffs();
     let ppi = |pixels: u32, points: f64| f64::from(pixels) / (points / 72.0).max(1e-6);
-    let ppi = ppi(pw, xx.hypot(yx) * g.size.0).min(ppi(ph, xy.hypot(yy) * g.size.1));
+    let size = g.graphic.size;
+    let ppi = ppi(pw, xx.hypot(yx) * size.0).min(ppi(ph, xy.hypot(yy) * size.1));
     let (lowest, highest) = (profile.number(Rule::LowResolution, "minPpi"), profile.number(Rule::HighResolution, "maxPpi"));
+    // Each on its own: a limit given for one check can lie beyond the profile's other one.
     if ppi < lowest {
         let message = format!("{}: effective {ppi:.0} ppi (< {lowest:.0})", a.name);
-        out.push(Issue::new(Rule::LowResolution, "lowResolution", message, Some(it.id), page));
-    } else if ppi > highest {
+        out.push(Issue::new(Rule::LowResolution, "lowResolution", message, Some(g.item), g.page));
+    }
+    if ppi > highest {
         let message = format!("{}: effective {ppi:.0} ppi (> {highest:.0})", a.name);
-        out.push(Issue::new(Rule::HighResolution, "highResolution", message, Some(it.id), page));
+        out.push(Issue::new(Rule::HighResolution, "highResolution", message, Some(g.item), g.page));
     }
 }
 
@@ -882,7 +914,7 @@ fn ruby_kenten_issue(ruby: bool, kenten: bool) -> Option<Issue> {
 
 /// The profile, the scope and the page range that `p`, the parameters of command `cmd`, asks for.
 fn request(s: &Session, cmd: &str, p: &Value) -> Result<(Resolved, Scope, Option<Vec<usize>>)> {
-    let used = match str_param(p, "profile") {
+    let used = match state::name_param(cmd, p, "profile")? {
         Some(name) => state::named(s, cmd, name)?,
         None => resolved(s),
     };
@@ -904,19 +936,23 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v.as_f64().filter(|v| v.is_finite() && *v >= 0.0).map(Some).ok_or_else(|| bad(CMD, format!("`{key}`: {what}"))),
     };
-    for (rule, id, given) in
-        [(Rule::LowResolution, "minPpi", limit("minPpi", "a resolution in ppi")?), (Rule::InkLimit, "percent", limit("inkLimit", "a percentage")?)]
-    {
+    for (rule, id, given) in [
+        (Rule::LowResolution, "minPpi", limit("minPpi", "a resolution in ppi, 0 or more")?),
+        (Rule::InkLimit, "percent", limit("inkLimit", "a percentage, 0 or more")?),
+    ] {
         if let Some(given) = given {
             used.profile.set_on(rule, true);
-            used.profile.set_number(rule, id, given);
+            used.profile.override_number(rule, id, given);
         }
     }
-    let row_limit = state::row_limit_param(CMD, p)?.flatten();
+    let row_limit = match p.get("rowLimit") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().ok_or_else(|| bad(CMD, "`rowLimit`: a whole number, 0 or more"))?),
+    };
     let mut issues = full_check(s, &used.profile, scope)?;
     let found = issues.len();
     if let Some(pages) = &pages {
-        issues = on_pages(&s.doc()?.doc, issues, pages);
+        issues = on_pages(&s.doc()?.doc, &s.cache, issues, pages);
     }
     let (errors, warnings) = counts(&issues);
     let mut out = json!({"errors": errors, "warnings": warnings, "profile": state::profile_json(&used)});
@@ -924,7 +960,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         out["outOfRange"] = json!(found - issues.len());
     }
     if let Some(limit) = row_limit {
-        let (kept, capped) = pages::limited(issues, limit as usize);
+        let (kept, capped) = pages::limited(issues, usize::try_from(limit).unwrap_or(usize::MAX));
         issues = kept;
         out["capped"] = json!(capped);
     }
@@ -933,8 +969,8 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// The `issues` of `d` that a list limited to `pages` has ([`pages::listed`]).
-fn on_pages(d: &Document, issues: Vec<Issue>, pages: &[usize]) -> Vec<Issue> {
-    let listed = pages::listed(d, &issues, pages);
+fn on_pages(d: &Document, cache: &Cache, issues: Vec<Issue>, pages: &[usize]) -> Vec<Issue> {
+    let listed = pages::listed(d, cache, &issues, pages);
     issues.into_iter().zip(listed).filter(|(_, listed)| *listed).map(|(issue, _)| issue).collect()
 }
 
