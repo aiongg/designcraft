@@ -315,7 +315,10 @@ fn show_value(row: &mut Param, d: &mut Dialog, fields: &mut DialogFields) {
         match number.filter(fits) {
             Some(n) => {
                 let shown = if n.fract() == 0.0 && n.abs() < 1.0e15 { FieldValue::Int(n as i64) } else { FieldValue::Number(n) };
-                d.fields.insert(key.to_owned(), serde_json::to_value(&shown).unwrap_or_default());
+                // Showing a number changes nothing, however it is written.
+                if d.fields.get(key).and_then(Value::as_f64) != Some(n) {
+                    d.fields.insert(key.to_owned(), serde_json::to_value(&shown).unwrap_or_default());
+                }
                 fields.set(key, shown);
             }
             None if text.trim().is_empty() => {
