@@ -566,9 +566,6 @@ pub(crate) use toc::PendingToc;
 pub mod preflight;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use preflight::book_preflight_gate;
-
-#[cfg(not(target_arch = "wasm32"))]
 /// Generate (`params`) or update the active document's Entire Book table of contents through
 /// bounded Book stabilization; `all` also regenerates the document's other tables in each pass.
 /// `consent` carries `allowOutside` for chapters outside the book's folder.
