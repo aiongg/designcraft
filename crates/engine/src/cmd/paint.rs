@@ -58,8 +58,10 @@ impl Painted {
 
     pub(crate) fn item_mut(self, d: &mut Document) -> Option<&mut Item> {
         match self {
-            Painted::Item(id) if d.find(id).is_some() => d.item_mut(id),
-            Painted::Item(id) => d.anchored_item_mut(id),
+            Painted::Item(id) => match d.find(id) {
+                Some(loc) => d.item_mut_at(&loc),
+                None => d.anchored_item_mut(id),
+            },
             Painted::Anchored { sel, id } => sel.object_mut(d)?.item.descendant_mut(id),
         }
     }
@@ -247,7 +249,7 @@ pub(crate) fn edit_painted(s: &mut Session, objects: &[Painted], f: impl Fn(&mut
 }
 
 fn changed(d: &Document, objects: &[Painted]) -> Value {
-    let anchored = objects.iter().any(|p| p.is_anchored(d));
+    let anchored = d.has_anchored_items() && objects.iter().any(|p| p.is_anchored(d));
     json!({"changed": objects.len(), "total": objects.len(), "target": if anchored { "anchored" } else { "object" }})
 }
 

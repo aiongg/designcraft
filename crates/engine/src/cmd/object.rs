@@ -440,11 +440,11 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let p2 = p.clone();
                 // A tint alone (the Swatches panel's Tint field) recolours strokes, it doesn't add one.
-                let which = ["tint", "ids", "id", "anchored", "content"];
+                let which = ["tint", "ids", "anchored", "content"];
                 let tint_only = p.as_object().is_some_and(|o| o.contains_key("tint") && o.keys().all(|k| which.contains(&k.as_str())));
                 let targets = super::paint::paint_targets(s, p, "object.stroke")?;
                 // Weight, type and the like stay the frame's, also with the image inside it selected.
-                let colours = p.get("swatch").is_some() || tint.is_some() || p.get("content") == Some(&json!(true));
+                let colours = str_param(p, "swatch").is_some() || tint.is_some() || p.get("content") == Some(&json!(true));
                 let objects = if colours { targets.stroked(&s.doc()?.doc)? } else { targets.objects };
                 super::paint::edit_painted(s, &objects, move |i| {
                     if tint_only && i.stroke.is_none() {
