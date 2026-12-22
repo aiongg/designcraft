@@ -486,6 +486,89 @@ fn a_group_whose_child_has_a_fill_shadow_is_an_effects_image() {
     assert!(image.union(alone) == image && image.area() > alone.area(), "the image reaches past the group by the child's shadow");
 }
 
+/// The PDF shows the shadow of a group inside a group where the canvas does, on the page itself and
+/// from its parent page.
+#[test]
+fn a_nested_groups_shadow_prints_from_the_page_and_from_its_parent() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 300, "height": 300, "facingPages": false})).unwrap();
+    for (kind, x) in [("doc", 30), ("parent", 180)] {
+        let frame = |s: &mut Session, r: [i32; 4]| {
+            let rect = [r[0] + x, r[1], r[2] + x, r[3]];
+            s.execute("frame.create", &json!({"spread": {"kind": kind, "index": 0}, "rect": rect})).unwrap()["id"].as_u64().unwrap()
+        };
+        let ids = [frame(&mut s, [0, 30, 50, 80]), frame(&mut s, [60, 30, 80, 50]), frame(&mut s, [0, 200, 20, 220])];
+        s.execute("object.fill", &json!({"swatch": "C=100 M=0 Y=0 K=0", "ids": ids})).unwrap();
+        let inner = s.execute("object.group", &json!({"ids": ids[..2]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("object.dropShadow", &json!({"ids": [inner], "on": true, "angle": 90, "distance": 40, "size": 0, "opacity": 1})).unwrap();
+        s.execute("object.group", &json!({"ids": [inner, ids[2]]})).unwrap();
+    }
+    let r = s.execute("file.exportPdf", &json!({})).unwrap();
+    assert!(r["warnings"].to_string().contains("2 object(s) with soft effects"), "{}", r["warnings"]);
+    let pdf = designcraft_render::render_pdf_page(&super::super::file::base64_decode(r["base64"].as_str().unwrap()), 0, 300).unwrap();
+    let d = &s.doc().unwrap().doc;
+    let canvas = designcraft_render::Renderer::new().render_page(d, &s.cache, 0, 1.0, false, &Default::default()).unwrap();
+    for x in [30, 180] {
+        for (dx, y, shadow) in [(25, 105, true), (70, 85, true), (25, 135, false), (70, 105, false), (10, 235, false)] {
+            let (x, y) = (x + dx, y);
+            let p = pdf.data()[(y * 300 + x) as usize];
+            let ink = |rgb: [u8; 3]| rgb.iter().map(|c| 255 - u32::from(*c)).sum::<u32>();
+            let page = 255 - p.a;
+            let printed = ink([p.r.saturating_add(page), p.g.saturating_add(page), p.b.saturating_add(page)]);
+            let c = canvas.pixel(x, y);
+            let shown = ink([c[0], c[1], c[2]]);
+            assert_eq!((printed > 400, shown > 400), (shadow, shadow), "shadow at ({x}, {y}): {printed} in the PDF, {shown} on the canvas");
+        }
+    }
+}
+
+/// Every page that shows a parent page's shadowed group shows one image of it instead, and no other
+/// page does: the same one while the group looks alike on them, its own when it holds the page's
+/// number. The image goes by the group's middle as the group does, though what prints lies elsewhere.
+#[test]
+fn each_page_shows_its_image_of_a_parent_pages_group() {
+    for numbered in [false, true] {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 300, "height": 300, "pages": 5, "facingPages": true})).unwrap();
+        let text = if numbered { designcraft_doc::story::PAGE_NUMBER.to_string() } else { "Same".into() };
+        let spread = json!({"kind": "parent", "index": 0});
+        let a = s.execute("frame.create", &json!({"spread": spread, "rect": [240, 40, 290, 80], "content": "text", "text": text})).unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let b = s.execute("frame.create", &json!({"spread": spread, "rect": [500, 40, 560, 80]})).unwrap()["id"].as_u64().unwrap();
+        let g = s.execute("object.group", &json!({"ids": [a, b]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("object.dropShadow", &json!({"ids": [g], "on": true, "distance": 8, "size": 4})).unwrap();
+        let g = designcraft_doc::ItemId(g);
+        s.edit(|d, _| {
+            // Only the text, on the left page, prints; the group's middle is on the right page.
+            d.item_mut(designcraft_doc::ItemId(b)).unwrap().hidden = true;
+            // The last page has the group overridden.
+            let (spread, page) = d.page_loc(4).unwrap();
+            std::sync::Arc::make_mut(&mut d.spreads[spread]).pages[page].overridden.push(g);
+            Ok(())
+        })
+        .unwrap();
+        let d = &s.doc().unwrap().doc;
+        let (fx, n) = super::rasterize_effects(d, &s.cache, &Default::default());
+        assert_eq!(n, 1, "one object, however many pages show it");
+        let fx = fx.unwrap();
+        let mut images = Vec::new();
+        for page in 0..5 {
+            let (spread, pi) = d.page_loc(page).unwrap();
+            let shown = |d: &designcraft_doc::Document| -> Vec<designcraft_doc::ItemId> {
+                d.shown_parent_items(designcraft_doc::SpreadRef::Doc(spread), pi).iter().map(|s| s.item.id).collect()
+            };
+            let (before, after) = (shown(d), shown(&fx));
+            assert_eq!(before.len(), after.len(), "page {page}, numbered {numbered}: {before:?}, then {after:?}");
+            assert!(!after.contains(&g), "page {page}: the image takes the group's place");
+            images.extend(after);
+        }
+        assert!(images.len() > 1, "several pages show the group");
+        let different: std::collections::HashSet<_> = images.iter().collect();
+        assert_eq!(different.len(), if numbered { images.len() } else { 1 });
+    }
+}
+
 /// Replacing a group that holds a frame of a threaded story would take the frame out of the
 /// thread, so the group stays as it is, as such a frame on its own does.
 #[test]

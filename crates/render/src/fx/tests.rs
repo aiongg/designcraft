@@ -51,6 +51,51 @@ fn spread_keeps_partial_opacity_apart_from_edge_coverage() {
     assert!((100..160).contains(&opaque[15 * w + 23]), "{}", opaque[15 * w + 23]);
 }
 
+/// Growth moves a straight edge by the radius to within a quarter of a pixel, whichever way the
+/// edge runs and wherever in a pixel it lies.
+#[test]
+fn spread_moves_a_straight_edge_by_its_radius() {
+    let (w, h) = (48usize, 48usize);
+    for degrees in [0.0, 7.0, 18.0, 33.0, 45.0, 71.0, 90.0, 200.0] {
+        let normal = Vec2::new(f64::to_radians(degrees).cos(), f64::to_radians(degrees).sin());
+        for shift in [0.0, 0.25, 0.5, 0.85] {
+            // How far a point lies outside the edge, which runs 11 to 10 pixels off the middle.
+            let out = |x: f64, y: f64| (Vec2::new(x, y) - Vec2::new(24.0, 24.0)).dot(normal) + 11.0 - shift;
+            let covered = |x: usize, y: usize| {
+                let hits =
+                    (0..256).filter(|i| out(x as f64 + (f64::from(i % 16) + 0.5) / 16.0, y as f64 + (f64::from(i / 16) + 0.5) / 16.0) < 0.0).count();
+                (hits as f64 / 256.0 * 255.0).round() as u8
+            };
+            let shape: Vec<u8> = (0..w * h).map(|i| covered(i % w, i / w)).collect();
+            for radius in [1.3, 3.0, 10.4] {
+                let grown = dilate(&shape, w, h, radius);
+                // Clear of the image's sides, where the shape is cut off.
+                for (x, y) in (8..40).flat_map(|y| (8..40).map(move |x| (x, y))) {
+                    let want = (radius - out(x as f64 + 0.5, y as f64 + 0.5) + 0.5).clamp(0.0, 1.0);
+                    let got = f64::from(grown[y * w + x]) / 255.0;
+                    assert!((got - want).abs() < 0.25, "{degrees} degrees, shift {shift}, radius {radius}, ({x}, {y}): {got:.2}, not {want:.2}");
+                }
+            }
+        }
+    }
+}
+
+/// A half-transparent shape keeps its opacity as it grows while an opaque one is near it but
+/// farther than the growth: an opaque pixel past the radius along a diagonal doesn't count.
+#[test]
+fn spread_takes_a_shapes_level_from_within_its_radius() {
+    let (w, h, r) = (60usize, 60usize, 12.0);
+    let level = |opaque: (usize, usize)| {
+        let mut shape = vec![0; w * h];
+        shape[20 * w + 20] = 100;
+        shape[opaque.1 * w + opaque.0] = 200;
+        // Left of the half-transparent pixel, away from the other.
+        dilate(&shape, w, h, r)[20 * w + 15]
+    };
+    assert_eq!(level((31, 31)), 100, "15.6 pixels away, within the square of the radius");
+    assert_ne!(level((31, 20)), 100, "11 pixels away");
+}
+
 #[test]
 fn a_wide_blur_is_drawn_offscreen_at_a_lower_resolution() {
     let object = Rect::new(150.0, 150.0, 350.0, 350.0);

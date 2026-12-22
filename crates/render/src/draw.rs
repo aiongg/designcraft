@@ -77,8 +77,8 @@ pub(crate) fn wanted_images(f: &Frame, sr: SpreadRef, out: &mut Vec<images::Want
     each_top_item(f.doc, sr, f.opts, |it, parent, _| wanted_in(f, it, parent, 0, 0.0, out));
 }
 
-/// `reach`: how far (spread space) the shadows and glows of the groups around `it` extend what
-/// shows of it, as their silhouette passes draw it with the visible area widened by that.
+/// `reach`: how far (spread space) the effects of the groups around `it` extend what shows of it,
+/// as their silhouette passes draw it with the visible area widened by that.
 fn wanted_in(f: &Frame, it: &Item, parent: Affine, depth: usize, reach: f64, out: &mut Vec<images::Want>) {
     // As deep as draw_item draws.
     if depth >= 64 || it.hidden || f.opts.hidden.contains(&it.id) || f.opts.printing_only && it.nonprinting {
@@ -86,8 +86,11 @@ fn wanted_in(f: &Frame, it: &Item, parent: Affine, depth: usize, reach: f64, out
     }
     let xf = parent * it.xf;
     if !it.children().is_empty() && !it.has_nested_items() {
-        let own =
-            if it.any_effects() && f.opts.quality != DisplayQuality::Fast { fx::outset_scaled(it, fx::max_scale(xf).unwrap_or(1.0)) } else { 0.0 };
+        let own = if it.any_effects() && f.opts.quality != DisplayQuality::Fast {
+            fx::outset_scaled(it, fx::max_scale(xf).unwrap_or(1.0)).max(fx::inner_spread(&it.effects))
+        } else {
+            0.0
+        };
         for c in it.shown_children() {
             wanted_in(f, c, xf, depth + 1, reach + own, out);
         }
@@ -207,14 +210,20 @@ impl Renderer {
         // Drop shadow, outer glow and a bevel's bands outside the shape: cast by the group's objects
         // together, unless they lie too far outside the view to reach it. Not in a layer of their
         // own: they blend with what is behind the group, whether its objects are isolated or not.
-        let mut below = f.opts.quality != DisplayQuality::Fast && !self.bare && fx::casts_below(&it.effects);
+        let e = &it.effects;
+        let drawn = f.opts.quality != DisplayQuality::Fast && !self.bare;
+        let mut below = drawn && fx::casts_below(e);
+        let inside = drawn && fx::has_inner(e);
+        let reach = if below || inside { fx::group_reach(it, xf) } else { designcraft_geom::Rect::ZERO };
+        // A group has no path of its own: the grain of its effects starts at the corner of its objects' box.
+        let bp = it.feather_bounds().to_path(0.1);
+        let who = fx::Caster { it, bp: &bp, xf, page };
+        let inside = inside && rect_overlaps(reach, f.visible);
         if below {
-            let reach = fx::group_reach(it, xf);
             let outset = fx::outset_scaled(it, fx::max_scale(xf).unwrap_or(1.0));
             below = rect_overlaps(reach.inflate(outset, outset), f.visible);
             if below {
-                let bp = it.path.to_bezpath();
-                self.draw_below(ctx, f, fx::Caster { it, bp: &bp, xf, page }, reach);
+                self.draw_below(ctx, f, who, reach);
             }
         }
         // Gradient feather: the group's objects drawn together, then faded as one.
@@ -229,6 +238,10 @@ impl Renderer {
             ctx.push_layer(None, None, None, None, None);
         }
         self.draw_children(ctx, f, it, xf, page);
+        // Inner shadow, inner glow, satin and bevel: over the objects, inside what they paint together.
+        if inside {
+            self.draw_group_inner(ctx, f, who, reach);
+        }
         if feather {
             fx::gradient_feather_mask(ctx, f, it, xf);
         }
