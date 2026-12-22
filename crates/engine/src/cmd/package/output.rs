@@ -12,7 +12,7 @@ pub(super) fn path_error(path: &Path, message: impl std::fmt::Display) -> Engine
     EngineError::Other(format!("{}: {message}", path.display()))
 }
 
-fn is_redirect(metadata: &Metadata) -> bool {
+pub(super) fn is_redirect(metadata: &Metadata) -> bool {
     // Rust reports Windows name-surrogate reparse points (including directory junctions) as
     // symlinks, while leaving non-redirecting reparse metadata such as cloud placeholders alone.
     metadata.file_type().is_symlink()

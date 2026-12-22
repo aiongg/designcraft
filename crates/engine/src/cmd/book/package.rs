@@ -15,7 +15,7 @@ use crate::cmd::package::job::{BookFile, Held, Member, OpenDocument, base_name};
 use crate::cmd::package::options::{Contents, Options};
 use crate::cmd::package::{INVENTORY, PackageJob, run_or_defer};
 use crate::cmd::preflight::{Kept, Profiles, in_window};
-use crate::cmd::{LinkListChecks, bad, list_document_links};
+use crate::cmd::{bad, list_document_links};
 use crate::{DocState, EngineError, Result, Session};
 
 const CMD: &str = "book.package";

@@ -67,7 +67,7 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_f64().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| bad(ID, "`inkLimit`: a percentage"))? as f32),
     };
-    let flattens = crate::cmd::export::flatten_ppi(ID, p)?.is_some();
+    let flattens = crate::cmd::export::flatten_settings(s, ID, p)?.is_some();
     let standard = match crate::cmd::str_param(p, "standard") {
         Some(name) => Standard::parse(name).ok_or_else(|| bad(ID, format!("unknown standard `{name}`")))?,
         None => Standard::None,

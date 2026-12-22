@@ -22,7 +22,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let p = &settings(s, CHECK, p)?;
             let separations = ColorMode::resolve(CHECK, p)? == ColorMode::Separations;
             let (dpi, spreads) = (plate_resolution(CHECK, p)?, bool_opt(CHECK, p, "spreads", false)?);
-            let errors = crate::cmd::preflight::check(s, 150.0).iter().filter(|issue| issue.severity == "error").count();
+            let errors = crate::cmd::preflight::check_active(s)?.iter().filter(|issue| issue.severity == "error").count();
             Ok(json!({"items": checklist(&s.doc()?.doc, Job { separations, spreads, dpi, errors })}))
         }),
         cmd!(query "trap.estimate", "Trapping Memory Estimate", [], None,
