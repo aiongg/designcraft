@@ -8,13 +8,14 @@ use serde_json::{Value, json};
 use super::{bad, chapter, identity, load_in, member_name, no_book, refuse_unavailable, str_param, targets, within_batch_limit};
 use crate::cmd::export::jobs::{Step, step};
 use crate::cmd::file::{idml_losses_json, idml_losses_text};
-use crate::io::Staged;
+use crate::io::{Staged, WriteTarget};
 use crate::{EngineError, Result, Session};
 
 const ID: &str = "book.exportIdml";
 
-/// Every file is made and kept aside before the first one is put in the folder, so a refusal, a
-/// document that fails or a cancel leaves the folder as it was.
+/// Every file is made and kept aside before the first one is put in the folder, and all are put
+/// there or none, so a refusal, a document that fails, a file that can't be replaced or a cancel
+/// leaves the folder as it was.
 pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
     let flag = |key: &str| p.get(key).and_then(Value::as_bool);
     let dir = str_param(p, "dir").filter(|d| !d.trim().is_empty()).ok_or_else(|| bad(ID, "missing `dir`, the folder for the files"))?;
@@ -30,14 +31,23 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
     refuse_unavailable(s, ID, &documents, "exporting")?;
     // A document that is not exported may be out of reach.
     let paths: Vec<Option<String>> = b.documents.iter().map(|stored| chapter(b, stored).ok()).collect();
-    let open: Vec<(PathBuf, bool)> = s.docs.iter().filter_map(|d| Some((identity(d.path.as_deref()?).ok()?, d.is_dirty()))).collect();
+    let open: Vec<(WriteTarget, bool)> = s.docs.iter().filter_map(|d| Some((source(d.path.as_deref()?)?, d.is_dirty()))).collect();
     refuse_own_files(paths.iter().flatten(), &open, &files)?;
     if flag("overwrite") != Some(true) {
-        let clashes: Vec<String> = files.iter().filter(|f| crate::io::exists(f)).map(|f| name_of(f)).collect();
+        let mut clashes = Vec::new();
+        for file in &files {
+            if crate::io::would_replace(file).map_err(EngineError::Other)? {
+                clashes.push(name_of(file));
+            }
+        }
         if !clashes.is_empty() {
             let (exist, them) = if clashes.len() == 1 { ("exists", "it") } else { ("exist", "them") };
             return Err(bad(ID, format!("{} already {exist} in {dir}; pass overwrite to replace {them}", clashes.join(", "))));
         }
+    }
+    // Before the documents are read: a book can take minutes.
+    for file in &files {
+        crate::io::check_replaceable(file).map_err(EngineError::Other)?;
     }
 
     let mut warnings = Vec::new();
@@ -52,7 +62,7 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
         let Some((path, name)) = paths.get(index).and_then(Option::as_ref).zip(b.documents.get(index).map(|stored| member_name(stored))) else {
             continue;
         };
-        if identity(path).is_ok_and(|id| open.iter().any(|(open, dirty)| *dirty && *open == id)) {
+        if identity(path).is_ok_and(|id| open.iter().any(|(open, dirty)| *dirty && open.path == id)) {
             warnings.push(format!("{name} has unsaved changes; the export uses the saved file"));
         }
         // The document's own fonts, for this export.
@@ -78,10 +88,7 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
         }));
     }
     step(Step::Finishing)?;
-    crate::io::create_dir_all(dir).map_err(EngineError::Other)?;
-    for (done, file) in staged.into_iter().enumerate() {
-        file.put().map_err(|e| EngineError::Other(format!("{e} ({done} of {} files were written)", files.len())))?;
-    }
+    crate::io::put_all(Path::new(dir), staged).map_err(EngineError::Other)?;
     Ok(json!({"dir": dir, "files": written, "warnings": warnings}))
 }
 
@@ -107,15 +114,28 @@ pub fn book_idml_files(s: &Session, p: &Value) -> Result<Vec<PathBuf>> {
     planned(s, p, Path::new(dir)).map(|(_, files)| files)
 }
 
-/// `overwrite` replaces earlier exports, never a document of the book or an open one.
-fn refuse_own_files<'a>(chapters: impl Iterator<Item = &'a String>, open: &[(PathBuf, bool)], files: &[PathBuf]) -> Result<()> {
-    let sources: Vec<PathBuf> = chapters.filter_map(|c| identity(c).ok()).chain(open.iter().map(|(id, _)| id.clone())).collect();
+/// `overwrite` replaces earlier exports, never a document of the book or an open one. Where that
+/// can't be told of a file that is there, the export is refused.
+fn refuse_own_files<'a>(chapters: impl Iterator<Item = &'a String>, open: &[(WriteTarget, bool)], files: &[PathBuf]) -> Result<()> {
+    let chapters: Vec<WriteTarget> = chapters.filter_map(|c| source(c)).collect();
     for file in files {
-        if crate::io::canonicalize(file).is_ok_and(|id| sources.contains(&id)) {
+        if !crate::io::would_replace(file).map_err(EngineError::Other)? {
+            continue;
+        }
+        let target = crate::io::write_target(file).map_err(EngineError::Other)?;
+        let is = |own: &WriteTarget| own.path == target.path || crate::io::same_existing_write_file(own, &target);
+        if chapters.iter().chain(open.iter().map(|(own, _)| own)).any(is) {
             return Err(bad(ID, format!("{} is a document of the book or open; choose another folder", name_of(file))));
         }
     }
     Ok(())
+}
+
+/// The file at `path` for a comparison with the files to write. A document saved in a write root
+/// need not be in a read root.
+fn source(path: &str) -> Option<WriteTarget> {
+    let readable = identity(path).ok().map(|path| WriteTarget { path, existed: true });
+    readable.or_else(|| crate::io::write_target(path).ok())
 }
 
 fn name_of(file: &Path) -> String {
@@ -173,6 +193,11 @@ mod tests {
         s.execute("hyphenation.addException", &json!({"word": "ex~ample"})).unwrap();
         s.execute("file.save", &json!({})).unwrap();
         refused(&mut s, json!({"overwrite": true}), "c.designcraft: IDML does not keep 1 hyphenation exception");
+        // A file that can't be replaced stops the export before any other is.
+        std::fs::create_dir_all(out.join("c.idml/inside")).unwrap();
+        let e = s.execute(ID, &json!({"dir": out, "overwrite": true, "allowLoss": true})).unwrap_err().to_string();
+        assert!(e.contains("c.idml") && std::fs::read(out.join("a.idml")).unwrap() == b"mine", "{e}");
+        std::fs::remove_dir_all(out.join("c.idml")).unwrap();
         std::fs::remove_file(dir.path().join("b.designcraft")).unwrap();
         refused(&mut s, json!({"overwrite": true, "allowLoss": true}), "b.designcraft is missing");
         assert!(!names(dir.path()).iter().any(|n| n.starts_with(".designcraft-export")), "{:?}", names(dir.path()));
