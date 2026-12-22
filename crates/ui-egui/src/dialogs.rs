@@ -5004,11 +5004,10 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 }
             };
             let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
-            app.status(
-                crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
-                    .replace("{count}", &r["pages"].to_string())
-                    .replace("{printer}", printer),
-            );
+            let said = crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
+                .replace("{count}", &r["pages"].to_string())
+                .replace("{printer}", printer);
+            app.status(app.with_hidden_note(&said, &r));
             Ok(r)
         }
         "printBooklet" => {
@@ -5043,11 +5042,10 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 }
             };
             let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
-            app.status(
-                crate::i18n::tr(&app.ui.language, "Sent {count} sheet(s) to {printer}")
-                    .replace("{count}", &r["sheets"].to_string())
-                    .replace("{printer}", printer),
-            );
+            let said = crate::i18n::tr(&app.ui.language, "Sent {count} sheet(s) to {printer}")
+                .replace("{count}", &r["sheets"].to_string())
+                .replace("{printer}", printer);
+            app.status(app.with_hidden_note(&said, &r));
             Ok(r)
         }
         "epubExport" => {

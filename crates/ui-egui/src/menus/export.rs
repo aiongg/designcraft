@@ -154,8 +154,10 @@ fn write_image_files(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     let r = write_images(app, cmd, params, &path)?;
     let files = r["files"].as_array().map_or(0, Vec::len);
     let msg = crate::i18n::tr(&app.ui.language, "Exported {count} image file(s)").replace("{count}", &files.to_string());
-    app.status(msg);
     show_export_warnings(app, &path, &r);
+    if r["warnings"].as_array().is_none_or(Vec::is_empty) {
+        app.status(app.with_hidden_note(&msg, &r));
+    }
     Ok(r)
 }
 
@@ -186,7 +188,7 @@ fn write_images(app: &mut DesignApp, cmd: &str, params: Value, path: &str) -> Re
         w(&name, &bytes)?;
         files.push(json!({"path": name, "page": image["page"], "pages": image["pages"], "bytes": bytes.len()}));
     }
-    Ok(json!({"files": files, "pages": r["pages"], "warnings": r["warnings"]}))
+    Ok(keep_skipped(json!({"files": files, "pages": r["pages"], "warnings": r["warnings"]}), &r))
 }
 
 /// Export IDML: native paths go through the engine's checked writer; the web
@@ -446,7 +448,7 @@ pub(super) fn export_pdf_named(app: &mut DesignApp, p: &Value, remember_name: bo
     if remember_name {
         app.remember_pdf_export_name(&path);
     }
-    let out = json!({"path": path, "bytes": bytes.len(), "pages": r["pages"], "warnings": r["warnings"]});
+    let out = keep_skipped(json!({"path": path, "bytes": bytes.len(), "pages": r["pages"], "warnings": r["warnings"]}), &r);
     show_export_warnings(app, &path, &out);
     Ok(out)
 }
