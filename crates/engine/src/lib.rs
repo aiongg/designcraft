@@ -115,6 +115,10 @@ pub struct DocState {
     /// no verified baseline must use Save As rather than trusting the current disk contents.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) disk_version: Option<disk_version::DiskVersion>,
+    /// The version of its file that holds `saved_doc`: the one it was read from, looked at before the read, or written
+    /// to. A copy or an export written over the file leaves it, since `saved_doc` isn't what they wrote.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) saved_stamp: Option<disk_version::FileStamp>,
     /// Names the document state for caches keyed `(uid, revision)` (see
     /// [`DocState::bump_revision`]).
     pub revision: u64,
@@ -254,6 +258,8 @@ impl DocState {
             path,
             #[cfg(not(target_arch = "wasm32"))]
             disk_version: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            saved_stamp: None,
             revision,
             saved_revision: revision,
             active_layer,
@@ -402,6 +408,8 @@ impl DocState {
             path: self.path.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             disk_version: self.disk_version.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            saved_stamp: self.saved_stamp,
             revision: self.revision,
             saved_revision: self.saved_revision,
             saved_doc: self.saved_doc.clone(),
@@ -838,10 +846,11 @@ impl Default for Prefs {
     }
 }
 
-/// Journaled commands that run on the button preview (`button_runtime`), beside the document: they
-/// change neither the document nor its selection.
+/// Journaled commands that change neither the document nor its selection, and leave a preview, a
+/// text composition and a gesture as they are: those that run on the button preview
+/// (`button_runtime`), and Preflight Book, which checks what the windows show.
 fn runs_beside_document(id: &str) -> bool {
-    matches!(id, "button.press" | "button.resetPreview")
+    matches!(id, "button.press" | "button.resetPreview" | "book.preflight")
 }
 
 pub struct Session {
@@ -945,6 +954,9 @@ pub struct Session {
     /// its length or modified time changes.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) book_members: std::collections::HashMap<std::path::PathBuf, cmd::book::MemberInfo>,
+    /// What `book.list` last said of each member's preflight, made again only for a member that changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) book_rows: cmd::book::preflight::Rows,
     /// Content Collector conveyor: collected objects as snippets (name, bytes).
     pub conveyor: Vec<(String, Vec<u8>)>,
     /// New Document's Preview: the preview document's uid and the uid of the document that was
@@ -1035,6 +1047,8 @@ impl Session {
             pending_book_toc: None,
             #[cfg(not(target_arch = "wasm32"))]
             book_members: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            book_rows: Default::default(),
             untitled: 0,
             new_document_preview: None,
             user_dictionaries: Arc::default(),

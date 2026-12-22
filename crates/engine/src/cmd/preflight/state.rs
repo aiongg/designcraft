@@ -40,7 +40,7 @@ pub struct PreflightPrefs {
     pub enable_for_all: bool,
     /// The most issues of each kind the panel lists; `None` lists them all.
     pub row_limit: Option<u32>,
-    /// Whether the Export PDF, Print, Print Booklet and Package dialogs tell of errors before they go on.
+    /// Whether a document's Export PDF, Print, Print Booklet and Package dialogs tell of errors before they go on.
     pub check_before_output: bool,
 }
 
@@ -374,7 +374,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             unembed
         ),
         cmd!(noundo "preflight.options", "Preflight Options", [], None,
-            "{workingProfile?: string|null, embedWorking?: bool, onOpen?: useEmbedded|useWorking, layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool, enableForAll?: bool, rowLimit?: 1-10000|null, checkBeforeOutput?: bool} → the options as stored; without parameters it only reads them. `workingProfile`: a built-in or a user profile, null for [Basic]; `embedWorking`: new documents keep a copy of it; `onOpen`: which profile a document opens with; `layers`, `nonPrinting`, `pasteboard`: the objects checked; `enableForAll`: whether documents opened or created later are checked while they are edited; `rowLimit`: the most issues of each kind the panel lists, null for all; `checkBeforeOutput`: whether the Export PDF, Print, Print Booklet and Package dialogs tell of errors before they go on (a command takes `preflight` instead)",
+            "{workingProfile?: string|null, embedWorking?: bool, onOpen?: useEmbedded|useWorking, layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool, enableForAll?: bool, rowLimit?: 1-10000|null, checkBeforeOutput?: bool} → the options as stored; without parameters it only reads them. `workingProfile`: a built-in or a user profile, null for [Basic]; `embedWorking`: new documents keep a copy of it; `onOpen`: which profile a document opens with; `layers`, `nonPrinting`, `pasteboard`: the objects checked; `enableForAll`: whether documents opened or created later are checked while they are edited; `rowLimit`: the most issues of each kind the panel lists, null for all; `checkBeforeOutput`: whether the Export PDF, Print, Print Booklet and Package dialogs tell of errors before they go on (the Book panel's Export PDF… does not: book.preflight checks a book; a command takes `preflight` instead)",
             always, options),
     ]
 }

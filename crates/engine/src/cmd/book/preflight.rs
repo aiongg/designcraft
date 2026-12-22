@@ -5,23 +5,27 @@
 //! thread; [`store`] and [`finish`] put its results in the book that is still open. `book.preflight`
 //! does all of it at once.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
 
 use designcraft_compose::Cache;
 use designcraft_doc::presets::same_name;
 use designcraft_doc::{Document, UserDictionaries};
 use serde_json::{Value, json};
 
-use super::{Book, MAX_BATCH_CHAPTERS, chapter, identity, load_in, member_name, member_status, no_book, real_location, regular_file, targets};
+use super::{
+    Book, MAX_BATCH_CHAPTERS, MemberStatus, chapter, identity, load_in, member_name, member_status, no_book, real_location, regular_file, targets,
+};
 use crate::cmd::preflight::report::{Format, Found, Part, Report, profile_fact, scope_facts, utc};
-use crate::cmd::preflight::{Gate, Issue, Kept, Profiles, Resolved, Scope, counts, full_check_with, in_window, profile_json, scope_params};
+use crate::cmd::preflight::{DocPreflight, Gate, Issue, Kept, PreflightPrefs, Profiles, Resolved, Scope, counts, full_check_with, in_window, profile_json, scope_params};
 use crate::cmd::{LinkListChecks, bad};
+use crate::disk_version::FileStamp;
 use crate::file_access::AutomationRoots;
+use crate::preflight_profile::PreflightProfile;
+use crate::presets::PresetKind;
 use crate::{DocState, EngineError, FontScope, Result, Session};
 
 const CMD: &str = "book.preflight";
@@ -32,53 +36,68 @@ const STOPPED: &str = "the preflight was stopped before this document";
 /// Documents a refusal names before "and N more".
 const NAMED: usize = 10;
 
-/// A file as the member cache tells one version of it from another.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Stamp {
-    len: u64,
-    modified: Option<SystemTime>,
+/// What the file system says of a member's file.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum OnDisk {
+    Is(FileStamp),
+    Gone,
+    /// This session may not look at it, and why.
+    Refused(String),
 }
 
-impl Stamp {
-    /// `None` when there is no file at `path` this session may read.
-    fn of(path: &str) -> Option<Self> {
-        crate::io::file_metadata(path).map(|m| Stamp { len: m.len(), modified: m.modified().ok() })
+impl OnDisk {
+    fn of(path: &str) -> Self {
+        match crate::file_access::check_read(path) {
+            Err(why) => OnDisk::Refused(format!("{path}: {why}")),
+            Ok(()) => FileStamp::of(path).map_or(OnDisk::Gone, OnDisk::Is),
+        }
+    }
+
+    /// [`OnDisk::of`] from what `book.list` found already.
+    pub(super) fn probed(status: &MemberStatus, stamp: Option<FileStamp>) -> Self {
+        match (status, stamp) {
+            (MemberStatus::Refused(why), _) => OnDisk::Refused(why.clone()),
+            (_, Some(stamp)) => OnDisk::Is(stamp),
+            (_, None) => OnDisk::Gone,
+        }
     }
 }
 
-/// What a result was made from.
-#[derive(Clone, Copy, Debug)]
-enum Source {
-    /// Nothing: the stored path names no file that may be opened, so none is looked at.
-    Refused,
-    /// The member's file; `None`: there was none.
-    File(Option<Stamp>),
-    /// The document open in this session. `file` is its file, when it held the same.
-    Open { uid: u64, revision: u64, file: Option<Stamp> },
+/// The names of what a document holds. A result is about the content it was made from, so it holds
+/// for a member while the member's content has one of the same names, however it changed hands:
+/// opened, closed, saved, saved elsewhere, moved in the book.
+#[derive(Clone, Debug, PartialEq)]
+struct Content {
+    /// A state of an open document: its uid and revision.
+    window: Option<(u64, u64)>,
+    /// A version of the file. An open document has the name of the version it was read from or saved
+    /// as, and only without unsaved changes; what the file holds by now is another matter.
+    file: Option<OnDisk>,
 }
 
-impl Source {
-    /// Whether the member at `path`, open as `open`, is still what was checked. A document opened
-    /// after the check and not changed is.
-    fn holds(self, path: &str, open: Option<&DocState>) -> bool {
-        let file = match self {
-            Source::Refused => return true,
-            Source::Open { uid, revision, .. } if open.is_some_and(|st| st.uid == uid) => {
-                return open.is_some_and(|st| st.revision == revision);
-            }
-            Source::Open { file: None, .. } => return false,
-            Source::Open { file, .. } | Source::File(file) => file,
-        };
-        open.is_none_or(|st| !st.is_dirty()) && Stamp::of(path) == file
+impl Content {
+    fn open(st: &DocState) -> Self {
+        Content { window: Some((st.uid, st.revision)), file: st.saved_stamp.filter(|_| !st.is_dirty()).map(OnDisk::Is) }
+    }
+
+    fn closed(file: OnDisk) -> Self {
+        Content { window: None, file: Some(file) }
+    }
+
+    fn is(&self, now: &Content) -> bool {
+        (self.window.is_some() && self.window == now.window) || (self.file.is_some() && self.file == now.file)
     }
 }
 
 /// What was found in one document.
 #[derive(Clone, Debug)]
 pub struct Checked {
-    /// The member's file, by which its result stays with it when the book's order changes.
-    file: String,
-    source: Source,
+    /// The document's place in the run.
+    at: usize,
+    /// What was looked at; `None`: nothing, so no change can make the reason in `found` untrue.
+    content: Option<Content>,
+    /// It was checked as it was open.
+    live: bool,
     /// The errors and warnings, or why the document was not checked.
     found: std::result::Result<(usize, usize), String>,
     profile: Option<Resolved>,
@@ -86,9 +105,8 @@ pub struct Checked {
 }
 
 impl Checked {
-    /// The errors and warnings; `None` when the document was not checked.
-    pub fn counts(&self) -> Option<(usize, usize)> {
-        self.found.as_ref().ok().copied()
+    fn not_yet(at: usize, why: &str) -> Self {
+        Checked { at, content: None, live: false, found: Err(why.to_owned()), profile: None, kept: Kept::default() }
     }
 }
 
@@ -99,9 +117,13 @@ pub struct BookPreflight {
     /// The profile every document is checked with; `None`: each one's own.
     profile: Option<Resolved>,
     scope: Scope,
-    /// The files to check, in book order, and whether each path is refused.
-    files: Vec<(String, bool)>,
-    results: Vec<Checked>,
+    /// The files to check, each as the book names it, with its place in `results`. A file the book
+    /// has under two names has one place.
+    files: HashMap<String, usize>,
+    /// In book order; `None` until the document is checked.
+    results: Vec<Option<Checked>>,
+    /// The run writes a report when it has checked the last document.
+    report: bool,
     /// When it ended, in seconds after 1970; `None` while it runs.
     finished: Option<i64>,
     stopped: bool,
@@ -109,7 +131,7 @@ pub struct BookPreflight {
 
 impl BookPreflight {
     fn of(&self, file: &str) -> Option<&Checked> {
-        self.results.iter().find(|c| c.file == file)
+        self.results.get(*self.files.get(file)?)?.as_ref()
     }
 }
 
@@ -120,7 +142,7 @@ struct OpenMember {
     cache: Arc<Cache>,
     /// Keeps the document's own fonts loaded should it be closed during the run.
     _fonts: Option<Arc<FontScope>>,
-    source: Source,
+    content: Content,
     profile: Resolved,
 }
 
@@ -159,6 +181,8 @@ pub struct BookRun {
     roots: Option<Arc<AutomationRoots>>,
     links: LinkListChecks,
     members: Vec<Member>,
+    /// [`BookPreflight::files`], until the run is registered.
+    files: HashMap<String, usize>,
     next: usize,
     report: Option<ReportFile>,
 }
@@ -184,7 +208,8 @@ impl BookRun {
 
     /// Checks the next document; `None` after the last. One that can't be checked is a result too.
     pub fn check_next(&mut self) -> Option<Checked> {
-        let member = self.members.get(self.next)?;
+        let at = self.next;
+        let member = self.members.get(at)?;
         self.next += 1;
         let (one, scope, profiles, links) = (self.profile.as_ref(), self.scope, &self.profiles, &mut self.links);
         let dictionaries = &self.dictionaries;
@@ -199,13 +224,22 @@ impl BookRun {
             }
             n
         };
-        let mut out = Checked { file: member.file.clone(), source: Source::Refused, found: Err(String::new()), profile: None, kept: Kept::default() };
+        let mut out = Checked::not_yet(at, "");
         out.found = crate::file_access::confine(self.roots.as_ref(), || {
             if let Some(why) = &member.refused {
                 return Err(why.clone());
             }
-            // Taken before the file is read: one that changes meanwhile no longer matches its result.
-            out.source = member.open.as_ref().map_or_else(|| Source::File(Stamp::of(&member.file)), |open| open.source);
+            match &member.open {
+                Some(open) => {
+                    out.live = true;
+                    out.content = Some(open.content.clone());
+                }
+                // Looked at before the file is read: one that changes meanwhile no longer matches its result.
+                None => match OnDisk::of(&member.file) {
+                    OnDisk::Refused(why) => return Err(why),
+                    now => out.content = Some(Content::closed(now)),
+                },
+            }
             let checked = catch_unwind(AssertUnwindSafe(|| match &member.open {
                 Some(open) => {
                     out.kept = Kept::of(&open.doc);
@@ -233,7 +267,7 @@ impl BookRun {
             }
         });
         if let Some(report) = &mut self.report {
-            report.add(&member.name, &out, listed);
+            report.add(member, &out, listed);
         }
         Some(out)
     }
@@ -313,12 +347,12 @@ impl ReportFile {
         }))
     }
 
-    fn add(&mut self, name: &str, checked: &Checked, found: Option<Found>) {
-        let mut facts = vec![fact("File", checked.file.as_str())];
+    fn add(&mut self, member: &Member, checked: &Checked, found: Option<Found>) {
+        let mut facts = vec![fact("File", member.file.as_str())];
         if let Some(used) = &checked.profile {
             facts.push(fact("Profile", profile_fact(used)));
         }
-        if matches!(checked.source, Source::Open { .. }) {
+        if checked.live {
             facts.push(fact("Checked", "as it is open, with its unsaved changes"));
         }
         match &checked.found {
@@ -333,7 +367,7 @@ impl ReportFile {
             Err(why) => facts.push(fact("Not checked", why.as_str())),
         }
         let found = found.filter(|_| checked.found.is_ok());
-        self.parts.push(Part { heading: Some(name.to_owned()), facts, found });
+        self.parts.push(Part { heading: Some(member.name.clone()), facts, found });
     }
 
     /// The report on `asked` documents. `stopped`: the first document a stopped run did not reach.
@@ -383,26 +417,15 @@ fn read_member(path: &str, dictionaries: &Arc<UserDictionaries>) -> std::result:
     Ok((d, fonts))
 }
 
-/// The key of the member stored as `stored`: its file, or the path as stored when that names none.
-fn member_file(b: &Book, stored: &str) -> String {
-    chapter(b, stored).unwrap_or_else(|_| stored.to_owned())
-}
-
-/// The session's open documents by the file each one is.
-fn open_documents(s: &Session) -> Vec<(PathBuf, &DocState)> {
-    s.documents().iter().filter_map(|st| Some((identity(st.path.as_deref()?).ok()?, st))).collect()
-}
-
-fn open_at<'a>(open: &[(PathBuf, &'a DocState)], file: &str) -> Option<&'a DocState> {
-    if open.is_empty() {
-        return None;
-    }
-    let file = identity(file).ok()?;
-    open.iter().find(|(path, _)| *path == file).map(|(_, st)| *st)
+/// The session's open documents by the file each one is; the first one for a file open twice.
+pub(super) fn open_documents(s: &Session) -> HashMap<PathBuf, &DocState> {
+    s.documents().iter().rev().filter_map(|st| Some((identity(st.path.as_deref()?).ok()?, st))).collect()
 }
 
 /// Starts `book.preflight` with parameters `p`: refuses what can't run, then makes it the book's
 /// latest preflight, with no results yet.
+///
+/// A run that writes a report is never replaced: whoever asked for the report would not get it.
 pub fn begin(s: &mut Session, p: &Value) -> Result<BookRun> {
     let documents = targets(s.book.as_ref().ok_or_else(no_book)?, p, CMD)?;
     let profiles = Profiles::of(s);
@@ -418,15 +441,41 @@ pub fn begin(s: &mut Session, p: &Value) -> Result<BookRun> {
     };
     let scope = scope_params(CMD, p, s.prefs.preflight.scope())?;
     let report = ReportFile::read(s, s.book.as_ref().ok_or_else(no_book)?, p)?;
+    if going_on(s).is_some_and(|r| r.report) {
+        return Err(EngineError::Other("a preflight of this book that writes a report is running; wait for it, or cancel it in the Book panel".into()));
+    }
     let mut run = start(s, CMD, &documents, profile, scope, profiles, true)?;
     run.report = report;
+    register(s, &mut run);
     Ok(run)
 }
 
-/// Starts a run over `documents`. `live`: a member open in the session is checked as it is there,
-/// not as its file is.
+/// The book's preflight that has not ended.
+fn going_on(s: &Session) -> Option<&BookPreflight> {
+    s.book.as_ref()?.preflight.as_deref().filter(|r| r.finished.is_none())
+}
+
+/// Makes `run` the book's latest preflight, with no results yet.
+fn register(s: &mut Session, run: &mut BookRun) {
+    let record = BookPreflight {
+        run: run.id,
+        profile: run.profile.clone(),
+        scope: run.scope,
+        files: std::mem::take(&mut run.files),
+        results: run.members.iter().map(|_| None).collect(),
+        report: run.report.is_some(),
+        finished: None,
+        stopped: false,
+    };
+    if let Some(b) = s.book.as_mut() {
+        b.preflight = Some(Arc::new(record));
+    }
+}
+
+/// A run over `documents`. `live`: a member open in the session is checked as it is there, not as
+/// its file is.
 fn start(
-    s: &mut Session,
+    s: &Session,
     cmd: &str,
     documents: &[usize],
     profile: Option<Resolved>,
@@ -442,28 +491,34 @@ fn start(
     if documents.len() > MAX_BATCH_CHAPTERS {
         return Err(bad(cmd, format!("a book preflight checks at most {MAX_BATCH_CHAPTERS} documents")));
     }
-    let open = if live { open_documents(s) } else { Vec::new() };
-    // A file the book lists twice is checked once.
-    let mut seen = HashSet::new();
+    let open = if live { open_documents(s) } else { HashMap::new() };
+    // A file the book lists twice, under one name or two, is checked once.
+    let mut places = HashMap::new();
+    let mut files = HashMap::with_capacity(documents.len());
     let mut members = Vec::with_capacity(documents.len());
     for stored in documents.iter().filter_map(|i| b.documents.get(*i)) {
-        let file = member_file(b, stored);
-        if !seen.insert(file.clone()) {
-            continue;
-        }
-        let refused = chapter(b, stored).err().map(|e| e.to_string());
-        let window = if refused.is_none() { open_at(&open, &file) } else { None };
+        let (file, refused) = match chapter(b, stored) {
+            Ok(file) => (file, None),
+            Err(why) => (stored.clone(), Some(why.to_string())),
+        };
+        // A refused path is not looked up.
+        let id = if refused.is_none() { identity(&file).ok() } else { None };
+        let window = id.as_ref().and_then(|id| open.get(id));
         let open = window.map(|st| OpenMember {
             doc: Arc::clone(&st.doc),
             path: st.path.clone(),
             cache: Arc::clone(&s.cache),
             _fonts: st.fonts.clone(),
-            source: Source::Open { uid: st.uid, revision: st.revision, file: if st.is_dirty() { None } else { Stamp::of(&file) } },
+            content: Content::open(st),
             profile: in_window(s, st),
         });
-        members.push(Member { name: member_name(stored).to_owned(), file, refused, open });
+        let at = *places.entry(id.unwrap_or_else(|| PathBuf::from(&file))).or_insert(members.len());
+        files.insert(file.clone(), at);
+        if at == members.len() {
+            members.push(Member { name: member_name(stored).to_owned(), file, refused, open });
+        }
     }
-    let run = BookRun {
+    Ok(BookRun {
         id: NEXT.fetch_add(1, Ordering::Relaxed),
         profile,
         scope,
@@ -472,22 +527,10 @@ fn start(
         roots: crate::file_access::current(),
         links: LinkListChecks::default(),
         members,
+        files,
         next: 0,
         report: None,
-    };
-    let record = BookPreflight {
-        run: run.id,
-        profile: run.profile.clone(),
-        scope,
-        files: run.members.iter().map(|m| (m.file.clone(), m.refused.is_some())).collect(),
-        results: Vec::new(),
-        finished: None,
-        stopped: false,
-    };
-    if let Some(b) = s.book.as_mut() {
-        b.preflight = Some(Arc::new(record));
-    }
-    Ok(run)
+    })
 }
 
 /// The record of run `run`, unless its book was closed or another run began.
@@ -499,23 +542,18 @@ fn record(s: &mut Session, run: u64) -> Option<&mut BookPreflight> {
 /// another run began.
 pub fn store(s: &mut Session, run: u64, checked: Checked) -> bool {
     let Some(record) = record(s, run) else { return false };
-    record.results.retain(|c| c.file != checked.file);
-    record.results.push(checked);
+    let Some(place) = record.results.get_mut(checked.at) else { return false };
+    *place = Some(checked);
     true
 }
 
 /// Ends run `run`. The documents it did not reach are not known.
 pub fn finish(s: &mut Session, run: u64) {
     let Some(record) = record(s, run) else { return };
-    let left: Vec<(String, bool)> = record.files.iter().filter(|(file, _)| record.of(file).is_none()).cloned().collect();
-    record.stopped = !left.is_empty();
-    record.results.extend(left.into_iter().map(|(file, refused)| Checked {
-        source: if refused { Source::Refused } else { Source::File(Stamp::of(&file)) },
-        file,
-        found: Err(STOPPED.to_owned()),
-        profile: None,
-        kept: Kept::default(),
-    }));
+    for (at, place) in record.results.iter_mut().enumerate().filter(|(_, place)| place.is_none()) {
+        *place = Some(Checked::not_yet(at, STOPPED));
+        record.stopped = true;
+    }
     record.finished = Some(designcraft_doc::vars::now());
 }
 
@@ -559,104 +597,164 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
 /// The latest preflight's result for one member, as it stands now.
 struct Standing<'a> {
     checked: &'a Checked,
+    counts: Option<(usize, usize)>,
+    /// Why there are no counts.
+    error: Option<String>,
     stale: bool,
     /// The profile the document has now, or opens with, when it is not the one it was checked with.
     opens_with: Option<Resolved>,
 }
 
-impl Standing<'_> {
-    fn counts(&self) -> Option<(usize, usize)> {
-        self.checked.counts().filter(|_| !self.stale)
+impl<'a> Standing<'a> {
+    /// `now` is the member's content, open as `window` or else in its file.
+    fn new(s: &Session, checked: &'a Checked, now: &Content, window: Option<&DocState>) -> Self {
+        let holds = checked.content.as_ref().is_none_or(|content| content.is(now));
+        let (mut counts, mut error, mut stale) = (None, None, false);
+        match (&checked.found, &now.file) {
+            (Ok(found), _) if holds => counts = Some(*found),
+            (Err(why), _) if holds => error = Some(why.clone()),
+            (Ok(_), Some(OnDisk::Refused(why))) => error = Some(why.clone()),
+            (Ok(_), _) => {
+                stale = true;
+                error = Some(CHANGED.to_owned());
+            }
+            (Err(why), Some(OnDisk::Refused(_))) => error = Some(why.clone()),
+            (Err(why), _) => error = Some(format!("{why} (the document has changed since)")),
+        }
+        // Only counts depend on the profile.
+        let opens_with = checked.profile.as_ref().filter(|_| counts.is_some()).and_then(|used| {
+            let now = window.map_or_else(|| checked.kept.resolved(s), |st| in_window(s, st));
+            (!same_name(&now.name, &used.name) || now.profile != used.profile).then_some(now)
+        });
+        Standing { checked, counts, error, stale, opens_with }
     }
 
     fn json(&self) -> Value {
-        let counts = self.counts();
-        let status = match counts {
+        let status = match self.counts {
             None => "unknown",
             Some((0, _)) => "clean",
             Some(_) => "errors",
         };
         let mut v = json!({
-            "status": status, "errors": counts.map(|c| c.0), "warnings": counts.map(|c| c.1), "stale": self.stale,
+            "status": status, "errors": self.counts.map(|c| c.0), "warnings": self.counts.map(|c| c.1), "stale": self.stale,
             "profile": self.checked.profile.as_ref().map(profile_json), "profileDiffers": self.opens_with.is_some(),
-            "usedOpenDocument": matches!(self.checked.source, Source::Open { .. })
+            "usedOpenDocument": self.checked.live
         });
         if let Some(now) = &self.opens_with {
             v["opensWith"] = profile_json(now);
         }
-        match &self.checked.found {
-            _ if self.stale => v["error"] = json!(CHANGED),
-            Err(why) => v["error"] = json!(why),
-            Ok(_) => {}
+        if let Some(why) = &self.error {
+            v["error"] = json!(why);
         }
         v
     }
 }
 
-/// Looks up how the book's latest preflight stands for each member.
+/// What the `preflight` of a `book.list` row follows from, but for what every row has in common
+/// ([`Shared`]).
+#[derive(Clone, Debug, PartialEq)]
+struct RowKey {
+    now: Content,
+    /// The profile chosen in the document's window.
+    window: Option<DocPreflight>,
+}
+
+/// What every row follows from: the run, and what chooses among the user's profiles.
+#[derive(Clone, Debug, PartialEq)]
+struct Shared {
+    run: u64,
+    presets: u64,
+    working: Option<String>,
+    prefs: PreflightPrefs,
+}
+
+/// The rows [`Standings::row`] made, by file. `book.list` runs on every frame of the Book panel: a
+/// row is made again only when something it follows from changed.
+#[derive(Default)]
+pub struct Rows {
+    shared: Option<Shared>,
+    rows: HashMap<String, (RowKey, Value)>,
+}
+
+/// Looks up how the book's latest preflight stands for each member `book.list` found.
 pub(super) struct Standings<'a> {
     s: &'a Session,
     record: &'a BookPreflight,
-    open: Vec<(PathBuf, &'a DocState)>,
+    rows: Rows,
 }
 
 impl<'a> Standings<'a> {
-    /// `None` when the open book was not checked.
-    pub(super) fn new(s: &'a Session) -> Option<Self> {
+    /// `None` when the open book was not checked. `rows` are those of the last time.
+    pub(super) fn new(s: &'a Session, mut rows: Rows) -> Option<Self> {
         let record = s.book.as_ref()?.preflight.as_deref()?;
-        Some(Standings { s, record, open: open_documents(s) })
-    }
-
-    fn of(&self, file: &str) -> Option<Standing<'a>> {
-        let checked = self.record.of(file)?;
-        let open = if matches!(checked.source, Source::Refused) { None } else { open_at(&self.open, file) };
-        let stale = !checked.source.holds(file, open);
-        let differs = |used: &Resolved| {
-            let now = open.map_or_else(|| checked.kept.resolved(self.s), |st| in_window(self.s, st));
-            (!same_name(&now.name, &used.name) || now.profile != used.profile).then_some(now)
+        let shared = Shared {
+            run: record.run,
+            presets: s.presets_revision,
+            working: s.preset_defaults.get(PreflightProfile::ID).cloned(),
+            prefs: s.prefs.preflight,
         };
-        // Only counts depend on the profile.
-        let opens_with = checked.profile.as_ref().filter(|_| !stale && checked.found.is_ok()).and_then(differs);
-        Some(Standing { checked, stale, opens_with })
+        if rows.shared.as_ref() != Some(&shared) {
+            rows = Rows { shared: Some(shared), rows: HashMap::new() };
+        }
+        Some(Standings { s, record, rows })
     }
 
-    /// The `preflight` of the document at `file` in `book.list`: null when it was not checked.
-    pub(super) fn row(&self, file: &str) -> Value {
-        self.of(file).map_or(Value::Null, |standing| standing.json())
+    /// The `preflight` of the document at `file`, open as `window`: null when it was not checked.
+    pub(super) fn row(&mut self, file: &str, disk: OnDisk, window: Option<&DocState>) -> Value {
+        // A result stays as it is once it is there, so the key need not hold it.
+        let Some(checked) = self.record.of(file) else { return Value::Null };
+        let key = RowKey { now: window.map_or_else(|| Content::closed(disk), Content::open), window: window.map(|st| st.preflight.clone()) };
+        if let Some((_, row)) = self.rows.rows.get(file).filter(|(made_from, _)| *made_from == key) {
+            return row.clone();
+        }
+        let row = Standing::new(self.s, checked, &key.now, window).json();
+        self.rows.rows.insert(file.to_owned(), (key, row.clone()));
+        row
+    }
+
+    pub(super) fn into_rows(self) -> Rows {
+        self.rows
     }
 }
 
 /// `book.preflightResult`: the latest preflight as it stands now, null before the first.
 pub(super) fn result(s: &Session) -> Result<Value> {
     let b = s.book.as_ref().ok_or_else(no_book)?;
-    let Some(standings) = Standings::new(s) else { return Ok(Value::Null) };
-    let record = standings.record;
-    let (mut checked, mut unknown, mut errors, mut warnings) = (0usize, 0usize, 0usize, 0usize);
+    let Some(record) = b.preflight.as_deref() else { return Ok(Value::Null) };
+    let open = open_documents(s);
+    let (mut unknown, mut counted) = (0usize, Vec::new());
     let mut members = Vec::new();
     let mut seen = HashSet::new();
     for (index, stored) in b.documents.iter().enumerate() {
-        let file = member_file(b, stored);
-        let Some(standing) = standings.of(&file) else { continue };
+        // A refused path is not looked at.
+        let (file, disk) = match chapter(b, stored) {
+            Ok(file) => {
+                let disk = OnDisk::of(&file);
+                (file, disk)
+            }
+            Err(why) => (stored.clone(), OnDisk::Refused(why.to_string())),
+        };
+        let Some(checked) = record.of(&file) else { continue };
+        let id = if open.is_empty() || matches!(disk, OnDisk::Refused(_)) { None } else { identity(&file).ok() };
+        let window = id.and_then(|id| open.get(&id)).copied();
+        let now = window.map_or_else(|| Content::closed(disk), Content::open);
+        let standing = Standing::new(s, checked, &now, window);
         let mut row = standing.json();
         row["index"] = json!(index);
         row["path"] = json!(stored);
         row["file"] = json!(file);
         members.push(row);
         // A file listed twice counts once.
-        if !seen.insert(file) {
-            continue;
-        }
-        match standing.counts() {
-            Some((e, w)) => {
-                checked += 1;
-                errors += e;
-                warnings += w;
+        if seen.insert((checked.at, standing.counts.is_some())) {
+            match standing.counts {
+                Some(found) => counted.push(found),
+                None => unknown += 1,
             }
-            None => unknown += 1,
         }
     }
     let mut v = json!({
-        "checked": checked, "unknown": unknown, "errors": errors, "warnings": warnings, "members": members,
+        "checked": counted.len(), "unknown": unknown, "documentsWithErrors": counted.iter().filter(|c| c.0 > 0).count(),
+        "errors": counted.iter().map(|c| c.0).sum::<usize>(), "warnings": counted.iter().map(|c| c.1).sum::<usize>(), "members": members,
         "useEmbedded": record.profile.is_none(), "layers": record.scope.layers, "nonPrinting": record.scope.non_printing,
         "pasteboard": record.scope.pasteboard, "running": record.finished.is_none(), "stopped": record.stopped
     });
@@ -681,9 +779,9 @@ fn listed(names: &[&str]) -> String {
 /// anything is written, with the scope of the Preflight Options. `live` says what the output takes,
 /// so that the same is checked: false, every document's file, with the profile it opens with; true,
 /// a document open in the session as it is there, unsaved changes included, with the profile it has
-/// in its window, and the others' files. A document that can't be
-/// checked refuses like an error. The result becomes the book's latest preflight. Returns the
-/// warning for the command's result.
+/// in its window, and the others' files. A document that can't be checked refuses like an error. The
+/// result becomes the book's latest preflight, unless one is going on, which goes on undisturbed.
+/// Returns the warning for the command's result.
 pub(crate) fn book_preflight_gate(s: &mut Session, cmd: &str, p: &Value, documents: &[usize], live: bool) -> Result<Option<String>> {
     let gate = Gate::read(cmd, p)?;
     if gate == Gate::Off || documents.is_empty() {
@@ -691,6 +789,9 @@ pub(crate) fn book_preflight_gate(s: &mut Session, cmd: &str, p: &Value, documen
     }
     let (scope, profiles) = (s.prefs.preflight.scope(), Profiles::of(s));
     let mut run = start(s, cmd, documents, None, scope, profiles, live)?;
+    if going_on(s).is_none() {
+        register(s, &mut run);
+    }
     let results = complete(s, &mut run);
     let (mut errors, mut warnings) = (0, 0);
     let (mut faulty, mut names, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
