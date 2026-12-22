@@ -15,7 +15,7 @@ use serde_json::json;
 use super::{ScreenMode, Xf};
 use crate::DesignApp;
 use crate::i18n::tr;
-use crate::widgets::color_drag::ColorDrag;
+use crate::widgets::color_drag::{ColorDrag, refuse_foreign};
 
 /// Where a colour dropped at a canvas point lands: the object, and whether on its stroke.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +77,9 @@ impl DropTarget<ColorDrag> for CanvasTarget<'_> {
     type Drop = (ColorDrag, Landing);
 
     fn accept(&self, payload: &ColorDrag, at: Pos2, _: DropOperation) -> Option<Self::Drop> {
+        if is_foreign(self.app, payload) {
+            return None;
+        }
         landing(self.app, self.rect, self.area, at).map(|landing| (payload.clone(), landing))
     }
 
@@ -114,6 +117,11 @@ pub(crate) fn take(app: &mut DesignApp, ui: &egui::Ui, rect: Rect, area: Rect) {
     }
 }
 
+/// Whether `drag` carries swatches of a document that isn't the one the canvas shows.
+fn is_foreign(app: &DesignApp, drag: &ColorDrag) -> bool {
+    drag.is_foreign_to(app.session.active().map(|st| (st.uid, st.identity_epoch)))
+}
+
 /// Whether no floating panel or dialog covers the canvas at `at`.
 fn on_canvas(ui: &egui::Ui, at: Pos2) -> bool {
     ui.ctx().layer_id_at(at).is_none_or(|layer| layer == ui.layer_id())
@@ -129,7 +137,7 @@ fn say_target(app: &mut DesignApp, ui: &egui::Ui, owner: egui::Id, rect: Rect, a
         // `refuse` reads the end of the drag in the next frame.
         ui.ctx().request_repaint();
     }
-    let over = drag.filter(|(_, at)| on_canvas(ui, *at)).and_then(|(_, at)| landing(app, rect, area, at));
+    let over = drag.filter(|(drag, at)| !is_foreign(app, drag) && on_canvas(ui, *at)).and_then(|(_, at)| landing(app, rect, area, at));
     let was: Said = ui.data(|d| d.get_temp::<Said>(key)).flatten();
     if over.map(|l| (l.id, l.stroke)) == was.as_ref().map(|(id, stroke, _)| (*id, *stroke)) {
         return;
@@ -154,10 +162,14 @@ fn say_target(app: &mut DesignApp, ui: &egui::Ui, owner: egui::Id, rect: Rect, a
     ui.data_mut(|d| d.insert_temp(key, now));
 }
 
-/// A colour let go over a locked object in the last frame: nothing took it, and the status line says why.
+/// A colour let go over a locked object, or swatches of another document let go over the canvas, in the last frame:
+/// nothing took them, and the status line says why.
 fn refuse(app: &mut DesignApp, ui: &egui::Ui, rect: Rect, area: Rect) {
     let Some(end) = ended_with::<ColorDrag>(ui.ctx(), ui.layer_id()).filter(|end| end.op.is_none()) else { return };
-    if on_canvas(ui, end.at) && matches!(hit(app, rect, area, end.at), Some((PaintHit::Locked(_), _))) {
+    if !area.contains(end.at) || !on_canvas(ui, end.at) || refuse_foreign(app, &end.payload) {
+        return;
+    }
+    if matches!(hit(app, rect, area, end.at), Some((PaintHit::Locked(_), _))) {
         let text = tr(&app.ui.language, "That object is locked").to_owned();
         app.status_announced(text);
     }
