@@ -129,7 +129,7 @@ fn drawn_images(bytes: &[u8]) -> Vec<Drawn> {
                 |data, alpha| {
                     let size = (data.width(), data.height());
                     let mut rgba: Vec<[u8; 4]> = match &data {
-                        ImageData::Rgb(d) => d.data.chunks_exact(3).map(|p| [p[0], p[1], p[2], 255]).collect(),
+                        ImageData::Rgb(d) => d.data.as_chunks::<3>().0.iter().map(|p| [p[0], p[1], p[2], 255]).collect(),
                         ImageData::Luma(d) => d.data.iter().map(|&v| [v, v, v, 255]).collect(),
                     };
                     if let Some(alpha) = alpha {
