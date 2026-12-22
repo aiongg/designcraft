@@ -25,6 +25,8 @@ pub(super) struct Side {
     pub label: u16,
     /// Whether the region is a line so fine that its color can hold some of what is behind it.
     pub fine: bool,
+    /// Whether an ink covers the region that stops trapping under it and along its edges.
+    pub covered: bool,
 }
 
 /// The side whose support inks are held back from the boundary.
@@ -112,6 +114,8 @@ pub(super) struct Rules {
     sequence: Vec<usize>,
     /// The counting inks that hide what is under them.
     opaque: Vec<usize>,
+    /// The inks that stop trapping where they are.
+    pub covering: Vec<usize>,
     /// Counting inks dense enough to be a black.
     dense: Vec<bool>,
     density: Ramps,
@@ -145,6 +149,7 @@ impl Rules {
             step: byte_at_least(settings.step),
             black_tint: byte_at_least(settings.black_color),
             opaque: counting.iter().copied().filter(|i| inks[*i].ink_type == TrapInkType::Opaque).collect(),
+            covering: (0..inks.len()).filter(|i| inks[*i].ink_type == TrapInkType::OpaqueIgnore).collect(),
             dense: inks.iter().map(|ink| ink.density >= settings.black_density).collect(),
             density: density.clone(),
             settings: settings.clone(),
@@ -154,17 +159,27 @@ impl Rules {
         }
     }
 
-    pub fn has_opaque_inks(&self) -> bool {
-        !self.opaque.is_empty()
+    /// Whether some ink can hide others, so that a color isn't [`seen`](Self::seen) as its tints say.
+    pub fn has_hiding_inks(&self) -> bool {
+        !self.opaque.is_empty() || !self.covering.is_empty()
+    }
+
+    /// Whether an ink that stops trapping lies on `color`.
+    pub fn is_covered(&self, color: &Color) -> bool {
+        self.covering.iter().any(|i| color[*i] >= self.step)
     }
 
     fn is_opaque(&self, color: &Color) -> bool {
         self.opaque.iter().any(|i| color[*i] >= self.step)
     }
 
-    /// `color` as trapping sees it: only the counting inks, and only the opaque ones where one of those covers the rest.
+    /// `color` as trapping sees it: only the counting inks, only the opaque ones where one of those covers the rest, and none
+    /// under an ink that stops trapping.
     pub fn seen(&self, color: &Color) -> Color {
         let mut seen = [0; MAX_TRAP_INKS];
+        if self.is_covered(color) {
+            return seen;
+        }
         let shown = if self.is_opaque(color) { &self.opaque } else { &self.counting };
         for &i in shown {
             seen[i] = color[i];
@@ -224,7 +239,7 @@ impl Rules {
     pub fn judge(&self, near: &Side, far: &Side) -> Verdict {
         let mut verdict = Verdict::NOTHING;
         let class = self.class(near.label, far.label);
-        if !self.is_on(class) {
+        if !self.is_on(class) || near.covered || far.covered {
             return verdict;
         }
         if self.keeps_away(&near.color, &far.color) && !self.is_opaque(&near.color) {

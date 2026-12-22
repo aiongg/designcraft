@@ -137,7 +137,8 @@ const NOT_JOINED: &str = "junction ink held back from a pixel not joined to it";
 const REJUDGED: &str = "a fine line judged by another colour than its own, with another verdict";
 const REPICKED: &str = "a blended pixel in another colour than its nearest solid pixel by position";
 const NO_FAR_INK: &str = "own ink withheld where there is none of the far ink";
-const EFFECTS: [&str; 16] = [
+const UNDER_FOIL: &str = "a trap left out because a side is covered";
+const EFFECTS: [&str; 17] = [
     STRIP,
     CENTRED,
     KEEPAWAY,
@@ -154,6 +155,7 @@ const EFFECTS: [&str; 16] = [
     REJUDGED,
     REPICKED,
     NO_FAR_INK,
+    UNDER_FOIL,
 ];
 
 const EPS: f64 = 1e-9;
@@ -310,6 +312,7 @@ struct Rules<'a> {
     densities: Vec<Vec<f64>>,
     mixed: Vec<bool>,
     blended: Vec<bool>,
+    region: Vec<Vec<i32>>,
     /// Effective region colours; 0 for the inks that don't count.
     colours: Vec<Vec<i32>>,
     /// Whether there is a boundary towards the right and the lower neighbour.
@@ -363,6 +366,7 @@ impl<'a> Rules<'a> {
             densities: page.inks.iter().map(|ink| (0..=255).map(|tint| density(ink, tint)).collect()).collect(),
             mixed: Vec::new(),
             blended: Vec::new(),
+            region: Vec::new(),
             colours: Vec::new(),
             right: Vec::new(),
             below: Vec::new(),
@@ -370,8 +374,8 @@ impl<'a> Rules<'a> {
         };
         rules.mixed = page.pixels().map(|p| rules.between(p)).collect();
         rules.blended = page.pixels().map(|p| rules.mixed[page.at(p)] || rules.isolated(p)).collect();
-        let region: Vec<Vec<i32>> = page.pixels().map(|p| rules.region_colour(p)).collect();
-        rules.colours = region.iter().map(|c| rules.effective(c)).collect();
+        rules.region = page.pixels().map(|p| rules.region_colour(p)).collect();
+        rules.colours = rules.region.iter().map(|c| rules.effective(c)).collect();
         rules.right = page.pixels().map(|p| rules.edge(p, (p.0 + 1, p.1))).collect();
         rules.below = page.pixels().map(|p| rules.edge(p, (p.0, p.1 + 1))).collect();
         rules.fine = page.pixels().map(|p| rules.is_fine(p)).collect();
@@ -453,13 +457,21 @@ impl<'a> Rules<'a> {
     }
 
     fn effective(&self, colour: &[i32]) -> Vec<i32> {
-        let covered = self.is_opaque(colour);
+        if self.is_covered(colour) { vec![0; colour.len()] } else { self.effective_uncovered(colour) }
+    }
+
+    fn effective_uncovered(&self, colour: &[i32]) -> Vec<i32> {
+        let opaque = self.is_opaque(colour);
         let tint = |(ink, tint): (&TrapInk, &i32)| match ink.ink_type {
             TrapInkType::Opaque => *tint,
-            TrapInkType::Normal if !covered => *tint,
+            TrapInkType::Normal if !opaque => *tint,
             _ => 0,
         };
         self.page.inks.iter().zip(colour).map(tint).collect()
+    }
+
+    fn is_covered(&self, colour: &[i32]) -> bool {
+        self.page.inks.iter().zip(colour).any(|(ink, tint)| ink.ink_type == TrapInkType::OpaqueIgnore && *tint >= self.step)
     }
 
     fn is_opaque(&self, colour: &[i32]) -> bool {
@@ -556,9 +568,25 @@ impl<'a> Rules<'a> {
         Side { tints, nd: self.density(tints), black, opaque }
     }
 
-    /// `a` is the side of `q`, `b` the side of `s`; none when their kind of edge is switched off.
+    fn covered_side(&self, q: Px, s: Px) -> bool {
+        [q, s].into_iter().any(|p| self.is_covered(&self.region[self.page.at(p)]))
+    }
+
+    /// Whether `q` and the pixel beside or below it would trap if neither were covered.
+    fn trap_left_out(&self, q: Px) -> bool {
+        [(q.0 + 1, q.1), (q.0, q.1 + 1)].into_iter().any(|n| {
+            if !self.page.holds(n) || !self.enabled(q, n) || !self.covered_side(q, n) {
+                return false;
+            }
+            let [a, b] = [q, n].map(|p| self.effective_uncovered(&self.region[self.page.at(p)]));
+            let (a, b) = (self.side(&a, self.is_opaque(&a)), self.side(&b, self.is_opaque(&b)));
+            self.needed(&a, &b) && self.depths(&a, &b, self.placed_image(q, n)) != (0, 0)
+        })
+    }
+
+    /// `a` is the side of `q`, `b` the side of `s`; none when their kind of edge is switched off or one of them is covered.
     fn judge(&self, q: Px, s: Px) -> Option<Pair<'_>> {
-        if !self.enabled(q, s) {
+        if !self.enabled(q, s) || self.covered_side(q, s) {
             return None;
         }
         let (a, b, image) = (self.colour(q), self.colour(s), self.placed_image(q, s));
@@ -693,6 +721,9 @@ impl<'a> Rules<'a> {
         let mut out = Outcome { tints: self.page.tints(q), trapped: false, thin: false, effects: Vec::new() };
         if self.blended[self.page.at(q)] && self.is_repicked(q) {
             out.effects.push(REPICKED);
+        }
+        if self.trap_left_out(q) {
+            out.effects.push(UNDER_FOIL);
         }
         let near = self.near(q);
         let mid = near.is_some_and(|s| self.is_mid(q, s));
@@ -954,6 +985,11 @@ impl Case {
         if rng.chance(12) {
             speckle(&mut rng, &mut canvas, &palette);
         }
+        let foil = inks.iter().position(|ink| ink.ink_type == TrapInkType::OpaqueIgnore);
+        if let Some(foil) = foil.filter(|_| rng.chance(75)) {
+            let tint = if rng.chance(65) { 255 } else { tint(&mut rng, &set) };
+            lay_foil(&mut rng, &mut canvas, foil, tint);
+        }
         let labels = labels(&mut rng, &mut canvas, &palette);
         let planes = (0..inks.len()).map(|ink| canvas.colours.iter().map(|c| c[ink]).collect()).collect();
         let rows = if rng.chance(35) { 1 } else { rng.range(1, h) };
@@ -983,7 +1019,11 @@ fn inks(rng: &mut Rng) -> Vec<TrapInk> {
         },
         order: rng.range(0, 3) as u16,
     };
-    (0..count).map(ink).collect()
+    let mut all: Vec<TrapInk> = (0..count).map(ink).collect();
+    if count > 2 && rng.chance(20) {
+        all[count - 1].ink_type = TrapInkType::OpaqueIgnore;
+    }
+    all
 }
 
 fn settings(rng: &mut Rng, page_height: i32) -> TrapSettings {
@@ -1397,6 +1437,28 @@ fn noise(rng: &mut Rng, canvas: &mut Canvas, palette: &[Colour]) {
             1 => old.iter().map(|_| rng.range(0, 255) as u8).collect(),
             _ => old.iter().map(|t| (i32::from(*t) + rng.range(-spread, spread)).clamp(0, 255) as u8).collect(),
         })
+    });
+}
+
+/// Puts one ink over what the scene drew: over the page, a block, one of the colours, or a shape with a soft edge.
+fn lay_foil(rng: &mut Rng, canvas: &mut Canvas, ink: usize, tint: u8) {
+    let (shape, alone, block) = (rng.range(0, 5), rng.chance(70), canvas.block(rng));
+    let ((cx, cy), (dx, dy)) = (point(rng, canvas), direction(rng));
+    let (soft, radius) = (f64::from(rng.range(1, 3)), f64::from(rng.range(2, 20)) / 2.0);
+    let colour = rng.pick(&canvas.colours[..]);
+    canvas.paint_with(|x, y, old| {
+        let (fx, fy) = (f64::from(x) - cx, f64::from(y) - cy);
+        let cover = match shape {
+            0 => 1.0,
+            1 | 2 => f64::from(u8::from(block.holds(x, y))),
+            3 => f64::from(u8::from(old == colour.as_slice())),
+            4 => covering((fx * dx + fy * dy) / soft),
+            _ => covering((radius - fx.hypot(fy)) / soft),
+        };
+        let under = if alone { 0.0 } else { f64::from(old[ink]) };
+        let mut new = old.to_vec();
+        new[ink] = (under + (f64::from(tint) - under) * cover).round() as u8;
+        Some(new)
     });
 }
 

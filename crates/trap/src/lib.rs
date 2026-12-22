@@ -75,7 +75,7 @@ pub enum TrapInkType {
     Transparent,
     /// Hides the inks under it. It spreads into its neighbors, and nothing spreads into it.
     Opaque,
-    /// Makes no edges, and is never spread or held back.
+    /// Stops trapping under it and along its edges. Never spread or held back.
     OpaqueIgnore,
 }
 

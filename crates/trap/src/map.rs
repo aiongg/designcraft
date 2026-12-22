@@ -175,7 +175,8 @@ impl<'a> Map<'a> {
 
     /// The region color and label at `p`.
     pub fn side(&self, p: Point) -> Side {
-        Side { color: self.rules.seen(&self.color(self.region(p))), label: self.label(p), fine: self.is_fine(p) }
+        let color = self.color(self.region(p));
+        Side { color: self.rules.seen(&color), label: self.label(p), fine: self.is_fine(p), covered: self.rules.is_covered(&color) }
     }
 
     /// Whether the region is too narrow at `p` for a block of 3 x 3 of its pixels. Such a line need not cover any pixel in full.
@@ -236,7 +237,7 @@ impl<'a> Map<'a> {
         let mut any = false;
         for y in 0..self.h {
             changes.fill(0);
-            for &ink in &self.rules.counting {
+            for &ink in self.rules.counting.iter().chain(&self.rules.covering) {
                 let row = self.row(ink, y);
                 for near in [y.checked_sub(1), Some(y + 1).filter(|y| *y < self.h)].into_iter().flatten() {
                     for ((change, a), b) in changes.iter_mut().zip(row).zip(self.row(ink, near)) {
@@ -365,7 +366,7 @@ impl<'a> Map<'a> {
             return false;
         }
         let (a, b) = (self.region(a), self.region(b));
-        if self.rules.has_opaque_inks() {
+        if self.rules.has_hiding_inks() {
             self.rules.differ(&self.rules.seen(&self.color(a)), &self.rules.seen(&self.color(b)))
         } else {
             self.is_step(self.source(a), self.source(b))
