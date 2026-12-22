@@ -83,9 +83,19 @@ fn a_file_over_the_size_limit_is_refused() {
     assert_eq!(parse(&" ".repeat(MAX_BYTES + 1)).unwrap_err(), JobOptionsError::TooLarge);
 }
 
+/// A closing sign that closes nothing is malformed wherever a key or a value can be; in the text before the settings
+/// it is passed over.
 #[test]
-fn stray_delimiters_do_not_hang_the_lexer() {
-    assert!(parse("<< /A ) /B > /C ( \\377 ) >>").is_ok());
+fn stray_closing_signs_are_malformed() {
+    for sign in [")", "}", ">", "]"] {
+        for text in [format!("<< /A {sign} >>"), format!("<< {sign} /A 1 >>"), format!("<< /A 1 {sign} >>"), format!("<< /A << /B {sign} >> >>")] {
+            assert!(matches!(parse(&text), Err(JobOptionsError::Malformed(_))), "{text}");
+        }
+        assert_eq!(number(&parse(&format!("{sign} setup << /A 1 >>")).unwrap(), "A"), Some(1.0));
+    }
+    for (open, close) in [("[", ")"), ("[", "}"), ("[", ">")] {
+        assert!(matches!(parse(&format!("<< /A {open} 1 {close} >>")), Err(JobOptionsError::Malformed(_))), "{open}{close}");
+    }
 }
 
 #[test]
