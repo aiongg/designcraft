@@ -279,6 +279,11 @@ fn stored_settings_survive_the_dialog() {
         ("asBitmap", &[json!(false), json!(true)]),
         ("bitmapResolution", &[json!(150), json!(600)]),
         ("pagesPerJob", &[json!(1), json!(25)]),
+        // Their defaults are left out of the job.
+        ("printBlankPages", &[json!(false)]),
+        ("layers", &[json!("visible"), json!("all")]),
+        ("nonPrinting", &[json!(true)]),
+        ("guides", &[json!({"rulers": true, "baselineGrid": false}), json!({"rulers": true, "baselineGrid": true})]),
         ("compression", &[json!({"color": {"downsample": "bicubic", "ppi": 150}})]),
         ("tagged", &[json!(true)]),
     ];
@@ -546,4 +551,92 @@ fn graphics_and_page_groups_follow_the_choices_they_depend_on() {
     draft(&mut h, "collate", json!(false));
     assert_eq!(refusal(&h), None);
     assert_eq!(print_params(kit::draft(&h))["pagesPerJob"], 10);
+}
+
+/// Six pages: 1, 2 and 5 of one size, 3 and 4 of another, 6 of a third.
+fn sizes_app() -> DesignApp {
+    let mut app = kit::app(6, false);
+    app.session
+        .edit(|doc, _| {
+            for (at, (width, height)) in [(2, (792.0, 1224.0)), (3, (792.0, 1224.0)), (5, (1000.0, 612.0))] {
+                let page = &mut std::sync::Arc::make_mut(&mut doc.spreads[at]).pages[0];
+                (page.width, page.height) = (width, height);
+            }
+            Ok(())
+        })
+        .unwrap();
+    app
+}
+
+/// Select pages of this size turns the first page of the range into every page of its size, again after another page is
+/// typed; pages of several sizes can go out as a job each.
+#[test]
+fn the_range_takes_every_page_of_one_size() {
+    let mut app = sizes_app();
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    assert!(kit::shows(&h, "Print each page size as its own job"));
+    kit::click(&mut h, RADIO, "Range:", 0);
+    for (typed, selected) in [("1", "1-2, 5"), ("3", "3-4")] {
+        kit::type_and_commit_named_like(&mut h, "Pages", 0, typed);
+        kit::click(&mut h, BUTTON, "Select pages of this size", 0);
+        assert_eq!(kit::draft(&h).s("pages"), selected);
+    }
+    assert!(says(&h, "2 pages") && says(&h, "Section page numbers"));
+    assert!(!kit::shows(&h, "Print each page size as its own job"), "the range has one size");
+}
+
+/// A range the engine refuses is said under the field and keeps the dialog open on General without a job.
+#[test]
+fn a_bad_range_prints_nothing() {
+    let mut app = kit::app(6, false);
+    crate::dialogs::open_print(&mut app);
+    let mut jobs = Vec::new();
+    for (range, why) in [("Chap9", "Chap9"), ("5-2", "backwards"), ("1;3", "file.printBooklet")] {
+        let d = app.ui.dialog.as_mut().unwrap();
+        d.fields.insert("range".into(), json!("range"));
+        d.fields.insert("pages".into(), json!(range));
+        d.fields.insert("section".into(), json!("setup"));
+        assert!(crate::dialogs::confirm(&mut app).is_err());
+        let d = app.ui.dialog.as_ref().expect("the dialog stays open");
+        assert_eq!(d.s("section"), "general");
+        assert!(d.s("status").contains(why), "{}", d.s("status"));
+        let mut job = print_params(d);
+        job["pageNumbering"] = json!("section");
+        jobs.push((job, d.s("status")));
+    }
+    assert!(app.session.journal.iter().all(|(command, _)| command != "file.print"), "no job was sent");
+    for (job, why) in jobs {
+        assert!(app.session.execute("file.print", &job).unwrap_err().to_string().contains(&why), "the command says the same");
+    }
+    let h = kit::harness(app);
+    assert!(says(&h, "Error:"));
+}
+
+/// Current Page is the page shown when the dialog opened, by position, and the range has no say in parent pages.
+#[test]
+fn current_page_and_parent_pages_replace_the_range() {
+    let mut app = kit::app(3, false);
+    crate::dialogs::open_print(&mut app);
+    let current = crate::canvas::current_page(&app).expect("a page is in view");
+    let mut h = kit::harness(app);
+    kit::click(&mut h, RADIO, &format!("Current Page: {}", current + 1), 0);
+    assert_eq!(print_params(kit::draft(&h))["pages"], format!("+{}", current + 1));
+
+    kit::click(&mut h, CHECK, "Print Parent Pages", 0);
+    assert!(says(&h, "Range is not used for parent pages"));
+    assert!(kit::disabled(&h, RADIO, "Range:", 0));
+    let params = print_params(kit::draft(&h));
+    assert_eq!((&params["parentPages"], &params["pages"]), (&json!(true), &Value::Null));
+
+    // The guides box stands for what the View menu shows when the job is made.
+    kit::click(&mut h, CHECK, "Print Visible Guides and Baseline Grids", 0);
+    let guides = |h: &egui_kittest::Harness<'_, DesignApp>| super::job_params(h.state(), kit::draft(h))["guides"].clone();
+    for (rulers, grid) in [(true, false), (false, true), (false, false)] {
+        h.state_mut().ui.guides = rulers;
+        h.state_mut().ui.baseline_grid = grid;
+        kit::steps(&mut h, 2);
+        assert_eq!(guides(&h), json!({"rulers": rulers, "baselineGrid": grid}));
+        assert_eq!(says(&h, "in the View menu to print them"), !rulers && !grid);
+    }
 }
