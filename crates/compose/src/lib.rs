@@ -3436,6 +3436,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
         let beside_cap = drop_cap.filter(|_| indented.is_none());
         let f = &frames[cur.fi];
         let base = cols[cur.fi][cur.col.min(cols[cur.fi].len() - 1)];
+        let column_bottom = base.y1;
         let col = cur.clip(base);
         // A spanning paragraph isn't held to the balanced bottom of the columns above it.
         let col = if spanning { span_rect(&cols[cur.fi], Rect::new(col.x0, col.y0, col.x1, base.y1), pp.span_columns) } else { col };
@@ -3558,7 +3559,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
                 break;
             }
             let line_notes = match fit_line(LineFitInput {
-                rule_room: keep_baseline.map(|_| base.y1),
+                rule_room: keep_baseline.map(|_| column_bottom),
                 doc,
                 story,
                 cols,
