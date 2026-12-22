@@ -2,7 +2,7 @@
 //! objects and text (with its tables and notes) pasted from another document bring the swatches
 //! they name.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -415,7 +415,7 @@ impl Document {
 
     /// [`Document::map_swatch_refs`], telling `visit` where each name is.
     pub fn map_swatch_refs_at(&mut self, visit: &mut dyn FnMut(SwatchSite, &mut String)) {
-        let site = Cell::new(SwatchSite::Swatch);
+        let site = std::cell::Cell::new(SwatchSite::Swatch);
         let visit = RefCell::new(visit);
         let at_site = |v: &mut String| (*visit.borrow_mut())(site.get(), v);
         let n = Names { visit: &at_site };
