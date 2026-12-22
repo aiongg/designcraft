@@ -80,7 +80,8 @@ impl Axis {
 struct Ruler {
     axis: usize,
     at: f64,
-    held: bool,
+    /// Locked itself, or on a locked or Lock Guides layer.
+    locked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -146,7 +147,7 @@ fn geos(d: &Document) -> Vec<Geo> {
                     Ruler {
                         axis: usize::from(!vertical),
                         at: if vertical { g.position - p.x } else { g.position },
-                        held: g.locked || d.layers.iter().any(|l| Some(l.id) == g.layer && l.lock_guides),
+                        locked: g.locked || d.layers.iter().any(|l| Some(l.id) == g.layer && (l.locked || l.lock_guides)),
                     }
                 })
                 .collect();
@@ -279,9 +280,9 @@ fn through(knots: &[(f64, f64)], x: f64) -> Option<f64> {
         .map(|w| w[0].1 + (x - w[0].0) * (w[1].1 - w[0].1) / (w[1].0 - w[0].0))
 }
 
-/// Where a ruler guide goes on its page (rule 11).
+/// Where a ruler guide goes on its page (rule 11). A locked one stays, unless locks are ignored.
 fn ruler_target(t: &Table, r: &Ruler, rules: &LayoutAdjustment) -> Option<f64> {
-    if r.held || !rules.allow_guides_move {
+    if !rules.allow_guides_move || (r.locked && !rules.ignore_locks) {
         return Some(r.at);
     }
     // On a page edge it stays, whatever else was there.
@@ -1060,7 +1061,11 @@ fn fill(rng: &mut Rng, new: &NewDocument, objects: usize) -> Session {
                     position: if axis == 0 { g.x + at } else { at },
                     spread: false,
                     locked: rng.chance(25),
-                    layer: rng.chance(15).then_some(layers.guides_locked),
+                    layer: match rng.below(20) {
+                        0..=2 => Some(layers.guides_locked),
+                        3 | 4 => Some(layers.locked),
+                        _ => None,
+                    },
                     liquid: false,
                 };
                 Arc::make_mut(&mut d.spreads[g.spread]).pages[*index].guides.push(guide);
