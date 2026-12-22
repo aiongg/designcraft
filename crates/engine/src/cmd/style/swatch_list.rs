@@ -365,9 +365,14 @@ fn list_unnamed(
     Ok(changed)
 }
 
+/// What one command brought in from other documents, by their index: a swatch it names twice comes in
+/// once, under one name.
+pub(crate) type Brought = BTreeMap<usize, SwatchAdoption>;
+
 /// The name in `d` of the swatch `v.swatch`, brought in from the open document `v.from` with what it is
-/// made from (as `swatch.copy` does); `None` when `v` names no other document.
-pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str) -> Result<Option<String>> {
+/// made from (as `swatch.copy` does); `None` when `v` names no other document. `brought` is the
+/// command's, shared by all its calls.
+pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str, brought: &mut Brought) -> Result<Option<String>> {
     let Some(from) = v.get("from").filter(|v| !v.is_null()) else { return Ok(None) };
     let from = document_param(s, id, Some(from))?;
     if s.active_index() == Some(from) {
@@ -378,9 +383,9 @@ pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str) -
     if src.swatch(name).is_none() {
         return Err(crate::EngineError::Other(crate::cmd::paint::SWATCH_GONE.into()));
     }
-    let mut op = SwatchAdoption::new(SwatchClash::Number);
-    d.adopt_swatches(&src.swatches, BTreeSet::from([name.to_string()]), &mut op);
-    Ok(Some(op.renamed.remove(name).unwrap_or_else(|| name.to_string())))
+    let op = brought.entry(from).or_insert_with(|| SwatchAdoption::new(SwatchClash::Number));
+    d.adopt_swatches(&src.swatches, BTreeSet::from([name.to_string()]), op);
+    Ok(Some(op.renamed.get(name).cloned().unwrap_or_else(|| name.to_string())))
 }
 
 fn copy(s: &mut Session, p: &Value) -> Result<Value> {

@@ -290,7 +290,7 @@ fn apply_paint(s: &mut Session, p: &Value) -> Result<Value> {
     // Applied to a copy first: a drop that changes nothing leaves no undo step and no swatch behind.
     let mut next = (**d).clone();
     let asked = str_param(v, "swatch");
-    let brought = super::style::bring_swatch(s, &mut next, v, ID)?;
+    let brought = super::style::bring_swatch(s, &mut next, v, ID, &mut Default::default())?;
     let name = brought.or_else(|| asked.filter(|n| d.swatch(n).is_some()).map(str::to_string));
     let gradient = v.get("gradient").filter(|g| !g.is_null());
     let paint = match (name, v.get("color").filter(|c| !c.is_null()), gradient) {

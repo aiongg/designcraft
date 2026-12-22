@@ -31,7 +31,7 @@ pub(crate) use paragraph::{apply_char_style, apply_para_style, check_grep_styles
 use save::save_styles;
 pub(crate) use shortcut::drop_adopted_taken as drop_adopted_taken_shortcuts;
 pub(crate) use shortcut::drop_taken as drop_taken_shortcuts;
-pub(crate) use swatch_list::bring_swatch;
+pub(crate) use swatch_list::{Brought, bring_swatch};
 use swatches::{add_to_swatches, create_swatch, load_swatches, new_swatch, save_swatches, swatch_options};
 pub use swatches::{edit_swatches, parse_color, read_color};
 
