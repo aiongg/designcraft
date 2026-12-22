@@ -648,6 +648,17 @@ fn counts_leave_out_what_did_not_change() {
     assert_eq!((&r["adjusted"]["moved"], &r["adjusted"]["resized"]), (&json!(0), &json!(0)), "{r}");
     undo(&mut s);
 
+    // Auto-Size leaves a frame that is this little off alone, until the adjustment stretches it.
+    change(&mut s, id, |it| {
+        let b = it.inner_bounds();
+        it.path = shapes::rectangle(Rect::new(b.x0, b.y0, b.x1, b.y1 + 0.005));
+    });
+    near(bounds(&s, id).y1, was.y1 + 0.005);
+    let r = s.execute("layout.adjust", &json!({"height": 1000})).unwrap();
+    near_rect(bounds(&s, id), was);
+    assert_eq!((&r["adjusted"]["moved"], &r["adjusted"]["resized"]), (&json!(0), &json!(0)), "{r}");
+    undo(&mut s);
+
     // Limits that hold the text at its size.
     let story = made["story"].as_u64().unwrap();
     s.execute("text.select", &json!({"story": story, "anchor": 0, "focus": 4})).unwrap();
