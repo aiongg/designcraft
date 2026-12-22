@@ -1,6 +1,8 @@
 //! Create Alternate Layout: what the copied pages, objects and stories are.
 
-use designcraft_doc::{Document, ItemId, Page, PageLabel, Spread, Story, StoryId};
+use std::sync::Arc;
+
+use designcraft_doc::{AnchorPosition, AnchoredObject, CharAttrs, Document, ItemId, Kerning, Page, PageLabel, ParaFormat, Spread, Story, StoryId, Table};
 use serde_json::{Value, json};
 
 use crate::Session;
@@ -159,7 +161,7 @@ fn a_copied_page_keeps_what_is_set_on_it() {
     let on_parent = run(&mut s, "frame.create", json!({"spread": {"kind": "parent", "index": 0}, "rect": [40, 40, 100, 100]}));
     let on_parent = ItemId(on_parent["id"].as_u64().unwrap());
     s.edit(|d, _| {
-        let page = |d: &mut Document, k: usize, f: &dyn Fn(&mut Page)| f(&mut std::sync::Arc::<Spread>::make_mut(&mut d.spreads[k]).pages[0]);
+        let page = |d: &mut Document, k: usize, f: &dyn Fn(&mut Page)| f(&mut Arc::<Spread>::make_mut(&mut d.spreads[k]).pages[0]);
         page(d, 0, &|p| {
             p.color_label = PageLabel::named("Red");
             p.local_margins = true;
@@ -297,6 +299,7 @@ fn bad_parameters_are_refused_before_anything_changes() {
         (json!({"from": "Nope"}), "no layout"),
         (json!({"from": 7}), "no layout"),
         (json!({"linkStories": "yes"}), "`linkStories`: true or false"),
+        (json!({"smartTextReflow": 1}), "`smartTextReflow`: true or false"),
     ] {
         let mut p = json!({"name": "New", "width": 300, "height": 200, "fromName": "Renamed"});
         p.as_object_mut().unwrap().extend(given.as_object().unwrap().clone());
@@ -305,4 +308,67 @@ fn bad_parameters_are_refused_before_anything_changes() {
         assert_eq!(doc(&s), &before, "{given}");
         assert!(s.doc().unwrap().history.undo.is_empty(), "{given}");
     }
+}
+
+/// A story with two forced line breaks (one next to a space), a discretionary hyphen, a pair kerned by hand and bold
+/// text; the same in a footnote, a table cell and an anchored frame.
+fn fitted(s: &mut Session) -> StoryId {
+    let (_, sid) = text(s, 0, [36.0, 36.0, 300.0, 400.0], "One\u{2028}two \u{2028}three dis\u{AD}play bold AV");
+    let (note, _) = text(s, 0, [320.0, 36.0, 500.0, 100.0], "");
+    s.edit(|d, _| {
+        let anchored = d.take_item(ItemId(note))?;
+        let shown = anchored.text_frame().unwrap().story;
+        d.story_mut(shown).unwrap().insert(0, "In\u{2028}side");
+        let st = d.story_mut(sid).unwrap();
+        for (what, over) in [
+            ("bold", CharAttrs { font_style: Some("Bold".into()), ..Default::default() }),
+            ("A", CharAttrs { kerning: Some(Kerning::Manual(-80.0)), ..Default::default() }),
+        ] {
+            let at = st.text.find(what).unwrap();
+            st.format_chars(at..at + what.len(), |f| f.over = over.clone());
+        }
+        st.insert_note(3, "A no\u{AD}te", ParaFormat::default()).unwrap();
+        st.insert_object(0, AnchoredObject::new((*anchored).clone(), AnchorPosition::default()));
+        let mut table = Table::new(1, 1, 1, 0, 0, 100.0);
+        table.cells[0].text.insert(0, "Ce\u{2028}ll");
+        st.insert_table(st.len(), table);
+        Ok(())
+    })
+    .unwrap();
+    doc(s).check().unwrap();
+    sid
+}
+
+/// The text of story `sid` with that of its notes, cells and anchored frames, sorted.
+fn all_text(d: &Document, sid: StoryId) -> Vec<String> {
+    let st = d.story(sid).unwrap();
+    let mut out = Vec::new();
+    st.for_each_text(&mut |t| out.push(designcraft_doc::without_markers(&t.text).collect::<String>().trim_end().to_string()));
+    for o in &st.objects {
+        out.extend(all_text(d, o.item.text_frame().unwrap().story));
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn smart_text_reflow_takes_line_fitting_out_of_the_copy_only() {
+    let mut s = session(1);
+    let sid = fitted(&mut s);
+    let source = doc(&s).story(sid).unwrap().clone();
+    let r = created(&mut s, json!({"width": 400, "height": 700}));
+    assert_eq!(r["reflowed"], json!({"lineBreaks": 0, "hyphens": 0, "kerning": 0}));
+    assert_eq!(all_text(doc(&s), copy_of(&s, sid).id), all_text(doc(&s), sid), "off: the text is the source's");
+    run(&mut s, "edit.undo", json!({}));
+
+    let r = created(&mut s, json!({"width": 400, "height": 700, "smartTextReflow": true}));
+    assert_eq!(r["reflowed"], json!({"lineBreaks": 4, "hyphens": 2, "kerning": 1}), "{r}");
+    let copy = copy_of(&s, sid);
+    assert_eq!(all_text(doc(&s), copy.id), ["A note", "Ce ll", "In side", "One two three display bold AV"]);
+    let bold = copy.text.find("bold").unwrap();
+    assert_eq!(copy.char_format_of(bold).over.font_style.as_deref(), Some("Bold"));
+    assert!(copy.chars.iter().all(|r| r.format.over.kerning.is_none()));
+    let d = doc(&s);
+    d.check().unwrap();
+    assert_eq!(d.story(sid), Some(&source), "the source keeps its line breaks, hyphens and kerning");
 }

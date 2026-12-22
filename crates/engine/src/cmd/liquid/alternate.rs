@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use designcraft_doc::build::PRESETS;
-use designcraft_doc::{Document, LayoutRange, LiquidRule, Orientation, Page, PageId, PageOwners, Section, SpreadRef, StoryId};
+use designcraft_doc::{Document, LayoutRange, LineFitting, LiquidRule, Orientation, Page, PageId, PageOwners, Section, SpreadRef, StoryId};
 use designcraft_geom::Vec2;
 use serde_json::{Value, json};
 
@@ -24,6 +24,8 @@ pub(super) struct NewLayout {
     pub rule: Option<LiquidRule>,
     /// Whether the copied stories are linked to the ones they copy.
     pub link: bool,
+    /// Whether forced line breaks, discretionary hyphens and manual kerning are taken out of the copied text.
+    pub smart_reflow: bool,
 }
 
 const ID: &str = "layout.createAlternate";
@@ -41,6 +43,7 @@ pub(super) fn create(s: &mut Session, p: &Value) -> Result<Value> {
         size: Some(oriented(size_param(p)?, orientation_param(p)?)),
         rule: rule_choice(p)?,
         link: flag(p, "linkStories", true)?,
+        smart_reflow: flag(p, "smartTextReflow", false)?,
     };
     let from_name = str_param(p, "fromName").map(|v| layout_name(ID, v)).transpose()?;
     let from = match given(p, "from") {
@@ -143,7 +146,7 @@ fn flag(p: &Value, key: &str, default: bool) -> Result<bool> {
 }
 
 /// Copy the pages of layout `from` after the last page as the layout `new`, in one operation: a story that runs over
-/// several of them is one story that runs over the copies. → {layout, firstPage, pages, size, linked}
+/// several of them is one story that runs over the copies. → {layout, firstPage, pages, size, linked, reflowed}
 pub(super) fn copy_layout(id: &str, d: &mut Document, from: &LayoutRange, new: &NewLayout, mut rules: Adaptation) -> Result<Value> {
     if from.start >= from.end || from.end > d.page_count() {
         return Err(bad(id, format!("layout {} has no pages", from.name)));
@@ -156,6 +159,10 @@ pub(super) fn copy_layout(id: &str, d: &mut Document, from: &LayoutRange, new: &
     set_up_pages(d, &src, &copies, new.rule);
     let stories = copy_objects(d, &src, &copies, &mut owners)?;
     let linked = link_copies(d, &src, &stories, new.link);
+    let mut reflowed = LineFitting::default();
+    if new.smart_reflow {
+        stories.values().for_each(|sid| reflowed += d.clear_line_fitting(*sid));
+    }
     let first = copies.first().map_or(0, |copy| copy.at);
     if let Some((w, h)) = new.size {
         let pages: Vec<usize> = copies.iter().map(|copy| copy.at.saturating_add(1)).collect();
@@ -163,7 +170,14 @@ pub(super) fn copy_layout(id: &str, d: &mut Document, from: &LayoutRange, new: &
     }
     let adapted = rules.finish(d);
     let size = d.page(first).map(|page| [page.width, page.height]);
-    let out = json!({"layout": name, "firstPage": first.saturating_add(1), "pages": copies.len(), "size": size, "linked": linked});
+    let out = json!({
+        "layout": name,
+        "firstPage": first.saturating_add(1),
+        "pages": copies.len(),
+        "size": size,
+        "linked": linked,
+        "reflowed": reflowed,
+    });
     Ok(crate::cmd::layout::with_adapted(out, adapted))
 }
 

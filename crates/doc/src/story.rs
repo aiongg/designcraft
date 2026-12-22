@@ -24,6 +24,10 @@ use crate::attrs::{CharAttrs, ParaAttrs};
 use crate::ids::{ItemId, StoryId};
 use crate::table::Table;
 
+mod line_fitting;
+
+pub use line_fitting::LineFitting;
+
 pub const PAGE_NUMBER: char = '\u{E000}';
 pub const SECTION_MARKER: char = '\u{E001}';
 pub const COLUMN_BREAK: char = '\u{E002}';
