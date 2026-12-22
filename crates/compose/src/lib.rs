@@ -2215,13 +2215,31 @@ fn deleted_paragraph_info(info: &[ParaInfo], cursor: &Cursor) -> ParaInfo {
     )
 }
 
-fn frame_columns_and_text(frames: &[FrameSpec], direction: designcraft_doc::TextDirection) -> (Vec<Vec<Rect>>, Vec<FrameText>) {
+/// Puts the columns of a horizontal right-to-left story in reading order, from the right. Fixed
+/// Width columns then start at the right edge of `area`, with the room they leave at its left; a
+/// document at composition revision 1 keeps that room at the right.
+pub fn right_to_left_columns(columns: &mut [Rect], area: Rect, opts: &TextFrameOptions, revision: u32) {
+    if revision >= 2
+        && opts.columns_kind == designcraft_doc::ColumnsKind::FixedWidth
+        && opts.column_width > 0.0
+        && let Some(last) = columns.last().map(|c| c.x1)
+        && (area.x1 - last).is_finite()
+    {
+        let room = area.x1 - last;
+        for c in columns.iter_mut() {
+            (c.x0, c.x1) = (c.x0 + room, c.x1 + room);
+        }
+    }
+    columns.reverse();
+}
+
+fn frame_columns_and_text(frames: &[FrameSpec], direction: designcraft_doc::TextDirection, revision: u32) -> (Vec<Vec<Rect>>, Vec<FrameText>) {
     let columns: Vec<Vec<Rect>> = frames
         .iter()
         .map(|frame| {
             let mut frame_columns = frame.columns();
             if direction == designcraft_doc::TextDirection::RightToLeft && !frame.vertical {
-                frame_columns.reverse();
+                right_to_left_columns(&mut frame_columns, frame.area, &frame.opts, revision);
             }
             frame_columns
         })
@@ -4519,7 +4537,7 @@ fn compose_run(
     let mut styles_tab: Vec<RunStyle> = Vec::new();
     let mut missing_fonts: HashMap<String, bool> = HashMap::new();
     let plain_english = OnceCell::new();
-    let (cols, frame_text) = frame_columns_and_text(frames, story.direction);
+    let (cols, frame_text) = frame_columns_and_text(frames, story.direction, doc.composition_revision());
     out.frames = frame_text;
     let mut cur = Cursor {
         fi: 0,
@@ -5161,8 +5179,9 @@ fn finish_composition(input: FinishInput<'_>) -> ComposedStory {
     for (ft, f) in out.frames.iter_mut().zip(frames) {
         if f.opts.column_rule {
             let rects = column_rule_rects(&ft.columns, &ft.lines, &f.opts);
+            let overprint = f.opts.column_rule_overprint;
             let tint = if f.opts.column_rule_tint.is_finite() { f.opts.column_rule_tint.clamp(0.0, 1.0) } else { 1.0 };
-            ft.decos.extend(rects.into_iter().map(|rect| Deco { rect, color: f.opts.column_rule_color.clone(), tint, ..Deco::default() }));
+            ft.decos.extend(rects.into_iter().map(|rect| Deco { rect, color: f.opts.column_rule_color.clone(), tint, overprint, ..Deco::default() }));
         }
     }
     out.styles = styles_tab;
@@ -5254,17 +5273,22 @@ fn mark_keep_violations(doc: &Document, story: &Story, out: &mut ComposedStory) 
 
 /// Thickest column rule drawn (points).
 const MAX_COLUMN_RULE_WEIGHT: f64 = 1000.0;
+/// The most dashes or dots a frame's column rules are drawn with: a hairline down a tall frame
+/// gets longer ones.
+const MAX_RULE_SEGMENTS: usize = 20_000;
 
 /// Text Frame Options › Column Rules: one bar per gutter, `column_rule_weight` wide, centred
 /// between the facing edges of the two columns and moved by `column_rule_offset`, from the top of
 /// the frame's top line (its ascent) to the bottom of its bottom line (its descent), as InDesign
-/// draws them, shortened by the rule's top and bottom insets (a negative inset extends it). Works
+/// draws them, shortened by the rule's top and bottom insets (a negative inset extends it). With
+/// the length Column the rule runs from the top of the columns to their bottom instead, whatever
+/// text they hold. Dashed and dotted rules are one bar per dash or dot ([`rule_segments`]). Works
 /// in the composed space, so right-to-left and vertical frames (whose columns are laid out in the
 /// turned box) get their rules between the columns too.
 ///
 /// A paragraph that spans columns interrupts the rule: the bar stops at the top of its first line
-/// and resumes below its last line. Nothing is drawn for a frame without lines, a single column or
-/// a weight that is not a positive finite number.
+/// and resumes below its last line. Nothing is drawn for a single column, a weight that is not a
+/// positive finite number or, unless the rule is as long as the columns, a frame without lines.
 pub fn column_rule_rects(columns: &[Rect], lines: &[Line], opts: &TextFrameOptions) -> Vec<Rect> {
     let weight = opts.column_rule_weight;
     if !weight.is_finite() || weight <= 0.0 || columns.len() < 2 {
@@ -5275,7 +5299,8 @@ pub fn column_rule_rects(columns: &[Rect], lines: &[Line], opts: &TextFrameOptio
         .map(|l| (l.baseline - l.ascent, l.baseline + l.descent))
         .filter(|(t, z)| t.is_finite() && z.is_finite())
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(t, z), (lt, lz)| (t.min(lt), z.max(lz)));
-    if text_bottom < text_top {
+    let whole = opts.column_rule_length == designcraft_doc::ColumnRuleLength::Column;
+    if text_bottom < text_top && !whole {
         return Vec::new();
     }
     let finite = |v: f64| if v.is_finite() { v } else { 0.0 };
@@ -5289,7 +5314,8 @@ pub fn column_rule_rects(columns: &[Rect], lines: &[Line], opts: &TextFrameOptio
     for pair in cols.windows(2) {
         let [a, b] = [pair[0], pair[1]];
         let cx = (a.x1 + b.x0) / 2.0;
-        let (top, bottom) = (text_top + top_inset, text_bottom - bottom_inset);
+        let (top, bottom) = if whole { (a.y0.min(b.y0), a.y1.max(b.y1)) } else { (text_top, text_bottom) };
+        let (top, bottom) = (top + top_inset, bottom - bottom_inset);
         if bottom <= top {
             continue;
         }
@@ -5326,6 +5352,33 @@ pub fn column_rule_rects(columns: &[Rect], lines: &[Line], opts: &TextFrameOptio
         }
         if y < bottom {
             out.push(Rect::new(x - half, y, x + half, bottom));
+        }
+    }
+    rule_segments(out, half * 2.0, opts.column_rule_type)
+}
+
+/// The dashes (four times the rule's weight long, three times apart) or dots (as long as the rule
+/// is wide, twice that apart) of the column rules `bars`. Each bar starts with a dash, and the last
+/// dash is cut at its end.
+fn rule_segments(bars: Vec<Rect>, weight: f64, kind: designcraft_doc::ColumnRuleType) -> Vec<Rect> {
+    let (dash, gap) = match kind {
+        designcraft_doc::ColumnRuleType::Solid => return bars,
+        designcraft_doc::ColumnRuleType::Dashed => (4.0, 3.0),
+        designcraft_doc::ColumnRuleType::Dotted => (1.0, 2.0),
+    };
+    let total: f64 = bars.iter().map(|b| b.height()).sum();
+    let unit = weight.max(total / ((dash + gap) * MAX_RULE_SEGMENTS as f64));
+    let step = (dash + gap) * unit;
+    if !step.is_finite() || step <= 0.0 {
+        return bars;
+    }
+    let mut out = Vec::new();
+    for bar in bars {
+        for i in 0..(bar.height() / step).ceil() as usize {
+            let y = bar.y0 + i as f64 * step;
+            if y < bar.y1 {
+                out.push(Rect::new(bar.x0, y, bar.x1, (y + dash * unit).min(bar.y1)));
+            }
         }
     }
     out

@@ -446,7 +446,7 @@ fn split_column_rects(d: &Document, item: &Item, tf: &TextFrame) -> std::result:
         designcraft_doc::page::column_rects(a, n, gutter)
     };
     if !vertical && d.story(tf.story).is_some_and(|st| st.direction == TextDirection::RightToLeft) {
-        cols.reverse();
+        designcraft_compose::right_to_left_columns(&mut cols, a, &tf.options, d.composition_revision());
     }
     let stroke_in = item.stroke_inside();
     let [top, left, bottom, right] = tf.options.inset.map(|v| v + stroke_in);
@@ -472,6 +472,7 @@ fn split_columns(s: &mut Session, p: &Value) -> Result<Value> {
     if raw_ids.is_empty() {
         return Err(bad(ID, super::NOTHING_SELECTED));
     }
+    let before = Arc::clone(&s.doc()?.doc);
     let (plans, skipped) = {
         let st = s.doc()?;
         plan_split_targets(&st.doc, &raw_ids).map_err(|msg| bad(ID, msg))?
@@ -591,12 +592,8 @@ fn split_columns(s: &mut Session, p: &Value) -> Result<Value> {
         Ok((out, touched_primary))
     })?;
     // Keep Smart Text Reflow from pruning an empty trailing page whose primary frame was just split.
-    if touched_primary && let Ok(st) = s.doc_mut() {
-        let held = st.doc.clone();
-        st.reflow_holds.push(held);
-        if st.reflow_holds.len() > st.history.limit.max(1) {
-            st.reflow_holds.remove(0);
-        }
+    if touched_primary && let Some(story) = s.doc()?.doc.settings.primary_story {
+        s.hold_reflow(story, Some(&before));
     }
     Ok(result)
 }
