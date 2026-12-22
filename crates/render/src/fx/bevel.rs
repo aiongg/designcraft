@@ -25,8 +25,8 @@ impl Renderer {
             let sigma = bound(st.size).max(0.0) / 2.0;
             let paint = color_of(&c, st.opacity.clamp(0.0, 1.0));
             let invert = st.invert;
-            if let Some((it, page)) = painted {
-                // With a graphic, the object's coverage is drawn once offscreen and the two shifted
+            if painted.is_some() {
+                // With a graphic or a group, the painted coverage is drawn once offscreen and the two shifted
                 // copies are compared there, pixel by pixel, so a partly transparent pixel that
                 // both copies cover equally gets no satin.
                 self.with_blended_filters(ctx, f, inside, sigma, Mix::Multiply, None, |me, c, fr| {
@@ -36,7 +36,7 @@ impl Renderer {
                     let Some(o) = mask_offscreen(fr.view.transform_rect_bbox(reach), spread, c.width(), c.height()) else { return };
                     let mut off_ctx = RenderContext::new_with(o.width, o.height, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
                     let view = Affine::scale(1.0 / o.scale) * Affine::translate((-o.x0, -o.y0)) * fr.view;
-                    me.draw_body(&mut off_ctx, &Frame { mt: false, view, px: fr.px * o.scale, ..*fr }, it, bp, xf, page);
+                    me.draw_painted(&mut off_ctx, &Frame { mt: false, view, px: fr.px * o.scale, ..*fr }, inside);
                     off_ctx.flush();
                     let mut pm = vello_cpu::Pixmap::new(o.width, o.height);
                     off_ctx.render(&mut pm, &mut me.resources);
@@ -62,7 +62,7 @@ impl Renderer {
                     // ... blurred and kept only where the object paints.
                     c.set_transform(Affine::IDENTITY);
                     c.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestIn)), None, None, None);
-                    me.draw_body(c, fr, it, bp, xf, page);
+                    me.draw_painted(c, fr, inside);
                     c.pop_layer();
                     c.pop_layer();
                 });

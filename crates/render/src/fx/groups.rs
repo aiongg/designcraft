@@ -2,11 +2,14 @@
 
 use std::sync::Arc;
 
+use designcraft_doc::Effects;
 use designcraft_geom::{Affine, Rect, Vec2};
+use vello_cpu::color::PremulRgba8;
 use vello_cpu::peniko;
 use vello_cpu::{Pixmap, RenderContext};
 
-use super::{Caster, bound, mask_area, moved_frame};
+use super::shadows::dilate;
+use super::{Caster, Inside, Painted, bound, mask_area, moved_frame};
 use crate::{Frame, Renderer};
 
 /// The coverage of what a group's objects paint together, drawn once ([`Renderer::group_silhouette`]).
@@ -15,6 +18,8 @@ pub(super) struct Silhouette {
     image: Arc<Pixmap>,
     /// From the image's pixels to the spread.
     to_spread: Affine,
+    /// The size of one of its pixels in points.
+    px: f64,
 }
 
 impl Silhouette {
@@ -25,9 +30,83 @@ impl Silhouette {
         c.fill_rect(&Rect::new(0.0, 0.0, f64::from(self.image.width()), f64::from(self.image.height())));
         c.set_transform(Affine::IDENTITY);
     }
+
+    /// The silhouette with `by` (spread space) taken off along its edge and round its holes.
+    pub(super) fn choked(&self, by: f64) -> Silhouette {
+        let (w, h) = (usize::from(self.image.width()), usize::from(self.image.height()));
+        let alpha: Vec<u8> = self.image.data().iter().map(|p| p.a).collect();
+        let taken = dilate(&outside(&alpha, w, h), w, h, by / self.px);
+        let left = |(a, t): (u8, u8)| PremulRgba8 { r: 0, g: 0, b: 0, a: ((u32::from(a) * u32::from(255 - t) + 127) / 255) as u8 };
+        let data = alpha.into_iter().zip(taken).map(left).collect();
+        Silhouette { image: Arc::new(Pixmap::from_parts(data, self.image.width(), self.image.height())), to_spread: self.to_spread, px: self.px }
+    }
+}
+
+/// How much of each pixel lies outside the shape whose coverage is `alpha` (`w` × `h`): all of an
+/// unpainted one, and the rest of one the shape's edge crosses. Partial opacity is not an edge: a
+/// pixel with no unpainted one beside it is inside however little it covers.
+fn outside(alpha: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(alpha.len());
+    for y in 0..h {
+        for x in 0..w {
+            let a = alpha[y * w + x];
+            if a == 0 {
+                out.push(255);
+                continue;
+            }
+            let (mut least, mut most) = (a, a);
+            for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    let v = alpha[ny * w + nx];
+                    (least, most) = (least.min(v), most.max(v));
+                }
+            }
+            out.push(if least > 0 { 0 } else { 255 - (u32::from(a) * 255 / u32::from(most)) as u8 });
+        }
+    }
+    out
+}
+
+/// Whether `e` has an effect drawn inside the object.
+pub(crate) fn has_inner(e: &Effects) -> bool {
+    e.inner_shadow.on || e.inner_glow.on || e.satin.on || e.bevel.on
+}
+
+/// How far (points) the effects of `e` drawn inside the object carry a change in what it paints:
+/// their shift, their blur and the band a glow from the center leaves.
+pub(crate) fn inner_spread(e: &Effects) -> f64 {
+    let size = |v: f64| bound(v).abs();
+    let mut o: f64 = 0.0;
+    if e.inner_shadow.on {
+        o = o.max(size(e.inner_shadow.distance) + size(e.inner_shadow.size) * 1.6);
+    }
+    if e.inner_glow.on {
+        o = o.max(size(e.inner_glow.size) * 2.6);
+    }
+    if e.satin.on {
+        o = o.max(size(e.satin.distance) / 2.0 + size(e.satin.size) * 1.6);
+    }
+    if e.bevel.on {
+        // The shift is half the size at 100 % depth, up to 1.16 times that for a light level with the page.
+        o = o.max(size(e.bevel.size) * (1.6 + 0.6 * (e.bevel.depth / 100.0).clamp(0.01, 10.0)));
+    }
+    o
 }
 
 impl Renderer {
+    /// The effects inside the group `who`, over the union of what its objects paint, on top of them:
+    /// inner shadow, inner glow, satin, bevel. `reach` as for [`Renderer::group_silhouette`].
+    pub(crate) fn draw_group_inner(&mut self, ctx: &mut RenderContext, f: &Frame, who: Caster, reach: Rect) {
+        let e = &who.it.effects;
+        let Some(silhouette) = self.group_silhouette(ctx, f, who, reach, inner_spread(e)) else { return };
+        // The group's feathers fade its layer as a whole, these effects with the objects.
+        let inside = Inside { reach, bp: who.bp, xf: who.xf, painted: Some(Painted::Group(&silhouette)), fade: None };
+        self.inner_shadow(ctx, f, e, inside);
+        self.inner_glow(ctx, f, e, inside);
+        self.satin(ctx, f, e, inside);
+        self.bevel(ctx, f, e, inside);
+    }
+
     /// The silhouette of the group `who`: the union of what its shown objects paint at any depth
     /// (fill, stroke, text, images), each at its opacity and faded by its feathers, without the
     /// objects' own shadows, glows and inner effects and without the group's own opacity.
@@ -54,6 +133,6 @@ impl Renderer {
             return None;
         }
         let to_spread = f.view.inverse() * Affine::translate((o.x0, o.y0)) * Affine::scale(o.scale);
-        Some(Silhouette { image: Arc::new(image), to_spread })
+        Some(Silhouette { image: Arc::new(image), to_spread, px: f.px * o.scale })
     }
 }

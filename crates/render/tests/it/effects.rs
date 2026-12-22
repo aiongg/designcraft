@@ -818,6 +818,203 @@ fn a_groups_shadow_does_not_count_its_objects_again() {
     assert_eq!(count(&d), plain);
 }
 
+/// The objects of group `gid`, to change one.
+fn kids(d: &mut Document, gid: ItemId) -> &mut Vec<std::sync::Arc<Item>> {
+    let designcraft_doc::Content::Group { items } = &mut d.item_mut(gid).unwrap().content else { unreachable!() };
+    items
+}
+
+/// A hard black inner shadow, `distance` pt long, falling from the light at `angle`.
+fn hard_inner_shadow(angle: f64, distance: f64) -> designcraft_doc::InnerShadow {
+    designcraft_doc::InnerShadow { on: true, color: "[Black]".into(), opacity: 1.0, angle, distance, size: 0.0, ..Default::default() }
+}
+
+/// Every kind of effect drawn inside an object, choked and not, by name.
+fn inner_effects() -> Vec<(&'static str, designcraft_doc::Effects)> {
+    use designcraft_doc::{Bevel, Effects, InnerGlow, InnerShadow, Satin};
+    let shadow = |choke: f64| InnerShadow { on: true, color: "[Black]".into(), opacity: 1.0, distance: 6.0, size: 8.0, choke, ..Default::default() };
+    let glow =
+        |center: bool, choke: f64| InnerGlow { on: true, color: "[Paper]".into(), opacity: 1.0, size: 12.0, center, choke, ..Default::default() };
+    let satin = |invert: bool| Satin { on: true, color: "[Black]".into(), opacity: 1.0, distance: 14.0, size: 6.0, invert, ..Default::default() };
+    vec![
+        ("inner shadow", Effects { inner_shadow: shadow(0.0), ..Default::default() }),
+        ("half choked inner shadow", Effects { inner_shadow: shadow(50.0), ..Default::default() }),
+        ("edge glow", Effects { inner_glow: glow(false, 0.0), ..Default::default() }),
+        ("hard edge glow", Effects { inner_glow: glow(false, 100.0), ..Default::default() }),
+        ("center glow", Effects { inner_glow: glow(true, 25.0), ..Default::default() }),
+        ("satin", Effects { satin: satin(false), ..Default::default() }),
+        ("inverted satin", Effects { satin: satin(true), ..Default::default() }),
+        ("bevel", Effects { bevel: Bevel { on: true, size: 10.0, ..Default::default() }, ..Default::default() }),
+    ]
+}
+
+/// A group's inner shadow runs along the outer edge of its objects together: not along the seam
+/// where two overlap, not in the gap to a third, and past an object that is hidden.
+#[test]
+fn a_groups_inner_shadow_follows_its_objects_together() {
+    let mut d = doc();
+    let (a, b) = (Rect::new(20.0, 20.0, 70.0, 70.0), Rect::new(50.0, 40.0, 110.0, 90.0));
+    let (apart, hidden) = (Rect::new(20.0, 110.0, 70.0, 150.0), Rect::new(0.0, 20.0, 40.0, 70.0));
+    let gid = group_of(&mut d, &[a, b, apart, hidden]);
+    std::sync::Arc::make_mut(&mut kids(&mut d, gid)[3]).hidden = true;
+    let plain = render(&d);
+    // Lit from the top left: the shadow falls inside the left and top edges.
+    d.item_mut(gid).unwrap().effects.inner_shadow = hard_inner_shadow(135.0, 6.0);
+    for threads in [0, 3] {
+        let img = render_with(&d, threads);
+        for (x, y) in [(22, 45), (45, 22), (90, 42), (22, 130)] {
+            assert!(lum(img.pixel(x, y)) < 100, "{threads} threads: shadow inside the outer edge at ({x}, {y}): {:?}", img.pixel(x, y));
+        }
+        for (x, y, what) in [
+            (52, 55, "the second object's left edge, over the first"),
+            (60, 42, "the second object's top edge, over the first"),
+            (68, 30, "an edge away from the light"),
+            (45, 100, "the gap between the objects"),
+            (10, 45, "the hidden object"),
+        ] {
+            assert_eq!(img.pixel(x, y), plain.pixel(x, y), "{threads} threads: {what}, at ({x}, {y})");
+        }
+    }
+}
+
+/// Two overlapping objects that together make a rectangle take each effect inside a group as one
+/// rectangle does.
+#[test]
+fn an_effect_inside_a_group_looks_as_on_one_object_of_that_shape() {
+    for (name, effects) in inner_effects() {
+        let mut one = doc();
+        let id = rect_item(&mut one, Rect::new(20.0, 30.0, 130.0, 120.0), "C=100 M=0 Y=0 K=0");
+        let plain = render(&one);
+        one.item_mut(id).unwrap().effects = effects.clone();
+        let mut two = doc();
+        let gid = group_of(&mut two, &[Rect::new(20.0, 30.0, 90.0, 120.0), Rect::new(60.0, 30.0, 130.0, 120.0)]);
+        two.item_mut(gid).unwrap().effects = effects;
+        for threads in [0, 3] {
+            let (want, got) = (render_with(&one, threads), render_with(&two, threads));
+            assert_ne!(want.pixels, plain.pixels, "{name} shows");
+            let worst = want.pixels.iter().zip(&got.pixels).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(worst <= Some(10), "{name}, {threads} threads: the group is up to {worst:?} levels from the rectangle");
+        }
+    }
+}
+
+/// The effects inside a group stay on the ink of its objects: outside a hole they enclose, and on
+/// the glyphs of a text frame, not in the frame.
+#[test]
+fn an_effect_inside_a_group_stays_on_its_ink() {
+    let mut d = doc();
+    let lid = d.default_layer();
+    // Four bars round a hole.
+    let bars = [(10.0, 10.0, 90.0, 30.0), (10.0, 60.0, 90.0, 80.0), (10.0, 10.0, 30.0, 80.0), (70.0, 10.0, 90.0, 80.0)];
+    let gid = group_of(&mut d, &bars.map(|(x0, y0, x1, y1)| Rect::new(x0, y0, x1, y1)));
+    let (fid, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(10.0, 90.0, 150.0, 150.0), lid, "Ink", ParaFormat::default()).unwrap();
+    d.story_mut(sid).unwrap().format_chars(0..3, |f| f.over.size = Some(50.0));
+    let text = d.item(fid).unwrap().clone();
+    d.spread_mut(SpreadRef::Doc(0)).unwrap().items.retain(|i| i.id != fid);
+    kids(&mut d, gid).push(std::sync::Arc::new(text));
+    let plain = render(&d);
+    assert_eq!(lum(plain.pixel(50, 45)), WHITE, "the bars leave a hole");
+    for (name, effects) in inner_effects() {
+        d.item_mut(gid).unwrap().effects = effects;
+        for threads in [0, 3] {
+            let img = render_with(&d, threads);
+            let (mut bars, mut glyphs) = (0, 0);
+            for (x, y) in (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y))) {
+                if lum(plain.pixel(x, y)) == WHITE {
+                    assert!(lum(img.pixel(x, y)) > WHITE - 6, "{name}, {threads} threads: nothing where the objects paint nothing, at ({x}, {y})");
+                } else if lum(img.pixel(x, y)).abs_diff(lum(plain.pixel(x, y))) > 20 {
+                    *(if y < 85 { &mut bars } else { &mut glyphs }) += 1;
+                }
+            }
+            assert!(bars > 0, "{name}, {threads} threads: on the bars");
+            // Dark effects don't show on black text, and the stems are too thin for a glow from the center.
+            assert!(glyphs > 0 || !name.contains("edge glow"), "{name}, {threads} threads: on the glyphs");
+        }
+    }
+}
+
+/// An outer group's effect follows the union of all its objects at any depth, without their own
+/// shadows, and leaves a nested group's own effect as it is.
+#[test]
+fn an_outer_groups_inner_effect_leaves_its_nested_groups_own_effects_alone() {
+    let mut d = doc();
+    let outer = group_of(&mut d, &[Rect::new(60.0, 20.0, 100.0, 60.0)]);
+    let inner = group_of(&mut d, &[Rect::new(20.0, 20.0, 60.0, 60.0)]);
+    let mut nested = d.item(inner).unwrap().clone();
+    d.spread_mut(SpreadRef::Doc(0)).unwrap().items.retain(|i| i.id != inner);
+    // Its own: a yellow shadow 30 pt below it, and a white shadow inside its left edge.
+    let ds = &mut nested.effects.drop_shadow;
+    (ds.on, ds.color, ds.opacity) = (true, "C=0 M=0 Y=100 K=0".into(), 1.0);
+    (ds.angle, ds.distance, ds.size) = (90.0, 30.0, 0.0);
+    ds.mode = designcraft_color::BlendMode::Normal;
+    nested.effects.inner_shadow =
+        designcraft_doc::InnerShadow { color: "[Paper]".into(), mode: designcraft_color::BlendMode::Normal, ..hard_inner_shadow(180.0, 6.0) };
+    kids(&mut d, outer).push(std::sync::Arc::new(nested));
+    let own = render(&d);
+    assert_ne!(lum(own.pixel(40, 75)), WHITE, "the nested group's shadow shows");
+    assert!(lum(own.pixel(22, 40)) > WHITE - 6, "and its white inner shadow: {:?}", own.pixel(22, 40));
+    // Lit from below: the outer group's shadow falls inside the bottom edges.
+    d.item_mut(outer).unwrap().effects.inner_shadow = hard_inner_shadow(-90.0, 6.0);
+    for threads in [0, 3] {
+        let img = render_with(&d, threads);
+        for (x, what) in [(40, "nested"), (80, "direct")] {
+            assert!(lum(img.pixel(x, 57)) < 100, "{threads} threads: inside the {what} object's bottom edge: {:?}", img.pixel(x, 57));
+        }
+        for (x, y, what) in [(40, 75, "the nested group's shadow"), (40, 87, "that shadow's own bottom edge"), (22, 40, "its inner shadow")] {
+            assert_eq!(img.pixel(x, y), own.pixel(x, y), "{threads} threads: {what}");
+        }
+    }
+}
+
+/// A group's gradient feather and opacity fade the effects inside it together with its objects.
+#[test]
+fn a_groups_feather_and_opacity_take_its_inner_effects_along() {
+    let build = |shadow: bool, feather: bool, opacity: f32| {
+        let mut d = doc();
+        let gid = group_of(&mut d, &[Rect::new(20.0, 20.0, 80.0, 100.0), Rect::new(70.0, 20.0, 140.0, 100.0)]);
+        let g = d.item_mut(gid).unwrap();
+        g.opacity = opacity;
+        if shadow {
+            // Inside the top edge, along the whole width.
+            g.effects.inner_shadow = hard_inner_shadow(90.0, 10.0);
+        }
+        g.effects.gradient_feather = designcraft_doc::GradientFeather { on: feather, start: 1.0, end: 0.0, ..Default::default() };
+        d
+    };
+    for threads in [0, 3] {
+        let at = |shadow, feather, opacity, x: u32| lum(render_with(&build(shadow, feather, opacity), threads).pixel(x, 25));
+        let shade = |feather, opacity, x| at(false, feather, opacity, x).abs_diff(at(true, feather, opacity, x));
+        assert!(shade(true, 1.0, 25) > 200, "{threads} threads: at the opaque end the shadow shows");
+        assert!(shade(true, 1.0, 138) < 30, "{threads} threads: at the clear end it is gone with the objects");
+        assert!(shade(true, 1.0, 110) < shade(true, 1.0, 50), "{threads} threads: it fades along the feather");
+        let half = (WHITE + at(true, false, 1.0, 50)) / 2;
+        assert!(at(true, false, 0.5, 50).abs_diff(half) < 12, "{threads} threads: at 50 % the shadow is half as dark");
+    }
+}
+
+/// A view of part of a group shows that part as the whole view does: an effect moved in from an
+/// object outside the view is drawn there too.
+#[test]
+fn a_part_of_a_groups_inner_effect_is_drawn_as_in_the_whole() {
+    let mut d = doc();
+    let gid = group_of(&mut d, &[Rect::new(20.0, 20.0, 65.0, 60.0), Rect::new(60.0, 20.0, 140.0, 60.0)]);
+    let e = &mut d.item_mut(gid).unwrap().effects;
+    // At x = 105 the shadow depends on the first object, 50 pt to the left.
+    e.inner_shadow = designcraft_doc::InnerShadow { size: 6.0, choke: 30.0, ..hard_inner_shadow(180.0, 50.0) };
+    let opts = RenderOptions { background: Some([255, 255, 255, 255]), ..Default::default() };
+    let placed = [Placed { spread: SpreadRef::Doc(0), xf: Affine::IDENTITY }];
+    for threads in [0, 3] {
+        let whole = render_with(&d, threads);
+        let mut r = Renderer::new();
+        r.threads = threads;
+        let part = r.render(&d, &Cache::new(), &placed, (60, 60), Affine::translate((-100.0, -10.0)), &opts);
+        for (x, y) in (0..60).flat_map(|y| (0..60).map(move |x| (x, y))) {
+            let (a, b) = (part.pixel(x, y), whole.pixel(x + 100, y + 10));
+            assert!(a.iter().zip(b).all(|(p, q)| p.abs_diff(q) <= 4), "{threads} threads: ({}, {}): {a:?} in part, {b:?} whole", x + 100, y + 10);
+        }
+    }
+}
+
 /// A level is its own layer inside the object: a fill level at 0 % shows what is behind the frame
 /// while the stroke still draws; at 100 % the fill covers it.
 #[test]
