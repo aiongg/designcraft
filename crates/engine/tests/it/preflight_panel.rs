@@ -446,7 +446,7 @@ fn page_range_scope_and_row_limit_match_an_independent_filter() {
                 &mut s,
                 "preflight.run",
                 json!({"pages": range, "rowLimit": limit, "nonPrinting": nonprinting, "pasteboard": pasteboard,
-                    "layers": ["all", "visible", "visiblePrintable"][layer_scope]}),
+                    "layers": (["all", "visible", "visiblePrintable"][layer_scope])}),
             );
             // Layer 1 is hidden and layer 2 doesn't print.
             let in_scope = |k: &&Known| {
