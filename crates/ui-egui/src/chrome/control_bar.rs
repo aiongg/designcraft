@@ -374,11 +374,13 @@ mod framework {
             }
         });
         separator(ui);
-        group(ui, "page_rule", 150.0, |ui, rect| {
-            let label = tr("Liquid Page Rule:");
-            cell(ui, rect, 0.0, 0, 150.0, selected, |ui, r| kit::caption(ui, Some(r), &label));
+        let label = tr("Liquid Page Rule:");
+        // As wide as the longest name in the interface language, so that it is the same for every page.
+        let rule_w = kit::choice_width(ui, &label, &page_rules::every_entry(&lang)).clamp(150.0, 300.0);
+        group(ui, "page_rule", rule_w, |ui, rect| {
+            cell(ui, rect, 0.0, 0, rule_w, selected, |ui, r| kit::caption(ui, Some(r), &label));
             let (held, entries) = (page_rules::index_of(pg.liquid), page_rules::entries(&lang, &d, spread, page));
-            let picked = cell(ui, rect, 0.0, 1, 150.0, selected, |ui, r| kit::choice_of(ui, Some(r), id("page_rule"), &label, held, &entries));
+            let picked = cell(ui, rect, 0.0, 1, rule_w, selected, |ui, r| kit::choice_of(ui, Some(r), id("page_rule"), &label, held, &entries));
             if let Some(rule) = picked.and_then(|k| page_rules::LIQUID_RULES.get(k))
                 && *rule != pg.liquid
                 && let Some(pages) = page_rules::RulePages::one(&d, spread, page)
@@ -391,7 +393,7 @@ mod framework {
         if !selected {
             separator(ui);
             let hint = tr("Click a page to select it.");
-            let width = text_width(ui, &hint) + 8.0;
+            let width = kit::caption_width(ui, &hint) + 8.0;
             group(ui, "page_hint", width, |ui, rect| {
                 cell(ui, rect, 0.0, 0, width, true, |ui, r| kit::caption(ui, Some(r), &hint));
             });
@@ -405,7 +407,7 @@ mod framework {
         let reset = crate::i18n::tr(lang, "Reset Parent Position").to_owned();
         let shows = n.is_some() && pg.parent.is_some();
         let moved = n.is_some() && pg.parent_offset != [0.0; 2];
-        let (width, button) = (text_width(ui, &label) + 28.0, kit::button_width(ui, &reset));
+        let (width, button) = (kit::caption_width(ui, &label) + 28.0, kit::button_width(ui, &reset));
         group(ui, "page_overlay", width.max(button), |ui, rect| {
             let toggled =
                 cell(ui, rect, 0.0, 0, width, shows, |ui, r| kit::check(ui, Some(r), id("page_overlay"), &label, pg.show_parent_overlay, shows));
@@ -1004,6 +1006,25 @@ mod framework_tests {
         h.state().app.session.active().unwrap().history.undo.len()
     }
     const FIELDS: &[Role] = &[Role::SpinButton, Role::TextInput];
+
+    /// The longest name a page's rule can have fits in its picker, whatever the interface language.
+    #[test]
+    fn the_liquid_page_rule_picker_is_wide_enough_for_its_longest_name() {
+        for lang in ["en", "de"] {
+            let mut session = designcraft_engine::Session::new();
+            session.execute("file.new", &json!({"width": 252, "height": 144, "facingPages": false})).unwrap();
+            session.set_tool("page");
+            session.active_mut().unwrap().selection.page = Some(0);
+            let mut app = DesignApp::new_for_panel_tests(session, crate::Services::default());
+            app.ui.language = lang.into();
+            let h = harness(app);
+            let picker = control(&h, crate::i18n::tr(lang, "Liquid Page Rule:"), &[Role::ComboBox], 0);
+            let name = crate::i18n::tr(lang, "Based on Parent (no parent page)").to_owned();
+            let font = egui::FontId::proportional(crate::widgets::LABEL_SIZE);
+            let text = h.ctx.fonts_mut(|fonts| fonts.layout_no_wrap(name, font, egui::Color32::WHITE).size().x);
+            assert!(picker.width() > text, "{lang}: {} for {text}", picker.width());
+        }
+    }
 
     #[test]
     fn installed_page_tool_control_panel_sets_orientation_and_parent_overlay() {

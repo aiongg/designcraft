@@ -806,6 +806,36 @@ mod framework_path {
         assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.id == "cmd:layout.alternate.options" && d.s("layout") == "Layout 1"));
     }
 
+    /// The pages scroll as far as there is something to show and no farther: not at all when the layout columns fit, else
+    /// to the button after the last one.
+    #[test]
+    fn layout_columns_scroll_only_to_their_end() {
+        let wheel = |h: &mut Installed, delta: egui::Vec2| {
+            let modifiers = Modifiers::NONE;
+            event(h, Event::PointerMoved(egui::pos2(100.0, 300.0)), modifiers);
+            for _ in 0..4 {
+                let (unit, phase, source) = (egui::MouseWheelUnit::Point, egui::TouchPhase::Move, egui::MouseWheelSource::Unknown);
+                event(h, Event::MouseWheel { unit, delta, phase, modifiers, source }, modifiers);
+            }
+            steps(h, 60);
+        };
+        let mut app = app_with(2, false);
+        app.run("layout.createAlternate", json!({"name": "Tablet H", "width": 1024, "height": 768})).unwrap();
+        let mut h = open(app, vec2(300.0, 520.0));
+        let places = |h: &Installed| ["Layout 1", "Tablet H", "Create Alternate Layout…"].map(|label| h.get_by_label(label).rect());
+        let before = places(&h);
+        wheel(&mut h, vec2(-2000.0, 0.0));
+        wheel(&mut h, vec2(0.0, -2000.0));
+        assert_eq!(places(&h), before, "two columns fit");
+
+        h.state_mut().run("layout.createAlternate", json!({"name": "Phone H", "width": 844, "height": 390})).unwrap();
+        steps(&mut h, 4);
+        wheel(&mut h, vec2(-2000.0, 0.0));
+        let add = h.get_by_label("Create Alternate Layout…").rect();
+        assert!(add.width() > 20.0 && (240.0..=300.0).contains(&add.max.x), "the end of the columns is at the end of the panel: {add:?}");
+        assert_eq!(h.get_by_label("Phone H").rect().min.y, before[0].min.y, "all pages fit from top to bottom");
+    }
+
     /// A page dragged onto another page moves there; with Alt, a page that is a spread of its own is copied.
     #[test]
     fn a_page_dragged_onto_a_page_moves_and_with_alt_copies_it() {

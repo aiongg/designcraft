@@ -591,6 +591,12 @@ pub(crate) fn choice_of<T: craft_behavior::Value>(
     select(ui, at, id, Picker { label, current, entries, placeholder: None }, false)
 }
 
+/// The width a select over `entries` takes to show the longest of them whole.
+pub(crate) fn choice_width<T: craft_behavior::Value>(ui: &egui::Ui, label: &str, entries: &[Entry<T>]) -> f32 {
+    let mut field = Select::new(label.to_owned(), Bind::given(Mixed::<T>::Mixed), entries);
+    field.measure_in(ui, craft_behavior::Proposal::Ideal).x.ceil()
+}
+
 /// What a select over `entries` shows: its name, the current value (`None` for none of them) and the text it shows
 /// then.
 struct Picker<'e, 'a, T> {
