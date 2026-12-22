@@ -168,7 +168,7 @@ fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], shrink: bo
         "sheets": [entry],
         "sheetCount": sheets.len(),
         "pageCount": sheets.iter().map(|sheet| sheet.pages.len()).sum::<usize>(),
-        "fitPercent": if shrink { percents(scales) } else { Value::Null },
+        "fitPercent": if shrink && given_paper.is_some() { percents(scales) } else { Value::Null },
         "warnings": warnings,
         "custom": null,
     }))
