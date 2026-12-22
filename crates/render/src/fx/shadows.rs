@@ -1,14 +1,19 @@
-//! Shadows and glows: the drop shadow and outer glow below the object, the inner shadow and inner glow inside it.
+//! Shadows and glows: the drop shadow and outer glow below the object, with a bevel's bands outside it, and the inner
+//! shadow and inner glow inside it.
 
 use std::sync::Arc;
 
-use designcraft_doc::Effects;
+use designcraft_doc::{Effects, GlowTechnique};
 use designcraft_geom::{Affine, Rect, Vec2};
 use vello_cpu::peniko::{self, BlendMode, Compose, Mix};
 use vello_cpu::{Pixmap, RenderContext, kurbo};
 
+use super::bevel::Shading;
 use super::noise::{Grain, GrainKind, apply_noise};
-use super::{Caster, Edge, Inside, Look, Slot, blur, bound, mask_area, mask_offscreen, max_scale, moved_frame, offset, place, shadow, split};
+use super::{
+    Cast, Caster, Edge, Inside, Look, Slot, blur, bound, drawn_as_group, gradient_feather_mask, mask_area, mask_offscreen, max_scale, moved_frame,
+    offset, place, shadow, split,
+};
 use crate::{Frame, Renderer, color_of};
 
 /// An effect below the object: its settings, and where it lies.
@@ -16,18 +21,29 @@ struct Below<'a> {
     slot: Slot,
     /// How far it is moved from the object (spread space).
     off: Vec2,
-    size: f64,
-    /// Percentage of `size` that grows the silhouette instead of blurring it.
-    spread: f64,
+    sigma: f64,
+    /// How far the silhouette grows before it is blurred.
+    grow: f64,
     color: &'a str,
     opacity: f32,
     mode: designcraft_color::BlendMode,
     grain: Option<Grain>,
+    cast: Cast,
+    /// Whether the object's shape is cleared out of it.
+    knockout: bool,
+}
+
+/// A glow's blur: Precise keeps the glow close to the edge with a tighter one.
+fn glow_blur(sigma: f64, technique: GlowTechnique) -> f64 {
+    match technique {
+        GlowTechnique::Softer => sigma,
+        GlowTechnique::Precise => sigma * 0.4,
+    }
 }
 
 impl Renderer {
-    /// Drop shadow and outer glow, below the object (or below a group: cast by its objects
-    /// together). `reach` is the spread-space box of what the object paints.
+    /// Drop shadow, outer glow and a bevel's bands outside the shape, below the object (or below a
+    /// group: cast by its objects together). `reach` is the spread-space box of what the object paints.
     pub(crate) fn draw_below(&mut self, ctx: &mut RenderContext, f: &Frame, who: Caster, reach: Rect) {
         let Caster { it, xf, page, .. } = who;
         let doc = f.doc;
@@ -37,33 +53,61 @@ impl Renderer {
         let mut below = vec![];
         if e.outer_glow.on {
             let g = &e.outer_glow;
+            let (sigma, grow) = split(g.size, g.spread);
             below.push(Below {
                 slot: Slot::OuterGlow,
                 off: Vec2::ZERO,
-                size: g.size,
-                spread: g.spread,
+                sigma: glow_blur(sigma, g.technique),
+                grow,
                 color: &g.color,
                 opacity: g.opacity,
                 mode: g.mode,
                 grain: Grain::new(g.noise, GrainKind::OuterGlow, who.bp, xf),
+                cast: Cast::default(),
+                knockout: false,
             });
         }
         if e.drop_shadow.on {
             let d = &e.drop_shadow;
+            let (sigma, grow) = split(d.size, d.spread);
             below.push(Below {
                 slot: Slot::DropShadow,
                 off: offset(doc.light_angle(d.angle, d.global_light), d.distance),
-                size: d.size,
-                spread: d.spread,
+                sigma,
+                grow,
                 color: &d.color,
                 opacity: d.opacity,
                 mode: d.mode,
                 grain: Grain::new(d.noise, GrainKind::DropShadow, who.bp, xf),
+                cast: Cast { faded: d.honors_effects, shape: false },
+                knockout: d.knockout,
             });
         }
-        for Below { slot, off, size, spread, color, opacity, mode, grain } in below {
+        if e.bevel.on && self.has_inside(it) {
+            let b = &e.bevel;
+            let Shading { off, sigma } = Shading::of(doc, b);
+            let outside = |slot, off, color, opacity, mode| Below {
+                slot,
+                off,
+                sigma,
+                grow: 0.0,
+                color,
+                opacity,
+                mode,
+                grain: None,
+                cast: Cast { faded: false, shape: true },
+                knockout: true,
+            };
+            // The shape moved towards the light shows past its lit edges, and moved away past the others.
+            if b.style.highlight_outside() {
+                below.push(outside(Slot::BevelHighlight, -off, b.highlight.as_str(), b.highlight_opacity, b.highlight_mode));
+            }
+            if b.style.shadow_outside() {
+                below.push(outside(Slot::BevelShadow, off, b.shadow.as_str(), b.shadow_opacity, b.shadow_mode));
+            }
+        }
+        for Below { slot, off, sigma, grow, color, opacity, mode, grain, cast, knockout } in below {
             let Some(c) = doc.resolve_color(color, 1.0) else { continue };
-            let (sigma, grow) = split(size, spread);
             let paint = color_of(&c, opacity.clamp(0.0, 1.0));
             let filter = shadow(sigma, paint);
             // The offset moves the geometry, not the filter: vello drops layer content that lies
@@ -71,27 +115,34 @@ impl Renderer {
             let r = (reach + off).inflate(grow * scale, grow * scale);
             // The effect's blend sees what's behind the object: a layer around the filtered one.
             let mix = crate::blend_mode(mode).mix;
-            let layered = mix != Mix::Normal || grain.is_some();
+            let layered = mix != Mix::Normal || grain.is_some() || knockout;
             if layered {
                 ctx.set_transform(Affine::IDENTITY);
                 ctx.push_layer(None, Some(BlendMode::new(mix, Compose::SrcOver)), None, None, None);
             }
-            let look = Look { slot, off, sigma, grow, paint: paint.components };
+            let look = Look { slot, off, sigma, grow, paint: paint.components, cast };
             self.with_kept_filters(ctx, f, it, xf, page, look, r, |me, c, fr| {
                 let moved = moved_frame(fr, off, grow * scale + sigma.max(0.0) * 3.0);
                 c.set_transform(moved.view);
                 c.push_layer(None, None, None, None, Some(filter));
                 if grow > 0.0 {
-                    if let Some((mask, x0, y0, s)) = me.grown_silhouette(c, &moved, who, reach, grow * scale, sigma) {
+                    if let Some((mask, x0, y0, s)) = me.grown_silhouette(c, &moved, who, look, reach, grow * scale) {
                         place(c, x0, y0, s, mask);
                     }
                 } else {
-                    me.draw_silhouette(c, &moved, who);
+                    me.draw_silhouette(c, &moved, who, cast);
                 }
                 c.pop_layer();
             });
             // Outside the kept image, which stays the same whatever the noise. 4σ: past the blur's 3σ.
             apply_noise(ctx, f, r.inflate(sigma * 4.0 + 2.0 * f.px, sigma * 4.0 + 2.0 * f.px), grain);
+            if knockout {
+                // Out of the finished effect, not out of the kept image, which holds only what the object casts.
+                ctx.set_transform(Affine::IDENTITY);
+                ctx.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestOut)), None, None, None);
+                self.draw_silhouette(ctx, f, who, Cast { shape: true, ..cast });
+                ctx.pop_layer();
+            }
             if layered {
                 ctx.pop_layer();
             }
@@ -99,19 +150,32 @@ impl Renderer {
     }
 
     /// What casts the object's shadow: a group's objects, without their own effects, else the
-    /// object's body.
-    fn draw_silhouette(&mut self, c: &mut RenderContext, fr: &Frame, who: Caster) {
+    /// object's body. `cast` says how it is drawn.
+    fn draw_silhouette(&mut self, c: &mut RenderContext, fr: &Frame, who: Caster, cast: Cast) {
         let Caster { it, bp, xf, page } = who;
-        if it.is_group() || !it.children().is_empty() && !it.has_nested_items() {
-            // Child effects stay out: each nesting level would otherwise draw its whole subtree's
-            // effects again for every shadow and glow above it.
+        let was = (self.bare, self.solid);
+        self.solid |= cast.shape;
+        // A group's child effects stay out: each nesting level would otherwise draw its whole
+        // subtree's effects again for every shadow and glow above it.
+        self.bare |= cast.shape || drawn_as_group(it);
+        if drawn_as_group(it) {
+            let feather = cast.faded && it.effects.gradient_feather.on;
+            if feather {
+                c.set_transform(Affine::IDENTITY);
+                c.push_layer(None, None, None, None, None);
+            }
             // A knockout group's objects clear those behind them here as they do in the group.
-            let was = std::mem::replace(&mut self.bare, true);
             self.draw_children(c, fr, it, xf, page);
-            self.bare = was;
+            if feather {
+                gradient_feather_mask(c, fr, it, xf);
+                c.pop_layer();
+            }
+        } else if cast.faded {
+            self.draw_faded(c, fr, it, bp, xf, page);
         } else {
             self.draw_body(c, fr, it, bp, xf, page);
         }
+        (self.bare, self.solid) = was;
     }
 
     /// The silhouette (drawn in `fr`, already moved by the effect's offset) grown by `grow`
@@ -119,7 +183,7 @@ impl Renderer {
     /// at a coarser grid (each mask pixel covering several device pixels) when `grow` is about
     /// 1022 device pixels or more, or when the area would exceed `MAX_SIDE` a side or
     /// [`super::MAX_MASK_PIXELS`] in all. `reach` is the spread-space box of what the object paints, before
-    /// the move. `sigma` is the blur the mask goes through: what lies that far (3σ) outside `c`
+    /// the move. `look.sigma` is the blur the mask goes through: what lies that far (3σ) outside `c`
     /// still blurs into it, so it is drawn. Returns the mask and where it goes on `c` (top-left
     /// corner, device pixels per mask pixel), or `None` when none of it reaches `c`.
     fn grown_silhouette(
@@ -127,17 +191,18 @@ impl Renderer {
         c: &RenderContext,
         fr: &Frame,
         who: Caster,
+        look: Look,
         reach: Rect,
         grow: f64,
-        sigma: f64,
     ) -> Option<(Arc<Pixmap>, f64, f64, f64)> {
+        let Look { sigma, cast, .. } = look;
         let grow_px = grow / fr.px;
         let blur_px = bound(sigma).max(0.0) * 3.0 / fr.px;
         // Within the same pixel budget as a coverage mask: the mask and `dilate`'s buffers grow with it.
         let area = fr.view.transform_rect_bbox(reach).inflate(grow_px + 2.0, grow_px + 2.0);
         let window = Rect::new(0.0, 0.0, f64::from(c.width()), f64::from(c.height())).inflate(grow_px + blur_px + 2.0, grow_px + blur_px + 2.0);
         let o = mask_area(area, window, grow_px + 2.0)?;
-        let mut pm = self.draw_offscreen(fr, &o, None, |me, c, fr| me.draw_silhouette(c, fr, who));
+        let mut pm = self.draw_offscreen(fr, &o, None, |me, c, fr| me.draw_silhouette(c, fr, who, cast));
         let coverage: Vec<u8> = pm.data().iter().map(|p| p.a).collect();
         let grown = dilate(&coverage, usize::from(o.width), usize::from(o.height), grow_px / o.scale);
         for (p, a) in pm.data_mut().iter_mut().zip(grown) {
@@ -172,8 +237,7 @@ impl Renderer {
         {
             let g = &e.inner_glow;
             let (sigma, choke) = split(g.size, g.choke);
-            // Precise keeps the glow close to the edge: a tighter blur.
-            let sigma = if g.technique == designcraft_doc::GlowTechnique::Precise { sigma * 0.4 } else { sigma };
+            let sigma = glow_blur(sigma, g.technique);
             let mix = crate::blend_mode(g.mode).mix;
             let paint = color_of(&c, g.opacity.clamp(0.0, 1.0));
             let grain = Grain::new(g.noise, GrainKind::InnerGlow, bp, xf);

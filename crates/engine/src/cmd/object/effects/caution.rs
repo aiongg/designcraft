@@ -79,6 +79,7 @@ fn modes(t: &Transparency) -> Vec<(Option<&'static str>, BlendMode)> {
         ("innerGlow", e.inner_glow.on, e.inner_glow.mode),
         ("bevel", e.bevel.on, e.bevel.highlight_mode),
         ("bevel", e.bevel.on, e.bevel.shadow_mode),
+        ("satin", e.satin.on, e.satin.mode),
     ];
     let on = effects.into_iter().filter(|(_, on, _)| *on).map(|(name, _, mode)| (Some(name), mode));
     let mut modes: Vec<_> = std::iter::once((None, t.blend)).chain(on).collect();
