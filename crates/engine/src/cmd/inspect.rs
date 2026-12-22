@@ -8,7 +8,7 @@ use crate::{Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(query "document.inspect", "Inspect Document", [], None, "{} → pages, spreads, items, stories (with overset), styles, swatches, selection", has_doc, inspect),
+        cmd!(query "document.inspect", "Inspect Document", [], None, "{} → pages, spreads, items, stories (with overset), styles, swatches, selection; settings.primaryStoryNotReflowed says why Smart Text Reflow leaves the primary story alone, else null", has_doc, inspect),
         cmd!(query "app.links", "Community & Project Links", [], None,
             "{} → {discord, website, appPage, github, issues} (ArtCraft Discord, website, DesignCraft page and repository)", always, |_, _| Ok(crate::links::all())),
         cmd!(query "document.list", "List Documents", [], None, "{}", always, |s, _| {
@@ -109,7 +109,8 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
     Ok(json!({
         "title": st.title(), "path": st.path, "dirty": st.is_dirty(), "pageCount": d.page_count(),
         "settings": {"pageWidth": d.settings.page_width, "pageHeight": d.settings.page_height, "facingPages": d.settings.facing_pages, "intent": d.settings.intent,
-            "primaryStory": d.settings.primary_story.map(|sid| sid.0)},
+            "primaryStory": d.settings.primary_story.map(|sid| sid.0),
+            "primaryStoryNotReflowed": crate::reflow::missing_side(d).then_some(crate::reflow::MISSING_SIDE)},
         "spreads": spreads,
         "parents": d.parents.iter().map(|p| {
             let based_on = p.parent.as_ref().and_then(|i| i.based_on).and_then(|b| d.parents.iter().find(|x| x.id == b)).and_then(|x| x.parent.as_ref()).map(|i| i.label());

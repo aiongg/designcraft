@@ -18,7 +18,7 @@ fn autoflow_adds_no_pages_when_the_default_style_leaves_no_text_height() {
             assert_eq!(d.item(id).unwrap().bounds(), rect);
             assert!(d.item(id).unwrap().text_area().is_zero_area());
 
-            autoflow(&mut d, sid, if primary { FlowOptions::primary(3) } else { FlowOptions::auto(3) }, "file.place").unwrap();
+            autoflow(&mut d, sid, if primary { FlowOptions::reflow(Default::default(), true, 3) } else { FlowOptions::auto(3) }, "file.place").unwrap();
             assert_eq!(d.page_count(), 1, "pages that hold none of the text go again");
             assert_eq!(d.story(sid).unwrap().text, "Body");
             assert!(designcraft_compose::compose_story(&d, sid, &Default::default()).overset_at.is_some());
@@ -78,6 +78,32 @@ fn smart_reflow_keeps_the_document_when_the_default_style_leaves_no_text_height(
     assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().doc));
     s.smart_reflow(None);
     assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+}
+
+#[test]
+fn smart_reflow_keeps_the_document_when_the_last_page_holds_another_object() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false})).unwrap();
+    s.edit(|d, _| {
+        let layer = d.default_layer();
+        let (first, sid) = d.add_text_frame(SpreadRef::Doc(0), d.page(0).unwrap().margin_rect(), layer, "Body", ParaFormat::default())?;
+        let (last, _) = d.add_text_frame(SpreadRef::Doc(1), d.page(1).unwrap().margin_rect(), layer, "", ParaFormat::default())?;
+        d.thread(first, last)?;
+        // Another object on the last page keeps the page, though the story's last frame is empty.
+        let rect = d.page(1).unwrap().margin_rect();
+        let small = designcraft_geom::Rect::new(rect.x0, rect.y0, 100.0, 100.0);
+        d.add_text_frame(SpreadRef::Doc(1), small, layer, "Other", ParaFormat::default())?;
+        d.settings.primary_story = Some(sid);
+        Ok(())
+    })
+    .unwrap();
+    let before = s.doc().unwrap().doc.clone();
+    let undo = s.doc().unwrap().history.undo.len();
+    s.smart_reflow(None);
+    assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().doc), "a page kept by another object leaves the document alone");
+    s.smart_reflow(None);
+    assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+    assert_eq!(s.doc().unwrap().history.undo.len(), undo);
 }
 
 #[test]

@@ -833,21 +833,20 @@ pub struct DocSettings {
     pub smart_text_reflow: SmartTextReflow,
 }
 
-/// Smart Text Reflow of a document: pages follow the primary story, added while it oversets and
-/// removed at the end while they are empty. After a primary frame or a page is removed, the story
-/// stays as it is until one of its layout inputs changes. Reflow reads `enabled`; the other
-/// options are kept for it.
+/// Smart Text Reflow of a document: pages follow the text, added while a story oversets and removed
+/// once an edit leaves nothing on them but empty frames of the story. After a frame of the story or
+/// a page is removed, the story stays as it is until one of its layout inputs changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SmartTextReflow {
     pub enabled: bool,
     /// Where added pages go.
     pub add_pages_to: AddPagesTo,
-    /// Only the primary story reflows, not every story threaded across pages.
+    /// Only the primary story reflows, not every edited story threaded across pages.
     pub limit_to_primary: bool,
     /// Pages are added and removed so that the ones after them keep their side of the spine.
     pub preserve_facing_spreads: bool,
-    /// Pages that hold nothing but empty frames of the story go.
+    /// Pages that an edit leaves with nothing but empty frames of the story go.
     pub delete_empty_pages: bool,
 }
 
@@ -891,6 +890,7 @@ pub enum AddPagesTo {
     /// After the page of the story's last frame.
     #[default]
     EndOfStory,
+    /// After the last page of the document, or of the alternate layout the story ends in.
     EndOfDocument,
     /// After the last page of the section the story ends in.
     EndOfSection,

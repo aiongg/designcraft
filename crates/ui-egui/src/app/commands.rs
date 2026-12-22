@@ -197,6 +197,10 @@ impl DesignApp {
                     let said = canvas::text_placed_message(&self.ui.language, frames, pages, left, from_first_frame);
                     self.status_announced(said);
                 }
+                UiRequest::PagesReflowed { added, removed } => {
+                    let said = pages_reflowed_message(&self.ui.language, added, removed);
+                    self.status_announced(said);
+                }
                 UiRequest::Pick { purpose, params } => {
                     let _ = params;
                     let _ = self.pick_and_open(&purpose);
@@ -324,6 +328,18 @@ fn row_start_message(id: &str, result: &Value) -> Option<&'static str> {
         "nextEvenPage" => "Row starts on next even page",
         _ => return None,
     })
+}
+
+/// What Smart Text Reflow did to the pages, for the status line and the live region.
+fn pages_reflowed_message(lang: &str, added: usize, removed: usize) -> String {
+    let counted = |n: usize, one: &'static str, many: &'static str| match n {
+        0 => None,
+        1 => Some(crate::i18n::tr(lang, one).to_owned()),
+        n => Some(crate::i18n::tr(lang, many).replace("{n}", &n.to_string())),
+    };
+    let added = counted(added, "Smart Text Reflow added 1 page.", "Smart Text Reflow added {n} pages.");
+    let removed = counted(removed, "Smart Text Reflow removed 1 empty page.", "Smart Text Reflow removed {n} empty pages.");
+    [added, removed].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]

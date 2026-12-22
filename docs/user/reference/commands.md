@@ -858,7 +858,7 @@ How to read an entry:
 **Inspect Document**
 
 ```text
-{} → pages, spreads, items, stories (with overset), styles, swatches, selection
+{} → pages, spreads, items, stories (with overset), styles, swatches, selection; settings.primaryStoryNotReflowed says why Smart Text Reflow leaves the primary story alone, else null
 ```
 
 ### `document.list`
@@ -882,7 +882,7 @@ How to read an entry:
 **Document Preferences**
 
 ```text
-{horizontalUnits?, verticalUnits?: points|picas|inches|millimeters|…, keyboardIncrement? (pt), kerningIncrement? (1/1000 em: Alt+Left/Right in text), baselineGrid?: {start, increment, relativeTo, color, viewThreshold}, grid?: {horizontal, vertical, subdivisions, color, inBack}, pasteboard?: [h, v], marginColor?, columnColor?, bleedColor?, slugColor?: [r, g, b], advancedType?: {superscriptSize, superscriptPosition, subscriptSize, subscriptPosition} (%), overprintBlack?, glyphFallback? (draw characters the font lacks from fallback fonts; off: as the font's missing-glyph box), rulerOrigin?: spread|page|spine (what rulers and X/Y measure from, with the zero point), composeUsing?: userDictionary|document|both (the hyphenation exceptions that compose the document: the user dictionaries', the document's, or both with the document's entry first), smartTextReflow?: {enabled?, addPagesTo?: endOfStory|endOfDocument|endOfSection, limitToPrimary?, preserveFacingSpreads?, deleteEmptyPages?} (Smart Text Reflow: with `enabled`, pages are added and removed as the primary story grows and shrinks; the other options are saved but not followed yet)} → those settings
+{horizontalUnits?, verticalUnits?: points|picas|inches|millimeters|…, keyboardIncrement? (pt), kerningIncrement? (1/1000 em: Alt+Left/Right in text), baselineGrid?: {start, increment, relativeTo, color, viewThreshold}, grid?: {horizontal, vertical, subdivisions, color, inBack}, pasteboard?: [h, v], marginColor?, columnColor?, bleedColor?, slugColor?: [r, g, b], advancedType?: {superscriptSize, superscriptPosition, subscriptSize, subscriptPosition} (%), overprintBlack?, glyphFallback? (draw characters the font lacks from fallback fonts; off: as the font's missing-glyph box), rulerOrigin?: spread|page|spine (what rulers and X/Y measure from, with the zero point), composeUsing?: userDictionary|document|both (the hyphenation exceptions that compose the document: the user dictionaries', the document's, or both with the document's entry first), smartTextReflow?: {enabled?, addPagesTo?: endOfStory|endOfDocument|endOfSection, limitToPrimary?, preserveFacingSpreads?, deleteEmptyPages?} (Smart Text Reflow: with `enabled`, an edit adds pages while the primary story oversets and removes the ones it emptied; addPagesTo: after the story's last page, or the last page of its section or alternate layout; limitToPrimary false: edited stories threaded over several pages reflow too; preserveFacingSpreads: pages after them keep their side, with one more page added where needed; deleteEmptyPages false: no page is removed)} → those settings
 ```
 
 ## edit

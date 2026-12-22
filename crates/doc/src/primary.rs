@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::ids::ItemId;
 use crate::item::Item;
-use crate::{Document, ParaFormat, SpreadRef};
+use crate::{Document, PageSide, ParaFormat, SpreadRef};
 
 impl Item {
     /// Whether this is marked as a primary text frame. The mark means something only on an object
@@ -47,18 +47,48 @@ impl Document {
         let (si, pi) = self.page_loc(page)?;
         let sr = SpreadRef::Doc(si);
         let x = self.spread(sr)?.pages.get(pi)?.x;
+        let (frame, parent_x) = self.front_primary_frame(&self.shown_parent_pages(sr, pi))?;
+        Some((frame, x - parent_x))
+    }
+
+    /// The front primary text frame of the parent pages `pages` (parent and page index, back to
+    /// front), with the x of its page.
+    fn front_primary_frame(&self, pages: &[(usize, usize)]) -> Option<(ItemId, f64)> {
         // Front to back; what a parent page overrides of the parents behind it doesn't show.
         let mut overridden = Vec::new();
-        for (ppi, ppage) in self.shown_parent_pages(sr, pi).into_iter().rev() {
+        for &(ppi, ppage) in pages.iter().rev() {
             let Some(parent) = self.parents.get(ppi) else { continue };
             let Some(pg) = parent.pages.get(ppage) else { continue };
             let on_page = |it: &Item| parent.pages.len() < 2 || parent.page_at_x(it.bounds().center().x) == Some(ppage);
             if let Some(it) = parent.items.iter().rfind(|it| it.is_primary_text_frame() && on_page(it) && !overridden.contains(&it.id)) {
-                return Some((it.id, x - pg.x));
+                return Some((it.id, pg.x));
             }
             overridden.extend(pg.overridden.iter().copied());
         }
         None
+    }
+
+    /// Whether the primary story of a document with facing pages ends in a frame that overrides its
+    /// parent's primary text frame while that parent has one for only one side: pages of the other
+    /// side have no frame for the story to go on in. A parent's own frames count, and those of the
+    /// parent it is based on.
+    pub fn primary_frame_missing_on_a_side(&self) -> bool {
+        let last = self.settings.primary_story.and_then(|sid| self.story(sid)?.frames.last().copied());
+        let Some(last) = last.filter(|_| self.settings.facing_pages) else { return false };
+        if !self.item(last).and_then(|it| it.overrides).is_some_and(|from| self.primary_parent_frames().contains_key(&from)) {
+            return false;
+        }
+        let parent = self.page_of_item(last).and_then(|p| self.page(p)?.parent).and_then(|id| self.parent_index(id));
+        let Some((at, spread)) = parent.and_then(|at| Some((at, self.parents.get(at)?))) else { return false };
+        [PageSide::Left, PageSide::Right].into_iter().any(|side| {
+            let Some(pi) = spread.parent_page_at(side, 0) else { return true };
+            let mut pages = Vec::new();
+            if spread.pages.get(pi).is_some_and(|pg| pg.show_parent_items) {
+                pages = self.shown_parent_pages(SpreadRef::Parent(at), pi);
+            }
+            pages.push((at, pi));
+            self.front_primary_frame(&pages).is_none()
+        })
     }
 
     /// New Document's Primary Text Frame: a margin-sized frame on each page of the first parent,
