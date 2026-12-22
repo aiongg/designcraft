@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use crate::ids::ItemId;
 use crate::item::Item;
+use crate::overrides::FollowGroup;
 use crate::{Document, ParaFormat, SpreadRef};
+use designcraft_geom::Vec2;
 
 impl Item {
     /// Whether this is marked as a primary text frame. The mark means something only on an object
@@ -77,9 +79,17 @@ impl Document {
             }
         }
         for (page, f) in on_pages {
-            let Some((parent, _)) = self.primary_frame_for_page(page) else { continue };
+            let Some((parent, dx)) = self.primary_frame_for_page(page) else { continue };
+            let shift = Vec2::new(dx, 0.0);
+            let Some(from) = self.item(parent).cloned() else { continue };
             if let Some(it) = self.item_mut(f) {
                 it.retarget_override(Some(parent));
+                // In the same place, but in the coordinates of the parent's frame, as every other override: what is drawn over
+                // the frame then stays on it when the frame takes the parent's outline.
+                let off = it.bounds().origin() - (from.bounds().origin() + shift);
+                if off.hypot() < 1e-6 && (it.bounds().size() - from.bounds().size()).to_vec2().hypot() < 1e-6 {
+                    it.take_group(&from, FollowGroup::Transform, shift);
+                }
             }
             if let Some((si, pi)) = self.page_loc(page) {
                 Arc::make_mut(&mut self.spreads[si]).pages[pi].overridden.push(parent);

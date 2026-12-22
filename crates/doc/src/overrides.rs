@@ -435,7 +435,13 @@ impl Document {
         let v = match group {
             FollowGroup::FillStroke => value(&(&it.fill, &it.stroke, &it.object_style)),
             FollowGroup::Content => self.content_value(it),
-            FollowGroup::Transform => value(&(&it.shape, &it.path, Affine::translate(-origin?) * it.xf)),
+            FollowGroup::Transform => {
+                // The same outline in the same place is equal however its coordinates and the transform share the way there: a
+                // frame drawn on a right page has other coordinates than one drawn on a left page and moved.
+                let corner = it.path.bounds().map_or(Vec2::ZERO, |b| b.origin().to_vec2());
+                let place = Affine::translate(-origin?) * it.xf * Affine::translate(corner);
+                value(&(&it.shape, it.path.transformed(Affine::translate(-corner)), place))
+            }
             FollowGroup::Corners => value(&it.corners),
             FollowGroup::TextFrame => value(&it.text_frame().map(|t| TextFrameOptions { primary: false, ..t.options.clone() })),
             FollowGroup::Lock => value(&it.locked),
@@ -639,6 +645,25 @@ mod tests {
             *d.item_mut(copy.id).unwrap() = serde_json::from_value(item).unwrap();
             assert!(!d.follows(&copy, FollowGroup::FillStroke), "{bad}");
             assert!(d.follows(&copy, FollowGroup::Transform), "the other groups go on: {bad}");
+        }
+    }
+
+    /// An outline in coordinates of its own, with a transform that makes up for them, is where the other one is.
+    #[test]
+    fn the_place_is_compared_whatever_the_coordinates_of_the_path() {
+        let (mut d, copy) = overridden();
+        let place = d.parent_item_places()[&copy.of];
+        for turn in [0.0, 0.5] {
+            let it = d.item_mut(copy.id).unwrap();
+            it.path.transform(Affine::translate((612.0, 30.0)));
+            it.xf *= Affine::translate((-612.0, -30.0));
+            assert!(d.follows(&copy, FollowGroup::Transform), "turned by {turn}");
+            assert_eq!(d.same_as_parent(&copy, place, FollowGroup::Transform), turn == 0.0);
+            // The same once more on a turned copy.
+            let it = d.item_mut(copy.id).unwrap();
+            it.xf *= Affine::rotate(0.5);
+            assert!(!d.follows(&copy, FollowGroup::Transform));
+            d.follow(&copy, FollowGroup::ALL);
         }
     }
 
