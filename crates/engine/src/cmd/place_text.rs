@@ -547,7 +547,8 @@ struct Flow {
 }
 
 /// Insert `pages` pages after `page`, each with the frames autoflow sets on a page, threaded
-/// after `prev` and listed in `made`. Returns the new pages.
+/// after `prev` and listed in `made`: an override of its parent's primary text frame when the
+/// frame before it is one too, else as `flow` says. Returns the new pages.
 fn add_flow_pages(
     d: &mut Document,
     page: usize,
@@ -563,6 +564,13 @@ fn add_flow_pages(
     let new = d.insert_pages(Some(page), pages, parent)?;
     for pg in page + 1..=page + pages {
         let (si, pi) = d.page_loc(pg).ok_or_else(|| bad(cmd, "page insert failed"))?;
+        // A thread in the parent's primary text frame goes on in it, so the parent's frame does
+        // not show under one of another kind.
+        if let Some(f) = super::primary_frame::continue_on_page(d, pg, prev)? {
+            prev = f;
+            made.push(f);
+            continue;
+        }
         let columns = d.spreads[si].pages[pi].columns.clone();
         for r in flow_rects(d, dir, vertical, pg) {
             prev = add_flow_frame(d, si, r, layer, prev)?;

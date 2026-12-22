@@ -1513,7 +1513,9 @@ impl Session {
     fn layout_after_edit(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>) {
         if self.prefs.smart_text_reflow && spec.undoable {
             let old = before.filter(|(uid, _, _)| self.active().is_some_and(|st| st.uid == *uid)).map(|(_, doc, _)| doc.as_ref());
-            self.smart_reflow(old);
+            if !self.active().is_some_and(|st| cmd::primary_frame::keeps_pages(spec.id, old, &st.doc)) {
+                self.smart_reflow(old);
+            }
         }
         // Live captions follow their sources.
         if spec.undoable

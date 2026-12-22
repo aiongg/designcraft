@@ -368,6 +368,7 @@ fn copy_layout(
         (pg.width, pg.height, pg.margins, pg.columns, pg.parent) =
             (from_pg.width, from_pg.height, from_pg.margins, from_pg.columns.clone(), from_pg.parent);
         pg.liquid = rule.unwrap_or(from_pg.liquid);
+        pg.overridden = from_pg.overridden.clone();
         pg.guides = from_pg
             .guides
             .iter()

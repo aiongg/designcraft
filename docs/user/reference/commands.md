@@ -2164,7 +2164,7 @@ How to read an entry:
 **Apply Parent to Pages…** · menu: Layout › Pages
 
 ```text
-{pages: [0-based page indices] | 1-based range string ("1-5, 8", "8-", "all"), parent: id|"A-Parent"|"A"|null (null or "[None]" clears)} → {applied: how many pages took the parent}
+{pages: [0-based page indices] | 1-based range string ("1-5, 8", "8-", "all"), parent: id|"A-Parent"|"A"|null (null or "[None]" clears)} → {applied: how many pages took the parent, unflowed: [0-based indices of the pages whose primary text frame stayed as it was, because the parent has none for that page]} — the primary story flows into the parent's primary text frame
 ```
 
 ### `layout.pages.copyFromDocument`
@@ -3054,7 +3054,7 @@ How to read an entry:
 **Primary Text Frame** · menu: Object
 
 ```text
-{on?: bool (default: toggle), ids?} — the selected text frame's story becomes the primary story (Smart Text Reflow adds and removes pages for it)
+{on?: bool (default: toggle), ids?} — the selected text frame's story becomes the primary story (Smart Text Reflow adds and removes pages for it); on a parent page, the frame becomes that page's primary text frame, which the primary story runs through on the pages the parent is applied to
 ```
 
 ### `object.qrCode`

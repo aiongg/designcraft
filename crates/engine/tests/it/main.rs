@@ -45,6 +45,7 @@ mod pdf_flatten_print_regressions;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;
+mod primary_parent_frames;
 mod removed_words;
 #[cfg(not(target_arch = "wasm32"))]
 mod save_readability;

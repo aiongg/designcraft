@@ -58,13 +58,36 @@ fn page_param(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
 /// The parent items that show on a document page (its parent's and that parent's bases', back to
 /// front, less those already overridden), each with the offset from its parent spread to the
 /// document spread. `None` when the page has no parent.
-fn parent_items(d: &Document, page: usize) -> Option<Vec<(ItemId, Vec2)>> {
+pub(crate) fn parent_items(d: &Document, page: usize) -> Option<Vec<(ItemId, Vec2)>> {
     let (si, pi) = d.page_loc(page)?;
     let sr = SpreadRef::Doc(si);
     if d.shown_parent_pages(sr, pi).is_empty() {
         return None;
     }
     Some(d.shown_parent_items(sr, pi).into_iter().map(|s| (s.item.id, Vec2::new(s.dx, 0.0))).collect())
+}
+
+/// Put local copies of `picked` (from [`parent_items`]) on document page `page`, each hiding the
+/// parent item it overrides there. Returns the copies, in the order of `picked`. Take the items of
+/// one page together: copied form fields keep the names they share.
+pub(crate) fn override_on_page(d: &mut Document, page: usize, picked: &[(ItemId, Vec2)]) -> Result<Vec<ItemId>> {
+    let (si, pi) = d.page_loc(page).ok_or_else(|| bad("layout.overrideParentItems", "no such page"))?;
+    let src = d.clone();
+    // Copies on the document spread (stories and images come along), base parents' first.
+    let mut new = Vec::new();
+    let mut names = super::object::CopiedFieldNames::default();
+    for (id, off) in picked {
+        let copy = super::object::duplicate_from_sharing_names(d, &src, &[*id], SpreadRef::Doc(si), *off, &mut names)?;
+        if let Some(nid) = copy.first() {
+            if let Some(it) = d.item_mut(*nid) {
+                it.overrides = Some(*id);
+            }
+            new.push(*nid);
+        }
+    }
+    let pg = &mut std::sync::Arc::make_mut(&mut d.spreads[si]).pages[pi];
+    pg.overridden.extend(picked.iter().map(|(i, _)| *i));
+    Ok(new)
 }
 
 /// `layout.overrideParentItems`: local copies on the page of the parent items it shows (all, or
@@ -74,27 +97,11 @@ fn override_items(s: &mut Session, p: &Value) -> Result<Value> {
     let wanted: Option<Vec<ItemId>> = super::ids_param(p, "ids");
     s.edit(|d, sel| {
         let all = parent_items(d, page).ok_or_else(|| bad("layout.overrideParentItems", "the page has no parent"))?;
-        let (si, pi) = d.page_loc(page).ok_or_else(|| bad("layout.overrideParentItems", "no such page"))?;
         let picked: Vec<(ItemId, Vec2)> = all.into_iter().filter(|(i, _)| wanted.as_ref().is_none_or(|w| w.contains(i))).collect();
         if picked.is_empty() {
             return Ok(json!({"ids": []}));
         }
-        let ids: Vec<ItemId> = picked.iter().map(|(i, _)| *i).collect();
-        let src = d.clone();
-        // Copies on the document spread (stories and images come along), base parents' first.
-        let mut new = Vec::new();
-        let mut names = super::object::CopiedFieldNames::default();
-        for (id, off) in &picked {
-            let copy = super::object::duplicate_from_sharing_names(d, &src, &[*id], SpreadRef::Doc(si), *off, &mut names)?;
-            if let Some(nid) = copy.first() {
-                if let Some(it) = d.item_mut(*nid) {
-                    it.overrides = Some(*id);
-                }
-                new.push(*nid);
-            }
-        }
-        let pg = &mut std::sync::Arc::make_mut(&mut d.spreads[si]).pages[pi];
-        pg.overridden.extend(ids.iter().copied());
+        let new = override_on_page(d, page, &picked)?;
         *sel = designcraft_doc::Selection::items(new.clone());
         Ok(json!({"ids": new.iter().map(|i| i.0).collect::<Vec<_>>()}))
     })
