@@ -157,7 +157,9 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
     }
     // New Library asks where to save it, as every way to it in the window does.
     if params.is_null() && id == "library.new" {
-        let _ = app.run("library.newDialog", json!({}));
+        if let Err(e) = app.run("library.newDialog", json!({})) {
+            app.status_error("Library", e);
+        }
         return;
     }
     if params.is_null()
