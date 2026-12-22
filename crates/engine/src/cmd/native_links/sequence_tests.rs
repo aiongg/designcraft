@@ -1,7 +1,7 @@
-//! The places a link record knows stay the same places through every sequence of up to [`STEPS`] of Save, Save As, Undo,
-//! Redo, a paste into another document, and closing and opening again. A small model that knows nothing of how records
-//! are kept says which files the document knows; after each sequence the paths, the status, what an export writes and
-//! the paths in the saved file agree with it, also once the originals are gone.
+//! The places a link record knows stay the same places through any sequence of Save, Save As, Undo, Redo, a paste into
+//! another document, and closing and opening again. A small model that knows nothing of how records are kept says which
+//! files the document knows; after each sequence the paths, the status, what an export writes and the paths in the saved
+//! file agree with it, also once the originals are gone.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -9,12 +9,22 @@ use std::path::{Component, Path, PathBuf};
 use designcraft_doc::{Asset, LinkedSource};
 use serde_json::json;
 
-use super::wait;
+use super::{scratch, wait};
 use crate::Session;
 
+/// The most steps in a sequence.
 const STEPS: usize = 4;
 
-#[derive(Clone, Copy, Debug)]
+/// Up to how many steps every sequence runs each time.
+const EVERY: usize = 2;
+
+/// How many longer sequences are drawn for each of [`CASES`], the same ones each time.
+const DRAWN: usize = 10;
+
+/// Set to anything, it has every sequence of up to [`STEPS`] steps run: thousands, for a change to how links are kept.
+const RUN_ALL: &str = "DESIGNCRAFT_TEST_ALL_LINK_SEQUENCES";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     Save,
     SaveAs,
@@ -35,7 +45,7 @@ enum Start {
 }
 
 /// How far the background check has come in a document just opened.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Check {
     Pending,
     Done,
@@ -50,6 +60,20 @@ const CASES: [(Start, Check); 7] = [
     (Start::Moved, Check::Done),
     (Start::Moved, Check::Undone),
     (Start::NeverSaved, Check::Pending),
+];
+
+/// Sequences that once lost a picture or took another for it, longer than [`EVERY`].
+const KNOWN: [(Start, Check, [Step; STEPS]); 7] = [
+    // Undo after Save As, then Save.
+    (Start::InPlace, Check::Undone, [Step::Redo, Step::SaveAs, Step::Undo, Step::Save]),
+    (Start::Moved, Check::Undone, [Step::Redo, Step::SaveAs, Step::Undo, Step::Save]),
+    (Start::NeverSaved, Check::Pending, [Step::SaveAs, Step::Undo, Step::Save, Step::Reopen]),
+    // A paste into a document never saved.
+    (Start::Moved, Check::Pending, [Step::PasteIntoNew, Step::SaveAs, Step::Save, Step::Reopen]),
+    (Start::Moved, Check::Undone, [Step::PasteIntoNew, Step::SaveAs, Step::Save, Step::Reopen]),
+    // A copy from a document gone back to before its Save As.
+    (Start::Moved, Check::Undone, [Step::Redo, Step::SaveAs, Step::Undo, Step::PasteIntoNew]),
+    (Start::Moved, Check::Undone, [Step::Redo, Step::SaveAs, Step::Undo, Step::PasteIntoSaved]),
 ];
 
 /// The pictures: linked, embedded with the link kept, and a small bitmap embedded that follows its file. Another file
@@ -88,7 +112,7 @@ struct World {
 
 impl World {
     fn new(start: Start) -> World {
-        let root = tempfile::tempdir().unwrap();
+        let root = scratch();
         let home = root.path().join("home");
         std::fs::create_dir_all(home.join("pics")).unwrap();
         let mut bytes = BTreeMap::new();
@@ -387,11 +411,11 @@ fn run(world: &World, check: Check, steps: &[Step], folder: PathBuf) {
     let _ = std::fs::remove_dir_all(folder);
 }
 
-/// Every sequence of up to [`STEPS`] steps that each have something to do.
-fn sequences(world: &World, check: Check) -> Vec<Vec<Step>> {
+/// Every sequence of up to `most` steps that each have something to do.
+fn sequences(world: &World, check: Check, most: usize) -> Vec<Vec<Step>> {
     let mut all = vec![Vec::new()];
     let mut from = 0;
-    for _ in 0..STEPS {
+    for _ in 0..most {
         let to = all.len();
         for at in from..to {
             for step in ALL {
@@ -408,16 +432,51 @@ fn sequences(world: &World, check: Check) -> Vec<Vec<Step>> {
     all
 }
 
+/// [`DRAWN`] sequences of [`STEPS`] steps that each have something to do, always the same ones.
+fn drawn(world: &World, check: Check) -> Vec<Vec<Step>> {
+    // One draw for each case: its place in the table is the seed.
+    let mut random = CASES.iter().position(|case| *case == (world.start, check)).unwrap() as u32;
+    let mut draw = || {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ALL[(random >> 16) as usize % ALL.len()]
+    };
+    let sequence = |_| {
+        let mut model = Model::new(world, check, PathBuf::from("unused"));
+        let mut steps = Vec::new();
+        while steps.len() < STEPS {
+            let step = draw();
+            if model.take(step, steps.len()) {
+                steps.push(step);
+            }
+        }
+        steps
+    };
+    (0..DRAWN).map(sequence).collect()
+}
+
+/// The sequences to run for a case: every short one, the [`KNOWN`] ones and some drawn, or all with [`RUN_ALL`] set.
+fn chosen(world: &World, check: Check) -> Vec<Vec<Step>> {
+    if std::env::var_os(RUN_ALL).is_some() {
+        return sequences(world, check, STEPS);
+    }
+    let known = KNOWN.iter().filter(|(start, at, _)| (*start, *at) == (world.start, check)).map(|(_, _, steps)| steps.to_vec());
+    sequences(world, check, EVERY).into_iter().chain(known).chain(drawn(world, check)).collect()
+}
+
+/// Runs the short sequences and a fixed choice of longer ones. Set `DESIGNCRAFT_TEST_ALL_LINK_SEQUENCES=1` to run every
+/// sequence of up to four steps, which takes many minutes.
 #[test]
-fn a_document_knows_the_same_files_after_every_sequence_of_steps() {
+fn a_document_knows_the_same_files_after_any_sequence_of_steps() {
     let workers = std::thread::available_parallelism().map_or(1, usize::from).min(8);
     std::thread::scope(|scope| {
         for worker in 0..workers {
             scope.spawn(move || {
-                for (start, check) in CASES {
+                for start in [Start::InPlace, Start::Moved, Start::NeverSaved] {
                     let world = World::new(start);
-                    for (n, steps) in sequences(&world, check).iter().enumerate().filter(|(n, _)| n % workers == worker) {
-                        run(&world, check, steps, world.root.path().join(format!("s{n}")));
+                    for (_, check) in CASES.into_iter().filter(|(at, _)| *at == start) {
+                        for (n, steps) in chosen(&world, check).iter().enumerate().filter(|(n, _)| n % workers == worker) {
+                            run(&world, check, steps, world.root.path().join(format!("{check:?}-{n}")));
+                        }
                     }
                 }
             });

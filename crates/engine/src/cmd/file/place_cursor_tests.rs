@@ -54,6 +54,28 @@ fn three_files_loaded_one_by_one_leave_the_cursor_as_they_are_undone() {
     next_file_lands(&mut s, "two undone, one redone");
 }
 
+/// Undo of a load takes the file out of the cursor, also when the page shows the same file and so keeps its asset.
+#[test]
+fn undoing_the_load_of_a_picture_already_on_the_page_takes_it_out_of_the_cursor() {
+    let mut s = session();
+    let placed = s.execute("file.place", &json!({"base64": png(20, 10), "name": "a.png", "x": 10, "y": 10})).unwrap()["id"].as_u64().unwrap();
+    load(&mut s, "a.png", 20);
+    load(&mut s, "a.png", 20);
+    assert_eq!(s.doc().unwrap().doc.assets.len(), 1, "one asset for all three");
+    s.execute("guide.add", &json!({"orientation": "vertical", "position": 20})).unwrap();
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(waiting(&s), ["a.png", "a.png"], "undoing a later edit");
+    assert_eq!(s.execute("edit.undo", &json!({})).unwrap()["undone"], crate::place_cursor::STEP_LOAD);
+    assert_eq!(waiting(&s), ["a.png"], "the second load undone");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(waiting(&s), Vec::<String>::new(), "both undone");
+    assert_eq!(s.tool_id(), "selection");
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert_eq!(waiting(&s), Vec::<String>::new(), "a redo doesn't load it again");
+    assert_eq!(shown(&s, placed).as_deref(), Some("a.png"));
+    next_file_lands(&mut s, "a load of the same picture undone and redone");
+}
+
 #[test]
 fn revert_and_reopen_leave_nothing_that_cannot_be_placed() {
     let dir = tempfile::tempdir().unwrap();

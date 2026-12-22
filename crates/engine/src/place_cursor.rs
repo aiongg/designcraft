@@ -53,6 +53,9 @@ impl PlacementChoices {
 #[derive(Clone, Debug)]
 pub struct LoadedGraphic {
     pub asset: AssetId,
+    /// An id the document gave out for this load. A state of the document from before the load hasn't given it out yet,
+    /// also when the asset is one it had already.
+    pub(crate) load_id: u64,
     /// Natural size in points: the Image Import Options › Crop to box for a PDF page (the asset's
     /// `pdf_box`).
     pub size: (f64, f64),
@@ -158,10 +161,11 @@ impl LoadedPlace {
         }
     }
 
-    /// Whether it can still be placed into `doc`: Undo may have taken its asset away.
+    /// Whether it was loaded into `doc` and can still be placed there: Undo goes back to a state from before the load, and
+    /// takes its asset away unless the document showed it already.
     pub(crate) fn is_in(&self, doc: &Document) -> bool {
         match self {
-            Self::Graphic(graphic) => doc.assets.contains_key(&graphic.asset),
+            Self::Graphic(graphic) => graphic.load_id <= doc.next_id && doc.assets.contains_key(&graphic.asset),
             Self::Page(_) | Self::Snippet(_) => true,
         }
     }

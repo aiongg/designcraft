@@ -110,11 +110,11 @@ fn the_layers_chosen_to_show_survive_and_are_left_out_when_unknown() {
     );
     let id = place(&mut d, psd, 0.0);
     for shown in [None, Some(Vec::new()), Some(vec!["Draft".to_string()])] {
-        let own = Some(designcraft_doc::OwnLayers { hidden: vec!["Logo".into()], shown });
-        d.item_mut(id).unwrap().set_own_layers(own.clone());
-        assert_eq!(load(&save(&d).unwrap()).unwrap().item(id).unwrap().own_layers(), own);
+        let own = designcraft_doc::OwnLayers { hidden: vec!["Logo".into()], shown };
+        d.item_mut(id).unwrap().set_own_layers(Some(own.clone()));
+        assert_eq!(load(&save(&d).unwrap()).unwrap().item(id).unwrap().own_layers(), Some(own.clone()));
         let stored = serde_json::to_value(d.item(id).unwrap()).unwrap();
-        assert_eq!(stored.get("psdShownLayers").is_some(), own.unwrap().shown.is_some());
+        assert_eq!(stored.get("psdShownLayers").is_some(), own.shown.is_some());
     }
 }
 
