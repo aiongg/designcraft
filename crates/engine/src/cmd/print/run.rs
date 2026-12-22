@@ -99,7 +99,8 @@ pub(super) fn print_with_backend(
     };
     // In groups of `pagesPerJob`.
     let (jobs, skipped_hidden) = visible_jobs(d, p, &opts, &order)?;
-    let parts: Vec<_> = jobs.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    let mut parts: Vec<_> = jobs.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    groups::tell_apart(&mut parts);
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
@@ -173,8 +174,8 @@ pub(super) fn print_with_backend(
     if replaced > 0 {
         warnings.push(format!("Graphics are replaced by frames: {replaced} graphics"));
     }
-    if dry && matches!(send, SendData::Optimized(_) | SendData::Proxy) {
-        warnings.push(format!("Images are sent at reduced quality (Send Data: {})", send.label()));
+    if dry && send != SendData::None {
+        warnings.extend(send.warning().map(str::to_owned));
     }
     if bitmap.is_some() {
         let spots = if base_job.grayscale { "grey" } else { "RGB" };

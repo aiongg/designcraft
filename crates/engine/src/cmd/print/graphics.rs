@@ -64,6 +64,16 @@ impl SendData {
         }
     }
 
+    /// What the choice leaves out of the job.
+    pub(crate) fn warning(self) -> Option<&'static str> {
+        match self {
+            Self::All => None,
+            Self::Optimized(_) => Some("Images are sent at reduced quality (Send Data: Optimized Subsampling)"),
+            Self::Proxy => Some("Images are sent at reduced quality (Send Data: Proxy)"),
+            Self::None => Some("Graphics are replaced by frames (Send Data: None)"),
+        }
+    }
+
     /// The compression of the job's placed images when it differs from the job's `own`: the lower
     /// of both resolutions and thresholds for each class, so Send Data never sends more than the
     /// job's compression would.

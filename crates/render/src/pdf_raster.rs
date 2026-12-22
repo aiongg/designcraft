@@ -183,7 +183,12 @@ impl PrintPages {
     /// Page `page` (0-based) on white paper, filling `width` × `height` pixels exactly: sRGB, three
     /// bytes a pixel, top row first. Fails, as [`render_pdf_page_checked`] does, if the renderer
     /// reports lost page content.
-    pub fn render_rgb(&self, page: usize, (width, height): (u32, u32)) -> Result<Vec<u8>, PdfRasterError> {
+    pub fn render_rgb(&self, page: usize, size: (u32, u32)) -> Result<Vec<u8>, PdfRasterError> {
+        self.render_tiles(page, size, PRINT_TILE)
+    }
+
+    /// [`Self::render_rgb`] in tiles of at most `tile` pixels a side.
+    pub(crate) fn render_tiles(&self, page: usize, (width, height): (u32, u32), tile_side: u32) -> Result<Vec<u8>, PdfRasterError> {
         use craft_pdf::raster;
         let p = self.0.pages().get(page).ok_or(PdfRasterError::MissingPage { page: page.saturating_add(1) })?;
         let (w, h) = p.render_dimensions();
@@ -197,9 +202,9 @@ impl PrintPages {
         rgb.resize(bytes, 0u8);
         let cache = raster::RenderCache::new();
         let settings = craft_pdf::interpret::InterpreterSettings::default();
-        for top in (0..height).step_by(PRINT_TILE as usize) {
-            for left in (0..width).step_by(PRINT_TILE as usize) {
-                let size = [(width - left).min(PRINT_TILE), (height - top).min(PRINT_TILE)];
+        for top in (0..height).step_by(tile_side as usize) {
+            for left in (0..width).step_by(tile_side as usize) {
+                let size = [(width - left).min(tile_side), (height - top).min(tile_side)];
                 let options = raster::Options {
                     scale: [width as f32 / w, height as f32 / h],
                     size: Some(size),
