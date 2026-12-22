@@ -134,6 +134,7 @@ The interface's icon set, provenance above (**UI icons**). Where an icon shows a
 | `assets/icons/first.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/fit-center.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/fit-content.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
+| `assets/icons/fit-content-aware.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/fit-fill.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/fit-frame.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/fit-prop.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
@@ -288,6 +289,8 @@ The interface's icon set, provenance above (**UI icons**). Where an icon shows a
 | `assets/icons/screen-normal.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/screen-preview.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/search.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
+| `assets/icons/select-container.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
+| `assets/icons/select-content.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/shape-beveled.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/shape-ellipse.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/shape-inverse.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |

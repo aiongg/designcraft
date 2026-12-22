@@ -70,8 +70,8 @@ fn each_top_item(doc: &Document, sr: SpreadRef, opts: &RenderOptions, mut visit:
 /// [`images::warm`]), with the culling [`Renderer::draw_item`] applies. Images inside text (inline
 /// and anchored objects) are left to the render.
 pub(crate) fn wanted_images(f: &Frame, sr: SpreadRef, out: &mut Vec<images::Want>) {
-    // Fast display draws grey boxes for images.
-    if f.opts.quality == DisplayQuality::Fast {
+    // Fast display draws grey boxes for images, but for those with a setting of their own.
+    if f.opts.quality == DisplayQuality::Fast && !f.opts.object_display {
         return;
     }
     each_top_item(f.doc, sr, f.opts, |it, parent, _| wanted_in(f, it, parent, 0, 0.0, out));

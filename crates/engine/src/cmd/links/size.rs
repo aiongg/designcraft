@@ -9,6 +9,7 @@ use designcraft_doc::{AssetId, Document, Fitting, Graphic};
 use designcraft_geom::{Affine, Rect};
 use serde_json::Value;
 
+use crate::cmd::content_fit::Pictures;
 use crate::{Result, Session};
 
 /// Whether a relink fits the new graphic into the old one's box: the command's
@@ -23,9 +24,10 @@ pub(crate) fn preserve_param(s: &Session, p: &Value) -> bool {
 /// when a placement nests too deeply to be reached (`cmd` names the command in the error).
 pub(crate) fn apply_size_rule(d: &mut Document, natural: &BTreeMap<AssetId, (f64, f64)>, preserve: bool, cmd: &str) -> Result<()> {
     let aids: BTreeSet<AssetId> = natural.keys().copied().collect();
+    let pictures = Pictures::of(d);
     let reached = d.graphics_of_mut(&aids, &mut |g, frame| {
         if let Some(&n) = natural.get(&g.asset) {
-            resize(g, frame, n, preserve);
+            resize(g, frame, n, preserve, &pictures);
         }
     });
     if reached { Ok(()) } else { Err(super::too_deep(cmd)) }
@@ -41,7 +43,7 @@ pub(crate) fn apply_size_rule(d: &mut Document, natural: &BTreeMap<AssetId, (f64
 /// A size that isn't finite and positive (video and sound have none) leaves the placement as it
 /// is, as does a result outside finite geometry. The frame, the crop amounts and the reference
 /// point never change.
-pub(crate) fn resize(g: &mut Graphic, frame: GraphicBox, natural: (f64, f64), preserve: bool) {
+pub(crate) fn resize(g: &mut Graphic, frame: GraphicBox, natural: (f64, f64), preserve: bool, pictures: &Pictures) {
     let positive = |(w, h): (f64, f64)| w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0;
     let (old, (nw, nh)) = (g.size, natural);
     if !positive(old) || !positive(natural) {
@@ -49,7 +51,7 @@ pub(crate) fn resize(g: &mut Graphic, frame: GraphicBox, natural: (f64, f64), pr
     }
     let fitted = match g.auto_fit {
         Fitting::None => None,
-        mode => Graphic { size: natural, ..g.clone() }.fitted(frame.for_natural(natural), mode),
+        _ => pictures.fitted(&Graphic { size: natural, ..g.clone() }, frame.for_natural(natural)),
     };
     let xf = fitted.unwrap_or_else(|| {
         if !preserve {

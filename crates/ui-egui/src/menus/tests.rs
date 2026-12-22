@@ -125,6 +125,7 @@ fn the_fitting_menu_is_grouped_as_indesigns() {
         [
             "ui:fit.fillFrameProportionally",
             "ui:fit.contentProportionally",
+            "ui:fit.contentAware",
             "-",
             "ui:fit.frameToContent",
             "ui:fit.contentToFrame",
@@ -2964,7 +2965,7 @@ fn proportional_fitting_contains_the_selected_anchored_image() {
     assert_eq!(picture_bounds(&page_after), page_after.inner_bounds());
     assert_eq!(object(&app).item.content, before.item.content);
     assert!(menu_enabled(&app, "fit.contentProportionally"));
-    assert!(!menu_enabled(&app, "fit.frameToContent"));
+    assert!(menu_enabled(&app, "fit.frameToContent"));
     run_ui(&mut app, "fit.contentProportionally", &json!({})).unwrap().unwrap();
 
     let after = object(&app);
@@ -3000,8 +3001,14 @@ fn frame_context_menus_share_the_existing_fitting_submenu() {
     app.run("file.place", json!({"base64": designcraft_engine::cmd::base64_encode(&png), "name": "a.png", "frame": graphic})).unwrap();
     let mut expected = Vec::new();
     walk(&[menu_bar_submenu(&menu_tree(), "Object/Fitting").unwrap()], &mut expected);
-    let graphic_only =
-        ["fit.fillFrameProportionally", "fit.contentProportionally", "fit.contentToFrame", "fit.centerContent", "object.clearFittingOptions"];
+    let graphic_only = [
+        "fit.fillFrameProportionally",
+        "fit.contentProportionally",
+        "fit.contentAware",
+        "fit.contentToFrame",
+        "fit.centerContent",
+        "object.clearFittingOptions",
+    ];
     for (ids, has_text, has_graphic, first_is_graphic) in [
         (json!([text]), true, false, false),
         (json!([graphic]), false, true, true),

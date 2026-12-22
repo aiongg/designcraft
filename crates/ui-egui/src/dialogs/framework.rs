@@ -279,7 +279,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "insertXref" => Some(super::text_forms::INSERT_XREF),
         "paragraphLocal" => Some(super::paragraph_forms::PARAGRAPH_LOCAL),
         "textFrameOptions" => Some(super::frame_forms::TEXT_FRAME_OPTIONS),
-        "fittingOptions" => Some(super::frame_forms::FITTING_OPTIONS),
+        "fittingOptions" => Some(super::fitting_form::FORM),
         "polygonSettings" => Some(super::frame_forms::POLYGON_SETTINGS),
         "qrCode" => Some(super::frame_forms::QR_CODE),
         "layerOptions" => Some(super::frame_forms::LAYER_OPTIONS),

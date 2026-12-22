@@ -485,6 +485,8 @@ pub struct Prefs {
     pub star_inset: f64,
     /// Scaling objects scales their stroke weights (Preferences › General › When Scaling).
     pub scale_strokes: bool,
+    /// Preferences › General › When Scaling: what a scaled object's content and percentage take.
+    pub when_scaling: WhenScaling,
     /// X/Y/W/H in the Control and Properties panels measure the stroke's outer edge.
     pub dimensions_include_stroke: bool,
     /// Preferences › General › Transformations are Totals: rotation, shear and scale of nested
@@ -724,6 +726,17 @@ pub enum PasteFrom {
     TextOnly,
 }
 
+/// How scaling an object is recorded (Preferences › General › When Scaling).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WhenScaling {
+    /// Its geometry, graphic and text take the scale, and the object shows 100%.
+    #[default]
+    ApplyToContent,
+    /// The object is scaled as a whole and shows the new percentage; its text keeps its size.
+    AdjustPercentage,
+}
+
 /// Where the relink file pickers start (Preferences › File Handling › Default Relink Folder).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -782,6 +795,7 @@ impl Default for Prefs {
             polygon_sides: 6,
             star_inset: 0.0,
             scale_strokes: true,
+            when_scaling: WhenScaling::ApplyToContent,
             dimensions_include_stroke: true,
             transformations_are_totals: true,
             absolute_page_numbers: false,

@@ -114,6 +114,7 @@ impl<'a> Ex<'a> {
             el.set("EnableParagraphStyle", bool_s(os.paragraph_style.is_some()));
             el.set("EnableTextFrameGeneralOptions", bool_s(os.text_frame.is_some()));
             el.set("EnableStrokeAndCornerOptions", bool_s(os.corners.is_some()));
+            el.set("EnableFrameFittingOptions", bool_s(os.frame_fitting.is_some()));
             if let Some(anchored) = &os.anchored_options
                 && let Some(enabled) = anchored.enabled
             {
@@ -151,6 +152,9 @@ impl<'a> Ex<'a> {
             }
             if let Some(tf) = &os.text_frame {
                 el.push(text_frame_pref(tf, &self.sw(&tf.column_rule_color)));
+            }
+            if let Some(o) = &os.frame_fitting {
+                el.push(self.fitting_el(o));
             }
             // Effects: a style with effects sets the drop shadow and feather, never blending.
             let has_fx = os.effects.is_some();

@@ -589,9 +589,10 @@ mod framework {
         let pct = |key: &str| c[key].as_f64().map(|s| (s * 1000.0).round() / 10.0);
         let names = ["Font Size", "Leading", "Tracking", "Vertical Scale", "Horizontal Scale", "Baseline Shift", "Skew (False Italic)"].map(tr);
         let [size_l, leading_l, tracking_l, vscale_l, hscale_l, baseline_l, skew_l] = &names;
+        let size = c["size"].as_f64();
         // Automatic leading shows the value it works out to in parentheses, with the type sizes as its list.
         let fields = [
-            (0, "size", "font-size", Number::new(size_l, c["size"].as_f64(), Quantity::Points).range(0.1, 1296.0)),
+            (0, "size", "font-size", Number::new(size_l, size, Quantity::Points).range(0.1, 1296.0).effective(crate::panels::effective_size(app, size))),
             (
                 1,
                 "leading",

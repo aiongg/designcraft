@@ -613,6 +613,12 @@ pub struct UiState {
     pub separations: Option<separations::Separations>,
     /// View › Display Performance.
     pub display_quality: designcraft_render::DisplayQuality,
+    /// View › Display Performance › Allow Object-Level Display Settings: graphics with a display setting of their own
+    /// are drawn at it.
+    pub allow_object_display: bool,
+    /// Preferences › Display Performance › Preserve Object-Level Display Settings: they stay when a quality is chosen
+    /// for the view.
+    pub preserve_object_display: bool,
     /// Preferences › Interface › UI scaling (1 = 100%).
     pub ui_scale: f32,
     /// Preferences › Appearance of Black: 100% K on screen as rich black (InDesign's default,
@@ -900,6 +906,8 @@ impl Default for UiState {
             style_preview: false,
             separations: None,
             display_quality: designcraft_render::DisplayQuality::High,
+            allow_object_display: true,
+            preserve_object_display: false,
             ui_scale: 1.0,
             rich_black: true,
             overprint_preview: false,
