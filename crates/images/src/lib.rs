@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 pub use craft_svg::tree::usvg;
 
+mod alpha_channels;
 pub mod colour;
 mod eps;
 mod formats;
@@ -17,6 +18,7 @@ mod resolution;
 mod tiff_reduced;
 mod tone;
 mod wmf;
+pub use alpha_channels::{AlphaChannels, AlphaPlane, AlphaSource, alpha_channels, alpha_plane};
 pub use craft_ps::read::is_eps;
 pub use eps::{bounding_box as eps_bounding_box, eps_pixel_size, eps_png, eps_proxy, eps_size};
 pub use formats::{
