@@ -2,9 +2,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::places;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::EngineError;
-use crate::Session;
+use crate::{EngineError, Session};
 
 /// The step of a print that failed.
 #[cfg(not(target_arch = "wasm32"))]
@@ -70,7 +68,7 @@ pub fn describe_failure(stage: PrintStage, printer: Option<&str>, raw: &str) -> 
     let shown = printer.map(places::printer_name);
     let of = |named: &str, default: &str| shown.as_ref().map_or_else(|| default.to_owned(), |name| named.replace("{name}", name));
     let lead = match stage {
-        PrintStage::Preparing => return format!("The pages could not be prepared for printing: {raw}"),
+        PrintStage::Preparing => return unprepared(&raw),
         PrintStage::Grey => return format!("The pages could not be converted to grey: {raw}"),
         PrintStage::DriverSettings => of("The settings of the printer {name} could not be opened.", "The printer's settings could not be opened."),
         PrintStage::Sending => {
@@ -108,14 +106,18 @@ impl Session {
     }
 }
 
-/// The error of a print whose pages could not be made.
-#[cfg(not(target_arch = "wasm32"))]
+fn unprepared(raw: &str) -> String {
+    let raw = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("The pages could not be prepared for printing: {raw}")
+}
+
+/// The error of a print whose pages can't be made.
 pub(super) fn preparing(error: EngineError) -> EngineError {
     let raw = match error {
         EngineError::BadParams { msg, .. } => msg,
         other => other.to_string(),
     };
-    EngineError::Other(describe_failure(PrintStage::Preparing, None, &raw))
+    EngineError::Other(unprepared(&raw))
 }
 
 /// The error of a print whose `job` the queue refused with `error` after it took `sent` of the print's `total` jobs. The

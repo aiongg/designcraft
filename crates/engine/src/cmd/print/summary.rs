@@ -152,8 +152,8 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
         PdfFile::check_jobs("file.print", p, jobs.list.len())?;
     }
     // The checks each job's PDF makes, under the id it makes them.
-    export::check_pdf_options(s, "file.exportPdf", &applied, doc.page_count())?;
-    let flatten = crate::flattener::resolve(s, "file.exportPdf", applied.get("flatten"))?;
+    export::check_pdf_options(s, "file.exportPdf", &applied, doc.page_count()).map_err(super::failure::preparing)?;
+    let flatten = crate::flattener::resolve(s, "file.exportPdf", applied.get("flatten")).map_err(super::failure::preparing)?;
     let ink_doc = color::with_all_spots(doc, colors.all_spots(doc));
     let inks = &checked.separation.inks("file.print", &ink_doc)?;
     let mut laid = None;

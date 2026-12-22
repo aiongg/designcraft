@@ -417,7 +417,7 @@ fn a_stored_value_this_build_refuses_is_left_out() {
     crate::dialogs::open_print(&mut app);
     let d = app.ui.dialog.as_ref().unwrap();
     assert_eq!((d.s("copies"), d.s("duplex")), ("4".to_owned(), "default".to_owned()));
-    assert!(d.s("status").contains("sideways"), "{}", d.s("status"));
+    assert!(d.s(super::host::NOTICE).contains("sideways"), "{:?}", d.fields);
 }
 
 /// The Summary follows the other sections while the dialog is open.
