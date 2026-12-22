@@ -552,7 +552,7 @@ pub(crate) fn give_bytes(a: &mut Asset, bytes: impl Into<Arc<Vec<u8>>>, file: Op
     };
     let auto = !embed && auto_embeds(&bytes);
     if embed || auto || cfg!(target_arch = "wasm32") {
-        record_file(a, &bytes, file, document);
+        record_file(a, &bytes, file);
         a.link_hash = Some(crate::asset_io::content_hash(&bytes));
         if auto {
             // Its status is the file's ([`linked_status`]), which needs a recorded size: an
@@ -590,7 +590,7 @@ pub(crate) fn give_placed(
             return None;
         }
     };
-    record_file(a, &bytes, file, document);
+    record_file(a, &bytes, file);
     a.link_hash = a.link_fingerprint.is_none().then(|| crate::asset_io::content_hash(&bytes));
     link_recorded(a, Arc::clone(&bytes), designcraft_doc::SourceKey::fresh(), document, |_, _| None);
     #[cfg(not(target_arch = "wasm32"))]
@@ -624,7 +624,7 @@ pub(crate) fn link_to_file_under(
     document: Option<&Path>,
     preview: Option<designcraft_doc::Proxy>,
 ) {
-    record_file(a, &bytes, file, document);
+    record_file(a, &bytes, file);
     a.link_hash = Some(hash);
     link_recorded(a, bytes, key, document, |a, bytes| preview.or_else(|| proxy_of(a, bytes)));
 }
@@ -642,7 +642,7 @@ pub(crate) fn link_to_file_deferred(
     document: Option<&Path>,
     preview: Option<designcraft_doc::Proxy>,
 ) -> Option<super::native_links::Pending> {
-    record_file(a, &bytes, file, document);
+    record_file(a, &bytes, file);
     a.link_hash = Some(hash);
     let has_preview = preview.is_some();
     link_recorded(a, bytes, key, document, |_, _| preview);
@@ -698,12 +698,12 @@ fn link_recorded(
     a.data.keep_resident(bytes);
 }
 
-/// Keep with `a` the record of `file`, which `bytes` were read from: its absolute path, its path
-/// relative to the `document` file and the size and time that vouch for the bytes
-/// ([`loaded_fingerprint`]). The caller sets the content hash.
-fn record_file(a: &mut Asset, bytes: &[u8], file: FileLink, document: Option<&Path>) {
+/// Keep with `a` the record of `file`, which `bytes` were read from: its absolute path, the one
+/// place known for it, and the size and time that vouch for the bytes ([`loaded_fingerprint`]).
+/// The caller sets the content hash.
+fn record_file(a: &mut Asset, bytes: &[u8], file: FileLink) {
     a.link_fingerprint = loaded_fingerprint(file.before, bytes);
-    a.link_relative = document.and_then(|d| super::native_links::relative_to(d, Path::new(&file.path)));
+    a.link_relative = None;
     a.link = Some(file.path);
 }
 
@@ -716,7 +716,7 @@ fn holds(a: &Asset, bytes: &[u8]) -> bool {
     }
 }
 
-/// Status of a linked graphic: OK when a file at its absolute or relative path has the recorded
+/// Status of a linked graphic: OK when a file at either of its paths has the recorded
 /// size and time (nothing is read), or the recorded size and the recorded bytes (hashed once per
 /// new time, `checks`); Modified when files are there and none holds them; Missing when none is.
 fn linked_status(a: &Asset, document: Option<&Path>, checks: &mut ImageChecks) -> (&'static str, Option<Fingerprint>) {
@@ -1380,7 +1380,6 @@ fn relinked_bytes(
     let same = a.link.as_deref().is_some_and(|old| link_file_name(old).eq_ignore_ascii_case(name));
     if !same {
         a.set_link(Some(name.to_string()), None);
-        a.link_relative = None;
     } else {
         // The file's size and time on that computer aren't these bytes'.
         let link = a.link.clone();

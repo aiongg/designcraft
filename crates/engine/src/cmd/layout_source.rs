@@ -216,6 +216,7 @@ impl LayoutSource {
 /// The DesignCraft document `d`, read from `file`, with its links pointed at their files.
 fn native_layout(mut d: Document, file: Option<&Path>, files: LinkedFiles) -> ReadLayout {
     let mut warnings = Vec::new();
+    native_links::absolute_links(&mut d, file);
     if files != LinkedFiles::Unread {
         #[cfg(not(target_arch = "wasm32"))]
         super::interchange::resolve_packaged_links(&mut d, file);

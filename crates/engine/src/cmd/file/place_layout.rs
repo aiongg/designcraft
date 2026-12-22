@@ -359,7 +359,10 @@ mod tests {
         assert!(asset.data.embedded_bytes().is_none());
         let expected_photo = std::path::absolute(&photo).unwrap();
         assert_eq!(asset.link.as_deref(), expected_photo.to_str());
-        assert_eq!(asset.link_relative.as_deref(), Some("../pkg/Links/photo.png"), "relative link must be rebased to dst");
+        dst.execute("file.save", &json!({})).unwrap();
+        let stored = designcraft_format::load(&std::fs::read(&dst_path).unwrap()).unwrap();
+        let relative = stored.assets.values().next().unwrap().link_relative.as_deref();
+        assert_eq!(relative, Some("../pkg/Links/photo.png"), "the path is from the folder of the document it is in");
         let list = dst.execute("links.list", &json!({})).unwrap();
         assert_eq!(list[0]["storage"], "linked");
         assert_eq!(list[0]["status"], "ok");

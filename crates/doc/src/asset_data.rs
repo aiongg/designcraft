@@ -61,10 +61,11 @@ pub enum Unavailable {
 pub struct LinkedSource {
     /// The file's absolute path ([`crate::Asset::link`]), tried first.
     pub path: String,
-    /// The path relative to the document's folder ([`crate::Asset::link_relative`]), tried when
-    /// the absolute path doesn't hold the bytes.
+    /// The second place the record knows ([`crate::Asset::link_relative`], absolute in memory),
+    /// tried when `path` doesn't hold the bytes.
     pub relative: Option<String>,
-    /// The document file `relative` is resolved against.
+    /// The document's file: a relative `path` is resolved against it, and paths on its own
+    /// network share are followed.
     pub document: Option<PathBuf>,
     /// The size of the bytes.
     pub len: u64,
@@ -406,7 +407,7 @@ mod tests {
         let fingerprint = Fingerprint { size: 7, mtime: 9 };
         let asset = crate::Asset {
             link: Some("/a/b.png".into()),
-            link_relative: Some("b.png".into()),
+            link_relative: Some("/c/b.png".into()),
             link_fingerprint: Some(fingerprint),
             link_hash: Some("sha256:ab".into()),
             ..Default::default()
@@ -414,7 +415,7 @@ mod tests {
         let s = LinkedSource::of(&asset, Some(Path::new("/a/doc.dcx"))).unwrap();
         assert_eq!(
             (s.len, s.fingerprint, s.relative.as_deref(), s.document.as_deref()),
-            (7, Some(fingerprint), Some("b.png"), Some(Path::new("/a/doc.dcx")))
+            (7, Some(fingerprint), Some("/c/b.png"), Some(Path::new("/a/doc.dcx")))
         );
         assert!(LinkedSource::of(&crate::Asset { link_fingerprint: None, ..asset }, None).is_none(), "the size comes from the fingerprint");
     }

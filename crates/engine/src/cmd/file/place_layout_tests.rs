@@ -272,8 +272,9 @@ mod files {
         s.execute("file.saveAs", &json!({"path": dir.path().join("elsewhere/deep/other.designcraft")})).unwrap();
         s.execute("place.load", &json!({"path": after.join("source.designcraft")})).unwrap();
         s.execute("place.drop", &json!({"x": 0, "y": 0})).unwrap();
-        let asset = document(&s).assets.values().next().unwrap();
-        assert_eq!(asset.link_relative.as_deref(), Some("../../after/pics/photo.png"));
-        assert!(asset.data.load().is_ok(), "its file is found");
+        assert!(document(&s).assets.values().next().unwrap().data.load().is_ok(), "its file is found");
+        s.execute("file.save", &json!({})).unwrap();
+        let stored = designcraft_format::load(&std::fs::read(dir.path().join("elsewhere/deep/other.designcraft")).unwrap()).unwrap();
+        assert_eq!(stored.assets.values().next().unwrap().link_relative.as_deref(), Some("../../after/pics/photo.png"));
     }
 }

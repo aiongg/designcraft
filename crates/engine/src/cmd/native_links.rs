@@ -6,8 +6,9 @@
 //! No original is read into memory on open, and none is written into a document or a recovery
 //! entry; Save a Copy `{embedLinks: true}` is the one save that copies them in.
 //!
-//! A linked file is looked for at its absolute path, then at its path relative to the document
-//! ([`crate::asset_io::candidates`]). A file with the recorded size and modification time holds
+//! A linked file is looked for at its link, then at the second place its record knows
+//! ([`crate::asset_io::candidates`]). Relative paths are only in files: [`absolute_links`] and
+//! [`stored_links`] are the way in and out. A file with the recorded size and modification time holds
 //! the bytes. One with the recorded size and another time is hashed on a background thread: the
 //! first whose hash is the recorded one is the file, and its time is kept with the asset; when
 //! none matches the link is Modified and the file's bytes are never used.
@@ -114,7 +115,7 @@ impl OpenLinks {
 /// One file check for the background thread.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 enum Work {
-    /// Find the file that holds `source`'s bytes: one at its absolute or relative path with the
+    /// Find the file that holds `source`'s bytes: one at either of its paths with the
     /// recorded size and time (hashed when the record has no hash), else one of the recorded size
     /// whose content hash is the recorded one.
     Find { asset: AssetId, key: SourceKey, source: LinkedSource },
@@ -277,10 +278,11 @@ pub(crate) struct Opened {
 /// Point each linked asset of `d`, opened from the file `document`, at its file, and queue the
 /// look for the file that holds its bytes for the background check ([`start`]): nothing is read
 /// or asked for its size here, so a share that doesn't answer can't stall the open. A file found
-/// at the relative path becomes the link. With `migrate` (a document opened from its file,
+/// at the record's second path becomes the link. With `migrate` (a document opened from its file,
 /// neither from bytes nor recovered), embedded assets of a document saved before linked storage
 /// are queued for a byte comparison with their linked files.
 pub(crate) fn resolve(d: &mut Document, document: Option<&Path>, migrate: bool) -> Opened {
+    absolute_links(d, document);
     let mut opened = Opened::default();
     let ids: Vec<AssetId> = d.assets.keys().copied().collect();
     for id in ids {
@@ -311,24 +313,22 @@ pub(crate) fn resolve(d: &mut Document, document: Option<&Path>, migrate: bool) 
     opened
 }
 
-/// `path` (a file found to hold `a`'s bytes) as `a`'s link, with its path relative to the
-/// document and its bytes (under their key) read from there.
+/// `path` (a file found to hold `a`'s bytes) as `a`'s link, with its bytes (under their key) read
+/// from there. When that is another place than the link's, it is the only one known from now on.
 fn adopt_path(a: &mut Asset, path: &Path, document: Option<&Path>) {
     let found = path.to_string_lossy().into_owned();
     if a.link.as_deref() == Some(found.as_str()) {
         return;
     }
     a.link = Some(found);
-    if let Some(relative) = document.and_then(|d| relative_to(d, path)) {
-        a.link_relative = Some(relative);
-    }
+    a.link_relative = None;
     if let Some(source) = LinkedSource::of(a, document) {
         a.data = AssetData::linked_under(a.data.key(), source);
     }
 }
 
 /// `target` relative to the folder of the document file `document`, as link records store it.
-pub(super) fn relative_to(document: &Path, target: &Path) -> Option<String> {
+fn relative_to(document: &Path, target: &Path) -> Option<String> {
     let document = std::path::absolute(document).ok()?;
     let dir = document.parent()?;
     let relative = super::datamerge::relative_between(dir, target);
@@ -706,9 +706,10 @@ fn apply_one(st: &mut DocState, outcome: Outcome, document: Option<&Path>) -> bo
             if a.storage != Storage::Embedded {
                 return false;
             }
-            a.link = Some(path.to_string_lossy().into_owned());
-            if let Some(relative) = document.and_then(|d| relative_to(d, &path)) {
-                a.link_relative = Some(relative);
+            let path = Some(path.to_string_lossy().into_owned());
+            if a.link != path {
+                a.link = path;
+                a.link_relative = None;
             }
             a.link_fingerprint = Some(fingerprint);
             a.link_hash = Some(hash);
@@ -819,47 +820,97 @@ fn notice(n: usize) -> String {
     }
 }
 
-/// `d` as saved to the file `destination`, when that changes it (else `None`; the live document
-/// isn't touched). `from` is the file `d` was opened from or last saved to, which relative links
-/// are resolved against: each link becomes the absolute path it names, and its relative path names
-/// the same file as before from the destination's folder ([`recorded`]). An embedded image to be saved as a link (a document saved before
-/// linked storage, [`resolve`]) whose file has changed since the check is embedded in this save
-/// after all.
-pub(crate) fn for_destination(d: &Document, from: Option<&Path>, destination: &Path) -> Option<Document> {
-    rewrite(d, from, destination, false)
+/// Hold the paths in `d`'s link records, as the file `document` stores them, as the places they name. In a file the
+/// second path of a record ([`Asset::link_relative`]) is relative to the file's folder; in memory it is absolute, and
+/// there only when it names another file than the link: a document whose folder was moved or copied knows two places.
+/// So no path in memory depends on where the document is now, and history, copies and Save As carry them as they are.
+///
+/// Without a `document` (read from bytes) nobody knows the folder a relative path was written for: the second path is
+/// dropped, and a relative link stays as it is, naming no file. Nothing is looked for on the disk. On the web, where no
+/// file is read, records stay as they were stored, for the next download.
+pub(crate) fn absolute_links(d: &mut Document, document: Option<&Path>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    for asset in d.assets.values_mut() {
+        let Some(link) = asset.link.as_deref().filter(|link| link.len() <= super::interchange::MAX_LINK_PATH_BYTES) else { continue };
+        let resolved = |path: &str| crate::io::document_path(path, document).ok();
+        let text = |path: PathBuf| path.to_string_lossy().into_owned();
+        let named = resolved(link);
+        let second = asset.link_relative.as_deref().and_then(resolved).filter(|second| Some(second) != named.as_ref()).map(text);
+        let link = named.filter(|_| !Path::new(link).is_absolute()).map(text);
+        if link.is_some() || second != asset.link_relative {
+            let a = Arc::make_mut(asset);
+            a.link = link.or(a.link.take());
+            a.link_relative = second;
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (d, document);
 }
 
-/// [`for_destination`] for a recovery snapshot of `d`, whose file is `document`. Embedded images
-/// to be saved as links stay as the document's file has them (embedded, to be compared with their
+/// `d` as the file `destination` stores it, when that differs: each link record's second path relative to the file's
+/// folder, the reverse of [`absolute_links`]. A record that knows one place stores the link's own, so the document and
+/// its files can move together. Only for writing: the document in memory keeps absolute paths.
+pub(crate) fn stored_links(d: &Document, destination: &Path) -> Option<Document> {
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
+    let absolute = |path: &str| Some(PathBuf::from(path)).filter(|path| path.is_absolute());
+    let changes: Vec<(AssetId, Option<String>)> = d
+        .assets
+        .values()
+        .filter_map(|a| {
+            let link = a.link.as_deref()?;
+            let file = a.link_relative.as_deref().and_then(absolute).or_else(|| absolute(link));
+            let file = file.or_else(|| crate::io::document_path(link, Some(destination)).ok());
+            let relative = file.and_then(|file| relative_to(destination, &file));
+            (relative != a.link_relative).then_some((a.id, relative))
+        })
+        .collect();
+    if changes.is_empty() {
+        return None;
+    }
+    let mut stored = d.clone();
+    for (id, relative) in changes {
+        if let Some(a) = stored.assets.get_mut(&id) {
+            Arc::make_mut(a).link_relative = relative;
+        }
+    }
+    Some(stored)
+}
+
+/// `d`, whose file is `from`, as a save leaves it in memory, when the save changes it (else `None`; the live document
+/// isn't touched): each link is the absolute path it names. An embedded image to be saved as a link (a document saved
+/// before linked storage, [`resolve`]) whose file has changed since the check is embedded in this save after all.
+pub(crate) fn for_save(d: &Document, from: Option<&Path>) -> Option<Document> {
+    rewrite(d, from, false)
+}
+
+/// The recovery snapshot of `d`, whose file is `document`, as it is stored ([`stored_links`]), when that differs from
+/// `d`. Embedded images to be saved as links stay as the document's file has them (embedded, to be compared with their
 /// files again), so a recovered document never depends on a file the user hasn't saved a link to.
 pub(crate) fn for_recovery(d: &Document, document: &Path) -> Option<Document> {
-    rewrite(d, Some(document), document, true)
+    let snapshot = rewrite(d, Some(document), true);
+    stored_links(snapshot.as_ref().unwrap_or(d), document).or(snapshot)
 }
 
-fn rewrite(d: &Document, from: Option<&Path>, destination: &Path, recovery: bool) -> Option<Document> {
-    let mut changes: Vec<(AssetId, Option<String>, Option<String>, bool)> = Vec::new();
+fn rewrite(d: &Document, from: Option<&Path>, recovery: bool) -> Option<Document> {
+    let mut changes: Vec<(AssetId, Option<String>, bool)> = Vec::new();
     for a in d.assets.values() {
         let Some(link) = a.link.as_deref() else { continue };
-        let (absolute, related) = recorded(a, from);
-        let new_link = absolute.as_ref().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != link);
-        let relative =
-            related.as_deref().or(absolute.as_deref()).and_then(|p| relative_to(destination, p)).filter(|r| a.link_relative.as_ref() != Some(r));
+        let new_link = crate::io::document_path(link, from).ok().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != link);
         let embed = a.storage == Storage::Linked && !a.data.is_linked() && (recovery || !still_there(a, from));
-        if new_link.is_some() || relative.is_some() || embed {
-            changes.push((a.id, new_link, relative, embed));
+        if new_link.is_some() || embed {
+            changes.push((a.id, new_link, embed));
         }
     }
     if changes.is_empty() {
         return None;
     }
     let mut saved = d.clone();
-    for (id, link, relative, embed) in changes {
+    for (id, link, embed) in changes {
         let Some(a) = saved.assets.get_mut(&id).map(Arc::make_mut) else { continue };
         if let Some(link) = link {
             a.link = Some(link);
-        }
-        if let Some(relative) = relative {
-            a.link_relative = Some(relative);
         }
         if embed {
             a.storage = Storage::Embedded;
@@ -873,33 +924,34 @@ fn rewrite(d: &Document, from: Option<&Path>, destination: &Path, recovery: bool
     Some(saved)
 }
 
-/// `clip`, content copied from the document whose file is `from` (`None`: never saved, or not
-/// known), as the active document records its links: each asset keeps the file it links to, with
-/// the path relative to this document's folder (none while it has no file; its first save records
-/// one). When its two paths name different files, both are kept, each for this document
-/// ([`recorded`]): it finds the file the source finds, and what the source misses is missing here.
-/// The file the source's background check found takes the place of both.
+/// `clip`, content copied from the document whose file is `from` (`None`: never saved, or not known), for the active
+/// document. Its links name the places they named there, one or two ([`absolute_links`]): a paste finds the file the
+/// source finds, and what the source misses is missing here. Nothing is looked for on the disk.
 pub(crate) fn for_paste(s: &Session, clip: Arc<Document>, from: Option<&Path>) -> Arc<Document> {
     let to = s.active().and_then(|st| st.path.as_deref()).map(Path::new);
     if from.is_some() && from == to {
         return clip;
     }
+    let here = s.active().map(|st| &st.doc.assets);
     let mut moved: Vec<Asset> = Vec::new();
     for asset in clip.assets.values() {
         let Some(link) = asset.link.as_deref() else { continue };
-        // Without the source's file (copied text, an unsaved source) a clip's own record says where it was.
-        let base = from.or_else(|| asset.data.linked_source().and_then(|source| source.document.as_deref()));
-        let (named, related) = recorded(asset, base);
-        let (at, file) = match found_elsewhere(s, asset, named.as_deref()) {
-            Some(found) => (Some(found.clone()), Some(found)),
-            None => (named.clone(), related.or(named.clone())),
-        };
-        let mut a = Asset::clone(asset);
-        // An absolute link that names the file stays as it is written: assets of one file are told apart by it.
-        if let Some(at) = at.filter(|at| !Path::new(link).is_absolute() || Some(at) != named.as_ref()) {
-            a.link = Some(at.to_string_lossy().into_owned());
+        // A record this document has already stays as it is, also one of the web, which keeps relative paths.
+        let same =
+            |held: &Arc<Asset>| held.data.key() == asset.data.key() && (&held.link, &held.link_relative) == (&asset.link, &asset.link_relative);
+        if here.and_then(|assets| assets.get(&asset.id)).is_some_and(same) {
+            continue;
         }
-        a.link_relative = file.as_deref().zip(to).and_then(|(file, to)| relative_to(to, file));
+        let mut a = Asset::clone(asset);
+        if !Path::new(link).is_absolute() {
+            // Without the source's file (copied text, an unsaved source) a clip's own record says where it was.
+            let base = from.or_else(|| asset.data.linked_source().and_then(|source| source.document.as_deref()));
+            if let Ok(named) = crate::io::document_path(link, base) {
+                a.link = Some(named.to_string_lossy().into_owned());
+            }
+        }
+        // A relative path was written for a folder this document doesn't know.
+        a.link_relative = a.link_relative.filter(|path| Path::new(path).is_absolute());
         let source = if a.data.is_linked() { LinkedSource::of(&a, to) } else { None };
         let rebased = source.is_some() && source.as_ref() != a.data.linked_source();
         if let Some(source) = source.filter(|_| rebased) {
@@ -917,25 +969,6 @@ pub(crate) fn for_paste(s: &Session, clip: Arc<Document>, from: Option<&Path>) -
         out.assets.insert(a.id, Arc::new(a));
     }
     Arc::new(out)
-}
-
-/// The file `asset`'s link names, and the one its relative path names when that is another: a document whose folder was
-/// moved or copied records both, and its loads try them in this order. Neither is looked for on the disk.
-fn recorded(asset: &Asset, document: Option<&Path>) -> (Option<PathBuf>, Option<PathBuf>) {
-    let resolved = |path: Option<&str>| crate::io::document_path(path?, document).ok();
-    let named = resolved(asset.link.as_deref());
-    let related = document.and_then(|_| resolved(asset.link_relative.as_deref())).filter(|related| Some(related) != named.as_ref());
-    (named, related)
-}
-
-/// The path the background check found `asset`'s bytes at, in an open document that shows them, when it isn't `named`.
-fn found_elsewhere(s: &Session, asset: &Asset, named: Option<&Path>) -> Option<PathBuf> {
-    let key = asset.data.key();
-    s.documents().iter().find_map(|st| {
-        let document = st.path.as_deref().map(Path::new);
-        let shown = st.doc.assets.values().filter(|a| a.data.key() == key && st.links.status(a) == Some(LinkStatus::Ok));
-        shown.filter_map(|a| crate::io::document_path(a.link.as_deref()?, document).ok()).find(|found| Some(found.as_path()) != named)
-    })
 }
 
 /// Whether a file still has the size and time `a`'s link recorded when its bytes were found in it
@@ -1064,5 +1097,7 @@ pub(crate) fn wait(s: &mut Session) {
     s.poll_link_checks();
 }
 
+#[cfg(test)]
+mod sequence_tests;
 #[cfg(test)]
 mod tests;

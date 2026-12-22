@@ -11,7 +11,8 @@ pub(crate) fn snippet_bytes(s: &mut Session) -> Result<Vec<u8>> {
 
 pub(super) fn snippet_export(s: &mut Session, p: &Value) -> Result<Value> {
     let d = crate::cmd::edit::clip_doc(s)?;
-    let bytes = to_bytes(&d)?;
+    let stored = str_param(p, "path").and_then(|path| crate::cmd::native_links::stored_links(&d, std::path::Path::new(path)));
+    let bytes = to_bytes(stored.as_ref().unwrap_or(&d))?;
     match str_param(p, "path") {
         Some(path) => {
             #[cfg(not(target_arch = "wasm32"))]
@@ -23,7 +24,11 @@ pub(super) fn snippet_export(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 pub(crate) fn snippet_place(s: &mut Session, p: &Value) -> Result<Value> {
-    let src = from_bytes(&read_source(p)?.bytes)?;
+    let mut src = from_bytes(&read_source(p)?.bytes)?;
+    // Its links are for the snippet's own folder.
+    let file = str_param(p, "path").filter(|_| str_param(p, "base64").is_none()).map(std::path::Path::new);
+    crate::cmd::native_links::resolve(&mut src, file, false);
+    let src = crate::cmd::native_links::for_paste(s, std::sync::Arc::new(src), file);
     let ids: Vec<ItemId> = src.spreads.first().map(|sp| sp.items.iter().map(|i| i.id).collect()).unwrap_or_default();
     if ids.is_empty() {
         return Err(bad("snippet.place", "the snippet is empty"));

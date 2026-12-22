@@ -104,7 +104,9 @@ pub fn decode_private(bytes: &[u8]) -> Result<ClipSnapshot, String> {
     let len = usize::try_from(u64::from_le_bytes(*len)).ok().filter(|len| *len <= rest.len()).ok_or("the DesignCraft clip is cut short")?;
     let (doc, rest) = rest.split_at(len);
     let copy = rest.strip_prefix(COPY_MARK).and_then(|mark| mark.first_chunk::<8>()).map(|mark| u64::from_le_bytes(*mark));
-    let doc = crate::cmd::from_bytes(doc).map_err(|e| e.to_string())?;
+    let mut doc = crate::cmd::from_bytes(doc).map_err(|e| e.to_string())?;
+    // A copy has no folder: only the absolute paths in it say where a file is.
+    crate::cmd::native_links::absolute_links(&mut doc, None);
     Ok(ClipSnapshot { doc: Arc::new(doc), origin, copy })
 }
 

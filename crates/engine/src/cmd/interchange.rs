@@ -733,7 +733,7 @@ pub(crate) fn with_pdf_boxes(d: &Document) -> std::borrow::Cow<'_, Document> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_LINK_PATH_BYTES: usize = 128 * 1024;
+pub(super) const MAX_LINK_PATH_BYTES: usize = 128 * 1024;
 
 /// How many trailing folders of a link are tried beside the opened package.
 #[cfg(not(target_arch = "wasm32"))]
@@ -793,10 +793,14 @@ fn is_graphic(bytes: &[u8]) -> bool {
 }
 
 /// Embedded images do not call the IDML resource loader. Rebind their missing links
-/// beside the opened document too, without replacing their embedded image bytes.
+/// beside the opened document too, without replacing their embedded image bytes. A file at either
+/// place the record knows comes before one found by name.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn resolve_packaged_links(document: &mut Document, package: Option<&std::path::Path>) {
     let Some(package) = package else { return };
+    // A link relative to the document (what File › Package writes, `Links/logo.png`) is held as
+    // the file it names, as every other link is, so preflight and updates find it.
+    super::native_links::absolute_links(document, Some(package));
     for asset in document.assets.values_mut() {
         // Linked storage finds its files itself (`native_links::resolve`).
         if asset.storage == designcraft_doc::Storage::Linked {
@@ -806,16 +810,8 @@ pub(crate) fn resolve_packaged_links(document: &mut Document, package: Option<&s
         if link.len() > MAX_LINK_PATH_BYTES {
             continue;
         }
-        if let Ok(path) = crate::io::document_path(link, Some(package))
-            && crate::io::is_file(&path)
-        {
-            // A link relative to the document (what File › Package writes, `Links/logo.png`) is
-            // held as the file it names, as every other link is, so preflight and updates find it.
-            if std::path::Path::new(link).is_relative() {
-                // The same file under its full name: what is kept of it stays.
-                let loaded = asset.link_fingerprint;
-                std::sync::Arc::make_mut(asset).set_link(Some(path.to_string_lossy().into_owned()), loaded);
-            }
+        let recorded = [Some(link), asset.link_relative.as_deref()];
+        if recorded.into_iter().flatten().any(|p| crate::io::document_path(p, Some(package)).is_ok_and(|p| crate::io::is_file(&p))) {
             continue;
         }
         let Some(path) = packaged_link_candidates(link, Some(package)).into_iter().find(|p| crate::io::is_file(p)) else { continue };
@@ -1156,7 +1152,7 @@ mod tests {
         assert!(asset.data.embedded_bytes().is_none(), "no embedded original");
         assert!(asset.data.is_linked() && asset.data.resident().is_some(), "the bytes read are resident for the first draw");
         assert_eq!(asset.link_hash.as_deref(), Some(crate::asset_io::content_hash(&png).as_str()));
-        assert_eq!(asset.link_relative.as_deref(), Some("Links/logo.png"));
+        assert_eq!((asset.link.as_deref(), &asset.link_relative), (path.to_str(), &None), "the one place known for it");
         assert!(asset.proxy.is_some(), "a proxy made from the file");
         assert_eq!(asset.data.load().ok().map(|b| (*b).clone()), Some(png));
         std::fs::remove_dir_all(dir).unwrap();
