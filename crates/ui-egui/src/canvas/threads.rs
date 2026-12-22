@@ -74,7 +74,7 @@ fn shown_ends(doc: &Document, layout: &CanvasLayout, zoom: f64, wanted: &HashSet
             let m = parent * it.xf;
             if wanted.contains(&it.id) {
                 let color = layer_color(doc, it);
-                found.insert(it.id, End { in_port: port_on(it, m, false, zoom), out_port: port_on(it, m, true, zoom), color });
+                found.insert(it.id, End { in_port: port_on(doc, it, m, false, zoom), out_port: port_on(doc, it, m, true, zoom), color });
             }
             todo.extend(it.shown_children().map(|c| (&**c, m)));
         }

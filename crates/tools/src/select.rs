@@ -23,6 +23,7 @@ use designcraft_geom::{Affine, Point, Rect, Vec2};
 use serde_json::{Value, json};
 
 use crate::corners::{self, LiveFrame};
+use crate::path_marks::{self, PathMark, mark_at};
 use crate::thread::Loaded;
 use crate::{
     Action, Cursor, Gesture, Mods, Overlay, OverlayRole, PointerEvent, PointerKind, SnapRequest, Tool, ToolContext, ToolKey, rect_json, spread_json,
@@ -109,12 +110,10 @@ enum Drag {
         start: Point,
     },
     /// Dragging a type-on-a-path bracket along its path (`end`: the end bracket).
-    /// On a closed path, `closed` holds `(prev, span, other, fixed_at_seam)` so dragging
-    /// wraps smoothly across the seam while stopping at the other bracket.
     Bracket {
         id: ItemId,
         end: bool,
-        closed: Option<(f64, f64, f64, bool)>,
+        closed: Option<LoopDrag>,
     },
     Anchor {
         id: u64,
@@ -133,49 +132,21 @@ enum Drag {
     },
 }
 
-/// Half the length of a path-type bracket, in screen pixels.
-const BRACKET_PX: f64 = 9.0;
-
-/// A selected type-on-a-path item's path (inner space), its inner → canvas transform and its
-/// brackets' arc lengths (start, end).
-fn path_type_of(cx: &ToolContext, id: ItemId) -> Option<(designcraft_geom::warp::PathWarp, designcraft_geom::Affine, f64, f64)> {
-    let it = cx.doc.item(id)?;
-    let pt = it.text_frame()?.options.path.as_ref()?;
-    let warp = designcraft_geom::warp::PathWarp::new(&it.path.to_bezpath(), pt.flip);
-    let start = warp.normalize_start(pt.start);
-    let end = pt.end.unwrap_or(warp.length()).min(warp.length());
-    Some((warp, cx.item_canvas_xf(id)? * it.xf, start, end))
+/// A drag of a bracket on a closed path that type runs on round.
+#[derive(Clone, Copy, Debug)]
+struct LoopDrag {
+    /// Where the bracket was last, and the length of the stretch then.
+    at: f64,
+    span: f64,
+    /// The other bracket's place.
+    fixed: f64,
 }
 
-/// The bracket line at arc length `s`: across the path, `BRACKET_PX` either side (canvas).
-fn bracket_line(cx: &ToolContext, warp: &designcraft_geom::warp::PathWarp, xf: designcraft_geom::Affine, s: f64) -> Option<(Point, Point)> {
-    let (p, a) = warp.at(s)?;
-    let c = xf * p;
-    let t = xf * (p + designcraft_geom::Vec2::new(a.cos(), a.sin())) - c;
-    let n = designcraft_geom::Vec2::new(-t.y, t.x);
-    let n = n / n.hypot().max(1e-9) * cx.tol(BRACKET_PX);
-    Some((c - n, c + n))
-}
-
-/// The bracket of a selected type-on-a-path item under `p` (canvas): (item, whether it is the end
-/// bracket).
-fn bracket_at(cx: &ToolContext, p: Point) -> Option<(ItemId, bool)> {
-    let tol = cx.tol(BRACKET_PX);
-    cx.selection.items.iter().find_map(|id| {
-        let (warp, xf, start, end) = path_type_of(cx, *id)?;
-        if cx.doc.item(*id).is_some_and(|it| it.locked) {
-            return None;
-        }
-        let near = |s: f64| warp.at(s).is_some_and(|(q, _)| (xf * q - p).hypot() <= tol);
-        // The end bracket first: with both brackets at one point, it can still be pulled back.
-        if near(end) {
-            Some((*id, true))
-        } else if near(start) {
-            Some((*id, false))
-        } else {
-            None
-        }
-    })
+/// The drag of the start or `end` bracket of `id`, on a closed path that type runs on round.
+fn loop_drag(cx: &ToolContext, id: ItemId, end: bool) -> Option<LoopDrag> {
+    let (warp, stretch) = cx.doc.path_type_stretch(cx.doc.item(id)?)?;
+    let (at, fixed) = if end { (stretch.end, stretch.start) } else { (stretch.start, stretch.end) };
+    warp.is_closed().then_some(LoopDrag { at, span: stretch.length, fixed })
 }
 
 /// Anchor or handle of a selected item under `p` (canvas): (item, subpath, anchor, handle).
@@ -480,13 +451,22 @@ impl SelectionTool {
         Self { free: true, ..Self::new(false) }
     }
 
-    /// [`bracket_at`] for this tool. With Direct Selection an anchor under the pointer wins: the
-    /// default brackets sit on the path's end anchors.
-    fn bracket_at(&self, cx: &ToolContext, p: Point) -> Option<(ItemId, bool)> {
+    /// The mark of type on a path under `p` for this tool. With Direct Selection an anchor under the
+    /// pointer wins: the default brackets sit on the path's end anchors.
+    fn path_mark_at(&self, cx: &ToolContext, p: Point) -> Option<(ItemId, PathMark)> {
         if self.free || (self.direct && anchor_at(cx, p).is_some()) {
             return None;
         }
-        bracket_at(cx, p)
+        mark_at(cx, p)
+    }
+
+    /// The bracket a press at `p` drags: (item, whether it is the end bracket).
+    fn bracket_at(&self, cx: &ToolContext, p: Point) -> Option<(ItemId, bool)> {
+        match self.path_mark_at(cx, p)? {
+            (id, PathMark::Start) => Some((id, false)),
+            (id, PathMark::End) => Some((id, true)),
+            _ => None,
+        }
     }
 
     /// The frame in live-corner editing, while it is still the selection.
@@ -1269,22 +1249,7 @@ impl SelectionTool {
         if !ev.mods.shift
             && let Some((id, end)) = self.bracket_at(cx, p)
         {
-            let closed = cx.doc.item(id).and_then(|it| {
-                let pt = it.text_frame()?.options.path.as_ref()?;
-                let warp = designcraft_geom::warp::PathWarp::new(&it.path.to_bezpath(), pt.flip);
-                let len = warp.length();
-                if !warp.is_closed() || !len.is_finite() || len <= 0.0 {
-                    return None;
-                }
-                let start = warp.normalize_start(pt.start);
-                let end_pos = pt.end.filter(|e| e.is_finite()).map_or(len, |e| e.max(0.0).min(len));
-                let span = warp.span(start, pt.end);
-                Some(if end {
-                    (end_pos, span, if start >= len { 0.0 } else { start }, start <= 0.0)
-                } else {
-                    (start, span, end_pos, pt.end.is_none() || end_pos >= len)
-                })
-            });
+            let closed = loop_drag(cx, id, end);
             self.drag = Drag::Bracket { id, end, closed };
             return vec![Action::Begin("Move Bracket".into())];
         }
@@ -1603,39 +1568,34 @@ impl SelectionTool {
         vec![Action::Preview("transform.move".into(), params)]
     }
 
-    fn drag_bracket(&mut self, cx: &ToolContext, p: Point, id: ItemId, end: bool, closed: Option<(f64, f64, f64, bool)>) -> Vec<Action> {
-        let Some((warp, xf, _, _)) = path_type_of(cx, id) else { return vec![] };
+    fn drag_bracket(&mut self, cx: &ToolContext, p: Point, id: ItemId, end: bool, closed: Option<LoopDrag>) -> Vec<Action> {
+        let Some((warp, xf)) = cx.doc.item(id).and_then(|it| Some((cx.doc.path_type_stretch(it)?.0, cx.item_canvas_xf(id)? * it.xf))) else {
+            return vec![];
+        };
         if xf.determinant().abs() < 1e-12 {
             return vec![];
         }
-        let raw = warp.nearest(xf.inverse() * p);
+        let to = warp.nearest(xf.inverse() * p);
+        let preview = |params: Value| vec![Action::Preview("type.pathOptions".into(), params)];
+        let Some(drag) = closed else { return preview(json!({"id": id.0, if end { "end" } else { "start" }: to})) };
+        // The pointer goes the shorter way round from where it was; the stretch grows and shrinks
+        // with it, from nothing to the whole path.
         let len = warp.length();
-        let s = if let Some((prev, span, other, fixed_at_seam)) = closed
-            && warp.is_closed()
-            && len.is_finite()
-            && len > 0.0
-        {
-            let mut delta = raw - prev;
-            if delta > len * 0.5 {
-                delta -= len;
-            } else if delta < -len * 0.5 {
-                delta += len;
-            }
-            let max_span = if fixed_at_seam { len } else { (len - 1e-3).max(0.0) };
-            let new_span = if end { (span + delta).clamp(0.0, max_span) } else { (span - delta).clamp(0.0, max_span) };
-            let s = if end {
-                let raw_s = other + new_span;
-                if raw_s > len { raw_s - len } else { raw_s }
-            } else {
-                let raw_s = other - new_span;
-                if raw_s < 0.0 { raw_s + len } else { raw_s }
-            };
-            self.drag = Drag::Bracket { id, end, closed: Some((s, new_span, other, fixed_at_seam)) };
-            s
+        let step = to - drag.at;
+        let step = step - (step / len).round() * len;
+        let span = (if end { drag.span + step } else { drag.span - step }).max(0.0).min(len);
+        let at = if end { drag.fixed + span } else { drag.fixed - span };
+        let at = if at > len {
+            at - len
+        } else if at < 0.0 {
+            at + len
         } else {
-            raw
+            at
         };
-        vec![Action::Preview("type.pathOptions".into(), json!({"id": id.0, if end { "end" } else { "start" }: s}))]
+        self.drag = Drag::Bracket { id, end, closed: Some(LoopDrag { at, span, ..drag }) };
+        // No end bracket is the whole path, round to the start.
+        let (start, stop) = if end { (drag.fixed, at) } else { (at, drag.fixed) };
+        preview(json!({"id": id.0, "start": start, "end": (span < len - 1e-6).then_some(stop)}))
     }
 
     fn pointer_drag(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
@@ -2265,7 +2225,7 @@ impl Tool for SelectionTool {
                     },
                 ]
             }
-            Drag::None | Drag::Bracket { .. } if !self.free => brackets(cx),
+            Drag::None | Drag::Bracket { .. } if !self.free => cx.selection.items.iter().flat_map(|id| path_marks::overlays(cx, *id)).collect(),
             _ => vec![],
         };
         // The loaded text cursor places text: the frame's corners aren't edited meanwhile.
@@ -2283,10 +2243,13 @@ impl Tool for SelectionTool {
         if matches!(self.drag, Drag::Move { content: true, .. } | Drag::AnchoredContent { .. }) {
             return Cursor::HandGrab;
         }
-        if matches!(self.drag, Drag::Bracket { .. })
-            || (matches!(self.drag, Drag::None) && self.bracket_at(cx, p).is_some() && (self.direct || crate::thread::port_at(cx, p).is_none()))
-        {
+        if matches!(self.drag, Drag::Bracket { .. }) {
             return Cursor::PathBracket;
+        }
+        if matches!(self.drag, Drag::None)
+            && let Some((_, mark)) = self.path_mark_at(cx, p).filter(|_| self.direct || crate::thread::port_at(cx, p).is_none())
+        {
+            return if mark == PathMark::Centre { Cursor::PathCentre } else { Cursor::PathBracket };
         }
         if let Drag::ContentResize { handle, .. } | Drag::AnchoredResize { handle, .. } = self.drag {
             return handle_cursor(handle);
@@ -2351,27 +2314,6 @@ impl Tool for SelectionTool {
     fn busy(&self) -> bool {
         !matches!(self.drag, Drag::None)
     }
-}
-
-/// The start and end brackets of the selected type-on-a-path items, in the selection colour: a
-/// line across the path with a short tick pointing at the text between them.
-fn brackets(cx: &ToolContext) -> Vec<Overlay> {
-    let mut out = Vec::new();
-    for id in &cx.selection.items {
-        let Some((warp, xf, start, end)) = path_type_of(cx, *id) else { continue };
-        let role = cx.doc.item(*id).and_then(|it| cx.doc.layer(it.layer)).map_or(OverlayRole::ObjectDefault, |l| OverlayRole::Layer(l.color));
-        for (s, towards) in [(start, end.max(start + 1.0)), (end, start.min(end - 1.0))] {
-            let Some((a, b)) = bracket_line(cx, &warp, xf, s) else { continue };
-            out.push(Overlay::Line { a, b, role, dashed: false });
-            // The tick at the outer end points along the path towards the text.
-            if let (Some((p0, _)), Some((p1, _))) = (warp.at(s), warp.at(towards)) {
-                let dir = xf * p1 - xf * p0;
-                let dir = dir / dir.hypot().max(1e-9) * cx.tol(BRACKET_PX * 0.6);
-                out.push(Overlay::Line { a: b, b: b + dir, role, dashed: false });
-            }
-        }
-    }
-    out
 }
 
 fn handle_cursor(h: usize) -> Cursor {

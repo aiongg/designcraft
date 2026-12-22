@@ -13,6 +13,7 @@ use designcraft_doc::{Content, Document, Item, ItemId, SpreadRef};
 use designcraft_geom::{Affine, Point, Rect};
 use serde_json::{Value, json};
 
+use crate::path_marks::{PathMark, PathMarks};
 use crate::{CanvasLayout, Cursor, Mods, Overlay, ToolContext, rect_json, spread_json};
 
 /// Port square size, in screen pixels.
@@ -29,15 +30,20 @@ const MIN_CLICK_FRAME_HEIGHT: f64 = 12.0;
 const CLICK_FRAME_HEIGHT: f64 = 72.0;
 
 /// Canvas centre of a text frame's in port (on its left edge below the top-left corner) or out
-/// port (on its right edge above the bottom-right corner), at `zoom` screen pixels per point.
+/// port (on its right edge above the bottom-right corner), at `zoom` screen pixels per point. The
+/// ports of type on a path stand beside its brackets.
 pub fn port_center(doc: &Document, layout: &CanvasLayout, id: ItemId, out: bool, zoom: f64) -> Option<Point> {
     let it = doc.item(id)?;
     let loc = doc.find(id)?;
-    Some(port_on(it, layout.xf(loc.spread) * doc.parent_xf(&loc) * it.xf, out, zoom))
+    Some(port_on(doc, it, layout.xf(loc.spread) * doc.parent_xf(&loc) * it.xf, out, zoom))
 }
 
 /// [`port_center`] of text frame `it`, whose own space `m` maps to the canvas.
-pub fn port_on(it: &Item, m: Affine, out: bool, zoom: f64) -> Point {
+pub fn port_on(doc: &Document, it: &Item, m: Affine, out: bool, zoom: f64) -> Point {
+    let mark = if out { PathMark::OutPort } else { PathMark::InPort };
+    if let Some(on_path) = PathMarks::of(doc, it, m, zoom).and_then(|marks| marks.point(mark)) {
+        return on_path;
+    }
     let r = it.inner_bounds();
     let (corner, toward) = if out { (Point::new(r.x1, r.y1), Point::new(r.x1, r.y0)) } else { (Point::new(r.x0, r.y0), Point::new(r.x0, r.y1)) };
     let c = m * corner;

@@ -129,7 +129,7 @@ fn frame_inner(s: &Session, story: designcraft_doc::StoryId, frame: u64) -> Opti
 fn refuse_path(s: &Session, t: &TextSel, cmd: &str) -> Result<()> {
     use crate::cmd::edit::{is_path_text, story_on_path};
     let st = s.doc()?;
-    let on_path = || designcraft_tools::text::caret_frame(&st.doc, &s.cache, &st.selection).is_some_and(|id| is_path_text(&st.doc, id));
+    let on_path = || designcraft_tools::caret_frame(&st.doc, &s.cache, &st.selection).is_some_and(|id| is_path_text(&st.doc, id));
     if story_on_path(&st.doc, t.story) || t.cell.is_none() && on_path() {
         return Err(bad(cmd, "a table can't be placed in text on a path"));
     }

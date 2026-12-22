@@ -1076,11 +1076,14 @@ impl Tool for TypeTool {
         if self.drawing {
             return self.guides.clone();
         }
-        let (Some(p), Some(ts)) = (&self.preedit, cx.selection.text) else { return vec![] };
+        // The brackets of type on a path stand while the caret is in it.
+        let on_path = cx.selection.text.filter(|ts| ts.cell.is_none()).and_then(|_| caret_frame(cx.doc, cx.cache, cx.selection));
+        let mut o = on_path.map(|id| crate::path_marks::overlays(cx, id)).unwrap_or_default();
+        let (Some(p), Some(ts)) = (&self.preedit, cx.selection.text) else { return o };
         // Marked text: a thin underline, a thick one under the clause being converted.
         let start = marked_start(cx, ts, p);
         let line = |(a, b): (Point, Point)| Overlay::Line { a, b, role: OverlayRole::MarkedText, dashed: false };
-        let mut o: Vec<Overlay> = underlines(cx, ts, start..start + p.text.len()).into_iter().filter_map(TextSeg::shown).map(line).collect();
+        o.extend(underlines(cx, ts, start..start + p.text.len()).into_iter().filter_map(TextSeg::shown).map(line));
         match &p.active {
             Some(r) if !r.is_empty() => {
                 for seg in underlines(cx, ts, start + r.start..start + r.end) {

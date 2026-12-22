@@ -167,6 +167,35 @@ fn pen(ink: &mut Ink, o: Pos2, badge: Badge) {
     }
 }
 
+/// The text cursor of the Type on a Path tool, the wave its text would run along at the hotspot: a
+/// plus sign over a path that takes type (`takes`), a crossed circle over anything else.
+fn text_on_path(ink: &mut Ink, o: Pos2, takes: bool) {
+    ink.line(o + vec2(0.0, -12.0), o + vec2(0.0, 3.0));
+    for y in [-12.0, 3.0] {
+        ink.line(o + vec2(-2.5, y), o + vec2(2.5, y));
+    }
+    let wave: Vec<Pos2> = (0..=12).map(|i| i as f32 - 6.0).map(|x| o + vec2(x, -(x * std::f32::consts::PI / 6.0).sin() * 1.8)).collect();
+    ink.halo(Shape::line(wave.clone(), Stroke::new(3.0, HALO)));
+    ink.add(Shape::line(wave, Stroke::new(1.2, INK)));
+    let b = o + vec2(10.0, -8.0);
+    if takes {
+        ink.line(b - vec2(3.0, 0.0), b + vec2(3.0, 0.0));
+        ink.line(b - vec2(0.0, 3.0), b + vec2(0.0, 3.0));
+    } else {
+        ink.halo(Shape::circle_stroke(b, 4.0, Stroke::new(3.0, HALO)));
+        ink.add(Shape::circle_stroke(b, 4.0, Stroke::new(1.2, INK)));
+        ink.line(b - vec2(2.8, 2.8), b + vec2(2.8, 2.8));
+    }
+}
+
+/// The centre mark of type on a path: an arrow each way along the path, beside a short bar.
+fn path_centre(ink: &mut Ink, o: Pos2) {
+    ink.line(o - vec2(0.0, 5.0), o + vec2(0.0, 5.0));
+    for side in [-1.0, 1.0] {
+        ink.poly(at(o, &[(8.0 * side, 0.0), (3.5 * side, -3.5), (3.5 * side, 3.5)]), INK);
+    }
+}
+
 /// A curved double arrow over the hotspot: an arc bowing up, an arrowhead at each end pointing on
 /// along the arc.
 fn rotate(ink: &mut Ink, o: Pos2) {
@@ -211,6 +240,9 @@ fn glyph(c: Cursor, p: Pos2) -> Option<Vec<Shape>> {
         Cursor::PenConvert => pen(&mut ink, p, Badge::Convert),
         Cursor::PenContinue => pen(&mut ink, p, Badge::Continue),
         Cursor::Rotate => rotate(&mut ink, p),
+        Cursor::TextOnPath => text_on_path(&mut ink, p, true),
+        Cursor::TextRefused => text_on_path(&mut ink, p, false),
+        Cursor::PathCentre => path_centre(&mut ink, p),
         Cursor::TableSelectE => table_select_arrow(&mut ink, p, 0.0),
         Cursor::TableSelectSe => table_select_arrow(&mut ink, p, FRAC_PI_4),
         Cursor::TableSelectS => table_select_arrow(&mut ink, p, 2.0 * FRAC_PI_4),
@@ -339,7 +371,8 @@ pub fn system(c: Cursor) -> egui::CursorIcon {
         Cursor::Rotate => C::Alias,
         Cursor::Pen | Cursor::PenAdd | Cursor::PenDelete | Cursor::PenClose | Cursor::PenContinue | Cursor::PenConvert => C::Crosshair,
         Cursor::PathBracket => C::ResizeColumn,
-        Cursor::Text => C::Text,
+        Cursor::PathCentre => C::ResizeHorizontal,
+        Cursor::Text | Cursor::TextOnPath => C::Text,
         Cursor::Hand => C::Grab,
         Cursor::HandGrab => C::Grabbing,
         Cursor::ZoomIn => C::ZoomIn,
@@ -348,7 +381,7 @@ pub fn system(c: Cursor) -> egui::CursorIcon {
         Cursor::LoadedText | Cursor::LoadedTextInFrame | Cursor::LoadedGraphic => C::Copy,
         Cursor::ThreadLink => C::Alias,
         Cursor::Unthread => C::NoDrop,
-        Cursor::NotAllowed => C::NotAllowed,
+        Cursor::NotAllowed | Cursor::TextRefused => C::NotAllowed,
         Cursor::TableSelectE => C::ResizeEast,
         Cursor::TableSelectSe => C::ResizeSouthEast,
         Cursor::TableSelectS => C::ResizeSouth,
@@ -558,7 +591,7 @@ mod tests {
     }
 
     /// Every cursor with a glyph.
-    const GLYPHS: [Cursor; 17] = [
+    const GLYPHS: [Cursor; 20] = [
         Cursor::Arrow,
         Cursor::ArrowHollow,
         Cursor::Pen,
@@ -568,6 +601,9 @@ mod tests {
         Cursor::PenConvert,
         Cursor::PenContinue,
         Cursor::Rotate,
+        Cursor::TextOnPath,
+        Cursor::TextRefused,
+        Cursor::PathCentre,
         Cursor::TableSelectE,
         Cursor::TableSelectSe,
         Cursor::TableSelectS,
