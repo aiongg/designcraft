@@ -71,10 +71,11 @@ pub fn click_frame_rect(doc: &Document, sr: SpreadRef, p: Point) -> Option<Rect>
     let page = sp.pages.get(sp.page_at_x(p.x)?)?;
     let cols = page.column_rects();
     let dist = |c: &Rect| {
-        if p.x < c.x0 {
-            c.x0 - p.x
-        } else if p.x > c.x1 {
-            p.x - c.x1
+        let (at, from, to) = if page.columns.vertical { (p.y, c.y0, c.y1) } else { (p.x, c.x0, c.x1) };
+        if at < from {
+            from - at
+        } else if at > to {
+            at - to
         } else {
             0.0
         }

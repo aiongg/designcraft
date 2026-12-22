@@ -1058,10 +1058,15 @@ fn pass_guides(cx: &ToolContext, req: &SnapRequest<'_>, axis: Axis, tol: f64) ->
         };
         offer_line(&mut best, req.rect, flags, axis, a, tol);
         offer_line(&mut best, req.rect, flags, axis, b, tol);
-        if matches!(axis, Axis::X) {
+        // Side by side columns have their own sides; stacked ones their own tops and bottoms.
+        if matches!(axis, Axis::Y) == page.columns.vertical {
             for column in page.column_rects() {
-                offer_line(&mut best, req.rect, flags, axis, column.x0, tol);
-                offer_line(&mut best, req.rect, flags, axis, column.x1, tol);
+                let (a, b) = match axis {
+                    Axis::X => (column.x0, column.x1),
+                    Axis::Y => (column.y0, column.y1),
+                };
+                offer_line(&mut best, req.rect, flags, axis, a, tol);
+                offer_line(&mut best, req.rect, flags, axis, b, tol);
             }
         }
     }

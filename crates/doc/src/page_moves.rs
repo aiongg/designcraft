@@ -83,7 +83,7 @@ impl Lifted {
 /// dragged column guides mirror with them.
 pub(crate) fn set_side(p: &mut Page, side: PageSide) {
     if (p.side == PageSide::Left) != (side == PageSide::Left) && p.columns.positions.is_some() {
-        p.columns = p.columns.mirrored(p.margin_rect().width());
+        p.columns = p.columns.mirrored(p.column_extent());
     }
     p.side = side;
 }

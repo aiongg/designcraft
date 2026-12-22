@@ -73,7 +73,7 @@ fn prepare_parent_pages(s: &mut Session, binding: &str, rule: LiquidRule) -> (u6
             vec![0.0, 100.0, 120.0, w]
         };
         for page in &mut sp.pages {
-            page.columns = Columns { count: 2, gutter: 20.0, positions: Some(positions(page)) };
+            page.columns = Columns { count: 2, gutter: 20.0, positions: Some(positions(page)), vertical: false };
         }
         sp.pages[target].liquid = rule;
         Ok(())
@@ -254,7 +254,7 @@ fn parent_resize_keeps_margin_and_column_inheritance_without_resizing_applied_pa
     let id = parent_id(&s, 0);
     s.edit(|d, _| {
         let pg = &mut Arc::make_mut(&mut d.parents[0]).pages[1];
-        pg.columns = Columns { count: 2, gutter: 20.0, positions: Some(vec![0.0, 100.0, 120.0, 328.0]) };
+        pg.columns = Columns { count: 2, gutter: 20.0, positions: Some(vec![0.0, 100.0, 120.0, 328.0]), vertical: false };
         d.sync_parent_margins();
         Arc::make_mut(&mut d.spreads[1]).pages[1].local_margins = true;
         Ok(())

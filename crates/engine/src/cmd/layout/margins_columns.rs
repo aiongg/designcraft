@@ -1,5 +1,5 @@
-//! Layout › Margins and Columns: the values it takes for each side, count and gutter, and the check that they fit every
-//! page before one changes.
+//! Layout › Margins and Columns: the values it takes for each side, the columns and their direction, and the check that
+//! they fit every page before one changes.
 
 use std::sync::Arc;
 
@@ -27,6 +27,8 @@ struct Edit {
     margins: [Option<f64>; 4],
     columns: Option<u32>,
     gutter: Option<f64>,
+    /// Column direction: stacked from top to bottom instead of side by side.
+    vertical: Option<bool>,
 }
 
 impl Edit {
@@ -40,17 +42,28 @@ impl Edit {
             // Counts outside 1 to 216 go to the nearer end, and a gutter is never negative.
             columns: number("columns")?.map(|n| n.round().clamp(1.0, f64::from(MAX_COLUMNS)) as u32),
             gutter: number("gutter")?.map(|g| g.max(0.0)),
+            vertical: match p.get("columnDirection") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) if s == "horizontal" => Some(false),
+                Some(Value::String(s)) if s == "vertical" => Some(true),
+                Some(_) => return Err(bad(ID, "columnDirection: horizontal or vertical")),
+            },
         })
     }
 
     fn apply(&self, pg: &mut Page) {
-        let width_before = pg.margin_rect().width();
+        // Positions across the page say nothing down it.
+        if let Some(vertical) = self.vertical.filter(|v| *v != pg.columns.vertical) {
+            pg.columns.vertical = vertical;
+            pg.columns.positions = None;
+        }
+        let extent_before = pg.column_extent();
         let [top, bottom, inside, outside] = self.margins;
         let m = &mut pg.margins;
         for (side, new) in [(&mut m.top, top), (&mut m.bottom, bottom), (&mut m.inside, inside), (&mut m.outside, outside)] {
             *side = new.unwrap_or(*side);
         }
-        scale_columns(pg, width_before);
+        scale_columns(pg, extent_before);
         // A new count or gutter re-divides the columns evenly: dragged column positions are what
         // the new value replaces. A value sent unchanged keeps them.
         if let Some(count) = self.columns.filter(|c| *c != pg.columns.count) {
@@ -74,9 +87,9 @@ impl Edit {
         if !has_room {
             return Some(format!("margins leave no room on {place}"));
         }
-        let (count, gutter) = (pg.columns.count.max(1), pg.columns.gutter);
-        let column = (width - f64::from(count - 1) * gutter) / f64::from(count);
-        let fits = column >= LEAST_ROOM || pg.columns.valid_positions(width).is_some();
+        let (count, gutter, extent) = (pg.columns.count.max(1), pg.columns.gutter, if pg.columns.vertical { height } else { width });
+        let column = (extent - f64::from(count - 1) * gutter) / f64::from(count);
+        let fits = column >= LEAST_ROOM || pg.columns.valid_positions(extent).is_some();
         (!fits).then(|| format!("{count} columns with a {} pt gutter do not fit {place}", (gutter * 1000.0).round() / 1000.0))
     }
 }
@@ -204,6 +217,34 @@ mod tests {
             assert_eq!(page(&s, abs).columns, was.columns);
         }
         assert_eq!(page(&s, 1), &before[1]);
+    }
+
+    /// Vertical stacks the columns down the margin box with the gutter between them; the change drops dragged positions,
+    /// and the writing direction of the document's stories is another setting.
+    #[test]
+    fn the_column_direction_stacks_the_columns_of_the_pages_given() {
+        let mut s = pages();
+        s.execute(ID, &json!({"pages": [0], "columns": 3})).unwrap();
+        s.execute("layout.moveColumnGuide", &json!({"page": 0, "gutter": 0, "position": 150})).unwrap();
+        let preferences = s.execute("document.preferences", &json!({})).unwrap();
+        let before = s.doc().unwrap().doc.clone();
+        s.execute(ID, &json!({"pages": [0], "columnDirection": "vertical"})).unwrap();
+        let (m, bands) = (page(&s, 0).margin_rect(), page(&s, 0).column_rects());
+        assert_eq!(bands.len(), 3);
+        assert!(bands.iter().all(|b| (b.x0, b.x1) == (m.x0, m.x1)), "{bands:?}");
+        assert!(bands.windows(2).all(|w| (w[1].y0 - w[0].y1 - 12.0).abs() < 1e-6 && (w[1].height() - w[0].height()).abs() < 1e-6), "{bands:?}");
+        assert_eq!((bands[0].y0, bands[2].y1), (m.y0, m.y1));
+        assert_eq!(page(&s, 1), before.page(1).unwrap());
+        assert_eq!(s.execute("document.preferences", &json!({})).unwrap(), preferences);
+        assert!(s.execute("layout.moveColumnGuide", &json!({"page": 0, "gutter": 0, "position": 150})).is_err());
+        // The room is measured down the page: 60 columns with 12 pt gutters fit neither way, 50 only stacked.
+        assert!(s.execute(ID, &json!({"pages": [0], "columns": 60, "gutter": 12})).is_err());
+        s.execute(ID, &json!({"pages": [0], "columns": 50, "gutter": 12})).unwrap();
+        assert!(s.execute(ID, &json!({"pages": [0], "columnDirection": "horizontal"})).is_err());
+        assert!(s.execute(ID, &json!({"pages": [0], "columnDirection": "sideways"})).is_err());
+        s.execute(ID, &json!({"pages": [0], "columnDirection": "horizontal", "columns": 3})).unwrap();
+        let strips = page(&s, 0).column_rects();
+        assert!(strips.windows(2).all(|w| (w[1].width() - w[0].width()).abs() < 1e-6 && w[1].x0 > w[0].x1), "even again: {strips:?}");
     }
 
     #[test]

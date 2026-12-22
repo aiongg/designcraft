@@ -359,7 +359,8 @@ fn flow_rects(d: &Document, dir: TextDirection, vertical: bool, page: usize) -> 
         return vec![p.margin_rect()];
     }
     let mut cols = p.column_rects();
-    if dir == TextDirection::RightToLeft {
+    // Stacked columns run from top to bottom in either direction.
+    if dir == TextDirection::RightToLeft && !p.columns.vertical {
         cols.reverse();
     }
     cols

@@ -1,6 +1,8 @@
 //! Layout › Margins and Columns: which pages it applies to, the values they share, and what OK sends.
 
+use craft_behavior::Mixed;
 use craft_ui_panels::sections::GroupBox;
+use craft_ui_widgets::choice::Segmented;
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::{Field, FieldGroup};
@@ -102,6 +104,7 @@ impl Choice<'_> {
                 "marginInside": measure(|pg| pg.margins.inside), "marginOutside": measure(|pg| pg.margins.outside),
                 "gutter": measure(|pg| pg.columns.gutter),
                 "columns": common(|pg| f64::from(pg.columns.count)).map(|n| format!("{n}")),
+                "columnDirection": common(|pg| f64::from(u8::from(pg.columns.vertical))).map(|v| if v > 0.5 { "vertical" } else { "horizontal" }),
             },
         })
     }
@@ -204,6 +207,9 @@ pub(super) fn params(lang: &str, d: &Dialog) -> Result<Value, String> {
     if edited(d, "gutter") {
         p["gutter"] = json!(measure("gutter", "gutter value")?);
     }
+    if edited(d, "columnDirection") {
+        p["columnDirection"] = json!(d.s("columnDirection"));
+    }
     // Left on where Layout Adjustment is enabled, the box asks for nothing more than that: pages with a page rule keep to it.
     let adjust = d.b("adjustLayout");
     if !(adjust && d.b("layoutAdjustment")) {
@@ -222,7 +228,7 @@ pub(super) fn params(lang: &str, d: &Dialog) -> Result<Value, String> {
     Ok(p)
 }
 
-/// Margins (Top and Bottom, Inside and Outside, with the link between them), Columns (Number, Gutter), Adjust Layout with
+/// Margins (Top and Bottom, Inside and Outside, with the link between them), Columns (Number, Gutter, Direction), Adjust Layout with
 /// its text and lock options, what the change applies to, and Preview beside the options. Measures are in the ruler unit
 /// and take arithmetic ("0.4375 in*2").
 fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
@@ -295,6 +301,17 @@ fn columns_group(ui: &mut Ui, d: &mut Dialog, lang: &str) {
             Field::new(gutter.clone()).id_salt("columns_gutter_field").show(ui, |ui, _| {
                 measure_field_showing(ui, d, "gutter", &gutter, "", placeholder.clone());
             });
+        });
+        let direction = tr(lang, "Column Direction:").to_owned();
+        Field::new(direction.clone()).id_salt("columns_direction_field").show(ui, |ui, _| {
+            let entries = [Entry::new("horizontal".to_owned(), tr(lang, "Horizontal")), Entry::new("vertical".to_owned(), tr(lang, "Vertical"))];
+            // Neither is on where the pages differ.
+            let current = d.s("columnDirection");
+            let held = if current.is_empty() { Mixed::Mixed } else { Mixed::Same(current.clone()) };
+            let out = Segmented::new(direction.clone(), Bind::given(held), &entries).id_salt("columns_direction").show(ui);
+            if let Some(next) = out.events.committed().filter(|next| **next != current) {
+                d.fields.insert("columnDirection".into(), json!(next));
+            }
         });
     });
 }
@@ -390,6 +407,7 @@ mod tests {
         let mut h = kit::harness(app);
         assert_eq!((kit::draft(&h).s("target").as_str(), kit::draft(&h).s("marginTop").as_str()), ("spread", ""), "pages 4 and 5 differ");
         kit::type_and_commit(&mut h, "Gutter:", 0, "20 pt");
+        kit::click(&mut h, &[Role::RadioButton], "Vertical", 0);
         kit::pick(&mut h, "Apply to:", "This page");
         let d = kit::draft(&h);
         assert_eq!((d.m("marginTop"), d.m("gutter")), (Some(50.0), Some(20.0)));
@@ -399,6 +417,7 @@ mod tests {
         kit::click(&mut h, OK, "OK", 0);
         let sent = kit::journal(&h, "layout.marginsAndColumns").pop().unwrap().1;
         assert_eq!((sent.get("pages"), sent.get("margins"), &sent["gutter"]), (None, None, &json!(20.0)));
+        assert_eq!(sent["columnDirection"], "vertical");
     }
 
     /// The text and lock options need Adjust Layout, and go to the command with it; margins without room keep the dialog

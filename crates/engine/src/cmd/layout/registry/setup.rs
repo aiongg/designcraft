@@ -17,7 +17,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Margins and Columns…",
             ["Layout"],
             None,
-            "{pages?: [index] (default all), margins?: number|{top?,bottom?,inside?,outside?} (0 to 216 in), columns? (1 to 216, the nearer one outside), gutter?, adjustLayout?: bool (objects and ruler guides follow the margins and columns by the rules of layout.adjustment; default: whether those are enabled), adjustFontSize?: bool (text follows the margin box), fontSizeLimits?: bool, minFontSize?: pt, maxFontSize?: pt, adjustLockedContent?: bool (as for layout.adjust), parent? (a parent's prefix, label or index)} → {pages: how many, adjusted? (as for layout.adjust)} — a value left out stays each page's own; document pages take the values as their own margins; with `parent` the parent's pages change instead (`pages` then indexes them), and so do the document pages without their own; refused, with no page changed, when a page's margin box or its columns would be under 1 pt",
+            "{pages?: [index] (default all), margins?: number|{top?,bottom?,inside?,outside?} (0 to 216 in), columns? (1 to 216, the nearer one outside), gutter?, columnDirection?: horizontal|vertical (vertical: columns stacked from top to bottom, and an upright baseline grid; the direction of text is another setting), adjustLayout?: bool (objects and ruler guides follow the margins and columns by the rules of layout.adjustment; default: whether those are enabled), adjustFontSize?: bool (text follows the margin box), fontSizeLimits?: bool, minFontSize?: pt, maxFontSize?: pt, adjustLockedContent?: bool (as for layout.adjust), parent? (a parent's prefix, label or index)} → {pages: how many, adjusted? (as for layout.adjust)} — a value left out stays each page's own; document pages take the values as their own margins; with `parent` the parent's pages change instead (`pages` then indexes them), and so do the document pages without their own; refused, with no page changed, when a page's margin box or its columns would be under 1 pt",
             has_doc,
             margins_and_columns
         ),
@@ -245,7 +245,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                             for pg in &mut sp.pages {
                                 let pw = if width_changed { new_w } else { pg.width };
                                 let ph = if height_changed { new_h } else { pg.height };
-                                let width_before = pg.margin_rect().width();
+                                let extent_before = pg.column_extent();
                                 if let Some(m) = margins {
                                     pg.margins = m;
                                 } else if scale_margins {
@@ -257,7 +257,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                                 if height_changed {
                                     pg.height = new_h;
                                 }
-                                scale_columns(pg, width_before);
+                                scale_columns(pg, extent_before);
                             }
                             if size_changed {
                                 sp.relayout();

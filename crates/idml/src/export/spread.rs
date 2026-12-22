@@ -163,11 +163,10 @@ fn take_copy(candidates: &mut VecDeque<usize>, used: &mut [bool]) -> Option<usiz
 }
 
 pub(super) fn margin_el(pg: &designcraft_doc::Page) -> El {
-    let m = pg.margin_rect();
     // Dragged column guides that still fit the margin box are written as they stand, so they
     // survive the round trip; otherwise the even split, which InDesign writes for unmoved columns.
-    let pos = pg.columns.edges(m.width());
-    crate::xml::from_craft(craft_idml::model::MarginPreference::to_el(
+    let pos = pg.columns.edges(pg.column_extent());
+    let mut el = crate::xml::from_craft(craft_idml::model::MarginPreference::to_el(
         pg.columns.count.max(1) as usize,
         pg.columns.gutter,
         pg.margins.top,
@@ -175,7 +174,11 @@ pub(super) fn margin_el(pg: &designcraft_doc::Page) -> El {
         pg.margins.inside,
         pg.margins.outside,
         &pos,
-    ))
+    ));
+    if pg.columns.vertical {
+        el.set("ColumnDirection", "Vertical");
+    }
+    el
 }
 
 /// The page's ruler guides, measured from the ruler origin written in the preferences.

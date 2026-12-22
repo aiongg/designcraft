@@ -169,24 +169,35 @@ fn draw_page_grids(painter: &egui::Painter, xf: &Xf, doc: &Document, slot: &Spre
     // Baseline grid.
     if baseline && xf.zoom >= s.baseline_grid.view_threshold {
         let g = &s.baseline_grid;
-        for y in baseline_grid_lines(g.origin(p), g.increment, p.height) {
-            painter.line_segment(
-                [pt(Point::new(pr.x0, pr.y0 + y)), pt(Point::new(pr.x1, pr.y0 + y))],
-                Stroke::new(hair(painter), c32(g.color).gamma_multiply(0.8)),
-            );
+        let stroke = Stroke::new(hair(painter), c32(g.color).gamma_multiply(0.8));
+        if p.columns.vertical {
+            for x in baseline_grid_lines(g.origin_from_right(p), g.increment, p.width) {
+                painter.line_segment([pt(Point::new(pr.x1 - x, pr.y0)), pt(Point::new(pr.x1 - x, pr.y1))], stroke);
+            }
+        } else {
+            for y in baseline_grid_lines(g.origin(p), g.increment, p.height) {
+                painter.line_segment([pt(Point::new(pr.x0, pr.y0 + y)), pt(Point::new(pr.x1, pr.y0 + y))], stroke);
+            }
         }
     }
     // Margins (magenta) and columns (violet).
     painter.rect_stroke(rect(p.margin_rect()), 0.0, Stroke::new(hair(painter), c32(s.margin_color)), StrokeKind::Middle);
     let cols = p.column_rects();
     if cols.len() > 1 {
+        let col = Stroke::new(hair(painter), c32(s.column_color));
+        let line = |a: (f64, f64), b: (f64, f64)| painter.line_segment([pt(Point::from(a)), pt(Point::from(b))], col);
         for (i, c) in cols.iter().enumerate() {
-            let col = Stroke::new(hair(painter), c32(s.column_color));
+            // The side of the column before and the one after: both upright, or both across for stacked columns.
+            let sides = if p.columns.vertical {
+                [((c.x0, c.y0), (c.x1, c.y0)), ((c.x0, c.y1), (c.x1, c.y1))]
+            } else {
+                [((c.x0, c.y0), (c.x0, c.y1)), ((c.x1, c.y0), (c.x1, c.y1))]
+            };
             if i > 0 {
-                painter.line_segment([pt(Point::new(c.x0, c.y0)), pt(Point::new(c.x0, c.y1))], col);
+                line(sides[0].0, sides[0].1);
             }
             if i + 1 < cols.len() {
-                painter.line_segment([pt(Point::new(c.x1, c.y0)), pt(Point::new(c.x1, c.y1))], col);
+                line(sides[1].0, sides[1].1);
             }
         }
     }

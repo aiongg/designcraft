@@ -163,7 +163,7 @@ fn autoflow_sets_frames_on_dragged_columns() {
     s.execute("file.new", &json!({"preset": "Letter", "pages": 1, "columns": 2, "gutter": 18, "margins": 54})).unwrap();
     // The margin box is 504 pt wide; the gutter is dragged left. There is no command for
     // dragging a column guide yet, so set what an import would leave, on the parent.
-    let dragged = designcraft_doc::Columns { count: 2, gutter: 18.0, positions: Some(vec![0.0, 150.0, 170.0, 504.0]) };
+    let dragged = designcraft_doc::Columns { count: 2, gutter: 18.0, positions: Some(vec![0.0, 150.0, 170.0, 504.0]), vertical: false };
     s.edit(|d, _| {
         for pg in &mut std::sync::Arc::make_mut(&mut d.parents[0]).pages {
             pg.columns = dragged.clone();

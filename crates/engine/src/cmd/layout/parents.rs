@@ -175,7 +175,7 @@ pub(super) fn new_parent(s: &mut crate::Session, p: &Value) -> Result<Value> {
         if let (Some(src), Some(sp)) = (&src, d.parents.iter_mut().find(|x| x.id == id)) {
             for pg in &mut std::sync::Arc::make_mut(sp).pages {
                 let columns = pg.columns_from(src);
-                if columns.valid_positions(pg.margin_rect().width()).is_some() {
+                if columns.valid_positions(pg.column_extent()).is_some() {
                     pg.columns.positions = columns.positions;
                 }
             }
@@ -631,7 +631,7 @@ mod parent_tests {
     fn a_new_parent_keeps_dragged_columns() {
         let mut s = crate::Session::new();
         s.execute("file.new", &json!({"pages": 1})).unwrap();
-        let dragged = designcraft_doc::Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]) };
+        let dragged = designcraft_doc::Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]), vertical: false };
         // There is no command for dragging a column guide yet, so set what an import would leave.
         s.edit(|d, _| {
             let pg = &mut std::sync::Arc::make_mut(&mut d.spreads[0]).pages[0];

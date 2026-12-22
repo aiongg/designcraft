@@ -104,12 +104,12 @@ impl<'r> Importer<'r> {
         let (margins, columns) = match (preference.as_ref(), &from_parent) {
             (Some(m), _) => {
                 let (margins, columns) = margins_of(m);
-                (margins, fit_columns(columns, &margins, r.width()))
+                (margins, fit_columns(columns, &margins, (r.width(), r.height())))
             }
             (None, Some(own)) => own.clone(),
             (None, None) => {
                 let (margins, columns) = self.default_margins.clone().unwrap_or((Margins::uniform(36.0), Columns::default()));
-                (margins, fit_columns(columns, &margins, r.width()))
+                (margins, fit_columns(columns, &margins, (r.width(), r.height())))
             }
         };
         let local_margins = from_parent.is_some_and(|(m, c)| m != margins || c != columns);

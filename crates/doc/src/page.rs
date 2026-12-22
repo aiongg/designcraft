@@ -31,11 +31,15 @@ pub struct Columns {
     /// Custom column positions (after dragging column guides); `None` = evenly spaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub positions: Option<Vec<f64>>,
+    /// Column Direction › Vertical: the columns are bands across the margin box, stacked from top to bottom, and the
+    /// page's baseline grid is drawn upright. Positions are then measured down from the top margin.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vertical: bool,
 }
 
 impl Default for Columns {
     fn default() -> Self {
-        Columns { count: 1, gutter: 12.0, positions: None }
+        Columns { count: 1, gutter: 12.0, positions: None, vertical: false }
     }
 }
 
@@ -68,7 +72,8 @@ pub fn valid_column_positions(positions: &[f64], count: u32, margin_width: f64) 
 }
 
 impl Columns {
-    /// The custom positions when they are valid for a margin box `margin_width` wide (see
+    /// The custom positions when they are valid for columns across `margin_width`, the page's
+    /// [`Page::column_extent`] (see
     /// [`valid_column_positions`]). Anything else means the columns are evenly spaced: a stored set
     /// that no longer fits (a page resized after the drag, a hostile file) is not drawn.
     pub fn valid_positions(&self, margin_width: f64) -> Option<&[f64]> {
@@ -115,8 +120,12 @@ impl Columns {
     /// they stay ascending. Count and gutter stay; positions that are not valid (see
     /// [`Columns::valid_positions`]) become `None`, the even split, which mirrors onto itself.
     pub fn mirrored(&self, margin_width: f64) -> Columns {
+        // Bands stacked from top to bottom are the same on both sides of the spine.
+        if self.vertical {
+            return self.clone();
+        }
         let positions = self.valid_positions(margin_width).map(|p| p.iter().rev().map(|&v| inside(margin_width - v, margin_width)).collect());
-        Columns { count: self.count, gutter: self.gutter, positions }
+        Columns { count: self.count, gutter: self.gutter, positions, vertical: false }
     }
 }
 
@@ -361,7 +370,7 @@ impl Page {
         if (self.side == PageSide::Left) == (src.side == PageSide::Left) {
             src.columns.clone()
         } else {
-            src.columns.mirrored(src.margin_rect().width())
+            src.columns.mirrored(src.column_extent())
         }
     }
     /// The live area inside the margins.
@@ -370,11 +379,20 @@ impl Page {
         let b = self.bounds();
         Rect::new(b.x0 + l, b.y0 + self.margins.top, (b.x1 - r).max(b.x0 + l), (b.y1 - self.margins.bottom).max(b.y0 + self.margins.top))
     }
-    /// Column rects within the margins: the custom positions when the column guides have been
-    /// dragged and still fit the margin box (see [`valid_column_positions`]), otherwise an even
-    /// split.
+    /// How far the columns reach together: across the margin box, or down it when they are stacked.
+    pub fn column_extent(&self) -> f64 {
+        let m = self.margin_rect();
+        if self.columns.vertical { m.height() } else { m.width() }
+    }
+    /// Column rects within the margins, from left to right, or from top to bottom when they are stacked: the custom
+    /// positions when the column guides have been dragged and still fit the margin box (see
+    /// [`valid_column_positions`]), otherwise an even split.
     pub fn column_rects(&self) -> Vec<Rect> {
         let m = self.margin_rect();
+        if self.columns.vertical {
+            let edges = self.columns.edges(m.height());
+            return edges.as_chunks::<2>().0.iter().map(|&[a, b]| Rect::new(m.x0, m.y0 + a, m.x1, m.y0 + b)).collect();
+        }
         let w = m.width();
         match self.columns.valid_positions(w) {
             Some(p) => p.as_chunks::<2>().0.iter().map(|&[a, b]| Rect::new(m.x0 + inside(a, w), m.y0, m.x0 + inside(b, w), m.y1)).collect(),
@@ -643,7 +661,7 @@ mod tests {
             height: 792.0,
             x,
             margins: Margins { top: 36.0, bottom: 36.0, inside: 54.0, outside: 36.0 },
-            columns: Columns { count: 2, gutter: 12.0, positions: None },
+            columns: Columns { count: 2, gutter: 12.0, positions: None, vertical: false },
             local_margins: false,
             parent: None,
             side,
@@ -717,7 +735,7 @@ mod tests {
 
         // A count outside 1..=216 has no valid positions, however many are given.
         for count in [0, 217, u32::MAX] {
-            let c = Columns { count, gutter: 0.0, positions: Some(vec![0.0, w]) };
+            let c = Columns { count, gutter: 0.0, positions: Some(vec![0.0, w]), vertical: false };
             assert!(c.valid_positions(w).is_none(), "{count}");
         }
     }
@@ -727,7 +745,7 @@ mod tests {
     #[test]
     fn with_gutter_moved_moves_a_gutter_pair_and_clamps() {
         // Three columns across 450 with gutter 15: 0 140 155 295 310 450.
-        let c = Columns { count: 3, gutter: 15.0, positions: None };
+        let c = Columns { count: 3, gutter: 15.0, positions: None, vertical: false };
         let even = c.edges(450.0);
         assert_eq!(even, vec![0.0, 140.0, 155.0, 295.0, 310.0, 450.0]);
 
@@ -748,7 +766,7 @@ mod tests {
         assert_eq!(c.with_gutter_moved(450.0, 2, 100.0), None);
         assert_eq!(c.with_gutter_moved(450.0, usize::MAX, 100.0), None);
         assert_eq!(c.with_gutter_moved(450.0, 0, f64::NAN), None);
-        assert_eq!(Columns { count: 1, gutter: 12.0, positions: None }.with_gutter_moved(450.0, 0, 100.0), None);
+        assert_eq!(Columns { count: 1, gutter: 12.0, positions: None, vertical: false }.with_gutter_moved(450.0, 0, 100.0), None);
         assert_eq!(c.with_gutter_moved(f64::NAN, 0, 100.0), None);
     }
 
@@ -756,11 +774,11 @@ mod tests {
     /// invalid set becomes the even split.
     #[test]
     fn mirrored_columns_reflect_across_the_margin_box() {
-        let two = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]) };
+        let two = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]), vertical: false };
         assert_eq!(two.mirrored(540.0), Columns { positions: Some(vec![0.0, 410.0, 440.0, 540.0]), ..two.clone() });
         assert_eq!(two.mirrored(540.0).mirrored(540.0), two);
 
-        let three = Columns { count: 3, gutter: 10.0, positions: Some(vec![0.0, 50.0, 60.0, 200.0, 210.0, 300.0]) };
+        let three = Columns { count: 3, gutter: 10.0, positions: Some(vec![0.0, 50.0, 60.0, 200.0, 210.0, 300.0]), vertical: false };
         let m = three.mirrored(300.0);
         assert_eq!(m.positions, Some(vec![0.0, 90.0, 100.0, 240.0, 250.0, 300.0]));
         assert!(m.valid_positions(300.0).is_some());
@@ -775,7 +793,7 @@ mod tests {
 
         // A left page takes a right page's columns mirrored, a page on the same side as they are.
         let mut r = page(PageSide::Right, 612.0);
-        r.columns = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 522.0]) };
+        r.columns = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 522.0]), vertical: false };
         let l = page(PageSide::Left, 0.0);
         assert_eq!(l.columns_from(&r).positions, Some(vec![0.0, 392.0, 422.0, 522.0]));
         assert_eq!(page(PageSide::Right, 0.0).columns_from(&r), r.columns);

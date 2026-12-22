@@ -301,7 +301,7 @@ impl Document {
             height: self.settings.page_height,
             x: 0.0,
             margins,
-            columns: Columns { count: columns.max(1), gutter, positions: None },
+            columns: Columns { count: columns.max(1), gutter, positions: None, vertical: false },
             local_margins: false,
             parent,
             side: PageSide::Single,
@@ -321,11 +321,11 @@ impl Document {
     pub fn add_parent(&mut self, prefix: &str, name: &str, columns: u32, gutter: f64, margins: Margins) -> SpreadId {
         let n = if self.settings.facing_pages { 2 } else { 1 };
         let size = (self.settings.page_width, self.settings.page_height);
-        self.add_parent_with_pages(prefix, name, n, size, Columns { count: columns.max(1), gutter, positions: None }, margins)
+        self.add_parent_with_pages(prefix, name, n, size, Columns { count: columns.max(1), gutter, positions: None, vertical: false }, margins)
     }
 
     /// Add a parent spread (`prefix`-`name`) with `pages` pages (clamped to `1..=MAX_SPREAD_PAGES`)
-    /// of size `(width, height)` and return its id. Only `columns.count` and `columns.gutter` are
+    /// of size `(width, height)` and return its id. Of `columns`, the count, gutter and direction are
     /// used: custom column positions (`columns.positions`) are not carried over, so a caller that wants
     /// them sets them on the pages afterwards.
     pub fn add_parent_with_pages(
@@ -342,6 +342,7 @@ impl Document {
         let mut spread_pages: Vec<Page> = (0..n)
             .map(|_| {
                 let mut pg = self.make_page(None, columns.count, columns.gutter, margins);
+                pg.columns.vertical = columns.vertical;
                 pg.width = width;
                 pg.height = height;
                 pg
@@ -435,7 +436,7 @@ impl Document {
             for (k, pg) in sp.pages.iter_mut().enumerate() {
                 if k < keep {
                     if was_left[k] != (pg.side == PageSide::Left) && pg.columns.positions.is_some() {
-                        pg.columns = pg.columns.mirrored(pg.margin_rect().width());
+                        pg.columns = pg.columns.mirrored(pg.column_extent());
                     }
                 } else if let Some(src) = &template {
                     pg.columns = pg.columns_from(src);
@@ -740,7 +741,7 @@ impl Document {
             }
             for p in &mut Arc::make_mut(sp).pages {
                 if crossed(&*p) {
-                    p.columns = p.columns.mirrored(p.margin_rect().width());
+                    p.columns = p.columns.mirrored(p.column_extent());
                 }
             }
         }
@@ -827,10 +828,10 @@ impl Document {
                 if let Some(t) = &template {
                     p.width = t.width;
                     p.height = t.height;
-                    // Dragged column guides too: the same width and margins keep them valid.
+                    // Its column direction and dragged column guides too: the same size and margins keep them valid.
                     // They are taken as for this single page; they are mirrored if the page lands
                     // on a left page.
-                    p.columns.positions = p.columns_from(t).positions;
+                    p.columns = p.columns_from(t);
                 }
                 p
             })
@@ -1549,7 +1550,7 @@ mod tests {
     /// count and gutter; pages that follow a parent take the parent's.
     #[test]
     fn inserted_pages_keep_dragged_columns() {
-        let dragged = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]) };
+        let dragged = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]), vertical: false };
         let widths = |p: &Page| p.column_rects().iter().map(|r| r.width()).collect::<Vec<_>>();
         let mut d = Document::new(&NewDocument { pages: 1, facing_pages: false, ..Default::default() });
         let pg = &mut Arc::make_mut(&mut d.spreads[0]).pages[0];
@@ -1576,7 +1577,7 @@ mod tests {
         let pg = &mut Arc::make_mut(&mut d.spreads[0]).pages[0];
         assert_eq!(pg.side, PageSide::Right);
         let w = pg.margin_rect().width();
-        (pg.columns, pg.local_margins) = (Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 112.0, w]) }, true);
+        (pg.columns, pg.local_margins) = (Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 112.0, w]), vertical: false }, true);
         let id = pg.id;
         // How far the gutter's spine-side edge is from the margin on the spine side.
         let from_spine = |p: &Page| {
@@ -1766,7 +1767,7 @@ mod tests {
         Arc::make_mut(&mut d.spreads[1]).allow_shuffle = false;
         let p = &mut Arc::make_mut(&mut d.spreads[1]).pages[0];
         p.local_margins = true;
-        p.columns = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 112.0, 540.0]) };
+        p.columns = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 112.0, 540.0]), vertical: false };
         let id = d.page(1).map(|p| p.id);
         d.pages_to_spread(&[1], 1, Some(2)).unwrap();
         let p = d.page(2).unwrap();

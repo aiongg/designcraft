@@ -1,5 +1,5 @@
 use super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout, adjust_mode, with_report};
-use super::margins::set_page_width;
+use super::margins::set_page_size;
 use super::page_dims::{parse_page_dim, with_size_warnings};
 use super::{Result, Value, bad, json, str_param};
 
@@ -178,12 +178,7 @@ pub(super) fn resize_spread_pages(
     let Some(sp) = d.spread_mut(sr) else { return };
     let old: Vec<(designcraft_doc::PageId, designcraft_geom::Rect)> = sp.pages.iter().map(|pg| (pg.id, pg.bounds())).collect();
     for pg in &mut sp.pages {
-        if let Some(w) = w {
-            set_page_width(pg, w);
-        }
-        if let Some(h) = h {
-            pg.height = h;
-        }
+        set_page_size(pg, w, h);
     }
     sp.relayout();
     let shifts: Vec<designcraft_geom::Vec2> =
@@ -223,12 +218,7 @@ pub(super) fn resize_spread_page_of(
     let Some(pg) = sp.pages.get_mut(pi) else { return };
     let dw = w.map_or(0.0, |w| w - pg.width);
     let dh = h.map_or(0.0, |h| h - pg.height);
-    if let Some(w) = w {
-        set_page_width(pg, w);
-    }
-    if let Some(h) = h {
-        pg.height = h;
-    }
+    set_page_size(pg, w, h);
     let left = pg.side == designcraft_doc::PageSide::Left;
     sp.relayout();
     // Relayout resets the origin; retain prior edits and grow left pages away from the spine.
