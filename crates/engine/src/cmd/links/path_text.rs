@@ -43,64 +43,91 @@ fn graphic_path(a: &Asset) -> Result<&str> {
 /// `stored` in `form`. Stored paths come from documents: this only handles text and never asks
 /// the file system.
 fn text_of(stored: &str, document: Option<&Path>, form: Form) -> Result<String> {
-    let path = absolute(stored, document);
+    let path = Resolved::of(stored, document);
     // A line break or NUL would make more, or less, than the one line of text asked for.
-    if path.trim().is_empty() || path.chars().any(char::is_control) {
+    if path.text.trim().is_empty() || path.text.chars().any(char::is_control) {
         return Err(bad(ID, "the link's stored path isn't usable"));
     }
-    let windows = windows_shaped(&path);
-    Ok(match form {
-        Form::Full if windows => path.replace('\\', "/"),
-        Form::Full => path,
-        Form::Platform => platform(path),
-        Form::Folder => platform(folder(&path, windows).ok_or_else(|| bad(ID, "the link's stored path names no folder"))?),
-    })
-}
-
-/// Whether both separators separate in `path`: on Windows, and anywhere for a path with a drive
-/// letter or a server's share. Elsewhere on Unix a `\` is part of a name.
-fn windows_shaped(path: &str) -> bool {
-    cfg!(windows) || path.starts_with(r"\\") || drive(path)
+    let text = match form {
+        Form::Full if path.whole && path.backslash => path.text.replace('\\', "/"),
+        Form::Full => path.text,
+        Form::Platform if path.whole => platform(path.text),
+        Form::Platform => path.text,
+        Form::Folder => {
+            let folder = path.folder().ok_or_else(|| bad(ID, "the link's stored path names no folder"))?;
+            if path.whole { platform(folder) } else { folder }
+        }
+    };
+    Ok(text)
 }
 
 fn drive(path: &str) -> bool {
     matches!(path.as_bytes(), [d, b':', ..] if d.is_ascii_alphabetic())
 }
 
-/// `stored` as an absolute path: itself when it is one, a relative path resolved against the
-/// document's folder, a file URL as the path it names. What can't be resolved (the document isn't
-/// saved, the web build) stays as stored.
-fn absolute(stored: &str, document: Option<&Path>) -> String {
-    let url = stored.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:"));
-    if url {
-        return craft_docpath::resolve(stored, document).map_or_else(|_| stored.to_string(), |p| p.to_string_lossy().into_owned());
+/// A stored path as far as it can be resolved without the file system.
+struct Resolved {
+    text: String,
+    /// `\` separates too: in every path but an absolute one of a Unix system, where it is part of
+    /// a name. A relative path is read as the link itself is followed, with both separators.
+    backslash: bool,
+    /// Whether the text reads the same with another separator. It doesn't in what stays as
+    /// stored: a volume or device path, a path relative to a drive's current folder, and a file
+    /// URL of another computer.
+    whole: bool,
+}
+
+impl Resolved {
+    /// `stored` as an absolute path: itself when it is one, a relative path resolved against the
+    /// document's folder, a file URL as the path it names. A relative path that can't be resolved
+    /// (the document isn't saved, the web build) stays relative.
+    fn of(stored: &str, document: Option<&Path>) -> Self {
+        let path = |text: String| Resolved { backslash: cfg!(windows) || !text.starts_with('/'), whole: true, text };
+        let as_stored = || Resolved { text: stored.to_string(), backslash: true, whole: false };
+        // `\\?\C:\a` and `\\?\UNC\host\share\a` are the long spellings of `C:\a` and
+        // `\\host\share\a`. Other paths in that form have no shorter one.
+        if let Some(rest) = stored.strip_prefix(r"\\?\") {
+            return match rest.split_at_checked(4) {
+                Some((unc, share)) if unc.eq_ignore_ascii_case(r"UNC\") => path(format!(r"\\{share}")),
+                _ if absolute_on_drive(rest) => path(rest.to_string()),
+                _ => as_stored(),
+            };
+        }
+        if stored.starts_with(r"\\.\") || (drive(stored) && !absolute_on_drive(stored)) {
+            return as_stored();
+        }
+        if stored.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) {
+            return craft_docpath::resolve(stored, document).map_or_else(|_| as_stored(), |p| path(p.to_string_lossy().into_owned()));
+        }
+        if stored.starts_with('/') || stored.starts_with(r"\\") || drive(stored) {
+            return path(stored.to_string());
+        }
+        path(crate::io::document_path(stored, document).map_or_else(|_| stored.to_string(), |p| p.to_string_lossy().into_owned()))
     }
-    // `\\?\C:\a` and `\\?\UNC\host\share\a` are the long spellings of `C:\a` and `\\host\share\a`.
-    if let Some(share) = stored.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{share}");
+
+    /// The folder holding the file it names; `None` for a bare name, a root, or a drive alone.
+    fn folder(&self) -> Option<String> {
+        let separates = |c: char| c == '/' || (self.backslash && c == '\\');
+        let named = self.text.trim_end_matches(separates);
+        let end = named.rfind(separates)?;
+        let folder = named.get(..end)?.trim_end_matches(separates);
+        // A root's own separator is part of its name: `/`, `C:\`, `\\?\Volume{…}\`.
+        let volume = folder.strip_prefix(r"\\?\").is_some_and(|volume| !volume.contains(separates));
+        if folder.is_empty() || volume || (drive(folder) && folder.len() == 2) {
+            return named.get(..end + 1).filter(|root| !root.starts_with(r"\\") || volume).map(str::to_string);
+        }
+        // What is left of a URL or a device path without a folder.
+        let prefix = matches!(folder, r"\\?" | r"\\.") || (!self.whole && folder.ends_with(':'));
+        (!prefix).then(|| folder.to_string())
     }
-    let plain = stored.strip_prefix(r"\\?\").unwrap_or(stored);
-    if plain.starts_with('/') || plain.starts_with(r"\\") || drive(plain) {
-        return plain.to_string();
-    }
-    crate::io::document_path(plain, document).map_or_else(|_| plain.to_string(), |p| p.to_string_lossy().into_owned())
+}
+
+/// A path from the root of a drive (`C:\a`, `C:/a`), or the drive alone.
+fn absolute_on_drive(path: &str) -> bool {
+    drive(path) && matches!(path.as_bytes().get(2), None | Some(b'/' | b'\\'))
 }
 
 /// The path as this system writes it. A path from another system has no form here and stays.
 fn platform(path: String) -> String {
     if cfg!(windows) { path.replace('/', r"\") } else { path }
-}
-
-/// The folder holding the file `path` names; `None` for a bare name, a root, or a drive alone.
-/// `windows`: `\` separates too.
-fn folder(path: &str, windows: bool) -> Option<String> {
-    let separates = |c: char| c == '/' || (windows && c == '\\');
-    let named = path.trim_end_matches(separates);
-    let end = named.rfind(separates)?;
-    let folder = named.get(..end)?.trim_end_matches(separates);
-    // The root's own separator is part of its name.
-    if folder.is_empty() || (drive(folder) && folder.len() == 2) {
-        return named.get(..end + 1).filter(|root| !root.starts_with(r"\\")).map(str::to_string);
-    }
-    Some(folder.to_string())
 }
