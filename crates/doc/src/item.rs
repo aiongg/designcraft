@@ -24,8 +24,8 @@ pub use button::{
 pub use content::{Content, Shape};
 pub(crate) use effects::is_default_altitude;
 pub use effects::{
-    Bevel, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DirectionalShape, DropShadow, Effects, FEATHER_STOPS, FeatherCorners,
-    FeatherOptions, FeatherStop, GlowTechnique, GradientFeather, InnerGlow, InnerShadow, OuterGlow, Satin,
+    Bevel, BevelDirection, BevelStyle, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DirectionalShape, DropShadow, Effects,
+    FEATHER_STOPS, FeatherCorners, FeatherOptions, FeatherStop, GlowTechnique, GradientFeather, InnerGlow, InnerShadow, MAX_SOFTEN, OuterGlow, Satin,
 };
 pub use graphic::{
     ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
@@ -612,6 +612,43 @@ mod tests {
         assert!(read(serde_json::json!({"angle": 1e300})).angle.abs() <= 180.0);
         let old = serde_json::json!({"on": true, "widths": [1.0, 2.0, 3.0, 4.0]});
         assert_eq!(serde_json::to_value(read(old.clone())).unwrap(), old);
+    }
+
+    /// A document from before knockout, techniques of outer glows, bevel styles and satin modes reads the values it was
+    /// drawn with, and saving those values writes none of the keys. Values out of range are held to their limits.
+    #[test]
+    fn effects_saved_before_shadow_and_bevel_options_read_as_they_were_drawn() {
+        let old: Effects = serde_json::from_value(serde_json::json!({
+            "dropShadow": {"on": true}, "outerGlow": {"on": true}, "bevel": {"on": true}, "satin": {"on": true}
+        }))
+        .unwrap();
+        assert!(!old.drop_shadow.knockout && !old.drop_shadow.honors_effects);
+        assert_eq!(old.outer_glow.technique, GlowTechnique::Softer);
+        assert_eq!((old.bevel.style, old.bevel.direction, old.bevel.soften), (BevelStyle::InnerBevel, BevelDirection::Up, 0.0));
+        assert_eq!(old.satin.mode, BlendMode::Multiply);
+        let saved = serde_json::to_value(&old).unwrap();
+        for (effect, key) in [
+            ("dropShadow", "knockout"),
+            ("dropShadow", "honorsEffects"),
+            ("outerGlow", "technique"),
+            ("bevel", "style"),
+            ("bevel", "direction"),
+            ("bevel", "soften"),
+            ("satin", "mode"),
+        ] {
+            assert!(saved[effect].is_object() && saved[effect].get(key).is_none(), "{effect}.{key} is left out: {saved}");
+        }
+        let given = serde_json::json!({"bevel": {"on": true, "style": "pillowEmboss", "direction": "down", "soften": 99}});
+        let new: Effects = serde_json::from_value(given).unwrap();
+        assert_eq!((new.bevel.style, new.bevel.direction, new.bevel.soften), (BevelStyle::PillowEmboss, BevelDirection::Down, MAX_SOFTEN));
+        assert_eq!(serde_json::from_value::<Effects>(serde_json::to_value(&new).unwrap()).unwrap(), new, "round trip");
+        // In memory: held to the limits, and a value that is no number refused by name.
+        let mut e = Effects::default();
+        (e.bevel.soften, e.bevel.depth) = (-1.0, 0.0);
+        let kept = e.clone().sanitized().unwrap();
+        assert!(kept.bevel.soften == 0.0 && kept.bevel.depth > 0.0, "{:?}", kept.bevel);
+        e.bevel.soften = f64::NAN;
+        assert_eq!(e.sanitized().unwrap_err(), "bevel.soften must be a finite number");
     }
 
     #[test]

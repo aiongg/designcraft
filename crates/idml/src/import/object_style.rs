@@ -86,6 +86,8 @@ impl<'r> Importer<'r> {
                 spread: ds.spread.unwrap_or(def.spread),
                 global_light: false,
                 noise: def.noise,
+                knockout: def.knockout,
+                honors_effects: def.honors_effects,
                 // InDesign leaves out its default, Multiply; earlier DesignCraft exports omit the
                 // attribute (and write no xmp:CreatorTool) for shadows that rendered as Normal.
                 mode: ds
@@ -173,6 +175,7 @@ impl<'r> Importer<'r> {
                 size: len(g.size, def.size),
                 spread: percent(g.spread, def.spread),
                 mode: mode(g.blend_mode.as_deref(), def.mode),
+                technique: def.technique,
                 noise: def.noise,
             };
         }
@@ -224,6 +227,9 @@ impl<'r> Importer<'r> {
                 shadow_opacity: opacity(b.shadow_opacity, def.shadow_opacity),
                 altitude: def.altitude,
                 technique: def.technique,
+                style: def.style,
+                direction: def.direction,
+                soften: def.soften,
                 highlight_mode: def.highlight_mode,
                 shadow_mode: def.shadow_mode,
             };
@@ -242,6 +248,7 @@ impl<'r> Importer<'r> {
                 distance: len(s.distance, def.distance),
                 size: len(s.size, def.size),
                 invert: s.invert_effect.unwrap_or(def.invert),
+                mode: def.mode,
             };
         }
     }

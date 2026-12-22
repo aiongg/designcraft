@@ -26,6 +26,10 @@ fn every_control_writes_a_setting_of_its_effect() {
         *noise = 1.0;
     }
     (e.drop_shadow.global_light, e.inner_shadow.global_light) = (true, true);
+    (e.drop_shadow.knockout, e.drop_shadow.honors_effects) = (true, true);
+    e.outer_glow.technique = designcraft_doc::GlowTechnique::Precise;
+    (e.bevel.style, e.bevel.direction, e.bevel.soften) = (designcraft_doc::BevelStyle::Emboss, designcraft_doc::BevelDirection::Down, 1.0);
+    e.satin.mode = designcraft_color::BlendMode::Normal;
     let fx = effects_json(&e);
     for (page, _) in PAGES.iter().skip(1) {
         let paths: Vec<_> = form::controls_of(page).into_iter().filter_map(|c| c.writes(page)).collect();
@@ -236,6 +240,11 @@ mod framework_form {
             ax.nodes.iter().any(|(_, n)| n.role() == Role::ListItem && n.label() == Some(name) && n.is_selected() == Some(true))
         }
 
+        /// Whether some text of the window is `text`.
+        fn shows(&self, text: &str) -> bool {
+            self.ax.as_ref().unwrap().nodes.iter().any(|(_, n)| n.label() == Some(text) || n.value() == Some(text))
+        }
+
         fn draft(&self, path: &[&str]) -> Value {
             let mut v = self.app.ui.dialog.as_ref().unwrap().fields.get("fx").cloned().unwrap_or(Value::Null);
             for k in path {
@@ -274,6 +283,8 @@ mod framework_form {
             (Role::ComboBox, "Color:"),
             (Role::TextInput, "Distance:"),
             (Role::CheckBox, "Use Global Light"),
+            (Role::CheckBox, "Object Knocks Out Shadow"),
+            (Role::CheckBox, "Shadow Honors Other Effects"),
             // The effects are the list's rows (each with its on box), no longer radio buttons.
             (Role::ListItem, "Drop Shadow"),
             (Role::CheckBox, "Drop Shadow"),
@@ -359,6 +370,29 @@ mod framework_form {
         assert_eq!(undo(&w.app), u0);
         w.click(Role::Button, "Cancel");
         assert!(w.app.ui.dialog.is_none());
+    }
+
+    /// An open path has no inside for an inner shadow, inner glow, bevel or satin, and draws none: their pages say so,
+    /// unless one of the objects is closed.
+    #[test]
+    fn the_pages_of_inner_effects_say_they_need_a_closed_shape() {
+        let (mut w, frame) = window();
+        let line = w.app.run("line.create", json!({"a": [100, 400], "b": [300, 400]})).unwrap()["id"].as_u64().unwrap();
+        w.app.run("selection.set", json!({"ids": [line]})).unwrap();
+        crate::menus::activate(&mut w.app, "object.bevel", &Value::Null);
+        w.idle();
+        assert!(w.shows(CLOSED_SHAPE_NOTE), "Bevel and Emboss");
+        for page in ["Inner Shadow", "Inner Glow", "Satin"] {
+            w.click(Role::ListItem, page);
+            assert!(w.shows(CLOSED_SHAPE_NOTE), "{page}");
+        }
+        w.click(Role::ListItem, "Drop Shadow");
+        assert!(!w.shows(CLOSED_SHAPE_NOTE), "an open path casts a shadow");
+        w.click(Role::Button, "Cancel");
+        w.app.run("selection.set", json!({"ids": [line, frame]})).unwrap();
+        crate::menus::activate(&mut w.app, "object.bevel", &Value::Null);
+        w.idle();
+        assert!(!w.shows(CLOSED_SHAPE_NOTE), "the frame takes the bevel");
     }
 
     /// The status line of the open dialog, if it has one.

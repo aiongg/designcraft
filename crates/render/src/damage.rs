@@ -170,7 +170,7 @@ fn item_area(it: &Item) -> Option<Rect> {
         return None;
     }
     // The stroke and the effects' spread are drawn through the item's transform. The item's own
-    // drop shadow and outer glow reach `fx::outset_scaled` past what it paints; its inner effects
+    // drop shadow, outer glow and outer bevel reach `fx::outset_scaled` past what it paints; its inner effects
     // and feathers stay inside the shape.
     let scale = max_scale(it.xf)?;
     let stroke = it.stroke.extent().max(0.0) * scale;

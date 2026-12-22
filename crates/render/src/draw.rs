@@ -189,19 +189,25 @@ impl Renderer {
         self.drawing_items.pop();
     }
 
+    /// The opacity to draw an object or a level with `opacity` at: its own, or full while drawing a shape. What
+    /// is fully transparent paints nothing, so it is no part of a shape.
+    fn strength(&self, opacity: f32) -> f32 {
+        if self.solid && opacity > 0.0 { 1.0 } else { opacity }
+    }
+
     /// A group: children carry their own transforms relative to the group.
     fn draw_group(&mut self, ctx: &mut RenderContext, f: &Frame, it: &Item, xf: Affine, page: ShownOn) {
         // Opacity and blend mode: the group is one layer, shadow and glow included.
-        let layered = it.opacity < 0.999 || it.blend != DcBlend::Normal;
+        let opacity = self.strength(it.opacity);
+        let layered = opacity < 0.999 || it.blend != DcBlend::Normal;
         if layered {
             ctx.set_transform(Affine::IDENTITY);
-            ctx.push_layer(None, Some(blend_mode(it.blend)), Some(it.opacity), None, None);
+            ctx.push_layer(None, Some(blend_mode(it.blend)), Some(opacity), None, None);
         }
-        // Drop shadow and outer glow: cast by the group's objects together, unless they lie too far
-        // outside the view to reach it. Not in a layer of their own: they blend with what is behind
-        // the group, whether its objects are isolated or not.
-        let e = &it.effects;
-        let mut below = f.opts.quality != DisplayQuality::Fast && !self.bare && (e.drop_shadow.on || e.outer_glow.on);
+        // Drop shadow, outer glow and a bevel's bands outside the shape: cast by the group's objects
+        // together, unless they lie too far outside the view to reach it. Not in a layer of their
+        // own: they blend with what is behind the group, whether its objects are isolated or not.
+        let mut below = f.opts.quality != DisplayQuality::Fast && !self.bare && fx::casts_below(&it.effects);
         if below {
             let reach = fx::group_reach(it, xf);
             let outset = fx::outset_scaled(it, fx::max_scale(xf).unwrap_or(1.0));
@@ -287,10 +293,11 @@ impl Renderer {
             self.stats.items += 1;
         }
         let bp = crate::stroke::stroked_path(it);
-        let layered = it.opacity < 0.999 || it.blend != DcBlend::Normal;
+        let opacity = self.strength(it.opacity);
+        let layered = opacity < 0.999 || it.blend != DcBlend::Normal;
         if layered {
             ctx.set_transform(Affine::IDENTITY);
-            ctx.push_layer(None, Some(blend_mode(it.blend)), Some(it.opacity), None, None);
+            ctx.push_layer(None, Some(blend_mode(it.blend)), Some(opacity), None, None);
         }
         if effects {
             self.draw_item_fx(ctx, f, it, &bp, xf, page);
@@ -410,10 +417,11 @@ impl Renderer {
             part(self, ctx);
             return;
         };
-        let layered = t.opacity < 0.999 || t.blend != DcBlend::Normal;
+        let opacity = self.strength(t.opacity);
+        let layered = opacity < 0.999 || t.blend != DcBlend::Normal;
         if layered {
             ctx.set_transform(Affine::IDENTITY);
-            ctx.push_layer(None, Some(blend_mode(t.blend)), Some(t.opacity), None, None);
+            ctx.push_layer(None, Some(blend_mode(t.blend)), Some(opacity), None, None);
         }
         let proxy = (t.effects.any() && f.opts.quality != DisplayQuality::Fast).then(|| fx::level_proxy(it, level)).flatten();
         match proxy {

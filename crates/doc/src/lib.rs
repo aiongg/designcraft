@@ -943,7 +943,7 @@ impl NewObjectColors {
 
 /// The global light's height from a file, kept in 0 to 90 degrees; anything but a number reads as
 /// the default.
-fn altitude_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+fn altitude_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<f64, D::Error> {
     Ok(serde_json::Value::deserialize(d)?.as_f64().map_or(DEFAULT_LIGHT_ALTITUDE, |v| v.clamp(0.0, 90.0)))
 }
 

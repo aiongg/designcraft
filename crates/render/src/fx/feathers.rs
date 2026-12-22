@@ -16,7 +16,7 @@ use vello_cpu::{Pixmap, RenderContext, kurbo};
 
 use super::noise::{Grain, GrainKind, apply_fade_noise};
 use super::shadows::dilate;
-use super::{Caster, blur, bound, mask_area, max_scale, painted_reach, text_margin};
+use super::{Caster, MAX_BLUR_SPREAD, blur, bound, drawn_as_group, max_scale, painted_reach, text_margin};
 use crate::{Frame, Renderer};
 
 /// Whether `it` has a feather turned on.
@@ -375,8 +375,7 @@ impl Renderer {
     /// Whether the feathers of `it` fade from the edges of what it paints: a group, and the proxy of a level that is
     /// not the frame's own shape.
     fn follows_paint(&self, it: &Item) -> bool {
-        let group = it.is_group() || !it.children().is_empty() && !it.has_nested_items();
-        group || matches!(self.proxy, Some(Level::Stroke | Level::Text | Level::Graphic))
+        drawn_as_group(it) || matches!(self.proxy, Some(Level::Stroke | Level::Text | Level::Graphic))
     }
 
     /// The feathers that fade `who` when it is drawn on `ctx`, or None when it has none. `reach` is the spread-space box
@@ -405,37 +404,38 @@ impl Renderer {
 
     /// What `who` paints within `reach` (spread space), on a grid along its own axes turned counterclockwise by `turn`
     /// degrees, at `ctx`'s resolution, or a lower one within [`super::MAX_MASK_PIXELS`]. All of it, or with `near` only
-    /// what lies within that many points of `ctx`'s edges. None when it paints nothing there.
+    /// what lies within that many points of `ctx`'s edges, where a wide `near` lowers the resolution as a wide blur
+    /// does. None when it paints nothing there.
     fn painted_cover(&mut self, ctx: &RenderContext, f: &Frame, who: Caster, reach: Rect, turn: f64, near: Option<f64>) -> Option<Cover> {
-        let per_point = max_scale(f.view * who.xf).filter(|k| *k > 0.0)?;
+        let full = max_scale(f.view * who.xf).filter(|k| *k > 0.0)?;
         if who.xf.determinant().abs() < 1e-12 || f.view.determinant() == 0.0 {
             return None;
         }
-        // Spread to grid.
+        let coarser = near.map_or(1.0, |near| (near * full / MAX_BLUR_SPREAD).max(1.0));
+        let per_point = full / coarser;
+        // Spread to grid, and the part of the grid that is wanted.
         let grid = Affine::scale(per_point) * Affine::rotate(turn.to_radians()) * who.xf.inverse();
-        // A clear border, so that paint that ends inside the image has its edge there.
-        let area = grid.transform_rect_bbox(reach).inflate(2.0, 2.0);
-        let spread = near.unwrap_or(0.0) * per_point;
-        let view = near.map_or(area, |_| (grid * f.view.inverse()).transform_rect_bbox(window(ctx)).inflate(spread + 2.0, spread + 2.0));
-        if !(area.is_finite() && view.is_finite()) {
+        let shown = (grid * f.view.inverse()).transform_rect_bbox(window(ctx));
+        let wanted = match near {
+            Some(near) => shown.inflate(near * per_point + 2.0, near * per_point + 2.0),
+            None => grid.transform_rect_bbox(reach).inflate(2.0, 2.0),
+        };
+        if !wanted.is_finite() {
             return None;
         }
-        let o = mask_area(area, view, spread)?;
-        let was = (std::mem::replace(&mut self.bare, true), std::mem::replace(&mut self.shapes_only, true));
-        let image = self.draw_offscreen(&Frame { view: grid, visible: reach, ..*f }, &o, None, |me, c, fr| me.draw_silhouette(c, fr, who));
-        (self.bare, self.shapes_only) = was;
-        let alpha: Vec<u8> = image.data().iter().map(|p| p.a).collect();
-        if alpha.iter().all(|a| *a == 0) {
-            return None;
-        }
-        let (w, h) = (usize::from(o.width), usize::from(o.height));
-        Some(Cover {
-            pixels: shape_cover(&alpha, w, h),
-            w,
-            h,
-            scale: per_point / o.scale,
-            to_spread: grid.inverse() * Affine::translate((o.x0, o.y0)) * Affine::scale(o.scale),
-        })
+        // The silhouette is drawn as far as a distance from `ctx`'s own window, so the grid starts there.
+        let grid = Affine::translate(-shown.origin().to_vec2()) * grid;
+        let (wanted, own) = (wanted - shown.origin().to_vec2(), window(ctx));
+        let past = [own.x0 - wanted.x0, own.y0 - wanted.y0, wanted.x1 - own.x1, wanted.y1 - own.y1].into_iter().fold(0.0, f64::max);
+        let frame = Frame { view: grid, visible: reach, px: f.px * coarser, ..*f };
+        let was = (self.bare, self.solid, self.shapes_only);
+        (self.bare, self.solid, self.shapes_only) = (true, true, true);
+        let silhouette = self.group_silhouette(ctx, &frame, who, reach, past * frame.px);
+        (self.bare, self.solid, self.shapes_only) = was;
+        let (alpha, w, h, to_spread) = silhouette?.pixels();
+        // The grid is not stretched, so one number says how large its pixels are.
+        let point = max_scale(who.xf.inverse() * to_spread).filter(|k| *k > 0.0)?;
+        Some(Cover { pixels: shape_cover(&alpha, w, h), w, h, scale: 1.0 / point, to_spread })
     }
 
     /// What `who` paints, inset for its basic feather.

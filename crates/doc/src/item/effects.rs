@@ -20,6 +20,12 @@ pub struct DropShadow {
     /// Grain in the shadow's opacity: percent, 0 to 100.
     #[serde(skip_serializing_if = "is_default", deserialize_with = "percent_in")]
     pub noise: f64,
+    /// Object Knocks Out Shadow: no shadow under the object, so a translucent one shows what is behind it instead.
+    #[serde(skip_serializing_if = "is_default")]
+    pub knockout: bool,
+    /// Shadow Honors Other Effects: the object's feathers fade its shadow too.
+    #[serde(skip_serializing_if = "is_default")]
+    pub honors_effects: bool,
 }
 
 /// A percentage read from a file or a patch, kept in 0 to 100.
@@ -41,6 +47,11 @@ fn wrap_degrees(v: f64) -> f64 {
     (v + 180.0).rem_euclid(360.0) - 180.0
 }
 
+/// A bevel's softening read from a file or a patch, kept in 0 to [`MAX_SOFTEN`] points.
+fn soften_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    f64::deserialize(d).map(|v| v.clamp(0.0, MAX_SOFTEN))
+}
+
 /// The blend of an effect saved before effects had one.
 fn normal_blend() -> BlendMode {
     BlendMode::Normal
@@ -59,6 +70,8 @@ impl Default for DropShadow {
             spread: 0.0,
             global_light: false,
             noise: 0.0,
+            knockout: false,
+            honors_effects: false,
         }
     }
 }
@@ -116,6 +129,8 @@ pub struct OuterGlow {
     /// How the glow blends with what's behind it (InDesign: Screen; Normal when saved before).
     #[serde(default = "normal_blend")]
     pub mode: BlendMode,
+    #[serde(skip_serializing_if = "is_default")]
+    pub technique: GlowTechnique,
     /// Grain in the glow's opacity: percent, 0 to 100.
     #[serde(skip_serializing_if = "is_default", deserialize_with = "percent_in")]
     pub noise: f64,
@@ -131,6 +146,7 @@ impl Default for OuterGlow {
             size: 7.0,
             spread: 0.0,
             mode: BlendMode::Screen,
+            technique: GlowTechnique::Softer,
             noise: 0.0,
         }
     }
@@ -310,7 +326,47 @@ pub enum BevelTechnique {
     ChiselHard,
 }
 
-/// Bevel and Emboss (inner bevel): a highlight on the lit edges, a shadow on the others.
+/// Bevel and Emboss › Style: on which side of the shape's edge the highlight and the shadow lie.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BevelStyle {
+    /// Both inside the edge.
+    #[default]
+    InnerBevel,
+    /// Both outside it.
+    OuterBevel,
+    /// The highlight outside and the shadow inside: the object is raised against what is behind it.
+    Emboss,
+    /// The highlight inside and the shadow outside: the object's edges are pressed into what is behind it.
+    PillowEmboss,
+}
+
+impl BevelStyle {
+    /// Whether the highlight lies outside the shape.
+    pub fn highlight_outside(self) -> bool {
+        matches!(self, BevelStyle::OuterBevel | BevelStyle::Emboss)
+    }
+
+    /// Whether the shadow lies outside the shape.
+    pub fn shadow_outside(self) -> bool {
+        matches!(self, BevelStyle::OuterBevel | BevelStyle::PillowEmboss)
+    }
+}
+
+/// Bevel and Emboss › Direction: whether the bevel looks raised or sunk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BevelDirection {
+    #[default]
+    Up,
+    /// The highlight and the shadow change sides.
+    Down,
+}
+
+/// The most a bevel's `soften` blurs, in points.
+pub const MAX_SOFTEN: f64 = 16.0;
+
+/// Bevel and Emboss: a highlight on the lit edges, a shadow on the others.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Bevel {
@@ -330,6 +386,13 @@ pub struct Bevel {
     pub altitude: f64,
     #[serde(skip_serializing_if = "is_default")]
     pub technique: BevelTechnique,
+    #[serde(skip_serializing_if = "is_default")]
+    pub style: BevelStyle,
+    #[serde(skip_serializing_if = "is_default")]
+    pub direction: BevelDirection,
+    /// Blur added to the technique's, in points (0 to [`MAX_SOFTEN`]).
+    #[serde(skip_serializing_if = "is_default", deserialize_with = "soften_in")]
+    pub soften: f64,
     /// How the highlight blends with the object.
     #[serde(skip_serializing_if = "is_screen")]
     pub highlight_mode: BlendMode,
@@ -352,6 +415,9 @@ impl Default for Bevel {
             shadow_opacity: 0.75,
             altitude: DEFAULT_LIGHT_ALTITUDE,
             technique: BevelTechnique::Smooth,
+            style: BevelStyle::InnerBevel,
+            direction: BevelDirection::Up,
+            soften: 0.0,
             highlight_mode: BlendMode::Screen,
             shadow_mode: BlendMode::Multiply,
         }
@@ -369,11 +435,28 @@ pub struct Satin {
     pub distance: f64,
     pub size: f64,
     pub invert: bool,
+    /// How the satin blends with the object. A document saved before satin had a mode reads Multiply, as it was
+    /// drawn then.
+    #[serde(skip_serializing_if = "is_satin_default")]
+    pub mode: BlendMode,
+}
+
+fn is_satin_default(m: &BlendMode) -> bool {
+    *m == BlendMode::Multiply
 }
 
 impl Default for Satin {
     fn default() -> Self {
-        Satin { on: false, color: designcraft_color::swatch::BLACK.into(), opacity: 0.5, angle: 120.0, distance: 7.0, size: 7.0, invert: false }
+        Satin {
+            on: false,
+            color: designcraft_color::swatch::BLACK.into(),
+            opacity: 0.5,
+            angle: 120.0,
+            distance: 7.0,
+            size: 7.0,
+            invert: false,
+            mode: BlendMode::Multiply,
+        }
     }
 }
 
@@ -568,14 +651,14 @@ impl GradientFeather {
 }
 
 impl Effects {
-    /// These effects with opacities in 0–1, percentages in 0–100, altitudes in 0–90, sizes, widths
-    /// and distances not below 0 and gradient feather stops in order, or an error naming the first value that isn't a
-    /// finite number.
+    /// These effects with opacities in 0–1, percentages in 0–100 (a bevel's depth in 1–1000), altitudes in 0–90,
+    /// a bevel's softening in 0–16 points sizes, widths and distances in 0–10,000 points and
+    /// gradient feather stops in order, or an error naming the first value that isn't a finite number.
     pub fn sanitized(mut self) -> Result<Effects, String> {
         fn finite(name: &str, v: f64) -> Result<f64, String> {
             if v.is_finite() { Ok(v) } else { Err(format!("{name} must be a finite number")) }
         }
-        let len = |name: &str, v: f64| finite(name, v).map(|v| v.max(0.0));
+        let len = |name: &str, v: f64| finite(name, v).map(|v| v.clamp(0.0, 10_000.0));
         let pct = |name: &str, v: f64| finite(name, v).map(|v| v.clamp(0.0, 100.0));
         let opacity = |name: &str, v: f32| finite(name, f64::from(v)).map(|v| v.clamp(0.0, 1.0) as f32);
         let ds = &mut self.drop_shadow;
@@ -625,7 +708,8 @@ impl Effects {
         e.noise = pct("innerGlow.noise", e.noise)?;
         let e = &mut self.bevel;
         e.size = len("bevel.size", e.size)?;
-        e.depth = len("bevel.depth", e.depth)?;
+        e.depth = finite("bevel.depth", e.depth)?.clamp(1.0, 1000.0);
+        e.soften = finite("bevel.soften", e.soften)?.clamp(0.0, MAX_SOFTEN);
         e.angle = finite("bevel.angle", e.angle)?;
         e.altitude = finite("bevel.altitude", e.altitude)?.clamp(0.0, 90.0);
         e.highlight_opacity = opacity("bevel.highlightOpacity", e.highlight_opacity)?;

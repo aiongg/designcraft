@@ -3,7 +3,7 @@
 //! not in its list, so it is not shown at all. The settings several effects share (Noise, Altitude, Angle, Use Global
 //! Light) are drawn here only.
 
-use craft_ui_widgets::contract::{Entry, ShowContainer as _};
+use craft_ui_widgets::contract::{Entry, Props as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::runtime::env::UnitKind;
 use egui::Ui;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::super::{mark_edited, num, set};
 use super::{
     PageCx, altitude_field, angle, choose, distance, field, flag, fx, measure, mode, noise_field, number, offset, option, percent, percent_of_one,
-    section, swatch,
+    section, slid, swatch,
 };
 use crate::dialogs::Dialog;
 
@@ -25,7 +25,7 @@ pub(super) struct Section {
 
 /// One setting of the page shown. The first name is its label; the second, where there is one, its key in the effect.
 #[derive(Clone, Copy)]
-pub(super) enum Control {
+pub(in crate::effects_dialog) enum Control {
     /// The shown level's own blend mode (Transparency).
     LevelMode,
     /// The shown level's own opacity (Transparency).
@@ -53,6 +53,10 @@ pub(super) enum Control {
     Altitude,
     GlobalLight,
     Noise,
+    /// A glow's technique. Its Precise choice says that it is an approximation.
+    GlowTechnique,
+    /// How much a bevel is blurred beyond its technique, in points.
+    Soften,
     /// Basic Feather's width, which is also whether that effect is on.
     FeatherWidth,
     /// The directional feather's width at one side: the side's place in `widths` and its label.
@@ -61,7 +65,7 @@ pub(super) enum Control {
 
 /// A value a [`Control::Choice`] sets.
 #[derive(Clone, Copy)]
-pub(super) enum Pick {
+pub(in crate::effects_dialog) enum Pick {
     Flag(bool),
     Name(&'static str),
 }
@@ -74,6 +78,9 @@ impl From<Pick> for Value {
         }
     }
 }
+
+/// The description of the Precise choice of a glow's technique.
+const PRECISE: &str = "Precise keeps the glow close to the shape's edge. It is an approximation.";
 
 /// Where the effect of `page` keeps its `key`: Basic Feather keeps all but its width in `featherOptions`.
 fn path<'a>(page: &'a str, key: &'a str) -> [&'a str; 2] {
@@ -116,6 +123,8 @@ impl Control {
             Control::Altitude => "Altitude:",
             Control::GlobalLight => "Use Global Light",
             Control::Noise => "Noise:",
+            Control::GlowTechnique => "Technique:",
+            Control::Soften => "Soften:",
             Control::FeatherWidth => "Feather Width:",
         }
     }
@@ -123,7 +132,7 @@ impl Control {
     /// Where the control writes in the draft's effects. None for one that writes elsewhere (the level's own settings) or
     /// under another's key (the offsets).
     #[cfg(test)]
-    pub(super) fn writes(self, page: &'static str) -> Option<Vec<&'static str>> {
+    pub(in crate::effects_dialog) fn writes(self, page: &'static str) -> Option<Vec<&'static str>> {
         let key = match self {
             Control::LevelMode | Control::LevelOpacity | Control::XOffset | Control::YOffset => return None,
             Control::FeatherWidth => return Some(vec!["feather"]),
@@ -138,6 +147,8 @@ impl Control {
             Control::Altitude => "altitude",
             Control::GlobalLight => "globalLight",
             Control::Noise => "noise",
+            Control::GlowTechnique => "technique",
+            Control::Soften => "soften",
             Control::SideWidth(..) => "widths",
         };
         Some(path(page, key).to_vec())
@@ -188,6 +199,21 @@ impl Control {
             Control::Angle => angle(cx, ui, d, &path(page, "angle"), label, own_light(d, page)),
             Control::Altitude => altitude_field(cx, ui, d, &path(page, "altitude"), label, own_light(d, page)),
             Control::Noise => noise_field(ui, d, &path(page, "noise"), label),
+            Control::GlowTechnique => {
+                let at = path(page, "technique");
+                let cur = fx(d, &at).as_str().unwrap_or("softer").to_owned();
+                let entries =
+                    [Entry::new("softer".to_owned(), tr("Softer")), Entry::new("precise".to_owned(), tr("Precise")).description(tr(PRECISE))];
+                if let Some(technique) = choose(ui, ("fx", at.join(".")), label, cur, &entries) {
+                    set(d, &at, json!(technique));
+                }
+            }
+            Control::Soften => {
+                let at = path(page, "soften");
+                if let Some(v) = slid(ui, ("fx", at.join(".")), label, num(d, &at), UnitKind::Points, 0.0..=designcraft_doc::MAX_SOFTEN) {
+                    set(d, &at, json!(v));
+                }
+            }
             Control::FeatherWidth => distance(ui, d, &["feather"], label, cx.unit),
             Control::SideWidth(side, _) => {
                 let widths = [page, "widths"];

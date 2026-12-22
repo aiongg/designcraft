@@ -2,12 +2,21 @@
 //! effects share.
 
 use designcraft_color::BlendMode;
-use designcraft_doc::{BevelTechnique, DirectionalShape, Document, Effects, FEATHER_STOPS, FeatherCorners, Item, ItemId, Level, Transparency};
+use designcraft_doc::{
+    BevelDirection, BevelStyle, BevelTechnique, DirectionalShape, Document, Effects, FEATHER_STOPS, FeatherCorners, GlowTechnique, Item, ItemId,
+    Level, MAX_SOFTEN, Transparency,
+};
 use serde_json::{Value, json};
 
 use super::{has_editable_selection_or_text, has_selection_or_text, path_editable, text_frame_options_frames};
 use crate::cmd::{CommandSpec, bad, bool_or, cmd, f64_or, has_doc, str_param, targets};
 use crate::{Result, Session};
+
+pub(crate) mod caution;
+pub(crate) mod transfer;
+
+use caution::with_warnings;
+use transfer::GroupOptions;
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -16,7 +25,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Opacity",
             [],
             None,
-            "{opacity?: 0..1 (with neither value, 1), blend?: normal|multiply|… (alone, keeps each level's opacity), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}",
+            "{opacity?: 0..1 (with neither value, 1), blend?: normal|multiply|… (alone, keeps each level's opacity), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?} → {changed, warnings: [caution…] (blend modes that can spoil a spot color, as object.blendCaution lists them; the values are set all the same)}",
             has_selection_or_text,
             |s, p| {
                 const ID: &str = "object.opacity";
@@ -47,7 +56,8 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
                     }
                     Ok(())
                 })?;
-                write_levels(s, changes, ids.len())
+                let written: Vec<_> = ids.iter().map(|id| (*id, level)).collect();
+                with_warnings(write_levels(s, changes, ids.len())?, s, &written)
             }
         ),
         cmd!(
@@ -55,11 +65,14 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Drop Shadow",
             ["Object", "Effects"],
             Some("Cmd+Alt+M"),
-            "{on?: bool, distance?, angle?, globalLight?: bool, opacity?, size?, spread? (%), noise? (%), color? (swatch), mode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}",
+            "{on?: bool, distance?, angle?, globalLight?: bool, opacity?, size?, spread? (%), noise? (%), color? (swatch), mode?: blend mode (multiply…), knockout?: bool (no shadow under the object), honorsEffects?: bool (the object's feathers fade the shadow too), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}",
             has_selection_or_text,
             |s, p| {
                 let mode = blend_param(p, "object.dropShadow", "mode")?;
                 let noise = number_param(p, "object.dropShadow", "noise")?;
+                numbers(p, "object.dropShadow", &["distance", "angle", "opacity", "size", "spread"])?;
+                let knockout = flag_param(p, "object.dropShadow", "knockout")?;
+                let honors_effects = flag_param(p, "object.dropShadow", "honorsEffects")?;
                 let p2 = p.clone();
                 set_effects(s, p, "object.dropShadow", move |fx| {
                     let ds = &mut fx.drop_shadow;
@@ -77,6 +90,8 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
                     if let Some(m) = mode {
                         ds.mode = m;
                     }
+                    ds.knockout = knockout.unwrap_or(ds.knockout);
+                    ds.honors_effects = honors_effects.unwrap_or(ds.honors_effects);
                 })
             }
         ),
@@ -90,6 +105,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             |s, p| {
                 let mode = blend_param(p, "object.innerShadow", "mode")?;
                 let noise = number_param(p, "object.innerShadow", "noise")?;
+                numbers(p, "object.innerShadow", &["distance", "angle", "opacity", "size", "choke"])?;
                 let p2 = p.clone();
                 set_effects(s, p, "object.innerShadow", move |fx| {
                     let e = &mut fx.inner_shadow;
@@ -115,14 +131,17 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Outer Glow",
             ["Object", "Effects"],
             None,
-            "{on?: bool, opacity?, size?, spread? (%), noise? (%), color?, mode?: blend mode (screen…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}",
+            "{on?: bool, opacity?, size?, spread? (%), noise? (%), color?, mode?: blend mode (screen…), technique?: softer|precise, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}",
             has_selection_or_text,
             |s, p| {
                 let mode = blend_param(p, "object.outerGlow", "mode")?;
                 let noise = number_param(p, "object.outerGlow", "noise")?;
+                numbers(p, "object.outerGlow", &["opacity", "size", "spread"])?;
+                let technique: Option<GlowTechnique> = choice_param(p, "object.outerGlow", "technique", "glow technique")?;
                 let p2 = p.clone();
                 set_effects(s, p, "object.outerGlow", move |fx| {
                     let e = &mut fx.outer_glow;
+                    e.technique = technique.unwrap_or(e.technique);
                     e.on = p2.get("on").and_then(Value::as_bool).unwrap_or(!e.on);
                     e.opacity = f64_or(&p2, "opacity", e.opacity as f64) as f32;
                     e.size = f64_or(&p2, "size", e.size);
@@ -146,6 +165,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             has_selection_or_text,
             |s, p| {
                 let noise = number_param(p, "object.innerGlow", "noise")?;
+                numbers(p, "object.innerGlow", &["opacity", "size", "choke"])?;
                 let p2 = p.clone();
                 set_effects(s, p, "object.innerGlow", move |fx| {
                     let e = &mut fx.inner_glow;
@@ -166,16 +186,22 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Bevel and Emboss",
             ["Object", "Effects"],
             None,
-            "{on?: bool, technique?: smooth|chiselSoft|chiselHard, size?, depth? (%), angle?, altitude? (degrees, 0 to 90), globalLight?: bool (the angle and altitude are the document's), highlight?, highlightOpacity?, highlightMode?: blend mode (screen…), shadow?, shadowOpacity?, shadowMode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}",
+            "{on?: bool, style?: innerBevel|outerBevel|emboss|pillowEmboss, technique?: smooth|chiselSoft|chiselHard, size?, soften? (points, 0 to 16), direction?: up|down, depth? (%), angle?, altitude? (degrees, 0 to 90), globalLight?: bool (the angle and altitude are the document's), highlight?, highlightOpacity?, highlightMode?: blend mode (screen…), shadow?, shadowOpacity?, shadowMode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}",
             has_selection_or_text,
             |s, p| {
                 const ID: &str = "object.bevel";
                 let altitude = number_param(p, ID, "altitude")?;
                 let technique = technique_param(p, ID)?;
                 let (highlight_mode, shadow_mode) = (blend_param(p, ID, "highlightMode")?, blend_param(p, ID, "shadowMode")?);
+                numbers(p, ID, &["size", "soften", "depth", "angle", "highlightOpacity", "shadowOpacity"])?;
+                let style: Option<BevelStyle> = choice_param(p, ID, "style", "bevel style")?;
+                let direction: Option<BevelDirection> = choice_param(p, ID, "direction", "bevel direction")?;
                 let p2 = p.clone();
                 set_effects(s, p, "object.bevel", move |fx| {
                     let e = &mut fx.bevel;
+                    e.style = style.unwrap_or(e.style);
+                    e.direction = direction.unwrap_or(e.direction);
+                    e.soften = f64_or(&p2, "soften", e.soften);
                     e.on = p2.get("on").and_then(Value::as_bool).unwrap_or(!e.on);
                     e.size = f64_or(&p2, "size", e.size);
                     e.depth = f64_or(&p2, "depth", e.depth);
@@ -201,12 +227,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Satin",
             ["Object", "Effects"],
             None,
-            "{on?: bool, opacity?, angle?, distance?, size?, invert?: bool, color?, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}",
+            "{on?: bool, opacity?, angle?, distance?, size?, invert?: bool, color?, mode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}",
             has_selection_or_text,
             |s, p| {
+                let mode = blend_param(p, "object.satin", "mode")?;
+                numbers(p, "object.satin", &["opacity", "angle", "distance", "size"])?;
                 let p2 = p.clone();
                 set_effects(s, p, "object.satin", move |fx| {
                     let e = &mut fx.satin;
+                    e.mode = mode.unwrap_or(e.mode);
                     e.on = p2.get("on").and_then(Value::as_bool).unwrap_or(!e.on);
                     e.opacity = f64_or(&p2, "opacity", e.opacity as f64) as f32;
                     e.angle = f64_or(&p2, "angle", e.angle);
@@ -257,7 +286,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Effects",
             [],
             None,
-            "{effects?: {dropShadow?: {on?, color?, opacity?, angle?, globalLight?, distance?, size?, spread?, noise?}, innerShadow?, outerGlow?, innerGlow? {on?, color?, opacity?, size?, choke?, noise?, center?, mode? (blend mode: Screen, Multiply, …; Screen by default), technique?: softer|precise}, bevel? {on?, technique?, size?, depth?, angle?, altitude?, globalLight?, highlight?, highlightOpacity?, highlightMode?, shadow?, shadowOpacity?, shadowMode?}, satin?, feather? (width), featherOptions? {choke? (%), corners?: sharp|rounded|diffused, noise?}, directionalFeather? {on?, widths?, choke?, noise?, shape?, angle?}, gradientFeather? {on?, radial?, angle?, start?, end?, midpoint?, stops?: [{location, opacity, midpoint}…] (all 0–1; start and end are the first and last stop's opacity), vector?}} (the fields given replace the object's, as the Effects dialog sets them), opacity?: 0..1, blend?, level?: object|fill|stroke|text|graphic (the level effects, opacity and blend go to; with the Type tool and no ids: text), levels?: {object?|fill?|stroke?|text?|graphic?: {effects?, opacity?, blend?}} (several levels at once, each merged as effects, opacity and blend are; not with level or the top-level effects, opacity and blend), globalLight? (the document's global light angle, as an Angle field with Use Global Light sets it), globalAltitude? (its altitude), ids?} — every effect at once, one undo step",
+            "{effects?: {dropShadow?: {on?, color?, opacity?, angle?, globalLight?, distance?, size?, spread?, noise?, knockout?: bool, honorsEffects?: bool}, innerShadow?, outerGlow? (its technique?: softer|precise), innerGlow? {on?, color?, opacity?, size?, choke?, noise?, center?, mode? (blend mode: Screen, Multiply, …; Screen by default), technique?: softer|precise}, bevel? {on?, style?: innerBevel|outerBevel|emboss|pillowEmboss, technique?, size?, soften? (points, 0 to 16), direction?: up|down, depth?, angle?, altitude?, globalLight?, highlight?, highlightOpacity?, highlightMode?, shadow?, shadowOpacity?, shadowMode?}, satin? (its mode? (blend mode)), feather? (width), featherOptions? {choke? (%), corners?: sharp|rounded|diffused, noise?}, directionalFeather? {on?, widths?, choke?, noise?, shape?, angle?}, gradientFeather? {on?, radial?, angle?, start?, end?, midpoint?, stops?: [{location, opacity, midpoint}…] (all 0–1; start and end are the first and last stop's opacity), vector?}} (the fields given replace the object's, as the Effects dialog sets them), opacity?: 0..1, blend?, level?: object|fill|stroke|text|graphic (the level effects, opacity and blend go to; with the Type tool and no ids: text), levels?: {object?|fill?|stroke?|text?|graphic?: {effects?, opacity?, blend?}} (several levels at once, each merged as effects, opacity and blend are; not with level or the top-level effects, opacity and blend), isolate?: bool, knockout?: bool (a group's Isolate Blending and Knockout Group, as object.transparencyGroup sets them; objects that aren't groups ignore them), globalLight? (the document's global light angle, as an Angle field with Use Global Light sets it), globalAltitude? (its altitude), ids?} → {changed, warnings: [caution…] (for the levels set, as object.opacity gives them)} — every effect at once, one undo step",
             has_selection_or_text,
             effects_all
         ),
@@ -299,7 +328,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
                 let width = p.get("width").and_then(Value::as_f64);
                 set_effects(s, p, ID, move |fx| {
                     fx.feather = match width {
-                        Some(w) => w.clamp(0.0, MAX_FEATHER_WIDTH),
+                        Some(w) => w,
                         None if another && fx.feather > 0.0 => fx.feather,
                         None => 9.0,
                     };
@@ -331,17 +360,13 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// The widest feather the commands set, in points, as the Effects dialog's fields do.
-const MAX_FEATHER_WIDTH: f64 = 10_000.0;
-
 /// A directional feather's `widths`: one for all four sides, or one each.
 fn widths_param(p: &Value, cmd: &str) -> Result<Option<[f64; 4]>> {
     let widths = match p.get("widths") {
         None | Some(Value::Null) => return Ok(None),
         Some(v) => v.as_f64().map(|w| [w; 4]).or_else(|| serde_json::from_value(v.clone()).ok()),
     };
-    let widths = widths.ok_or_else(|| bad(cmd, "widths must be a number or [top, left, bottom, right]"))?;
-    Ok(Some(widths.map(|w| w.clamp(0.0, MAX_FEATHER_WIDTH))))
+    widths.map(Some).ok_or_else(|| bad(cmd, "widths must be a number or [top, left, bottom, right]"))
 }
 
 /// The errors for a list of gradient feather stops that is no gradient.
@@ -377,7 +402,8 @@ fn merge_json(base: &mut Value, patch: &Value) {
     }
 }
 
-/// Keep effect values in their ranges: opacities 0–1, sizes and distances ≥ 0, percentages 0–100, altitudes 0–90.
+/// Keep effect values in their ranges: opacities 0–1, sizes and distances 0–10,000, percentages 0–100 (a bevel's depth
+/// 1–1000), altitudes 0–90, a bevel's softening 0–16.
 fn sanitize_effects(e: &mut designcraft_doc::Effects) -> Result<()> {
     const ID: &str = "object.effects";
     let len = |v: &mut f64| -> Result<()> {
@@ -434,11 +460,12 @@ fn sanitize_effects(e: &mut designcraft_doc::Effects) -> Result<()> {
     pct(&mut ig.noise)?;
     let bv = &mut e.bevel;
     len(&mut bv.size)?;
-    len(&mut bv.depth)?;
     ang(&mut bv.angle)?;
-    if !bv.altitude.is_finite() {
+    if ![bv.altitude, bv.depth, bv.soften].iter().all(|v| v.is_finite()) {
         return Err(bad(ID, "values must be finite"));
     }
+    bv.depth = bv.depth.clamp(1.0, 1000.0);
+    bv.soften = bv.soften.clamp(0.0, MAX_SOFTEN);
     bv.altitude = bv.altitude.clamp(0.0, 90.0);
     op(&mut bv.highlight_opacity)?;
     op(&mut bv.shadow_opacity)?;
@@ -539,6 +566,7 @@ fn effects_all(s: &mut Session, p: &Value) -> Result<Value> {
     let top = LevelPatch::read(p)?;
     // The document's global light, changed from an Angle or Altitude field with Use Global Light on.
     let (angle, altitude) = light_params(p, ID, "globalLight", "globalAltitude")?;
+    let group_options = GroupOptions::checked(p, ID)?;
     let (ids, patches) = match p.get("levels") {
         None | Some(Value::Null) => {
             let (level, ids) = level_targets(s, p, ID)?;
@@ -575,27 +603,37 @@ fn effects_all(s: &mut Session, p: &Value) -> Result<Value> {
     let d = &s.doc()?.doc;
     let angle = angle.filter(|a| *a != d.settings.global_light);
     let altitude = altitude.filter(|a| *a != d.settings.global_altitude);
+    // Objects the call only names for the group options, which they don't take, aren't counted.
+    let options_only = group_options.any() && angle.is_none() && altitude.is_none() && patches.iter().all(|(_, patch)| patch.is_empty());
     let mut changes = Vec::new();
+    let mut groups = Vec::new();
+    let mut written = Vec::new();
     let mut changed = 0;
     for id in &ids {
         let Some(it) = d.item(*id) else { continue };
         if it.locked {
             continue;
         }
+        let takes_options = group_options.any() && it.is_group();
+        if takes_options && group_options.changes(it) {
+            groups.push(*id);
+        }
         let mut has_level = false;
         for (level, patch) in &patches {
             let Some(was) = it.transparency(*level) else { continue };
             has_level = true;
+            written.push((*id, *level));
             let mut t = was.clone();
             patch.apply(&mut t)?;
             if t != was {
                 changes.push((*id, *level, t));
             }
         }
-        changed += usize::from(has_level);
+        changed += usize::from(takes_options || (has_level && !options_only));
     }
-    if changes.is_empty() && angle.is_none() && altitude.is_none() {
-        return Ok(json!({"changed": changed}));
+    let result = json!({"changed": changed});
+    if changes.is_empty() && groups.is_empty() && angle.is_none() && altitude.is_none() {
+        return with_warnings(result, s, &written);
     }
     s.edit(|d, _| {
         if let Some(a) = angle {
@@ -609,8 +647,14 @@ fn effects_all(s: &mut Session, p: &Value) -> Result<Value> {
                 it.set_transparency(level, t);
             }
         }
-        Ok(json!({"changed": changed}))
-    })
+        for id in groups {
+            if let Some(it) = d.item_mut(id) {
+                group_options.apply(it);
+            }
+        }
+        Ok(())
+    })?;
+    with_warnings(result, s, &written)
 }
 
 /// The `level` a transparency command names, or None when it names none.
@@ -905,6 +949,32 @@ fn set_global_light(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
+/// Refuses a call whose setting under one of `keys` is given (not null) and is no number.
+fn numbers(p: &Value, cmd: &str, keys: &[&str]) -> Result<()> {
+    let effect = cmd.strip_prefix("object.").unwrap_or(cmd);
+    match keys.iter().find(|k| p.get(**k).is_some_and(|v| !v.is_null() && v.as_f64().is_none_or(|n| !n.is_finite()))) {
+        Some(key) => Err(bad(cmd, format!("{effect}.{key} must be a finite number"))),
+        None => Ok(()),
+    }
+}
+
+/// The flag `key` gives, None when it is left out. Null is refused: a flag has no third state to go back to.
+fn flag_param(p: &Value, cmd: &str, key: &str) -> Result<Option<bool>> {
+    p.get(key).map(|v| v.as_bool().ok_or_else(|| bad(cmd, format!("{key} must be true or false")))).transpose()
+}
+
+/// The choice `key` names, as it is saved; None when it is left out or null. `what` names the choice in the error
+/// for any other value.
+fn choice_param<T: serde::de::DeserializeOwned>(p: &Value, cmd: &str, key: &str, what: &str) -> Result<Option<T>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|_| {
+            let given = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+            bad(cmd, format!("unknown {what} `{given}`"))
+        }),
+    }
+}
+
 #[cfg(test)]
 mod light_tests {
     use super::*;
@@ -1111,6 +1181,59 @@ mod effects_command_tests {
             assert!(s.execute("object.effects", &p).is_err(), "{bad}");
         }
         assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+    }
+}
+
+#[cfg(test)]
+mod shadow_and_bevel_option_tests {
+    use designcraft_doc::{BevelDirection, BevelStyle, Effects, ItemId};
+    use serde_json::json;
+
+    fn effects(s: &crate::Session, id: u64) -> Effects {
+        s.doc().unwrap().doc.item(ItemId(id)).unwrap().effects.clone()
+    }
+
+    /// Values out of range go to their limits; a value of the wrong kind is refused, changes nothing and leaves no
+    /// undo step. A setting the call leaves out keeps its value.
+    #[test]
+    fn effect_commands_clamp_numbers_and_refuse_values_of_the_wrong_kind() {
+        let mut s = crate::Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let id = s.execute("frame.create", &json!({"rect": [72, 72, 172, 172]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("object.dropShadow", &json!({"on": true, "size": -3, "spread": 150, "distance": 20000, "knockout": true, "ids": [id]})).unwrap();
+        let ds = effects(&s, id).drop_shadow;
+        assert_eq!((ds.size, ds.spread, ds.distance, ds.knockout, ds.honors_effects), (0.0, 100.0, 10_000.0, true, false));
+        s.execute("object.bevel", &json!({"on": true, "style": "emboss", "direction": "down", "soften": 99, "ids": [id]})).unwrap();
+        let undo = s.doc().unwrap().history.undo.len();
+        s.execute("object.satin", &json!({"on": true, "mode": "screen", "ids": [id]})).unwrap();
+        assert_eq!(s.doc().unwrap().history.undo.len(), undo + 1, "one undo step");
+        s.execute("object.bevel", &json!({"on": true, "size": 3, "ids": [id]})).unwrap();
+        s.execute("object.dropShadow", &json!({"on": true, "honorsEffects": true, "ids": [id]})).unwrap();
+        s.execute("object.effects", &json!({"effects": {"satin": {"size": 4}, "bevel": {"depth": 200}}, "ids": [id]})).unwrap();
+        let fx = effects(&s, id);
+        assert_eq!((fx.bevel.style, fx.bevel.direction, fx.bevel.soften), (BevelStyle::Emboss, BevelDirection::Down, 16.0));
+        assert_eq!(fx.satin.mode, designcraft_color::BlendMode::Screen);
+        assert!(fx.drop_shadow.knockout && fx.drop_shadow.honors_effects);
+
+        let (before, undo) = (s.doc().unwrap().doc.clone(), s.doc().unwrap().history.undo.len());
+        for (cmd, params, message) in [
+            ("object.dropShadow", json!({"size": "x"}), "dropShadow.size must be a finite number"),
+            ("object.dropShadow", json!({"knockout": null}), "knockout must be true or false"),
+            ("object.dropShadow", json!({"honorsEffects": 1}), "honorsEffects must be true or false"),
+            ("object.outerGlow", json!({"technique": "x"}), "unknown glow technique `x`"),
+            ("object.bevel", json!({"style": "x"}), "unknown bevel style `x`"),
+            ("object.bevel", json!({"direction": "x"}), "unknown bevel direction `x`"),
+            ("object.satin", json!({"mode": "x"}), "unknown blend mode"),
+            ("object.effects", json!({"effects": {"dropShadow": {"knockout": null}}}), "effects"),
+            ("object.effects", json!({"effects": {"bevel": {"style": "x"}}}), "effects"),
+        ] {
+            let mut p = params.clone();
+            p["ids"] = json!([id]);
+            let e = s.execute(cmd, &p).unwrap_err().to_string();
+            assert!(e.contains(message), "{cmd} {params}: {e}");
+        }
+        let st = s.doc().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&before, &st.doc) && st.history.undo.len() == undo, "nothing changed");
     }
 }
 

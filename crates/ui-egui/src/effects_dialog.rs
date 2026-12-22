@@ -72,6 +72,19 @@ const FEATHER_PAGES: [&str; 3] = ["feather", "directionalFeather", "gradientFeat
 /// The note those pages show while the Stroke or Text level is shown.
 pub(crate) const FEATHER_NOTE: &str = "On the Stroke and Text levels, feathers fade from the frame's edge.";
 
+/// The pages whose effects run along the edge of a closed shape.
+const EDGE_PAGES: [&str; 4] = ["innerShadow", "innerGlow", "bevel", "satin"];
+/// The note those pages show while no object the dialog edits is one.
+const CLOSED_SHAPE_NOTE: &str = "This effect needs a closed shape.";
+
+/// Whether every object the dialog edits is an open path, on which the effects of [`EDGE_PAGES`] draw nothing.
+fn all_open_paths(app: &DesignApp, d: &Dialog) -> bool {
+    let Some(st) = form::dialog_doc(app, d) else { return false };
+    let ids = d.fields.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64);
+    let mut items = ids.filter_map(|id| st.doc.item(designcraft_doc::ItemId(id))).peekable();
+    items.peek().is_some() && items.all(|it| !it.is_group() && !it.path.is_closed())
+}
+
 /// A level's name: a group's object level is its Group.
 pub(crate) fn level_label(level: Level, group: bool) -> &'static str {
     if group && level == Level::Object { "Group" } else { level.label() }

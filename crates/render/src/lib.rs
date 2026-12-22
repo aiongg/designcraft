@@ -195,10 +195,13 @@ pub struct Renderer {
     images_pending: bool,
     /// Drop shadow and outer glow images kept between renders.
     kept: fx::KeptEffects,
-    /// Drawing a group's silhouette for its drop shadow or outer glow: objects without effects.
+    /// Drawing a silhouette of objects without their effects: a group's for what it casts, an object's shape.
     bare: bool,
     /// Drawing what an object paints for its shape, which its own feathers and those inside it don't change.
     shapes_only: bool,
+    /// Drawing an object's shape: its parts and objects at full strength whatever their opacity, one at 0 % left out.
+    /// Always with `bare`.
+    solid: bool,
     /// Drawing the proxy of this level's effects ([`level_proxy`]): its inner effects follow what
     /// it paints, not the frame's path.
     proxy: Option<designcraft_doc::Level>,
