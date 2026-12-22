@@ -2132,6 +2132,12 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let document = document.as_deref().map(Path::new);
     let LinkListChecks { text: checks, images, .. } = &mut s.link_checks;
+    // A selector of the wrong type names no link: it must not mean every one.
+    for key in ["asset", "story"] {
+        if p.get(key).is_some_and(|v| !v.is_null() && v.as_u64().is_none()) {
+            return Err(bad("links.update", format!("`{key}` must be an id, a number")));
+        }
+    }
     let (only_asset, only_story) = (p.get("asset").and_then(Value::as_u64), story_param(p));
     let listed: Option<BTreeSet<u64>> = match p.get("assets") {
         None | Some(Value::Null) => None,
