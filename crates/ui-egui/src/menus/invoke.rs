@@ -229,7 +229,8 @@ pub fn activate_native(app: &mut DesignApp, ctx: &egui::Context, id: &str, param
     // a field in a dialog's own window), a dialog or Quick Apply open, an input method composing
     // or a context menu open, the character would land at the canvas caret behind it. The
     // window's shortcuts stop for the same cases.
-    if params.is_null() && (ctx.text_edit_focused() || field_window.is_some() || super::keys::keys_taken(app, ctx))
+    if params.is_null()
+        && (ctx.text_edit_focused() || field_window.is_some() || super::keys::keys_taken(app, ctx))
         && (TEXT_INSERTS.contains(&id) || crate::keys::is_text_only(id))
     {
         return;

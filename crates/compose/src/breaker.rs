@@ -1337,14 +1337,10 @@ pub fn greedy(
                 last_ok = Some((i, false));
                 last_rank = None;
                 // The tracking after the glyph before the space hangs, as at a hyphen below.
-                let hang_before = i
-                    .checked_sub(1)
-                    .filter(|&j| j >= start)
-                    .and_then(|j| glyphs.get(j))
-                    .map_or(0.0, |p| {
-                        let visible = glyphs[start..i].iter().rev().find(|v| is_visible(v));
-                        end_hang(p, visible, track_hang(visible, sp, false), sp)
-                    });
+                let hang_before = i.checked_sub(1).filter(|&j| j >= start).and_then(|j| glyphs.get(j)).map_or(0.0, |p| {
+                    let visible = glyphs[start..i].iter().rev().find(|v| is_visible(v));
+                    end_hang(p, visible, track_hang(visible, sp, false), sp)
+                });
                 if x - hang_before <= w + glyph_fit_eps(glyphs[start..i].last()) {
                     last_natural = last_ok;
                 }

@@ -134,7 +134,8 @@ impl DesignApp {
             Ok(v) if id == "type.toggleGridAlign" => self.grid_align_notice(v),
             // The document keeps its earlier composition rules, which don't end a line there.
             Ok(v) if id == "text.insertBreak" && v.get("notApplied").is_some() => {
-                let said = "This document uses earlier composition rules; the break takes effect after Document Setup › Use current composition rules.";
+                let said =
+                    "This document uses earlier composition rules; the break takes effect after Document Setup › Use current composition rules.";
                 self.status_announced(crate::i18n::tr(&self.ui.language, said).to_owned());
             }
             Ok(v) => self.row_start_notice(id, v),
