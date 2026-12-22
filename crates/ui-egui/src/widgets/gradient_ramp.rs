@@ -218,7 +218,7 @@ pub(crate) fn share_field(ui: &mut Ui, label: String, salt: egui::Id, share: Opt
 mod tests {
     use designcraft_color::swatch::{ColorType, Swatch, SwatchValue};
     use designcraft_color::{Color, GradientKind, GradientStop};
-    use designcraft_doc::NewDocument;
+    use designcraft_doc::build::NewDocument;
 
     use super::*;
 
