@@ -52,6 +52,7 @@ const _: fn(&Document) = |v| {
         modified: _,       // set anew
         next_id: _,        // ids are given anew
         id_floor: _,       // ids are given anew
+        numbered_as: _,    // of a copy made for output
         font_scope: _,     // of the session
     } = v;
 };
