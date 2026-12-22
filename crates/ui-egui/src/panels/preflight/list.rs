@@ -602,6 +602,7 @@ fn info(app: &DesignApp, ui: &mut Ui, state: &mut PanelState, doc: DocKey, tree:
 
 /// The Pages field and, under it, why its text names no pages.
 fn page_field(app: &DesignApp, ui: &mut Ui, range: &mut PageRange, doc: DocKey, error: Option<String>, enabled: bool) {
+    use craft_ui::contract::ShowContainer as _;
     let lang = app.ui.language.as_str();
     let mut text = range.text.clone();
     let mut restore = false;
