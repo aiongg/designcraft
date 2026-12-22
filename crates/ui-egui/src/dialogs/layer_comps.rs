@@ -55,6 +55,11 @@ fn current(chosen: &str, comps: &[Comp<'_>], layers: &[Layer]) -> String {
     entries.find(|entry| stands(entry)).unwrap_or_else(|| CUSTOM.to_owned())
 }
 
+/// The `warnings` of `import.inspect` and `object.graphicLayers`, which say that the comps can't be read.
+pub(super) fn warnings(told: &Value, lang: &str) -> Vec<String> {
+    told.as_array().into_iter().flatten().filter_map(Value::as_str).map(|warning| tr(lang, warning).to_string()).collect()
+}
+
 /// Shows the comps `listed`, when there are any, and sets `layers` to the entry that is chosen, which it gives back for
 /// [`CHOSEN`]; `chosen` is the one before. With a `problem`, an i18n key, none can be chosen.
 pub(super) fn show(ui: &mut Ui, lang: &str, chosen: &str, listed: &Value, layers: &mut [Layer], problem: Option<&str>) -> Option<String> {

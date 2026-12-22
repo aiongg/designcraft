@@ -17,7 +17,7 @@ pub(crate) fn dialog(app: &mut DesignApp) -> Result<Dialog, String> {
     });
     let mut fields = placements::fields(app);
     fields.insert("layers".into(), layers.collect());
-    for key in ["comps", "problem", "approximate", "approximated"] {
+    for key in ["comps", "problem", "warnings", "approximate", "approximated"] {
         if let Some(told) = listed.get(key) {
             fields.insert(key.into(), told.clone());
         }
@@ -80,7 +80,7 @@ pub(super) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::graphic_import::option_tests::layered_pdf;
+    use super::super::graphic_import::option_tests::{layered_pdf, layered_psd};
     use super::super::{confirm as ok, table_layout_kit as kit};
     use super::*;
     use designcraft_engine::cmd::base64_encode;
@@ -124,6 +124,29 @@ mod tests {
         assert!(ok(app).unwrap_err().contains("changed"));
         assert!(!app.ui.dialog.as_ref().unwrap().s("status").is_empty(), "the dialog stays and says why");
         assert_eq!(hidden(app, both), ["Photo"]);
+    }
+
+    /// Of two layers with one name in a PSD, OK hides the one chosen, in one undo step; the other PSD the dialog was opened
+    /// for hides its own at the same place. A comp brings both back to what it shows.
+    #[test]
+    fn a_layer_of_a_psd_is_a_choice_of_its_own() {
+        let mut app = kit::app(1, false);
+        let ids = ["a.psd", "b.psd"].map(|name| place(&mut app, name, &layered_psd()));
+        app.run("selection.set", json!({"ids": ids})).unwrap();
+        kit::open(&mut app, "app.layerOptions");
+        let mut h = kit::harness(app);
+        kit::click(&mut h, CHECK, "Show layer Logo", 1);
+        let steps = kit::undo_steps(&h);
+        kit::click(&mut h, &[Role::Button], "OK", 0);
+        assert_eq!(kit::undo_steps(&h), steps + 1);
+        assert_eq!(ids.map(|id| hidden(h.state(), id)), [["Art/Logo"], ["Art/Logo"]]);
+
+        kit::open(h.state_mut(), "app.layerOptions");
+        kit::steps(&mut h, 3);
+        assert!(kit::picker_shows(&h, "Layer Comp", "Web"), "the layers show as that comp has them");
+        kit::pick(&mut h, "Layer Comp", "Print");
+        kit::click(&mut h, &[Role::Button], "OK", 0);
+        assert_eq!(ids.map(|id| hidden(h.state(), id)), [["Logo"], ["Logo"]]);
     }
 
     /// A graphic without layers gets the reason, not an empty dialog.

@@ -603,6 +603,9 @@ fn layer_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
         if layers.is_empty() && problem.is_none() {
             message(ui, &tr("This PDF has no layers."));
         }
+        for warning in d.fields.get("warnings").map(|told| layer_comps::warnings(told, lang)).unwrap_or_default() {
+            Text::new(warning).sizing(Sizing::FillWidth).show(ui);
+        }
         let comps = d.fields.get("comps").unwrap_or(&Value::Null);
         let comp = layer_comps::show(ui, lang, &d.s(layer_comps::CHOSEN), comps, &mut layers, problem);
         let changed = layer_list::show(ui, lang, &mut layers, problem) || comp.is_some();

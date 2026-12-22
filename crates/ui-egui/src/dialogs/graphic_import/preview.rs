@@ -446,3 +446,32 @@ fn arrow(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> bool {
         .show(ui)
         .clicked()
 }
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod tests {
+    use super::super::option_tests::layered_psd;
+    use super::*;
+    use std::sync::{Arc, mpsc};
+
+    /// A drawing that is told of a newer request, or of the dialog's end, gives no result, so nothing says that it failed;
+    /// the request that counts is drawn with its layers.
+    #[test]
+    fn a_newer_request_ends_a_drawing_without_a_failure() {
+        let source = Source::Bytes { name: "a.psd".into(), bytes: Arc::new(layered_psd()) };
+        let drawn = |own: u64, newest: u64| {
+            let (requests, waiting) = mpsc::channel();
+            let (done, results) = mpsc::channel();
+            let request = Request { page: 0, crop: None, options: ImportOptions::STORED, hidden: Some(vec!["Logo".into()]) };
+            requests.send((own, request)).unwrap();
+            drop(requests);
+            serve(&source, false, &waiting, &done, &AtomicU64::new(newest), || {});
+            results.try_recv().ok().map(|drawn: Drawn| drawn.picture.unwrap())
+        };
+        assert!(drawn(1, 2).is_none());
+        assert!(drawn(1, 0).is_none());
+        let (picture, left) = drawn(2, 2).unwrap().unwrap();
+        assert!(left.problem.is_none());
+        assert!(picture.pixels.iter().all(|pixel| pixel.b() > pixel.r()), "the blue layer under the hidden red one shows");
+    }
+}

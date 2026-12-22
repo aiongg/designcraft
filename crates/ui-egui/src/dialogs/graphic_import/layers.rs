@@ -121,7 +121,8 @@ pub(super) fn notes(d: &Dialog, left: &LeftOut, lang: &str) -> Vec<String> {
 /// What the tab says under and over its list, for reading out.
 pub(super) fn said(d: &Dialog, left: &LeftOut, lang: &str) -> String {
     let problem = d.fields.get("info").and_then(problem).map(|reason| tr(lang, reason).to_string());
-    problem.into_iter().chain(notes(d, left, lang)).collect::<Vec<_>>().join(" ")
+    let warnings = d.fields.get("info").map(|info| layer_comps::warnings(&info["warnings"], lang)).unwrap_or_default();
+    warnings.into_iter().chain(problem).chain(notes(d, left, lang)).collect::<Vec<_>>().join(" ")
 }
 
 /// The tab; `notes` say what the preview leaves out.
@@ -131,6 +132,9 @@ pub(super) fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, notes: &[St
         let mut layers = layers(d);
         let info = d.fields.get("info").unwrap_or(&Value::Null);
         let problem = problem(info);
+        for warning in layer_comps::warnings(&info["warnings"], &lang) {
+            line(ui, &warning);
+        }
         let comp = layer_comps::show(ui, &lang, &d.s(layer_comps::CHOSEN), &info["comps"], &mut layers, problem);
         let changed = layer_list::show(ui, &lang, &mut layers, problem);
         if changed || comp.is_some() {
