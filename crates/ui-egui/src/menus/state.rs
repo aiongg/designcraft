@@ -36,6 +36,10 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if matches!(id, "links.editOriginal" | "links.reveal") {
         return Some(app.services.open_path.is_some() && app.session.active().is_some());
     }
+    // The command also takes a path by its id; the menu puts type on the one that is selected.
+    if id == "type.onPath" {
+        return Some(app.session.active().is_some_and(|st| matches!(st.selection.items[..], [id] if st.doc.refuses_path_type(id).is_none())));
+    }
     if id == "app.storyEditorTable" {
         return Some(crate::story_editor::visible(app));
     }

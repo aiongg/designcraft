@@ -8,11 +8,17 @@ use designcraft_tools::path_marks::{PathMark, PathMarks, Placing};
 use serde_json::{Value, json};
 
 use super::{CommandSpec, bad, cmd, has_doc, id_param, point_param, text_param};
-use crate::{Result, Session};
+use crate::{EngineError, Result, Session};
 
 const ON_PATH: &str = "type.onPath";
 const OPTIONS: &str = "type.pathOptions";
-const NOT_PATH_TYPE: &str = "not type on a path";
+/// Why a command finds no type on a path: nothing is selected, or none of what is selected is.
+pub const NOTHING_SELECTED: &str = "Select type on a path first.";
+pub const NOT_PATH_TYPE: &str = "This is not type on a path.";
+
+fn not_path_type() -> EngineError {
+    EngineError::Other(NOT_PATH_TYPE.into())
+}
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -109,7 +115,7 @@ fn on_path(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.edit(|d, sel| {
         if let Some(reason) = d.refuses_path_type(id) {
-            return Err(bad(ON_PATH, reason));
+            return Err(EngineError::Other(reason.into()));
         }
         let warp = d.path_type_warp(d.item(id).ok_or(designcraft_doc::DocError::NoItem(id))?, &pt);
         move_brackets(&mut pt, &warp, start, end);
@@ -135,7 +141,7 @@ fn is_path_type(d: &Document, id: ItemId) -> bool {
 
 /// The type on a path the command is about: `id`, else the selected ones, else the one with the
 /// caret in it.
-fn targets(s: &Session, p: &Value, cmd: &str) -> Result<Vec<ItemId>> {
+fn targets(s: &Session, p: &Value) -> Result<Vec<ItemId>> {
     let st = s.doc()?;
     let on_paths = |ids: &[ItemId]| ids.iter().copied().filter(|id| is_path_type(&st.doc, *id)).collect::<Vec<_>>();
     let found = match id_param(p, "id") {
@@ -145,19 +151,19 @@ fn targets(s: &Session, p: &Value, cmd: &str) -> Result<Vec<ItemId>> {
         }
         None if !st.selection.items.is_empty() => on_paths(&st.selection.items),
         None => {
-            let frame = designcraft_tools::caret_frame(&st.doc, &s.cache, &st.selection).ok_or_else(|| bad(cmd, "select type on a path"))?;
+            let frame = designcraft_tools::caret_frame(&st.doc, &s.cache, &st.selection).ok_or_else(|| EngineError::Other(NOTHING_SELECTED.into()))?;
             on_paths(&[frame])
         }
     };
-    if found.is_empty() { Err(bad(cmd, NOT_PATH_TYPE)) } else { Ok(found) }
+    if found.is_empty() { Err(not_path_type()) } else { Ok(found) }
 }
 
 fn path_options(s: &mut Session, p: &Value) -> Result<Value> {
-    let ids = targets(s, p, OPTIONS)?;
+    let ids = targets(s, p)?;
     if p.get("delete").and_then(Value::as_bool).unwrap_or(false) {
         return delete_type(s, ids);
     }
-    let Some(&id) = ids.first() else { return Err(bad(OPTIONS, NOT_PATH_TYPE)) };
+    let Some(&id) = ids.first() else { return Err(not_path_type()) };
     let align = align_param(p, OPTIONS)?;
     let start = p.get("start").and_then(Value::as_f64).filter(|v| v.is_finite());
     let end = end_param(p, OPTIONS)?;
@@ -166,7 +172,7 @@ fn path_options(s: &mut Session, p: &Value) -> Result<Value> {
         let wraps = d.wraps_type_on_paths();
         let it = d.item_mut(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
         let warp = PathWarp::new(&it.path.to_bezpath(), false).wrapping(wraps);
-        let Some(pt) = it.text_frame_mut().and_then(|tf| tf.options.path.as_mut()) else { return Err(bad(OPTIONS, NOT_PATH_TYPE)) };
+        let Some(pt) = it.text_frame_mut().and_then(|tf| tf.options.path.as_mut()) else { return Err(not_path_type()) };
         move_brackets(pt, &warp, start, end);
         if let Some(v) = flip {
             pt.flip = v;
@@ -183,7 +189,7 @@ fn delete_type(s: &mut Session, ids: Vec<ItemId>) -> Result<Value> {
     s.edit(|d, sel| {
         let locked = |id: &ItemId| d.item(*id).is_some_and(|it| it.locked || d.layer(it.layer).is_some_and(|l| l.locked));
         if ids.iter().any(locked) {
-            return Err(bad(OPTIONS, "This object is locked."));
+            return Err(EngineError::Other("This object is locked.".into()));
         }
         for id in &ids {
             d.delete_type_from_path(*id)?;
@@ -217,7 +223,7 @@ fn path_place(s: &mut Session, p: &Value) -> Result<Value> {
     let (it, xf) = on_spread(d, id).ok_or(designcraft_doc::DocError::NoItem(id))?;
     let measured = PathWarp::new(&it.path.to_bezpath(), false).length();
     if xf.determinant().abs() < 1e-12 || !(measured.is_finite() && measured > 0.0) {
-        return Err(bad(ID, "The path has no length."));
+        return Err(EngineError::Other("The path has no length.".into()));
     }
     let inverse = xf.inverse();
     let mut placing = Placing::at(d, it, inverse * from);
@@ -230,11 +236,11 @@ fn path_place(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn path_marks(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "type.pathMarks";
-    let ids = targets(s, p, ID)?;
+    let ids = targets(s, p)?;
     let zoom = p.get("zoom").and_then(Value::as_f64).filter(|z| z.is_finite() && *z > 0.0).unwrap_or(1.0);
     let d = &s.doc()?.doc;
     let marks = ids.first().and_then(|id| on_spread(d, *id)).and_then(|(it, xf)| PathMarks::of(d, it, xf, zoom));
-    let marks = marks.ok_or_else(|| bad(ID, NOT_PATH_TYPE))?;
+    let marks = marks.ok_or_else(not_path_type)?;
     let at = |mark: PathMark| marks.point(mark).map(|Point { x, y }| [x, y]);
     let stretch = marks.stretch();
     Ok(json!({

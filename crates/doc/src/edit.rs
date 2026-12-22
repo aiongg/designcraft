@@ -514,17 +514,16 @@ impl Document {
         Ok(())
     }
 
-    /// Can a user thread `from` → `to`? Both are text frames, type on a path or empty objects of
-    /// one path (an open one gets the text on it), on
-    /// document spreads or on the same parent spread, not in one story already, and no frame
-    /// threads into `to` yet. [`Document::thread`] itself is less strict (import and autoflow).
+    /// Can a user thread `from` → `to`? Both are text frames, type on a path or empty objects of one
+    /// path (an open one gets the text on it), on document spreads or on the same parent spread, not in
+    /// one story already, and no frame threads into `to` yet. [`Document::thread`] itself is less strict (import and autoflow).
     pub fn check_thread(&self, from: ItemId, to: ItemId) -> Result<()> {
         if from == to {
             return Err(DocError::Invalid("cannot thread a frame to itself".into()));
         }
         for id in [from, to] {
             let it = self.item(id).ok_or(DocError::NoItem(id))?;
-            if !matches!(it.content, Content::Text(_) | Content::Unassigned) || it.is_group() {
+            if !matches!(it.content, Content::Text(_) | Content::Unassigned) {
                 return Err(DocError::Invalid(format!("{id} is not a text frame or an empty frame")));
             }
             if matches!(it.content, Content::Unassigned) && it.path.subpaths.len() > 1 {

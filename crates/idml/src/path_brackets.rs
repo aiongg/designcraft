@@ -6,6 +6,9 @@ use designcraft_doc::{Document, Item, PathType};
 use designcraft_geom::PathData;
 use designcraft_geom::warp::PathWarp;
 
+/// How far apart two measurements of one path's length may be: another app measures curves its own way.
+const LENGTH_EPS: f64 = 0.01;
+
 /// `craft_idml::value::num` rounds numbers to this.
 const STEP: f64 = 1e-9;
 
@@ -37,9 +40,10 @@ pub(crate) fn write(doc: &Document, it: &Item, pt: &PathType) -> (f64, f64) {
             (at * STEP, (at - 1.0) * STEP)
         };
     }
-    // Read back, flipped type on a closed path from 0 to 0 or to the path's length is the whole loop.
-    if pt.flip && steps(start) <= 0.0 && steps(start) == steps(end) {
-        return (len, len);
+    // Read back, flipped type on a closed path that starts at 0 and ends at 0 or the path's length is
+    // the whole loop. The first anchor is the path's length too, so any other type starts there.
+    if pt.flip && warp.is_closed() && steps(start) <= 0.0 {
+        return (len, if steps(end) <= 0.0 { len } else { end });
     }
     (start, end)
 }
@@ -55,7 +59,7 @@ pub(crate) fn read(start: Option<f64>, end: Option<f64>, flip: bool, path: &Path
 
 fn read_open(start: Option<f64>, end: Option<f64>, flip: bool, len: f64) -> (f64, Option<f64>) {
     // At (or past) the path's length it is the path's end: no end bracket.
-    let short_of_end = |e: &f64| *e < len - 0.01;
+    let short_of_end = |e: &f64| *e < len - LENGTH_EPS;
     // Flipped type runs down the numbers, so its end is the lower one. The other way round the
     // file is an old export of this app, which wrote its own distances.
     let own = matches!((start, end), (Some(s), Some(e)) if s < e);
@@ -70,8 +74,10 @@ fn read_closed(start: Option<f64>, end: Option<f64>, flip: bool, len: f64) -> (f
     let run = |s: f64| if flip { (len - s).max(0.0) } else { s.min(len) };
     let (from, to) = (start.map_or(0.0, run), end.map_or(len, run));
     // The first anchor is both ends of the path. Flipped type that starts there goes round from 0.
-    let from = if flip && from >= len && start.is_some_and(|s| s <= 0.0) { 0.0 } else { from };
-    let flipped_loop = flip && from <= 0.0 && start.is_some_and(|s| s <= 0.0) && (to <= 0.0 || to >= len);
-    let whole_loop = flipped_loop || (from <= 0.0 && to >= len) || (to < from && from - to <= 2.0 * STEP);
+    let from_first = start.is_some_and(|s| s <= 0.0);
+    let from = if flip && from_first { 0.0 } else { from };
+    let to_the_end = from <= 0.0 && to >= len - LENGTH_EPS;
+    let flipped_loop = flip && from_first && to <= LENGTH_EPS;
+    let whole_loop = to_the_end || flipped_loop || (to < from && from - to <= 2.0 * STEP);
     (from, (!whole_loop).then_some(to))
 }

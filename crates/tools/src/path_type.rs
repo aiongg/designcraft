@@ -5,7 +5,7 @@ use designcraft_doc::ItemId;
 use designcraft_geom::{Affine, Point};
 use serde_json::json;
 
-use crate::path_marks::Placing;
+use crate::path_marks::{Placing, placed_message};
 use crate::text::TypeTool;
 use crate::{Action, Cursor, Mods, Overlay, PointerEvent, PointerKind, Tool, ToolContext, ToolKey};
 
@@ -77,18 +77,11 @@ impl Press {
 
     fn release(self, cx: &ToolContext) -> Vec<Action> {
         let (start, end) = self.placing.span();
-        let covered = self.placing.stretch();
-        let measure = |v: f64| designcraft_geom::format_measure(v, cx.doc.settings.horizontal_units);
-        let said = if covered.whole_loop {
-            Action::Status("Type on a path placed all the way round from {start}.".into(), json!({"start": measure(covered.start)}))
-        } else {
-            let values = json!({"start": measure(covered.start), "end": measure(covered.end)});
-            Action::Status("Type on a path placed from {start} to {end}.".into(), values)
-        };
+        let (said, values) = placed_message(cx.doc, &self.placing.stretch());
         vec![
             Action::Exec("type.onPath".into(), json!({"id": self.id.0, "start": start, "end": end})),
             Action::SwitchTool("type".into()),
-            said,
+            Action::Status(said, values),
         ]
     }
 }

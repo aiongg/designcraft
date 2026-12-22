@@ -307,6 +307,7 @@ const COMPOSITION_CHANGES: &[&str] = &[
     "where lines may break at a zero-width space",
     "default tab stops follow the unit of the horizontal ruler",
     "tab stops of right-to-left paragraphs count from the right edge of the column",
+    "type on a path is one line of whole words, and on a closed path it can run over the first point",
 ];
 
 /// The hint under "Use current composition rules", naming `changes`.

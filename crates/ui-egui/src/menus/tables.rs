@@ -190,6 +190,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "<",
             "-",
             ">Type on a Path",
+            "cmd:type.onPath",
             "cmd:type.pathOptions",
             "cmd:type.pathOptions|Delete Type from Path|{\"delete\": true}",
             "<",

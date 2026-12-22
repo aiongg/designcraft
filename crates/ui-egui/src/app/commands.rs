@@ -139,6 +139,8 @@ impl DesignApp {
                     "This document uses earlier composition rules; the break takes effect after Document Setup › Use current composition rules.";
                 self.status_announced(crate::i18n::tr(&self.ui.language, said).to_owned());
             }
+            Ok(_) if id == "type.onPath" => self.path_type_notice(),
+            Ok(v) if id == "type.pathOptions" && v["deleted"] == true => self.path_type_deleted_notice(v),
             Ok(v) => self.row_start_notice(id, v),
         }
         self.note_dropped_actions(&r, status_before);
@@ -239,18 +241,19 @@ impl DesignApp {
     /// The status text of refused command `id`, which some also say in the live region.
     fn refusal_notice(&mut self, id: &str, e: &str) {
         let story_step = id.starts_with("select.") && id.ends_with("FrameInStory");
-        // A refused break and the refusal at the end of a story (without the command's id) are said in the
-        // user's language.
+        let path_type = matches!(id, "type.onPath" | "type.pathOptions");
+        // A refused break, refused type on a path and the refusal at the end of a story (without the command's
+        // id) are said in the user's language.
         let said = match e.strip_prefix(id).and_then(|e| e.strip_prefix(": ")).filter(|_| story_step) {
             Some(why) => crate::i18n::tr(&self.ui.language, why),
-            None if id == "text.insertBreak" => crate::i18n::tr(&self.ui.language, e),
+            None if path_type || id == "text.insertBreak" => crate::i18n::tr(&self.ui.language, e),
             None => e,
         };
         self.status(said.to_owned());
         // A refused paste happens away from the keyboard focus: say it aloud too. A refused break leaves
-        // the text and the caret as they were, and at the end of a story the selection stays, so nothing
-        // else tells of those.
-        if story_step || matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg" | "text.insertBreak") {
+        // the text and the caret as they were, and at the end of a story and on a path without type the
+        // selection stays, so nothing else tells of those.
+        if story_step || path_type || matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg" | "text.insertBreak") {
             self.ui.status_announce = Some(self.ui.status.clone());
         }
     }
@@ -279,6 +282,31 @@ impl DesignApp {
         let pages = designcraft_doc::page_range::format_page_range(&st.doc, &pages, designcraft_doc::page_range::PageNumbering::Absolute);
         let text = crate::i18n::tr(&self.ui.language, "Primary frame missing on the new parent: pages {pages}.").replace("{pages}", &pages);
         self.status_announced(text);
+    }
+
+    /// Says which stretch of the path the type that was just put on it has.
+    fn path_type_notice(&mut self) {
+        let Some(st) = self.session.active() else { return };
+        let frame = st.selection.text.and_then(|t| t.frame).and_then(|id| st.doc.item(id));
+        let Some((_, covered)) = frame.and_then(|it| st.doc.path_type_stretch(it)) else { return };
+        let (text, values) = designcraft_tools::path_marks::placed_message(&st.doc, &covered);
+        self.say(&text, &values);
+    }
+
+    /// Says how many objects Delete Type from Path took the type off, and how to show a path that has
+    /// neither a fill nor a stroke.
+    fn path_type_deleted_notice(&mut self, result: &Value) {
+        let lang = &self.ui.language;
+        let count = result["objects"].as_array().map_or(0, Vec::len).to_string();
+        let deleted = crate::i18n::tr(lang, "Delete Type from Path: objects changed: {count}.").replace("{count}", &count);
+        let said = if result["invisible"].as_u64().is_some_and(|n| n > 0) {
+            let hidden = crate::i18n::tr(lang, "The path has no fill or stroke. Press {key} to show it.");
+            let key = crate::menus::shortcut_of(self, "color.defaultFillStroke").unwrap_or_else(|| "D".into());
+            format!("{deleted} {}", hidden.replace("{key}", &key))
+        } else {
+            deleted
+        };
+        self.status_announced(said);
     }
 
     /// Says that Type › Align to Grid turned the alignment on or off, and where it doesn't reach the text: the change is

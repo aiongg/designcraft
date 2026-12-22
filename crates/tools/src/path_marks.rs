@@ -5,6 +5,7 @@
 use designcraft_doc::{Document, Item, ItemId, PathType};
 use designcraft_geom::warp::{PathWarp, Stretch};
 use designcraft_geom::{Affine, BezPath, Point, Vec2};
+use serde_json::{Value, json};
 
 use crate::thread::PORT_SIZE_PX;
 use crate::{Overlay, OverlayRole, ToolContext};
@@ -160,6 +161,16 @@ pub(crate) fn overlays(cx: &ToolContext, id: ItemId) -> Vec<Overlay> {
 
 fn layer_role(cx: &ToolContext, id: ItemId) -> OverlayRole {
     cx.doc.item(id).and_then(|it| cx.doc.layer(it.layer)).map_or(OverlayRole::ObjectDefault, |l| OverlayRole::Layer(l.color))
+}
+
+/// What to say when type was put on the stretch `covered` of a path: the
+/// [`Action::Status`](crate::Action::Status) text and its values.
+pub fn placed_message(doc: &Document, covered: &Stretch) -> (String, Value) {
+    let measure = |v: f64| designcraft_geom::format_measure(v, doc.settings.horizontal_units);
+    if covered.whole_loop {
+        return ("Type on a path placed all the way round from {start}.".into(), json!({"start": measure(covered.start)}));
+    }
+    ("Type on a path placed from {start} to {end}.".into(), json!({"start": measure(covered.start), "end": measure(covered.end)}))
 }
 
 /// A path that is getting type: the press on it and how far along it the pointer has gone since.

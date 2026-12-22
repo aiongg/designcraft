@@ -26,6 +26,16 @@ fn transform_dialog_of(tool: &str) -> Option<&'static str> {
     }
 }
 
+/// Type on a Path Options for the selected type on a path; without one the status line says what is missing.
+fn path_type_options(app: &mut DesignApp) {
+    if app.session.execute("type.pathMarks", &json!({})).is_ok() {
+        crate::menus::activate(app, "type.pathOptions", &Value::Null);
+    } else {
+        let said = crate::i18n::tr(&app.ui.language, designcraft_engine::cmd::path_type::NOTHING_SELECTED).to_owned();
+        app.status_announced(said);
+    }
+}
+
 /// The View command a double-clicked navigation tool runs, as in InDesign: Zoom shows the document at Actual Size, Hand
 /// fits the spread in the window.
 fn view_command_of(tool: &str) -> Option<&'static str> {
@@ -164,7 +174,7 @@ pub(crate) fn tool_catalog(lang: &str, keymap: &craft_keymap::Keymap) -> Option<
 /// fill and stroke pair, Formatting affects container or text, the apply buttons, View Options and the Screen Mode.
 /// The same commands, tool state and dialogs as the native panel.
 mod framework {
-    use super::{VIEW_OPTIONS, transform_dialog_of, view_command_of};
+    use super::{VIEW_OPTIONS, path_type_options, transform_dialog_of, view_command_of};
     use crate::DesignApp;
     use crate::framework_transform::{self as kit, MenuRow};
     use crate::theme::Tokens;
@@ -295,7 +305,8 @@ mod framework {
                         app.select_tool(all[usize::from(at)].id);
                     }
                     // A double click: Polygon Settings for a polygon tool, a transform tool's Object › Transform dialog,
-                    // Actual Size for the Zoom tool and Fit Spread in Window for the Hand tool.
+                    // Type on a Path Options for its tool, Actual Size for the Zoom tool and Fit Spread in Window for the
+                    // Hand tool.
                     if let Some(at) = out.double_clicked {
                         let id = all[usize::from(at)].id;
                         if let Some(cmd) = view_command_of(id) {
@@ -307,6 +318,9 @@ mod framework {
                         }
                         if let Some(cmd) = transform_dialog_of(id) {
                             crate::menus::activate(app, cmd, &Value::Null);
+                        }
+                        if id == "typeOnPath" {
+                            path_type_options(app);
                         }
                     }
                 });

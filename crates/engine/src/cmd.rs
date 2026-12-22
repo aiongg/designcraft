@@ -67,7 +67,7 @@ pub mod params;
 mod paste_image;
 mod paste_svg;
 pub(crate) mod paste_swatches;
-mod path_type;
+pub mod path_type;
 pub(crate) mod paths;
 mod pdflayers;
 mod place_text;
