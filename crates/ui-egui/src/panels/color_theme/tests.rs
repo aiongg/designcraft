@@ -37,6 +37,7 @@ fn selected(h: &Harness<'_, DesignApp>) -> Vec<(Option<String>, String)> {
 }
 
 /// The theme goes to the swatches as a group with the name in the field, selected there; the same name again is numbered.
+/// A typed name is kept while the theme is varied.
 #[test]
 fn a_theme_added_to_the_swatches_is_selected_there() {
     let mut h = panel(with_theme("triad"));
@@ -49,6 +50,10 @@ fn a_theme_added_to_the_swatches_is_selected_there() {
         assert_eq!(selected(&h), rows);
     }
     assert_eq!((kit::undo_steps(&h), groups(&h).len()), (steps + 2, had + 2));
+    kit::type_and_commit(&mut h, "Name", 0, "Sunset");
+    kit::pick(&mut h, "Variations", "Dark");
+    kit::click(&mut h, BUTTON, "Add This Theme to Swatches", 0);
+    assert_eq!(groups(&h).pop().unwrap().0, "Sunset");
 }
 
 /// A chip is chosen by a click and by the arrow keys; Escape on it clears the theme.
