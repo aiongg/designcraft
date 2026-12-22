@@ -133,15 +133,7 @@ impl DesignApp {
             }
             Ok(v) if id == "layout.pages.applyParent" => self.unflowed_notice(v),
             Ok(v) if id == "type.toggleGridAlign" => self.grid_align_notice(v),
-            // The document keeps its earlier composition rules, which don't end a line there.
-            Ok(v) if id == "text.insertBreak" && v.get("notApplied").is_some() => {
-                let said =
-                    "This document uses earlier composition rules; the break takes effect after Document Setup › Use current composition rules.";
-                self.status_announced(crate::i18n::tr(&self.ui.language, said).to_owned());
-            }
-            Ok(_) if id == "type.onPath" => self.path_type_notice(),
-            Ok(v) if id == "type.pathOptions" && v["deleted"] == true => self.path_type_deleted_notice(v),
-            Ok(v) => self.row_start_notice(id, v),
+            Ok(v) => self.text_notice(id, v),
         }
         self.note_dropped_actions(&r, status_before);
         if r.is_ok() && matches!(id, "file.open" | "file.openIdml" | "file.openBytes") {
@@ -286,6 +278,21 @@ impl DesignApp {
         let pages = designcraft_doc::page_range::format_page_range(&st.doc, &pages, designcraft_doc::page_range::PageNumbering::Absolute);
         let text = crate::i18n::tr(&self.ui.language, "Primary frame missing on the new parent: pages {pages}.").replace("{pages}", &pages);
         self.status_announced(text);
+    }
+
+    /// Says what a text command did beyond the change on the page.
+    fn text_notice(&mut self, id: &str, result: &Value) {
+        match id {
+            // The document keeps its earlier composition rules, which don't end a line there.
+            "text.insertBreak" if result.get("notApplied").is_some() => {
+                let said =
+                    "This document uses earlier composition rules; the break takes effect after Document Setup › Use current composition rules.";
+                self.status_announced(crate::i18n::tr(&self.ui.language, said).to_owned());
+            }
+            "type.onPath" => self.path_type_notice(),
+            "type.pathOptions" if result["deleted"] == true => self.path_type_deleted_notice(result),
+            _ => self.row_start_notice(id, result),
+        }
     }
 
     /// Says which stretch of the path the type that was just put on it has.
