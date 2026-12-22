@@ -59,7 +59,6 @@ fn document_kinds(d: &Document) -> Kinds {
         ),
         (d.hyperlinks.iter().any(|h| anchored(&h.source)), "hyperlinks of anchored objects"),
         (d.spreads.iter().any(|s| s.hidden), "hidden spreads (they are written as shown)"),
-        (d.spreads.iter().any(|s| s.flatten.is_some()), "flattener settings of single spreads"),
         (d.spreads.iter().any(|s| hidden_on_one(s)), "parent items hidden on one page of a spread (they are hidden on all of it)"),
         (pages().any(|p| p.transition.is_some()), "page transitions"),
     ]

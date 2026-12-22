@@ -182,11 +182,11 @@ const _: fn(&Spread) = |v| {
         pages: _,
         items: _,
         parent: _,
+        flatten: _,
         // Written and read back; the comparison says nothing about them.
         allow_shuffle: _,
         // Not written; the losses name them.
         hidden: _,
-        flatten: _,
         // Nothing to lose.
         id: _, // given anew
     } = v;
