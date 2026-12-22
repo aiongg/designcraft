@@ -340,7 +340,7 @@ mod framework {
                 0 => {
                     painter.rect_filled(chip, 0.0, if self.last { Color32::from_rgb(self.r, self.g, self.b) } else { Color32::BLACK });
                 }
-                1 => crate::widgets::paint_chip(painter, chip, None, Some((Color32::WHITE, Color32::BLACK))),
+                1 => crate::widgets::paint_chip(painter, chip, None, crate::widgets::ChipGradient::of(&designcraft_color::Gradient::default())),
                 _ => crate::widgets::paint_chip(painter, chip, None, None),
             }
         }

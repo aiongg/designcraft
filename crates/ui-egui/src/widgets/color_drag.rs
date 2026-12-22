@@ -287,16 +287,10 @@ pub fn paint_chip_at_pointer(app: &DesignApp, ctx: &egui::Context) {
     let Some((drag, at)) = craft_ui_widgets::runtime::drag::dragging::<ColorDrag>(ctx) else { return };
     // The swatch's name belongs to the document it was dragged from.
     let Some(doc) = drag.source_doc(app) else { return };
-    let color32 = |c: Color| {
-        let [r, g, b, _] = c.to_rgba8(1.0);
-        egui::Color32::from_rgb(r, g, b)
-    };
     let (color, gradient) = match &drag.paint {
         DragPaint::Swatch(name) => super::swatch_colors(doc, name, drag.tint),
-        DragPaint::Colour(color) => (Some(color32(designcraft_color::swatch::apply_tint(*color, drag.tint))), None),
-        DragPaint::Gradient { gradient, .. } => {
-            (None, gradient.stops.first().zip(gradient.stops.last()).map(|(a, b)| (color32(a.color), color32(b.color))))
-        }
+        DragPaint::Colour(color) => (Some(super::opaque(designcraft_color::swatch::apply_tint(*color, drag.tint))), None),
+        DragPaint::Gradient { gradient, .. } => (None, super::ChipGradient::of(gradient)),
     };
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("colour drag chip")));
     let chip = Rect::from_min_size(at + vec2(12.0, 12.0), vec2(14.0, 14.0));

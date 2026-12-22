@@ -48,8 +48,8 @@ impl RowKey {
 /// What a swatch's row or tile shows.
 #[derive(Clone, Debug)]
 pub(super) struct SwatchRow {
-    /// The chip's colour, or a gradient's end colours.
-    pub(super) chip: (Option<Color32>, Option<(Color32, Color32)>),
+    /// The chip's colour, or a gradient's ramp.
+    pub(super) chip: (Option<Color32>, Option<crate::widgets::ChipGradient>),
     pub(super) marks: RowMarks,
     /// The mark in the chip's corner where no mark columns show.
     pub(super) corner: Option<Corner>,

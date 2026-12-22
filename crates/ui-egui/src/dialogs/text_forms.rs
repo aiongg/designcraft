@@ -336,7 +336,7 @@ pub(super) fn swatch_value(ui: &mut Ui, salt: &str, label: &str, menu: &Swatches
     let current = current.clone();
     let at = menu.options.iter().position(|(value, _)| *value == current);
     let entries: Vec<Entry<usize>> = menu.options.iter().enumerate().map(|(i, (_, caption))| Entry::new(i, caption.clone())).collect();
-    let chips: Vec<Option<(Option<egui::Color32>, Option<(egui::Color32, egui::Color32)>)>> = menu
+    let chips: Vec<Option<(Option<egui::Color32>, Option<crate::widgets::ChipGradient>)>> = menu
         .options
         .iter()
         .map(|(value, _)| {
