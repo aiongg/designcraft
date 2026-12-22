@@ -695,15 +695,14 @@ fn shown_pixels(
     let img = designcraft_render::Renderer::new().render(d, cache, &placed, size, view, &opts);
     // Premultiplied, over the paper (an image on the pasteboard has no page under it).
     let paper = d.resolve_color(designcraft_color::swatch::PAPER, 1.0).unwrap_or(designcraft_color::Color::WHITE).to_rgba8(1.0);
-    let shown = |px: &[u8]| match *px {
+    let shown = |px: &[u8; 4]| match *px {
         [_, _, _, 0] => None,
         [r, g, b, a] => {
             let over = |c: u8, p: u8| (u32::from(c) + u32::from(p) * (255 - u32::from(a)) / 255).min(255) as u8;
             Some(ScreenColor([over(r, paper[0]), over(g, paper[1]), over(b, paper[2])]))
         }
-        _ => None,
     };
-    img.pixels.chunks_exact(4).map(shown).collect()
+    img.pixels.as_chunks::<4>().0.iter().map(shown).collect()
 }
 
 enum SampleHit {
