@@ -240,8 +240,10 @@ struct CacheState {
     kinds: HashMap<&'static str, Box<dyn Any + Send>>,
 }
 
-/// A readable user preset: its name as stored and its settings, checked when `usable` (a preset
-/// that fails the kind's check keeps its settings as read and is never applied).
+/// A readable user preset: its name as stored and its settings, checked when `usable`. A preset
+/// that fails the kind's check, or whose file was given a name no user preset may take
+/// ([`user_name`]: the name means a built-in), keeps its settings as read, is not listed and is
+/// never applied; it can be renamed and deleted.
 struct Stored<T> {
     name: String,
     value: T,
@@ -267,7 +269,7 @@ fn stored<T: PresetKind>(s: &Session) -> Arc<Vec<Stored<T>>> {
         .filter_map(|name| {
             let read = folder.load(&name).ok()?;
             let mut value = read.clone();
-            let usable = value.check().is_ok();
+            let usable = value.check().is_ok() && user_name::<T>(&name).is_ok();
             Some(Stored { name, value: if usable { value } else { read }, usable })
         })
         .collect();
@@ -276,39 +278,55 @@ fn stored<T: PresetKind>(s: &Session) -> Arc<Vec<Stored<T>>> {
     list
 }
 
-// ---------- migration marker ----------
+// ---------- migration markers ----------
 
-/// The file beside the preset folders that says the legacy lists were migrated. Not `.json`, so no
-/// preset folder lists it; kept with the presets, not in prefs.json, which an older build rewrites
-/// without the keys it doesn't know.
-#[cfg(not(target_arch = "wasm32"))]
-const MIGRATED_FILE: &str = "legacy-migrated";
-/// The settings section that says the same for presets kept in settings.
-const MIGRATED_SECTION: &str = "presets_migrated";
+/// What says, beside the presets, that something an older build kept elsewhere was moved into the
+/// store: a file, or a settings section for presets kept in settings. Not `.json`, so no preset
+/// folder lists it; kept with the presets, not in prefs.json or ui.json, which an older build
+/// rewrites without the keys it doesn't know and another window writes as it last had them.
+struct Marker {
+    #[cfg(not(target_arch = "wasm32"))]
+    file: &'static str,
+    section: &'static str,
+}
 
-fn migrated(place: &Place) -> bool {
+/// The legacy preset lists were moved ([`migrate_legacy`]).
+const LISTS_MIGRATED: Marker = Marker {
+    #[cfg(not(target_arch = "wasm32"))]
+    file: "legacy-migrated",
+    section: "presets_migrated",
+};
+
+/// The default flattener preset of the interface preferences was read ([`adopt_legacy_default`]).
+const FLATTENER_MIGRATED: Marker = Marker {
+    #[cfg(not(target_arch = "wasm32"))]
+    file: "flattener-migrated",
+    section: "flattener_migrated",
+};
+
+fn marked(place: &Place, marker: &Marker) -> bool {
     match place {
         #[cfg(not(target_arch = "wasm32"))]
-        Place::Folder(dir) => dir.as_ref().is_some_and(|d| d.join(PRESETS_DIR).join(MIGRATED_FILE).is_file()),
-        Place::Sections(store) => store.read(MIGRATED_SECTION).is_some(),
+        Place::Folder(dir) => dir.as_ref().is_some_and(|d| d.join(PRESETS_DIR).join(marker.file).is_file()),
+        Place::Sections(store) => store.read(marker.section).is_some(),
     }
 }
 
-fn mark_migrated(place: &Place) {
+fn mark(place: &Place, marker: &Marker) -> std::result::Result<(), String> {
     match place {
         #[cfg(not(target_arch = "wasm32"))]
         Place::Folder(dir) => {
-            let Some(dir) = dir else { return };
+            let Some(dir) = dir else { return Ok(()) };
             let dir = dir.join(PRESETS_DIR);
-            if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(MIGRATED_FILE), b"")) {
-                log::warn!("presets: could not record that the old preset lists were moved: {e}");
-            }
+            std::fs::create_dir_all(&dir)
+                .and_then(|()| std::fs::write(dir.join(marker.file), b""))
+                .map_err(|e| format!("could not write {}: {e}", marker.file))
         }
         Place::Sections(store) => {
             // A `toml::Table` from JSON, so the engine needs no toml dependency of its own.
-            if let Ok(table) = serde_json::from_value(serde_json::json!({"done": true})) {
-                store.write(MIGRATED_SECTION, table);
-            }
+            let table = serde_json::from_value(serde_json::json!({"done": true})).map_err(|e| e.to_string())?;
+            store.write(marker.section, table);
+            Ok(())
         }
     }
 }
@@ -730,7 +748,7 @@ impl<T: PresetKind> KindOps for Kind<T> {
 
     fn list(&self, s: &Session, with_settings: bool) -> Vec<Listed> {
         let stored = stored::<T>(s);
-        // A preset that fails the kind's check is hidden, as an unreadable file is.
+        // An unusable preset is hidden, as an unreadable file is.
         let user: Vec<&Stored<T>> = stored.iter().filter(|u| u.usable).collect();
         let default = s.preset_defaults.get(T::ID);
         let is_default = |n: &str| default.is_some_and(|d| same_name(d, n));
@@ -974,17 +992,42 @@ fn delete_user<T: PresetKind>(s: &mut Session, cmd: &str, names: &[String]) -> R
 /// failed write, or a record of moved entries that can't be read, leaves the entries not yet moved
 /// to the next start.
 pub fn migrate_legacy(s: &mut Session) {
-    if migrated(&s.preset_place) {
+    if marked(&s.preset_place, &LISTS_MIGRATED) {
         return;
     }
     let documents: Vec<Value> = s.prefs.document_presets.iter().filter_map(|p| serde_json::to_value(p).ok()).collect();
     let jobs: Vec<Value> = s.prefs.export_presets.iter().filter_map(|p| serde_json::to_value(p).ok()).collect();
     let documents_done = migrate_kind::<NewDocument>(s, &documents);
     let jobs_done = migrate_kind::<ExportJob>(s, &jobs);
-    if documents_done && jobs_done {
-        mark_migrated(&s.preset_place);
+    if documents_done
+        && jobs_done
+        && let Err(e) = mark(&s.preset_place, &LISTS_MIGRATED)
+    {
+        log::warn!("presets: could not record that the old preset lists were moved: {e}");
     }
     s.presets_changed();
+}
+
+/// Makes the built-in flattener preset `old` (id or name; any other value, such as an empty one,
+/// names none) the default flattener preset, unless one is set: the default an older build kept in
+/// the interface preferences. Done on the first start only, whatever it finds, so that a default
+/// cleared or changed since stays so whatever those preferences still hold. When that can't be
+/// recorded nothing is adopted, and the next start tries again.
+pub fn adopt_legacy_default(s: &mut Session, old: &str) -> std::result::Result<(), String> {
+    if marked(&s.preset_place, &FLATTENER_MIGRATED) {
+        return Ok(());
+    }
+    let adopted = match crate::flattener::builtin(old) {
+        Some((name, _)) => put_default(s, FlattenerSettings::ID, Some(name.to_owned()), |d| d.is_none())?,
+        None => false,
+    };
+    let recorded = mark(&s.preset_place, &FLATTENER_MIGRATED);
+    if recorded.is_err() && adopted {
+        // Kept, it would come back after the user cleared it.
+        put_default(s, FlattenerSettings::ID, None, |_| true)?;
+    }
+    s.presets_changed();
+    recorded
 }
 
 /// Whether every entry is in the folder, recorded in [`MOVED`], or can never be (its settings are refused). Each entry
