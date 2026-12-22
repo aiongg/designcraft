@@ -27,7 +27,7 @@ pub(crate) const ROW_LIMIT_COMMAND: &str = "app.preflightRowLimit";
 pub(crate) const REPORT_COMMAND: &str = "app.preflightSaveReport";
 pub(crate) const BEFORE_OUTPUT_COMMAND: &str = "app.preflightBeforeOutput";
 
-pub(crate) use list::{PanelState, check_now, dot, page_range, set_page_range};
+pub(crate) use list::{PanelState, check_now, checked_now, dot, page_range, set_page_range};
 
 /// Command `id` as the panel menu's row names it. The parameter tells the row from Quick Apply's pick of the same
 /// command, which Quick Apply runs itself; the commands don't read it.
@@ -397,7 +397,7 @@ mod ui_preflight_navigation_tests {
         key_event(h, key, false);
         idle(h, 3);
     }
-    /// Tab to the tree, then Down to the row.
+    /// Tab to the tree, which is one stop, then Down to the row.
     fn keys_to(h: &mut Harness<'_, DesignApp>, label: &str) {
         let mut came_by = Vec::new();
         let mut note = |h: &Harness<'_, DesignApp>| {
@@ -408,7 +408,8 @@ mod ui_preflight_navigation_tests {
             );
         };
         for _ in 0..12 {
-            if h.query_all_by_role(Role::TreeItem).any(|n| n.is_focused()) {
+            let list = h.get_by_role_and_label(Role::List, "Preflight issues").is_focused();
+            if list || h.query_all_by_role(Role::TreeItem).any(|n| n.is_focused()) {
                 break;
             }
             key(h, Key::Tab);

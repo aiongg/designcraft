@@ -126,6 +126,8 @@ fn alias(lang: &str, ui: &mut Ui, state: &mut State) {
     entries.extend(targets.iter().map(|name| (name.clone(), name.clone())));
     let help = if !ink.spot() {
         Some(tr("Only spot inks can print on another ink's plate."))
+    } else if state.now.all_to_process {
+        state.fixed_type(at).map(tr)
     } else if state.now.disable_aliases && state.edits[at].alias.is_some() {
         Some(tr("Alias not used"))
     } else {

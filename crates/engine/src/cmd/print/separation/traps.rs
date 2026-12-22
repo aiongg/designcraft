@@ -58,7 +58,7 @@ impl<'a> PageTraps<'a> {
             None => out.failed = Some("its trap preset can't be told".into()),
             Some(sheet) if sheet.traps(dpi) => match Photos::read(pdf, index, fallback.clone()) {
                 Ok(photos) => out.step = Some(BandTrapper::new(doc, sheet, photos)),
-                // Without knowing where its photos are, traps could land in them.
+                // Without knowing where its images are, traps could land in photos.
                 Err(e) => out.failed = Some(format!("its images can't be located: {e}")),
             },
             Some(_) => {}
@@ -79,7 +79,6 @@ impl<'a> PageTraps<'a> {
         let mut out = PageTrapped::default();
         out.warnings.extend(self.failed.as_ref().map(|why| format!("is not trapped: {why}")));
         let Some(sheet) = self.sheet else { return Ok(out) };
-        let photos = self.step.as_ref().is_some_and(BandTrapper::has_photos);
         let counts = self.step.map(BandTrapper::finish).transpose()?;
         for (at, area) in sheet.areas.iter().enumerate() {
             let abs = area.page.saturating_sub(1);
@@ -91,7 +90,6 @@ impl<'a> PageTraps<'a> {
                 row["traps"] = json!(count.traps);
                 row["thinSkipped"] = json!(count.thin_skipped);
                 row["imageEdgesSkipped"] = json!(count.image_edges_skipped);
-                row["photos"] = json!(photos);
             }
             if let Some(why) = self.failed.as_ref().filter(|_| effective.trapped()) {
                 row["reason"] = json!(why);
@@ -125,11 +123,6 @@ pub(in crate::cmd::print) fn job_warnings(pages: &[Value]) -> Vec<String> {
             out.push("Trapping: no printed page has a trap preset that makes traps at this resolution".to_owned());
         }
         return out;
-    }
-    let with_photos = trapped.iter().filter(|page| page["photos"] == true).count();
-    if with_photos > 0 {
-        let pages = if with_photos == 1 { "1 page".to_owned() } else { format!("{with_photos} pages") };
-        out.push(format!("Trapping: photos, their edges and text directly on them get no traps ({pages})"));
     }
     let none = |key: &str| trapped.iter().all(|page| page[key] == 0);
     let full_widths = trapped.iter().all(|page| page["widthPx"]["default"] != 0 && page["widthPx"]["black"] != 0);

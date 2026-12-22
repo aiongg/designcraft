@@ -75,6 +75,7 @@ mod place_text;
 pub mod preflight;
 pub mod prefs;
 mod prepress;
+pub use prepress::PlacedFiles;
 mod presets;
 mod print;
 pub use print::bitmap::{BITMAP_RESOLUTIONS as PRINT_BITMAP_RESOLUTIONS, DEFAULT_BITMAP_RESOLUTION as DEFAULT_PRINT_BITMAP_RESOLUTION};

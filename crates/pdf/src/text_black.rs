@@ -33,6 +33,7 @@ pub fn text_as_black(doc: &Document, cache: &Cache, black: Color) -> (Document, 
         locked: true,
         named: true,
         hidden: true,
+        overprint: false,
     });
     // Appearance of Black overprints 100% [Black] by the swatch's name, which the text loses.
     let overprints_black = doc.settings.overprint_black && matches!(black, Color::Cmyk { .. });
@@ -92,5 +93,6 @@ fn is_white(c: &Color) -> bool {
         Color::Rgb { r, g, b } => [r, g, b].iter().all(|v| *v >= 1.0 - WHITE_TOLERANCE),
         Color::Cmyk { c, m, y, k } => [c, m, y, k].iter().all(|v| *v <= WHITE_TOLERANCE),
         Color::Gray { k } => k <= WHITE_TOLERANCE,
+        Color::Lab { l, a, b } => l >= 100.0 * (1.0 - WHITE_TOLERANCE) && a.abs().max(b.abs()) <= 100.0 * WHITE_TOLERANCE,
     }
 }

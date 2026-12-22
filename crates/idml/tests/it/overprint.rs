@@ -15,7 +15,7 @@ use designcraft_idml::{ExportOptions, export_idml, export_idml_report, import_id
 /// The first story's part of an IDML package.
 fn story_xml(idml: &[u8]) -> craft_xml::El {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(idml)).unwrap();
-    let name = zip.file_names().find(|n| n.starts_with("Stories/")).unwrap().to_owned();
+    let name = zip.file_names().map(Result::unwrap).find(|n| n.starts_with("Stories/")).unwrap().into_owned();
     let mut bytes = Vec::new();
     zip.by_name(&name).unwrap().read_to_end(&mut bytes).unwrap();
     craft_xml::parse(&bytes).unwrap()

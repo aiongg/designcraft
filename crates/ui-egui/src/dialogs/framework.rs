@@ -51,6 +51,10 @@ pub(crate) struct Form {
     pub(crate) description: Option<fn(&DesignApp, &Dialog) -> String>,
 }
 
+/// A form sets this field to an `action` to accept the dialog by itself, with no click. It counts only in a frame in
+/// which the dialog isn't answered or closed, so Escape and Cancel go first.
+pub(crate) const AUTO_ANSWER: &str = "autoAnswer";
+
 impl Form {
     pub(crate) const fn new(show: fn(&mut DesignApp, &mut Ui, &mut Dialog) -> Option<bool>) -> Self {
         Form {
@@ -476,6 +480,10 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         d.fields.insert((*field).into(), serde_json::json!(true));
         ctx.request_repaint();
     }
+    let auto = d.fields.remove(AUTO_ANSWER).filter(|_| out.picked.is_none() && out.closed.is_none());
+    if let Some(action) = &auto {
+        d.fields.insert("action".into(), action.clone());
+    }
     app.ui.dialog = Some(d);
     let result = match (out.picked, from_form) {
         _ if !enabled => None,
@@ -483,6 +491,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         (Some(0), _) => Some(true),
         (Some(_), _) if picked_extra.is_some() => Some(true),
         _ if out.closed.is_some() => Some(false),
+        _ if auto.is_some() => Some(true),
         _ => None,
     };
     match result {

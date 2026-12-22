@@ -131,6 +131,7 @@ impl DesignApp {
             link_open: Default::default(),
             find_missing: None,
             preflight: crate::preflight_worker::State::default(),
+            placed_files: Default::default(),
             book_preflight: Default::default(),
             package: Default::default(),
             canvas_rect: None,

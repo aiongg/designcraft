@@ -383,13 +383,33 @@ fn show_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
             }
             None => show_plates(app, ui, si),
         }
+        if let Some(text) = app.canvas.separations.trap_note(si).and_then(|note| trap_text(&lang, note)) {
+            Stack::new().id_salt("separations_traps").fill_width().show(ui, |ui, _| note(ui, text.clone(), true));
+        }
     }
-    let foot = if on {
+    let traps = app.ui.separations.as_ref().is_some_and(|sep| sep.traps);
+    let foot = if traps {
+        "Traps show as separations printed with Trapping on have them; the ink percentages are without them. Emulsion, printer's marks and screens are not shown. Check them with a proof."
+    } else if on {
         "Trapping, emulsion, printer's marks and screens are not shown. Check them with a proof."
     } else {
         "Shows the plates the exported PDF prints."
     };
     Stack::new().id_salt("separations_foot").fill_width().show(ui, |ui, _| note(ui, tr(&lang, foot).to_owned(), false));
+}
+
+/// What the panel says while the traps chosen don't show.
+fn trap_text(lang: &str, note: &crate::separations::TrapNote) -> Option<String> {
+    use crate::separations::TrapNote;
+    Some(match note {
+        TrapNote::Shown => return None,
+        TrapNote::Waiting => tr(lang, "Making traps…").to_owned(),
+        TrapNote::ZoomIn => {
+            let side = designcraft_engine::separations::TRAP_VIEW_SIDE.to_string();
+            tr(lang, "Zoom in to see traps: the view must cover at most about {side} x {side} pt. The plates show without traps.").replace("{side}", &side)
+        }
+        TrapNote::Failed(why) => format!("{} {why}", tr(lang, "Warning:")),
+    })
 }
 
 /// The plate list of spread `si`: the process plates, all inks and each plate.
@@ -543,7 +563,7 @@ impl MenuState {
             on: app.ui.separations.is_some(),
             single_black: app.ui.separations_single_black,
             traps: app.ui.separations.as_ref().is_some_and(|sep| sep.traps),
-            no_traps: (!designcraft_engine::trapping::PREVIEWED).then(|| tr(&app.ui.language, crate::separations::NO_TRAPS)),
+            no_traps: (!designcraft_engine::trapping::AVAILABLE).then(|| tr(&app.ui.language, crate::separations::NO_TRAPS)),
         }
     }
 

@@ -6,12 +6,15 @@
 //! panning and redrawing reuse them. Separating runs on a background thread (native); while it
 //! runs the previous sheet of that spread stays on screen. On the web it runs on the UI thread
 //! at a lower resolution.
+//!
+//! With Show Traps the part of a spread in view is separated again, at a resolution traps show at, trapped, and drawn over
+//! the spread's plates. The panel lists and measures the whole spread's plates either way.
 
 use std::sync::Arc;
 
 use designcraft_doc::SpreadRef;
 use designcraft_engine::separations::{MAX_DPI, MIN_DPI, Overlay, Print, Sheet};
-use designcraft_geom::Point;
+use designcraft_geom::{Point, Rect};
 use designcraft_tools::CanvasLayout;
 use egui::{Color32, pos2};
 
@@ -36,12 +39,12 @@ pub struct Separations {
     /// doesn't print one ignores it.
     pub hidden: Vec<String>,
     /// Show Traps: the plates as they are after trapping. Off until chosen, and with the preview;
-    /// always off while [`designcraft_engine::trapping::PREVIEWED`] is false.
+    /// always off while [`designcraft_engine::trapping::AVAILABLE`] is false.
     pub traps: bool,
 }
 
 /// Why Show Traps can't be turned on, while that is so.
-pub(crate) const NO_TRAPS: &str = "This version doesn't show traps in the preview yet; they are made when separations print with Trapping on";
+pub(crate) const NO_TRAPS: &str = "The web version doesn't print separations, the only output that is trapped";
 
 /// The percentages Ink Limit and Rich Black start from when they are chosen: the last ones used.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -202,6 +205,27 @@ pub struct Key {
     pub print: Print,
     /// The color settings it was separated under ([`designcraft_color::cms::generation`]).
     pub cms: u64,
+    /// For Show Traps, the part of the spread that is separated and trapped; `None` for the whole spread without traps.
+    pub traps: Option<Rect>,
+}
+
+impl Key {
+    /// Whether `other` is the same kind of sheet of the same spread, of which only the newest is wanted.
+    fn replaces(&self, other: &Key) -> bool {
+        self.spread == other.spread && self.traps.is_some() == other.traps.is_some()
+    }
+}
+
+/// What the panel says of the traps of a spread.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum TrapNote {
+    /// They show in the view.
+    Shown,
+    /// They are being made.
+    Waiting,
+    /// The view is too large for them.
+    ZoomIn,
+    Failed(String),
 }
 
 struct Entry {
@@ -245,7 +269,7 @@ impl Worker {
                     // Of the jobs waiting, only the newest per spread matters.
                     let mut batch = vec![first];
                     while let Ok(next) = jobs.try_recv() {
-                        batch.retain(|j| j.key.spread != next.key.spread);
+                        batch.retain(|j| !next.key.replaces(&j.key));
                         batch.push(next);
                     }
                     for job in batch {
@@ -264,8 +288,13 @@ impl Worker {
 
 fn separate(job: Job) -> Done {
     let t0 = crate::now_ms();
-    let sheet =
-        designcraft_engine::separations::separate(&job.doc, &job.cache, job.key.spread, job.key.dpi, &job.key.print).map_err(|e| e.to_string());
+    use designcraft_engine::separations::{separate, separate_trapped};
+    let Key { spread, dpi, print, traps, .. } = &job.key;
+    let sheet = match traps {
+        Some(area) => separate_trapped(&job.doc, &job.cache, *spread, *area, *dpi, print),
+        None => separate(&job.doc, &job.cache, *spread, *dpi, print),
+    };
+    let sheet = sheet.map_err(|e| e.to_string());
     Done { key: job.key, sheet, ms: crate::now_ms() - t0 }
 }
 
@@ -283,7 +312,12 @@ pub(crate) struct Asked {
 /// The canvas's separated sheets.
 #[derive(Default)]
 pub struct Preview {
+    /// The whole spreads, without traps: what the panel lists and measures.
     entries: Vec<Entry>,
+    /// The parts in view with their traps, drawn over them.
+    trapped: Vec<Entry>,
+    /// What the panel says of the traps of each spread last drawn.
+    trap_notes: Vec<(usize, TrapNote)>,
     pending: Vec<Key>,
     /// The spreads the canvas last drew: every one keeps its sheet, so a visible sheet is never
     /// evicted only to be separated again next frame.
@@ -311,21 +345,22 @@ impl Preview {
     fn insert(&mut self, key: Key, sheet: Result<Arc<Sheet>, String>) {
         self.pending.retain(|k| *k != key);
         let frame = self.frame;
-        match self.entries.iter_mut().find(|e| e.key.spread == key.spread) {
+        let entries = if key.traps.is_some() { &mut self.trapped } else { &mut self.entries };
+        match entries.iter_mut().find(|e| e.key.spread == key.spread) {
             Some(e) => *e = Entry { key, sheet, texture: None, areas: None, used: frame },
-            None => self.entries.push(Entry { key, sheet, texture: None, areas: None, used: frame }),
+            None => entries.push(Entry { key, sheet, texture: None, areas: None, used: frame }),
         }
         let limit = self.visible.clamp(MAX_SHEETS, MAX_VISIBLE);
-        if self.entries.len() > limit {
-            self.entries.sort_by_key(|e| std::cmp::Reverse(e.used));
-            self.entries.truncate(limit);
+        if entries.len() > limit {
+            entries.sort_by_key(|e| std::cmp::Reverse(e.used));
+            entries.truncate(limit);
         }
     }
 
     /// Notes `key` as sent to the worker. The worker keeps only the newest waiting job of a
     /// spread and drops the rest unanswered, so an older key of the spread is no longer pending.
     fn queued(&mut self, key: Key) {
-        self.pending.retain(|k| k.spread != key.spread);
+        self.pending.retain(|k| !key.replaces(k));
         self.pending.push(key);
     }
 
@@ -348,7 +383,7 @@ impl Preview {
 
     /// Asks for `key` to be separated, unless it is already or is being.
     fn request(&mut self, ctx: &egui::Context, job: Job) {
-        if self.pending.contains(&job.key) || self.entries.iter().any(|e| e.key == job.key) {
+        if self.pending.contains(&job.key) || self.entries.iter().chain(&self.trapped).any(|e| e.key == job.key) {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -392,6 +427,11 @@ impl Preview {
         self.entries.iter().find(|e| e.key.spread == si).map(|e| &e.sheet)
     }
 
+    /// What to say of the traps of spread `si`, while they are chosen and the canvas draws it.
+    pub(crate) fn trap_note(&self, si: usize) -> Option<&TrapNote> {
+        self.trap_notes.iter().find(|(spread, _)| *spread == si).map(|(_, note)| note)
+    }
+
     /// How many areas `overlay` marks on spread `si`'s sheet, at most
     /// [`craft_prepress::MAX_REGIONS`]; `None` without a sheet or with nothing to mark.
     pub fn areas(&mut self, si: usize, overlay: Overlay) -> Option<usize> {
@@ -429,7 +469,7 @@ pub fn dpi_for(zoom: f64, ppp: f64) -> f32 {
 
 fn key(app: &DesignApp, si: usize, dpi: f32) -> Option<(Key, Job)> {
     let st = app.session.active()?;
-    let key = Key { uid: st.uid, revision: st.revision, spread: si, dpi, print: print_settings(app), cms: designcraft_color::cms::generation() };
+    let key = Key { uid: st.uid, revision: st.revision, spread: si, dpi, print: print_settings(app), cms: designcraft_color::cms::generation(), traps: None };
     Some((key.clone(), Job { key, doc: st.doc.clone(), cache: app.session.cache.clone() }))
 }
 
@@ -584,6 +624,8 @@ pub fn paint(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, 
     if app.ui.separations.is_none() && app.canvas.separations.asked.is_none() {
         // Off: free the plates.
         app.canvas.separations.entries.clear();
+        app.canvas.separations.trapped.clear();
+        app.canvas.separations.trap_notes.clear();
         return;
     }
     let single_black = app.ui.separations_single_black;
@@ -611,6 +653,10 @@ pub fn paint(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, 
     let spreads: Vec<usize> = visible.iter().map(|(si, _)| *si).collect();
     run_asked(app, ctx, &spreads);
     let Some(view) = app.ui.separations.clone() else { return };
+    if !view.traps {
+        app.canvas.separations.trapped.clear();
+    }
+    let mut notes = Vec::new();
     for (si, slot) in visible {
         let Some(sp) = doc.spreads.get(si) else { continue };
         if let Some(c) = hover {
@@ -624,36 +670,106 @@ pub fn paint(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, 
         }
         let Some(entry) = app.canvas.separations.entries.iter_mut().find(|e| e.key.spread == si) else { continue };
         entry.used = frame;
-        let Ok(sheet) = &entry.sheet else { continue };
-        let texture = match &entry.texture {
-            Some((v, black, tex)) if *v == view && *black == single_black => tex.clone(),
-            _ => {
-                let rgba = sheet.image(&sheet.shown(view.plate.as_deref(), &view.hidden), view.overlay(), single_black);
-                let size = [sheet.plates.width as usize, sheet.plates.height as usize];
-                if size[0] == 0 || size[1] == 0 || rgba.len() != size[0] * size[1] * 4 {
-                    continue;
-                }
-                let ci = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                let ci = crate::widgets::fit_texture(ci, ctx.input(|i| i.max_texture_side));
-                let tex = ctx.load_texture(format!("separations-{si}"), ci, egui::TextureOptions::LINEAR);
-                entry.texture = Some((view.clone(), single_black, tex.clone()));
-                tex
-            }
-        };
-        let a = sheet.area;
-        let corners = [
-            (Point::new(a.x0, a.y0), pos2(0.0, 0.0)),
-            (Point::new(a.x1, a.y0), pos2(1.0, 0.0)),
-            (Point::new(a.x1, a.y1), pos2(1.0, 1.0)),
-            (Point::new(a.x0, a.y1), pos2(0.0, 1.0)),
-        ];
-        let mut mesh = egui::Mesh::with_texture(texture.id());
-        for (c, uv) in corners {
-            mesh.vertices.push(egui::epaint::Vertex { pos: xf.to_screen(slot.xf * c), uv, color: Color32::WHITE });
+        draw(entry, ctx, painter, (xf, slot.xf), &view, single_black);
+        if view.traps {
+            let seen = (xf.to_canvas(screen.min), xf.to_canvas(screen.max));
+            let seen = slot.xf.inverse().transform_rect_bbox(Rect::from_points(seen.0, seen.1));
+            notes.push((si, show_traps(app, ctx, painter, (xf, slot.xf), &doc, (si, seen, xf.zoom * ppp), &view)));
         }
-        mesh.indices.extend([0, 1, 2, 0, 2, 3]);
-        painter.add(egui::Shape::mesh(mesh));
     }
+    if app.canvas.separations.trap_notes != notes {
+        app.canvas.separations.trap_notes = notes;
+        // The panel may have been drawn before the canvas.
+        ctx.request_repaint();
+    }
+}
+
+/// Draws the part of spread `si` in the view `seen` (in the spread, at this many pixels a point) with its traps over the spread's plates, and asks for it
+/// when it isn't separated yet.
+fn show_traps(
+    app: &mut DesignApp,
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    place: (&Xf, designcraft_geom::Affine),
+    doc: &designcraft_doc::Document,
+    (si, seen, pixels_per_point): (usize, Rect, f64),
+    view: &Separations,
+) -> TrapNote {
+    use designcraft_engine::separations::{TrapView, trap_view};
+    let area = match trap_view(doc, si, seen) {
+        TrapView::Area(area) => area,
+        TrapView::TooLarge => return TrapNote::ZoomIn,
+        TrapView::OffSheet => return TrapNote::Shown,
+    };
+    let Some((mut key, mut job)) = key(app, si, trap_dpi(pixels_per_point)) else { return TrapNote::Waiting };
+    key.traps = Some(area);
+    job.key = key.clone();
+    let single_black = app.ui.separations_single_black;
+    let preview = &mut app.canvas.separations;
+    preview.request(ctx, job);
+    let frame = preview.frame;
+    // Plates of the document as it is now: older ones would show traps where the artwork was. Those of another part of
+    // the spread, or another resolution, stay until the new ones are there.
+    let current = |k: &Key| k.uid == key.uid && k.revision == key.revision && k.spread == si && k.print == key.print && k.cms == key.cms;
+    let waiting = !preview.trapped.iter().any(|e| e.key == key);
+    let picked = view.plate.as_deref();
+    let known = |plates: Option<&Entry>, name: &str| plates.and_then(|e| e.sheet.as_ref().ok()).is_some_and(|sheet| sheet.named(name).is_some());
+    // A plate picked that has no ink in this part: the spread's own plate says so already.
+    let blank = picked.is_some_and(|name| {
+        known(preview.entries.iter().find(|e| e.key.spread == si), name) && !known(preview.trapped.iter().find(|e| current(&e.key)), name)
+    });
+    let Some(entry) = preview.trapped.iter_mut().find(|e| current(&e.key)) else { return TrapNote::Waiting };
+    entry.used = frame;
+    if let Err(e) = &entry.sheet {
+        return if waiting { TrapNote::Waiting } else { TrapNote::Failed(e.clone()) };
+    }
+    if !blank {
+        draw(entry, ctx, painter, place, view, single_black);
+    }
+    if waiting { TrapNote::Waiting } else { TrapNote::Shown }
+}
+
+/// The resolution traps are shown at in a view of `pixels_per_point`: in the steps of [`dpi_for`], from the least they need.
+fn trap_dpi(pixels_per_point: f64) -> f32 {
+    use designcraft_engine::separations::TRAP_DPI;
+    let step = pixels_per_point.max(1e-3).log2().ceil().exp2() * 72.0;
+    (step as f32).clamp(*TRAP_DPI.start(), *TRAP_DPI.end())
+}
+
+/// Draws the plates of `entry` as `view` shows them. `place` leads from the canvas to the screen and from the spread to the
+/// canvas.
+fn draw(entry: &mut Entry, ctx: &egui::Context, painter: &egui::Painter, place: (&Xf, designcraft_geom::Affine), view: &Separations, single_black: bool) {
+    let Ok(sheet) = &entry.sheet else { return };
+    let texture = match &entry.texture {
+        Some((v, black, tex)) if v == view && *black == single_black => tex.clone(),
+        _ => {
+            let rgba = sheet.image(&sheet.shown(view.plate.as_deref(), &view.hidden), view.overlay(), single_black);
+            let size = [sheet.plates.width as usize, sheet.plates.height as usize];
+            if size[0] == 0 || size[1] == 0 || rgba.len() != size[0] * size[1] * 4 {
+                return;
+            }
+            let ci = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+            let ci = crate::widgets::fit_texture(ci, ctx.input(|i| i.max_texture_side));
+            let name = if entry.key.traps.is_some() { "traps" } else { "separations" };
+            let tex = ctx.load_texture(format!("{name}-{}", entry.key.spread), ci, egui::TextureOptions::LINEAR);
+            entry.texture = Some((view.clone(), single_black, tex.clone()));
+            tex
+        }
+    };
+    let (xf, slot) = place;
+    let a = sheet.area;
+    let corners = [
+        (Point::new(a.x0, a.y0), pos2(0.0, 0.0)),
+        (Point::new(a.x1, a.y0), pos2(1.0, 0.0)),
+        (Point::new(a.x1, a.y1), pos2(1.0, 1.0)),
+        (Point::new(a.x0, a.y1), pos2(0.0, 1.0)),
+    ];
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    for (c, uv) in corners {
+        mesh.vertices.push(egui::epaint::Vertex { pos: xf.to_screen(slot * c), uv, color: Color32::WHITE });
+    }
+    mesh.indices.extend([0, 1, 2, 0, 2, 3]);
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 #[cfg(test)]
@@ -664,7 +780,7 @@ mod tests {
 
     #[test]
     fn every_visible_sheet_stays_and_a_superseded_job_is_not_pending() {
-        let key = |spread, dpi| super::Key { uid: 1, revision: 1, spread, dpi, print: Default::default(), cms: 0 };
+        let key = |spread, dpi| super::Key { uid: 1, revision: 1, spread, dpi, print: Default::default(), cms: 0, traps: None };
         let mut p = super::Preview { visible: 10, ..Default::default() };
         for si in 0..10 {
             p.insert(key(si, 72.0), Err("unseparated".into()));
@@ -678,6 +794,23 @@ mod tests {
         p.queued(key(3, 288.0));
         p.queued(key(4, 72.0));
         assert_eq!(p.pending.iter().map(|k| (k.spread, k.dpi)).collect::<Vec<_>>(), [(3, 288.0), (4, 72.0)]);
+    }
+
+    /// The traps of a part of a spread stand beside the spread's own plates: neither takes the other's place, waiting or
+    /// done, and plates of an older revision are not drawn over the artwork as it is now.
+    #[test]
+    fn trapped_parts_and_whole_spreads_are_kept_apart() {
+        let whole = super::Key { uid: 1, revision: 1, spread: 0, dpi: 72.0, print: Default::default(), cms: 0, traps: None };
+        let part = |x| super::Key { dpi: 600.0, traps: Some(designcraft_geom::Rect::new(x, 0.0, x + 96.0, 96.0)), ..whole.clone() };
+        let mut p = super::Preview::default();
+        p.queued(whole.clone());
+        p.queued(part(0.0));
+        p.queued(part(12.0));
+        assert_eq!(p.pending, [whole.clone(), part(12.0)]);
+        p.insert(whole.clone(), Err("whole".into()));
+        p.insert(part(12.0), Err("part".into()));
+        assert!(p.pending.is_empty() && p.trapped.len() == 1);
+        assert_eq!(p.sheet(0).unwrap().as_ref().unwrap_err(), "whole", "the panel reads the whole spread");
     }
 
     #[test]
@@ -957,7 +1090,7 @@ mod tests {
             app.run("view.separationsPlate5", json!({})).unwrap();
             crate::canvas::go_to_page(&mut app, page);
             canvas_frame(&mut app, &visible);
-            assert!(app.ui.status.contains("out of view"), "page {page}: {}", app.ui.status);
+            assert!(app.ui.status.contains("is not separated now"), "page {page}: {}", app.ui.status);
             crate::canvas::go_to_page(&mut app, 0);
             super::current_sheet(&mut app).unwrap();
             canvas_frame(&mut app, &[0]);

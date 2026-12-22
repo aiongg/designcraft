@@ -37,6 +37,11 @@ fn document() -> Session {
     .unwrap();
     frame(&mut s, 0, json!({"swatch": "Brand"}));
     frame(&mut s, 1, json!({"color": [10, 90, 220]}));
+    for (n, spot) in ["Gold", "METALLIC GOLD", "Silver"].into_iter().enumerate() {
+        let y = 500 + 60 * n;
+        let id = run(&mut s, "frame.create", json!({"rect": [40, y, 90, y + 50]}))["id"].clone();
+        run(&mut s, "object.fill", json!({"swatch": spot, "ids": [id]}));
+    }
     s
 }
 
@@ -168,6 +173,32 @@ fn finer_screens_need_a_higher_resolution() {
     for dpi in [json!(149), json!(2401), json!("NaN"), json!(1e300)] {
         assert!(s.execute("screen.rulings", &json!({"plateResolution": dpi})).is_err(), "{dpi}");
     }
+}
+
+/// A swatch library nothing uses is no output.
+#[test]
+fn the_check_counts_what_the_document_uses() {
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({}));
+    let gold = json!({"c": 0, "m": 30, "y": 90, "k": 10});
+    for name in ["Gold", "Gilt", "Brass"] {
+        run(&mut s, "swatch.create", json!({"name": name, "spot": true, "color": gold}));
+    }
+    run(&mut s, "ink.options", json!({"ink": "Brass", "toProcess": true}));
+    frame(&mut s, 0, json!({"swatch": "Gold"}));
+    assert!(note(&mut s, "spotDuplicate").is_none() && note(&mut s, "spotConverted").is_none(), "only Gold is used");
+    frame(&mut s, 1, json!({"swatch": "Gilt"}));
+    frame(&mut s, 2, json!({"swatch": "Brass"}));
+    assert_eq!(note(&mut s, "spotDuplicate").unwrap()["items"], json!([{"inks": ["Gold", "Gilt"]}]));
+    assert!(note(&mut s, "spotConverted").is_some());
+    // Nothing is painted in Foil, but Silver prints on its plate.
+    for (name, color) in [("Foil", &gold), ("Silver", &json!({"c": 0, "m": 0, "y": 0, "k": 40}))] {
+        run(&mut s, "swatch.create", json!({"name": name, "spot": true, "color": color}));
+    }
+    frame(&mut s, 3, json!({"swatch": "Silver"}));
+    assert_eq!(note(&mut s, "spotDuplicate").unwrap()["pairs"], 1);
+    run(&mut s, "ink.options", json!({"ink": "Silver", "alias": "Foil"}));
+    assert_eq!(note(&mut s, "spotDuplicate").unwrap()["pairs"], 3, "Gold, Gilt and Foil");
 }
 
 /// A 2 by 2 PNG of `pixels`.

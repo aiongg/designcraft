@@ -26,6 +26,8 @@ pub fn damage_with(old: &Document, new: &Document, cache: Option<&designcraft_co
     }
     if !Arc::ptr_eq(&old.styles, &new.styles)
         || old.swatches != new.swatches
+        // Overprint Preview shows Lab spots as the Ink Manager says.
+        || !old.inks.same_spot_colors(&new.inks)
         || old.layers != new.layers
         || old.settings != new.settings
         // Assigning a profile (without converting) changes how every colour displays.
@@ -270,6 +272,22 @@ mod tests {
         let dmg = damage(&old, &d).unwrap();
         assert!(dmg.iter().any(|(_, r)| r.contains(designcraft_geom::Point::new(100.0, 100.0))));
         assert!(dmg.iter().any(|(_, r)| r.contains(designcraft_geom::Point::new(350.0, 100.0))));
+    }
+
+    /// The Ink Manager's switch for Lab spots repaints the view, on and off; what changes only plates and output doesn't.
+    #[test]
+    fn of_the_ink_manager_only_the_lab_switch_damages_the_view() {
+        let old = Document::new(&NewDocument::default());
+        let mut lab = old.clone();
+        lab.inks.use_lab_for_spots = true;
+        assert!(damage(&old, &lab).is_none() && damage(&lab, &old).is_none());
+        let mut plates = old.clone();
+        plates.inks.all_to_process = true;
+        plates.inks.disable_aliases = true;
+        plates.inks.aliases.push(("Gold".into(), "Cyan".into()));
+        plates.inks.to_process.push("Gold".into());
+        plates.inks.set("Gold", |s| s.print = false);
+        assert_eq!(damage(&old, &plates), Some(vec![]));
     }
 
     #[test]

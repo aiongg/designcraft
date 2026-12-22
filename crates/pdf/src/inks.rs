@@ -69,11 +69,28 @@ fn spot_id(doc: &Document, set: &InkSet, name: &str) -> Option<InkId> {
 
 fn add_aliases(doc: &Document, set: &mut InkSet) {
     for (from, to) in &doc.inks.aliases {
-        let target = Process::from_name(to).map(InkId::process).or_else(|| spot_id(doc, set, to));
-        if let (Some(from), Some(to)) = (spot_id(doc, set, from), target) {
-            set.alias(from, to);
-        }
+        add_alias(doc, set, from, to);
     }
+}
+
+/// Aliases spot `from` to ink `to` in `set`; `false` when that would make a loop. An alias of or to an ink that is gone
+/// does nothing.
+fn add_alias(doc: &Document, set: &mut InkSet, from: &str, to: &str) -> bool {
+    let target = Process::from_name(to).map(InkId::process).or_else(|| spot_id(doc, set, to));
+    match (spot_id(doc, set, from), target) {
+        // A swatch named as a process ink is that ink, which has no alias.
+        (Some(from), Some(to)) if matches!(set.get(from), Some(Ink::Spot(_))) => set.alias(from, to),
+        _ => true,
+    }
+}
+
+/// Takes out the stored aliases that close a loop. No output follows them ([`ink_set`]) and [`ink_list`] doesn't show
+/// them, but each would take effect once another alias of its loop goes.
+pub fn drop_alias_loops(doc: &mut Document) {
+    let mut set = spot_set(doc);
+    let kept: Vec<bool> = doc.inks.aliases.iter().map(|(from, to)| add_alias(doc, &mut set, from, to)).collect();
+    let mut kept = kept.into_iter();
+    doc.inks.aliases.retain(|_| kept.next().unwrap_or(true));
 }
 
 /// How spot swatch `name` prints: the ink whose plate (or, converted, whose color) it takes

@@ -557,6 +557,20 @@ fn preflight_toggle_updates_panel_and_status_bar_and_skips_edits() {
     assert!(!h.get_by_role_and_label(Role::CheckBox, "On").is_focused());
 }
 
+/// Has Export PDF write into a folder of its own, and gives that folder and the file.
+#[cfg(not(target_arch = "wasm32"))]
+fn exports_to_a_folder(app: &mut crate::DesignApp) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("out.pdf");
+    let answer = pdf.clone();
+    app.services.write = Some(Box::new(|path: &str, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| e.to_string())));
+    app.answer_dialogs(move |request| match request {
+        craft_dialogs::Request::File(_) => craft_dialogs::Answer::Paths(vec![answer.clone()]),
+        craft_dialogs::Request::Message(_) => craft_dialogs::Answer::Cancelled,
+    });
+    (dir, pdf)
+}
+
 /// Export PDF confirmed before the worker has checked the document as it is: the alert says so and
 /// nothing is checked on the interface thread. The worker's answer lets a clean document go on to
 /// the export by itself and shows the errors of another; Continue doesn't wait for it.
@@ -571,14 +585,7 @@ fn the_alert_before_output_opens_while_the_document_is_checked() {
             app.run("selection.set", json!({"ids": [id]})).unwrap();
             app.run("edit.clear", json!({})).unwrap();
         }
-        let dir = tempfile::tempdir().unwrap();
-        let pdf = dir.path().join("out.pdf");
-        let answer = pdf.clone();
-        app.services.write = Some(Box::new(|path: &str, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| e.to_string())));
-        app.answer_dialogs(move |request| match request {
-            craft_dialogs::Request::File(_) => craft_dialogs::Answer::Paths(vec![answer.clone()]),
-            craft_dialogs::Request::Message(_) => craft_dialogs::Answer::Cancelled,
-        });
+        let (_dir, pdf) = exports_to_a_folder(&mut app);
         let (jobs, done) = stalled_worker(&mut app);
         crate::dialogs::open_pdf_export(&mut app);
         crate::dialogs::confirm(&mut app).unwrap();
@@ -613,14 +620,7 @@ fn the_alert_before_output_opens_while_the_document_is_checked() {
 #[test]
 fn another_documents_clean_check_does_not_start_the_held_output() {
     let (mut app, _) = overset_app();
-    let dir = tempfile::tempdir().unwrap();
-    let pdf = dir.path().join("out.pdf");
-    let answer = pdf.clone();
-    app.services.write = Some(Box::new(|path: &str, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| e.to_string())));
-    app.answer_dialogs(move |request| match request {
-        craft_dialogs::Request::File(_) => craft_dialogs::Answer::Paths(vec![answer.clone()]),
-        craft_dialogs::Request::Message(_) => craft_dialogs::Answer::Cancelled,
-    });
+    let (_dir, pdf) = exports_to_a_folder(&mut app);
     let (_jobs, _done) = stalled_worker(&mut app);
     crate::dialogs::open_pdf_export(&mut app);
     crate::dialogs::confirm(&mut app).unwrap();
@@ -633,4 +633,51 @@ fn another_documents_clean_check_does_not_start_the_held_output() {
     h.run_steps(4);
     h.state_mut().app.settle_dialogs();
     assert!(!pdf.exists(), "the document with the error was exported without its check");
+}
+
+/// Escape in the frame that brings a clean result closes the alert: nothing is output.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn escape_goes_before_the_output_that_starts_by_itself() {
+    let (mut app, id) = overset_app();
+    app.run("selection.set", json!({"ids": [id]})).unwrap();
+    app.run("edit.clear", json!({})).unwrap();
+    let (_dir, pdf) = exports_to_a_folder(&mut app);
+    let (jobs, done) = stalled_worker(&mut app);
+    crate::dialogs::open_pdf_export(&mut app);
+    crate::dialogs::confirm(&mut app).unwrap();
+    let mut h = test_window::open(app, vec2(1200.0, 700.0));
+    h.run_steps(4);
+    let job = jobs.try_recv().expect("the document is queued for a check");
+    done.send(super::check(&mut None, &mut super::LinkListChecks::default(), job)).unwrap();
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    h.state_mut().app.settle_dialogs();
+    assert!(!pdf.exists());
+}
+
+/// A rule that is an error and isn't checked live keeps a document from going out unasked, until File › Preflight… has
+/// checked the document as it is.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_error_rule_that_is_not_checked_live_is_named_before_output() {
+    let (mut app, id) = overset_app();
+    app.run("selection.set", json!({"ids": [id]})).unwrap();
+    app.run("edit.clear", json!({})).unwrap();
+    for (severity, asks) in [("warning", false), ("error", true)] {
+        let settings = json!({"color": {"inkLimit": {"on": true, "severity": severity}}});
+        app.run("preset.save", json!({"kind": "preflight", "name": severity, "settings": settings})).unwrap();
+        app.run("preflight.options", json!({"workingProfile": severity})).unwrap();
+        let (of, doc) = Checked::new(&app).unwrap();
+        let cache = Arc::clone(&app.session.cache);
+        app.preflight.check_here(of, &doc, &cache, 0.0);
+        let held = |app: &mut crate::DesignApp| {
+            let d = crate::dialogs::Dialog::new("pdfExport", json!({}));
+            crate::preflight_output::hold(app, d).is_err()
+        };
+        assert_eq!(held(&mut app), asks, "{severity}");
+        app.run("app.preflightNow", json!({})).unwrap();
+        assert!(!held(&mut app), "{severity}: checked in full");
+        app.run("frame.create", json!({"rect": [10, 10, 60, 60]})).unwrap();
+    }
 }

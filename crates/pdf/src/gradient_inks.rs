@@ -4,13 +4,12 @@
 //! In print, a process gradient with a `[Paper]` stop shades in DeviceCMYK, and an RGB stop beside
 //! a spot takes its CMYK values, so the spot keeps its plate. `[Registration]` shades on every
 //! plate: a Separation shading in `/All`, or beside other colors a DeviceN shading of the process
-//! inks and every spot the document prints. An overprinting
+//! inks and every spot the sheet prints ([`SheetSpots`]). An overprinting
 //! gradient of fewer than four process inks is a DeviceN shading of just those inks: nonzero
 //! overprint mode doesn't apply to shadings (ISO 32000-2 §8.6.7), so a DeviceCMYK shading's
 //! zero components would knock out the plates beneath.
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::cell::RefCell;
 
 use craft_pdf::write::backend as krilla;
 use designcraft_color::swatch::{ColorType, SwatchValue, apply_tint};
@@ -54,6 +53,49 @@ fn plain_inks(c: Color) -> Option<[f32; 4]> {
 /// A tint within 0..=1; one that isn't a number is solid.
 fn unit(tint: f32) -> f32 {
     if tint.is_finite() { tint.clamp(0.0, 1.0) } else { 1.0 }
+}
+
+/// The spot inks each sheet paints. `[Registration]` prints on the plates its sheet has: a PDF says so
+/// with `/All`, but beside other colors a gradient has to name each ink, and naming one that nothing
+/// else on the sheet paints would make a plate for it. What a sheet paints is known once it is drawn,
+/// so an export with such a gradient is drawn twice.
+#[derive(Default)]
+pub(crate) struct SheetSpots {
+    /// The inks drawn on each sheet so far, apart from those a `[Registration]` stop adds.
+    painted: RefCell<Vec<Vec<(String, Color)>>>,
+    /// What the first drawing painted; `None` during it.
+    first: Option<Vec<Vec<(String, Color)>>>,
+    /// Whether a gradient asked during the first drawing.
+    asked: bool,
+}
+
+impl SheetSpots {
+    /// The next sheet is drawn from here on.
+    pub(crate) fn next_sheet(&mut self) {
+        self.painted.get_mut().push(Vec::new());
+    }
+
+    /// Notes that the sheet paints spot `name`, whose color is `color`.
+    pub(crate) fn paint(&self, name: &str, color: Color) {
+        if let Some(sheet) = self.painted.borrow_mut().last_mut()
+            && !sheet.iter().any(|(painted, _)| painted == name)
+        {
+            sheet.push((name.to_string(), color));
+        }
+    }
+
+    /// The spots of the sheet being drawn; none yet during the first drawing.
+    fn known(&mut self) -> Vec<(String, Color)> {
+        let sheet = self.painted.get_mut().len().saturating_sub(1);
+        self.asked |= self.first.is_none();
+        self.first.as_ref().and_then(|sheets| sheets.get(sheet)).cloned().unwrap_or_default()
+    }
+
+    /// What to draw the sheets again with, when a gradient of the first drawing needs it.
+    pub(crate) fn again(&mut self) -> Option<Self> {
+        let first = Some(std::mem::take(self.painted.get_mut()));
+        self.asked.then(|| SheetSpots { first, ..Self::default() })
+    }
 }
 
 /// The plates a gradient's stops print on.
@@ -179,31 +221,6 @@ impl Exporter<'_> {
         })
     }
 
-    /// The spot inks with a plate that the document's objects and styles use: what
-    /// `[Registration]` prints on besides the process inks. Those only a placed graphic has are not
-    /// known here.
-    fn plate_spots(&mut self) -> Arc<[(String, Color)]> {
-        if let Some(spots) = &self.plate_spots {
-            return Arc::clone(spots);
-        }
-        let unused: HashSet<String> = self.doc.unused_swatches().into_iter().collect();
-        let mut spots: Vec<(String, Color)> = Vec::new();
-        for w in self.doc.swatches.iter().filter(|w| w.is_spot() && !unused.contains(&w.name)) {
-            if crate::inks::process_alias(&self.inks, &w.name).is_some() {
-                continue;
-            }
-            let (ink, process) = crate::inks::spot_output(self.doc, &self.inks, &w.name);
-            let target = self.doc.swatch(ink).filter(|w| w.is_spot()).unwrap_or(w);
-            let SwatchValue::Color { color, .. } = target.value else { continue };
-            if !process && !spots.iter().any(|(name, _)| *name == target.name) {
-                spots.push((target.name.clone(), color));
-            }
-        }
-        let spots: Arc<[(String, Color)]> = spots.into();
-        self.plate_spots = Some(Arc::clone(&spots));
-        spots
-    }
-
     /// The plates `inks`, a gradient's stops, print on.
     fn gradient_plates(&mut self, inks: &[Ink]) -> Plates {
         let on_every_plate = inks.iter().any(|i| matches!(i, Ink::All(_)));
@@ -228,10 +245,13 @@ impl Exporter<'_> {
                 Ink::All(_) | Ink::Other(_) => {}
             }
         }
+        for (name, alternate) in &spots {
+            self.sheet_spots.paint(name, *alternate);
+        }
         if on_every_plate {
-            for (name, alternate) in self.plate_spots().iter() {
-                if !spots.iter().any(|(n, _)| n == name) {
-                    spots.push((name.clone(), *alternate));
+            for (name, alternate) in self.sheet_spots.known() {
+                if !spots.iter().any(|(n, _)| *n == name) {
+                    spots.push((name, alternate));
                 }
             }
         }

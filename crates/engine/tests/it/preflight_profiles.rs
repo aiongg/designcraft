@@ -28,6 +28,13 @@ fn edit(s: &mut Session, f: impl FnOnce(&mut Document)) {
     .unwrap();
 }
 
+/// The graphic of `image` as a table cell holds it: at the cell's top left.
+fn in_a_cell(d: &Document, image: ItemId) -> designcraft_doc::Graphic {
+    let mut graphic = d.item(image).unwrap().graphic().unwrap().clone();
+    graphic.xf = graphic.xf.with_translation(Default::default());
+    graphic
+}
+
 /// Saves a user profile: every rule off but `rules`.
 fn profile(s: &mut Session, name: &str, rules: &Value) {
     let mut settings = json!({});
@@ -210,7 +217,7 @@ fn objects_in_text_are_checked_as_those_on_the_page() {
     let frame = run(&mut s, "frame.create", json!({"rect": [50, 50, 350, 350], "content": "text", "text": "Body"}));
     let image = place_image(&mut s, 400, (60.0, 400.0), 36.0);
     edit(&mut s, |d| {
-        let graphic = d.item(image).unwrap().graphic().unwrap().clone();
+        let graphic = in_a_cell(d, image);
         d.spreads.iter_mut().for_each(|sp| Arc::make_mut(sp).items.retain(|i| i.id != image));
         let mut table = Table::new(1, 1, 1, 0, 0, 200.0);
         table.cells[0].graphic = Some(graphic);
@@ -704,7 +711,7 @@ fn the_cell_graphic_of_every_merged_record_is_checked() {
     let placed = run(&mut s, "file.place", json!({"base64": base64_encode(&png), "name": "photo.png", "x": 60, "y": 400, "width": 36}));
     let image = ItemId(placed["id"].as_u64().unwrap());
     edit(&mut s, |d| {
-        let graphic = d.item(image).unwrap().graphic().unwrap().clone();
+        let graphic = in_a_cell(d, image);
         d.spreads.iter_mut().for_each(|sp| Arc::make_mut(sp).items.retain(|i| i.id != image));
         let mut table = Table::new(d.alloc(), 1, 1, 0, 0, 200.0);
         table.cells[0].graphic = Some(graphic);

@@ -11,7 +11,7 @@ use craft_cms::Intent;
 use craft_prepress::{Band, CmsConversion, Ink, InkId, InkSet, MAX_BANDED_PIXELS, Options, Output, Plates, Spot};
 use designcraft_color::cms;
 use designcraft_doc::Document;
-use designcraft_pdf::inks::InkKind;
+use designcraft_pdf::inks::{InkKind, with_lab_spots};
 use designcraft_pdf::{DOCUMENT_CMYK, Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace};
 use serde_json::{Value, json};
 
@@ -163,8 +163,29 @@ struct Page {
     plates: Vec<PlateRows>,
     absent: Vec<String>,
     unseparated: Vec<String>,
-    /// The picture of all plates, and which of them it shows by [`InkId::index`].
-    picture: Option<(RasterRows, Vec<bool>, Mixer)>,
+    picture: Option<Picture>,
+}
+
+/// A picture of the page as its plates print it, while its rows arrive.
+struct Picture {
+    rows: RasterRows,
+    /// Which plates it shows, by [`InkId::index`].
+    shown: Vec<bool>,
+    mixer: Mixer,
+    /// The page's inks as the picture mixes them, where Use Standard Lab Values For Spots gives them other colours than
+    /// the plates' own.
+    inks: Option<InkSet>,
+}
+
+impl Picture {
+    /// Adds the rows of `plates`.
+    fn push(&mut self, plates: &Plates) -> Result<()> {
+        let samples = match &self.inks {
+            Some(inks) => self.mixer.mix(&Plates { inks: inks.clone(), ..plates.clone() }, &self.shown)?,
+            None => self.mixer.mix(plates, &self.shown)?,
+        };
+        self.rows.push(&samples).map_err(|e| e.to_string())
+    }
 }
 
 /// Turns the bands of one page into pages of the job.
@@ -204,8 +225,9 @@ impl<'a> PageSink<'a> {
                 let shown = plates.inks.iter().map(|(id, _)| pages == Pages::Overprint || printed.iter().any(|(on, _)| *on == id)).collect();
                 let press = self.press.take().ok_or("the page has no printing condition")?;
                 let mode = if pages == Pages::Proof { ColorMode::Rgb } else { mode };
-                let mixer = Mixer::new(mode, film, press, &plates.inks, self.maker.destination)?;
-                Some((raster(mixer.space())?, shown, mixer))
+                let inks = Some(with_lab_spots(self.maker.doc, plates.inks.clone())).filter(|inks| *inks != plates.inks);
+                let mixer = Mixer::new(mode, film, press, inks.as_ref().unwrap_or(&plates.inks), self.maker.destination)?;
+                Some(Picture { rows: raster(mixer.space())?, shown, mixer, inks })
             }
         };
         let plates_open = printed
@@ -256,8 +278,8 @@ impl<'a> PageSink<'a> {
             let samples: Vec<u8> = if negative { samples } else { samples.into_iter().map(|v| !v).collect() };
             rows.push(&samples).map_err(|e| e.to_string())?;
         }
-        if let Some((rows, shown, mixer)) = &mut page.picture {
-            rows.push(&mixer.mix(&band.plates, shown)?).map_err(|e| e.to_string())?;
+        if let Some(picture) = &mut page.picture {
+            picture.push(&band.plates)?;
         }
         self.next = self.next.saturating_add(band.plates.height);
         self.page = Some(page);
@@ -282,8 +304,8 @@ impl<'a> PageSink<'a> {
         let mirror = Mirror { horizontal: film.horizontal, vertical: film.vertical };
         let mut add = |rows| out.page(points, rows, mirror).map_err(|e| e.to_string());
         if pages == Pages::Overprint {
-            if let Some((rows, ..)) = page.picture {
-                add(rows)?;
+            if let Some(picture) = page.picture {
+                add(picture.rows)?;
             }
             return Ok(Finished { report: None, warnings });
         }
@@ -313,8 +335,8 @@ impl<'a> PageSink<'a> {
         }
         if plates.is_empty() {
             warnings.push("has no ink on any printing plate".into());
-        } else if let Some((rows, ..)) = page.picture {
-            add(rows)?;
+        } else if let Some(picture) = page.picture {
+            add(picture.rows)?;
         }
         let dpi = (page.dpi * 10.0).round() / 10.0;
         Ok(Finished { report: Some(json!({"dpi": dpi, "plates": plates, "skippedBlank": blank.len(), "blank": blank})), warnings })

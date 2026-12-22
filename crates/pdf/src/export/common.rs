@@ -198,6 +198,7 @@ impl Exporter<'_> {
                     if process || self.srgb {
                         return Some(self.process(&designcraft_color::swatch::apply_tint(*color, t)));
                     }
+                    self.sheet_spots.paint(&target.name, *color);
                     let space = SeparationSpace::new(SeparationColorant::Custom(target.name.clone()), regular(color, self.color_out()));
                     return Some(SepColor::new(q(t), space).into());
                 }

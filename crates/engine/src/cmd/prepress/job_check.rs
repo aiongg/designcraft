@@ -2,11 +2,12 @@
 //! change nothing and stop nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use craft_prepress::MAX_SPOT_INKS;
 use designcraft_color::{Color, ColorType, Swatch, SwatchValue};
 use designcraft_compose::Cache;
-use designcraft_doc::{AssetId, Content, Document, Item, StrokeType, media_kind};
+use designcraft_doc::{Asset, AssetId, Content, Document, Item, StrokeType, media_kind};
 use designcraft_images::colour::PlacedSpace;
 use designcraft_pdf::Standard;
 use designcraft_pdf::inks::{DocInk, InkKind, ink_list};
@@ -15,7 +16,7 @@ use serde_json::{Value, json};
 use super::printed::{Printed, each_printed};
 use crate::cmd::preflight::ink_limit;
 use crate::cmd::print::color::with_all_spots;
-use crate::cmd::{CommandSpec, bad, cmd, has_doc};
+use crate::cmd::{CommandSpec, LinkListChecks, bad, cmd, has_doc};
 use crate::{Result, Session, trapping};
 
 const ID: &str = "prepress.separationCheck";
@@ -24,7 +25,7 @@ const MAX_ITEMS: usize = 10;
 
 pub(super) fn spec() -> CommandSpec {
     cmd!(query "prepress.separationCheck", "Check Job for Separations", [], None,
-        "{inkLimit?: percent (total ink; separates every spread, as preflight.run), flatten?: high|medium|low|ppi and standard? (what the job names, as file.exportPdf), allSpotsToProcess?: bool (the job's; default the Ink Manager's)} → {notes: [{kind, severity: warning|info, message, count?, items?: the first 10}]} — what to look at before separating the document; each kind once, warnings first, and nothing changes. Kinds: rgbColor (count = swatches + unnamed + locked; items {swatch}), rgbImage, labImage, grayImage and unknownImageMode (placed graphics by the colour space of their file; items {name, page: from 1}), spotDuplicate (items {inks: [a, b]}), spotLimit, inkLimit (items {message, page: from 1}), flattener, spotConverted (items {ink, target: an ink or \"process\"}), overprint (count of objects), trapping (count of trap presets in the document; absent once this version traps)",
+        "{inkLimit?: percent (total ink; separates every spread, as preflight.run), flatten?: high|medium|low|ppi and standard? (what the job names, as file.exportPdf), allSpotsToProcess?: bool (the job's; default the Ink Manager's), placed?: true (false leaves out the notes about placed graphics, which take reading each file)} → {notes: [{kind, severity: warning|info, message, count?, items?: the first 10}]} — what to look at before separating the document; each kind once, warnings first, and nothing changes. It looks at what is on visible, printable layers of the document's pages, whatever `layers`, `nonPrinting` or `parentPages` a job has, and at the spots in use. Kinds: rgbColor (count = swatches + unnamed + locked; items {swatch}), rgbImage, unreadableGraphic, labImage, grayImage and unknownImageMode (placed graphics by the colour space of their file; items {name, page: from 1}), spotDuplicate (count of inks, pairs: count of pairs; items {inks: [a, b]}), spotLimit, inkLimit (items {message, page: from 1}), flattener, spotConverted (items {ink, target: an ink or \"process\"}), overprint (count of objects), trapping (whether plates are trapped; count of trap presets in the document)",
         has_doc, check)
 }
 
@@ -66,7 +67,7 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_f64().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| bad(ID, "`inkLimit`: a percentage"))? as f32),
     };
-    let flattens = crate::cmd::export::flatten_ppi(ID, p)?.is_some();
+    let flattens = crate::cmd::export::flatten_settings(s, ID, p)?.is_some();
     let standard = match crate::cmd::str_param(p, "standard") {
         Some(name) => Standard::parse(name).ok_or_else(|| bad(ID, format!("unknown standard `{name}`")))?,
         None => Standard::None,
@@ -75,7 +76,11 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_bool().ok_or_else(|| bad(ID, "`allSpotsToProcess` must be true or false"))?),
     };
-    let placed = placed_graphics(s)?;
+    let placed = match p.get("placed") {
+        None | Some(Value::Null | Value::Bool(true)) => placed_graphics(s)?,
+        Some(Value::Bool(false)) => Vec::new(),
+        Some(_) => return Err(bad(ID, "`placed` must be true or false")),
+    };
     let st = s.doc()?;
     let d = &with_all_spots(&st.doc, all_spots.unwrap_or(st.doc.inks.all_to_process));
     let cache = &s.cache;
@@ -88,12 +93,13 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
             top.push(it.clone());
         }
     });
-    let inks = ink_list(d);
+    let mut inks = ink_list(d);
+    drop_unused(d, &mut inks);
     let mut notes = Notes::default();
     rgb_colors(d, &top, &mut notes);
     image_modes(&placed, &mut notes);
     spot_duplicates(&inks, &mut notes);
-    spot_limit(d, &inks, &mut notes);
+    spot_limit(&inks, &mut notes);
     if let Some(limit) = limit {
         ink_over(d, cache, limit, &mut notes)?;
     }
@@ -122,7 +128,9 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// What becomes of transparent areas, as `file.print` makes the plates.
 fn flattener(named: bool, standard: Standard, notes: &mut Notes) {
-    if standard == Standard::PdfX1a {
+    if standard == Standard::PdfA2b {
+        notes.warn("flattener", "PDF/A pages are written in RGB: every spot ink prints as process colors, and nothing overprints.");
+    } else if standard == Standard::PdfX1a {
         notes.info("flattener", "PDF/X-1a flattens transparency in its inks: spot inks and overprinting in transparent areas are kept.");
     } else if named {
         let lost = "The transparency flattener makes pictures of transparent areas: spot inks in them print as process colors, and overprinting there is lost.";
@@ -161,6 +169,11 @@ fn rgb_stops(d: &Document, w: &Swatch) -> usize {
 /// The swatches that `items` or a style name, and those they are made from.
 fn used_swatches(d: &Document, items: &[Item]) -> BTreeSet<String> {
     let mut used = d.swatches_named_by(items);
+    // The rule above footnotes is the document's, not an object's.
+    let rule = &d.footnote_options.rule;
+    if rule.on && d.stories.values().any(|story| !story.notes.is_empty()) {
+        used.insert(rule.color.clone());
+    }
     let names: Vec<String> = d.swatches.iter().map(|w| w.name.clone()).collect();
     used.extend(d.swatch_usages(&names).into_iter().filter(|usage| usage.styles > 0).map(|usage| usage.name));
     let mut todo: Vec<String> = used.iter().cloned().collect();
@@ -204,15 +217,19 @@ pub(super) struct PlacedGraphic {
     pub(super) name: String,
     /// From 0.
     page: usize,
-    pub(super) space: PlacedSpace,
+    /// `None` when the file can't be read.
+    pub(super) space: Option<PlacedSpace>,
 }
 
-/// The placed files that print, each once for a page, in page order.
-pub(super) fn placed_graphics(s: &mut Session) -> Result<Vec<PlacedGraphic>> {
-    // Out of the session while the document is read.
-    let mut checks = std::mem::take(&mut s.link_checks);
-    let found = s.doc().map(|st| {
-        let d = &st.doc;
+/// The placed files that print, each once for a page, in page order. Finding them reads no file; what
+/// they say does, so an interface reads them on another thread.
+#[derive(Clone)]
+pub struct PlacedFiles(Vec<(usize, Arc<Asset>)>);
+
+impl PlacedFiles {
+    /// Those of the active document.
+    pub fn of(s: &Session) -> Result<Self> {
+        let d = &s.doc()?.doc;
         let mut on_pages: BTreeSet<(usize, AssetId)> = BTreeSet::new();
         each_printed(d, &s.cache, &mut |printed, page| match printed {
             Printed::Item { it, .. } => {
@@ -224,23 +241,58 @@ pub(super) fn placed_graphics(s: &mut Session) -> Result<Vec<PlacedGraphic>> {
                 on_pages.insert((page, g.asset));
             }
         });
-        let mut spaces: BTreeMap<AssetId, PlacedSpace> = BTreeMap::new();
-        let mut placed = Vec::new();
-        for (page, id) in on_pages {
-            // A movie or a sound prints its poster, if anything.
-            let Some(asset) = d.assets.get(&id).filter(|a| media_kind(&a.mime).is_none()) else { continue };
-            let space = *spaces.entry(id).or_insert_with(|| checks.facts(asset).map(|facts| facts.space).unwrap_or_default());
-            placed.push(PlacedGraphic { name: asset.name.clone(), page, space });
-        }
-        placed
-    });
-    s.link_checks = checks;
-    found
+        let files = on_pages.into_iter().filter_map(|(page, id)| Some((page, Arc::clone(d.assets.get(&id)?))));
+        // A movie or a sound prints its poster, if anything.
+        Ok(PlacedFiles(files.filter(|(_, a)| media_kind(&a.mime).is_none()).collect()))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Which files these are: the same until one is placed, moved to another page, linked anew or
+    /// updated.
+    pub fn key(&self) -> Value {
+        self.0.iter().map(|(page, a)| json!([page, a.name, a.data.key().0, a.link])).collect()
+    }
+
+    pub(super) fn read(&self, checks: &mut LinkListChecks) -> Vec<PlacedGraphic> {
+        let mut spaces: BTreeMap<AssetId, Option<PlacedSpace>> = BTreeMap::new();
+        let mut graphic = |(page, a): &(usize, Arc<Asset>)| {
+            let space = *spaces.entry(a.id).or_insert_with(|| space(checks, a));
+            PlacedGraphic { name: a.name.clone(), page: *page, space }
+        };
+        self.0.iter().map(&mut graphic).collect()
+    }
+
+    /// The notes of `prepress.separationCheck` about them. Reads every file `checks` doesn't know.
+    pub fn notes(&self, checks: &mut LinkListChecks) -> Vec<Value> {
+        let mut notes = Notes::default();
+        image_modes(&self.read(checks), &mut notes);
+        notes.warnings.into_iter().chain(notes.info).collect()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn space(checks: &mut LinkListChecks, a: &Asset) -> Option<PlacedSpace> {
+    checks.facts(a).map(|facts| facts.space)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn space(_: &mut LinkListChecks, a: &Asset) -> Option<PlacedSpace> {
+    a.data.load().ok().map(|bytes| designcraft_images::colour::raster_space(&bytes).unwrap_or_default())
+}
+
+/// [`PlacedFiles::read`] with what the session remembers of files.
+pub(super) fn placed_graphics(s: &mut Session) -> Result<Vec<PlacedGraphic>> {
+    let files = PlacedFiles::of(s)?;
+    Ok(files.read(&mut s.link_checks))
 }
 
 /// The placed graphics that don't come in CMYK.
 fn image_modes(placed: &[PlacedGraphic], notes: &mut Notes) {
-    let of = |spaces: &[PlacedSpace]| placed.iter().filter(|g| spaces.contains(&g.space)).collect::<Vec<_>>();
+    let of = |spaces: &[PlacedSpace]| placed.iter().filter(|g| g.space.is_some_and(|space| spaces.contains(&space))).collect::<Vec<_>>();
+    let unread: Vec<&PlacedGraphic> = placed.iter().filter(|g| g.space.is_none()).collect();
     let mut tell = |graphics: Vec<&PlacedGraphic>, kind: &str, warns: bool, one: &str, many: &str| {
         if graphics.is_empty() {
             return;
@@ -256,6 +308,13 @@ fn image_modes(placed: &[PlacedGraphic], notes: &mut Notes) {
         true,
         "placed graphic is in RGB. It is separated through the press profile.",
         "placed graphics are in RGB. They are separated through the press profile.",
+    );
+    tell(
+        unread,
+        "unreadableGraphic",
+        true,
+        "placed file can't be read, so its color mode isn't known.",
+        "placed files can't be read, so their color modes aren't known.",
     );
     tell(
         of(&[PlacedSpace::Lab]),
@@ -296,19 +355,30 @@ fn spot_duplicates(inks: &[DocInk], notes: &mut Notes) {
     };
     let note = notes.warn("spotDuplicate", message);
     note["count"] = json!(count);
+    note["pairs"] = json!(pairs.len());
     note["items"] = listed(pairs.into_iter().map(|(a, b)| json!({"inks": [a, b]})));
 }
 
-/// Spots over the number a page separates into, not counting swatches nothing uses: a swatch
-/// library is no output.
-fn spot_limit(d: &Document, inks: &[DocInk], notes: &mut Notes) {
-    let plates: Vec<&str> =
-        inks.iter().filter(|ink| !matches!(ink.kind, InkKind::Process(_)) && ink.own_plate()).map(|ink| ink.name.as_str()).collect();
-    if plates.len() <= MAX_SPOT_INKS {
+/// Takes the spots nothing uses out of `inks`, also as duplicates: a swatch library is no output. One
+/// that a used ink is aliased to stays, as its plate is made.
+fn drop_unused(d: &Document, inks: &mut Vec<DocInk>) {
+    if !inks.iter().any(|ink| ink.kind == InkKind::Spot) {
         return;
     }
-    let unused: BTreeSet<String> = d.unused_swatches().into_iter().collect();
-    let count = plates.into_iter().filter(|name| !unused.contains(*name)).count();
+    let mut unused: BTreeSet<String> = d.unused_swatches().into_iter().collect();
+    let plates: Vec<String> = inks.iter().filter(|ink| !unused.contains(&ink.name)).filter_map(|ink| ink.plate.clone()).collect();
+    for plate in &plates {
+        unused.remove(plate);
+    }
+    inks.retain(|ink| ink.kind != InkKind::Spot || !unused.contains(&ink.name));
+    for ink in inks {
+        ink.duplicates.retain(|other| !unused.contains(&other.name));
+    }
+}
+
+/// Spots over the number a page separates into.
+fn spot_limit(inks: &[DocInk], notes: &mut Notes) {
+    let count = inks.iter().filter(|ink| !matches!(ink.kind, InkKind::Process(_)) && ink.own_plate()).count();
     if count > MAX_SPOT_INKS {
         let message =
             format!("This document uses {count} spot inks. A page separates into {MAX_SPOT_INKS} at most; the inks over that are not separated.");

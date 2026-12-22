@@ -183,15 +183,14 @@ fn screening(entries: &[Entry], list: &[Ink], dpi: f64) -> String {
         return "custom".into();
     }
     if list.iter().all(|ink| of(ink).is_none_or(|entry| blank(&entry.frequency))) {
-        // The document's own screens are none of the menu's.
-        return if list.iter().all(|ink| ink.frequency.is_none()) { "default" } else { "custom" }.into();
+        return "default".into();
     }
     let every = |lpi: f64| list.iter().all(|ink| of(ink).and_then(|entry| number(&entry.frequency)) == Some(lpi));
     PRINT_SCREEN_PRESETS.into_iter().find(|&(lpi, preset_dpi)| preset_dpi == dpi && every(lpi)).map_or_else(|| "custom".into(), preset_id)
 }
 
 /// Sets the screens of every ink of `list` to the Screening menu's `picked`: a preset's frequency at the
-/// inks' own angles, or the device's screens. Returns the preset's resolution.
+/// inks' own angles, or, cleared, what the document has for them. Returns the preset's resolution.
 fn pick_screening(entries: &mut Vec<Entry>, list: &[Ink], picked: &str) -> Option<f64> {
     let preset = PRINT_SCREEN_PRESETS.into_iter().find(|preset| preset_id(*preset) == picked);
     if preset.is_none() && picked != "default" {
@@ -208,7 +207,7 @@ fn pick_screening(entries: &mut Vec<Entry>, list: &[Ink], picked: &str) -> Optio
 
 /// Makes the draft consistent before its rows are made, and reads the inks where the list shows. Returns
 /// what to say through the polite live region.
-pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
+pub(super) fn settle(app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog) -> Option<String> {
     let separations = mode(d) == "separations";
     let document_all = app.session.active()?.doc.inks.all_to_process;
     // The document's setting shows until the job has one of its own.
@@ -226,7 +225,7 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
     if !separations {
         return None;
     }
-    let said = preparation::settle(app, d);
+    let said = preparation::settle(app, ctx, d);
     let listed = app.session.execute("file.printInks", &json!({"allSpotsToProcess": d.b("allSpotsToProcess")})).ok()?;
     let before = d.fields.contains_key(LIST).then(|| list(d));
     d.fields.insert(LIST.into(), listed["inks"].clone());
@@ -242,7 +241,7 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
         d.fields.insert("inks".into(), to_json(&own));
     }
     let mut shown = screening(&own, &now, resolution(d));
-    if shown != "default" && preparation::shaped(d, &own) {
+    if (shown != "default" || document_screens(&now)) && preparation::shaped(d, &own) {
         shown = "custom".into();
     }
     d.fields.insert("screening".into(), json!(shown));
@@ -318,8 +317,15 @@ fn film_line(lang: &str, d: &Dialog) -> String {
     tr(lang, "Film: {reading}, {polarity}").replace("{reading}", tr(lang, reading)).replace("{polarity}", tr(lang, polarity))
 }
 
+/// Whether the document screens an ink itself.
+fn document_screens(list: &[Ink]) -> bool {
+    list.iter().any(|ink| ink.frequency.is_some())
+}
+
 fn screening_row(lang: &str, d: &Dialog) -> Param {
-    let mut options = vec![("default".to_owned(), Label::from(tr(lang, "Default").to_owned()))];
+    // The choice that sets nothing: the document's screens, or the output device's when it has none.
+    let nothing_set = if document_screens(&list(d)) { "As in Ink Manager" } else { "Default" };
+    let mut options = vec![("default".to_owned(), Label::from(tr(lang, nothing_set).to_owned()))];
     for preset in PRINT_SCREEN_PRESETS {
         let label = tr(lang, "{lpi} lpi / {dpi} dpi").replace("{lpi}", &preset.0.to_string()).replace("{dpi}", &preset.1.to_string());
         options.push((preset_id(preset), label.into()));
@@ -390,6 +396,13 @@ fn inks_row(lang: &str, d: &Dialog) -> Param {
     .full_width()
 }
 
+/// What a field shows for text that `fits`, or `message`.
+fn fitting(fits: bool, message: &str) -> craft_ui_widgets::contract::Validity<String> {
+    use craft_ui_widgets::contract::Validity;
+    use craft_ui_widgets::runtime::env::Message;
+    if fits { Validity::Ok } else { Validity::Error(Message::new(message.to_owned())) }
+}
+
 fn frequency_fits(typed: &str) -> bool {
     typed.trim().is_empty() || number(typed).is_some_and(|lpi| PRINT_SCREEN_FREQUENCIES.contains(&lpi))
 }
@@ -409,7 +422,6 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
         Bind, CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, Sizing, ToggleColumn, Validity,
     };
     use craft_ui_widgets::list::{ListRow, ToggleCell, ToggleState};
-    use craft_ui_widgets::runtime::env::Message;
     use craft_ui_widgets::table::Table;
     use craft_ui_widgets::text::TextField;
     use std::cell::RefCell;
@@ -436,8 +448,7 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
     let picked: RefCell<Vec<(usize, String)>> = RefCell::new(Vec::new());
     let shapes = preparation::shapes(lang);
     let job_shape = fields.text("dotShape").unwrap_or_default().to_owned();
-    let field = |at: usize, name: &str, value: &str, placeholder: String, message: &str, fits: fn(&str) -> bool| {
-        let check = move |message: &String, text: &String| if fits(text) { Validity::Ok } else { Validity::Error(Message::new(message.clone())) };
+    let field = |at: usize, name: &str, value: &str, placeholder: String, message: &str, check: fn(&String, &String) -> Validity<String>| {
         TextField::new(name.replace("{ink}", &list[at].name), Bind::given(value.to_owned()).check_with(message.to_owned(), check))
             .placeholder(placeholder)
             .width_chars(NUMBER_CHARS)
@@ -461,8 +472,8 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
                 _ => text("Placed"),
             };
             let default = ink.frequency.map_or_else(|| "—".to_owned(), |lpi| lpi.to_string());
-            let frequency = field(at, &frequency_name, &entry.frequency, default, &range, frequency_fits).id_salt(("print_ink_frequency", at));
-            let angle = field(at, &angle_name, &entry.angle, ink.angle.to_string(), &no_number, angle_fits).id_salt(("print_ink_angle", at));
+            let frequency = field(at, &frequency_name, &entry.frequency, default, &range, |m, text| fitting(frequency_fits(text), m)).id_salt(("print_ink_frequency", at));
+            let angle = field(at, &angle_name, &entry.angle, ink.angle.to_string(), &no_number, |m, text| fitting(angle_fits(text), m)).id_salt(("print_ink_angle", at));
             let note = |before: String, is_angle: bool| {
                 let typed = &typed;
                 move |events: &craft_behavior::EditEvents<String>| {

@@ -258,7 +258,7 @@ const PAINTS: &[(&str, &str, fn(&mut Paint))] = &[
     }),
     ("cell stroke", "table stroke", |p| {
         let stroke = p.cell_stroke();
-        p.table(|t, _| t.cells[0].strokes = std::array::from_fn(|_| stroke.clone()));
+        p.table(|t, _| (t.cells[0].strokes, t.cells[0].stroke_defined) = (std::array::from_fn(|_| stroke.clone()), [true; 4]));
     }),
     ("table border", "table stroke", |p| {
         let stroke = p.cell_stroke();
@@ -272,6 +272,18 @@ const PAINTS: &[(&str, &str, fn(&mut Paint))] = &[
             inner.cells[0].text.format_chars(0..4, |run| run.over.fill = Some(swatch.clone()));
             t.cells[0].text.insert_table(0, inner);
         });
+    }),
+    ("tab leader", "text colour", |p| {
+        let swatch = p.swatch.clone();
+        p.para(|a, _| {
+            a.tabs = Some(vec![designcraft_doc::TabStop { position: 150.0, align: Default::default(), leader: ".".into(), align_on: String::new() }]);
+        });
+        let story = p.d.story_mut(p.story).unwrap();
+        story.insert(0, "\t");
+        story.format_chars(0..1, |run| run.over.fill = Some(swatch.clone()));
+    }),
+    ("ruby in the colour of text at 0%", "ruby colour", |p| {
+        p.chars(|c, s| (c.ruby, c.fill, c.fill_tint, c.ruby_fill_tint) = (Some("ruby".into()), Some(s.into()), Some(0.0), Some(Some(1.0))));
     }),
     ("footnote text", "text colour", |p| {
         let swatch = p.swatch.clone();
@@ -688,7 +700,7 @@ fn registration_that_the_export_does_not_draw_is_not_reported() {
         }),
         ("beside a parent page", |s| {
             let parent = json!({"kind": "parent", "index": 0});
-            let id = run(s, "frame.create", json!({"spread": parent, "rect": [900, 72, 1000, 172]}))["id"].clone();
+            let id = run(s, "frame.create", json!({"spread": parent, "rect": [1300, 72, 1400, 172]}))["id"].clone();
             run(s, "object.fill", json!({"swatch": "[Registration]", "ids": [id]}));
         }),
         ("at 0%", |s| {
@@ -705,6 +717,61 @@ fn registration_that_the_export_does_not_draw_is_not_reported() {
         let all = json!({"layers": "all", "nonPrinting": true, "pasteboard": true});
         assert_eq!(registration(&mut s, all), 0, "{case}, with every object in scope");
     }
+}
+
+/// A parent page's object that only a later, wider page has room for prints there. In a group, with an object that
+/// the first page shows, it does too.
+#[test]
+fn registration_of_a_parent_page_is_found_on_the_page_that_has_room_for_it() {
+    for grouped in [false, true] {
+        let mut s = Session::new();
+        run(&mut s, "file.new", json!({"pages": 2, "width": 612, "height": 792, "facingPages": false, "bleed": 0}));
+        let parent = json!({"kind": "parent", "index": 0});
+        let id = run(&mut s, "frame.create", json!({"spread": parent, "rect": [500, 72, 600, 172]}))["id"].clone();
+        run(&mut s, "object.fill", json!({"swatch": "[Registration]", "ids": [id]}));
+        if grouped {
+            let plain = run(&mut s, "frame.create", json!({"spread": parent, "rect": [50, 72, 150, 172]}))["id"].clone();
+            run(&mut s, "object.group", json!({"ids": [plain, id]}));
+        }
+        assert_eq!(registration(&mut s, json!({})), 1, "both pages show it, grouped: {grouped}");
+        run(&mut s, "layout.pageSize", json!({"pages": [1], "width": 300}));
+        assert_eq!(registration(&mut s, json!({})), 1, "page 2 still does, grouped: {grouped}");
+    }
+}
+
+/// The bleed prints, and so does a shadow that falls on the page from an object beside it.
+#[test]
+fn registration_in_a_shadow_or_the_bleed_is_reported() {
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({"pages": 1, "width": 612, "height": 792, "bleed": 9}));
+    marked(&mut s, json!([-7, 72, -2, 172]));
+    assert_eq!(registration(&mut s, json!({})), 1, "the bleed");
+
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({"pages": 1, "width": 612, "height": 792, "bleed": 0}));
+    let id = run(&mut s, "frame.create", json!({"rect": [-60, 72, -10, 172]}))["id"].clone();
+    run(&mut s, "object.fill", json!({"swatch": "[Black]", "ids": [id]}));
+    let st = s.doc_mut().unwrap();
+    let item = std::sync::Arc::make_mut(&mut st.doc).item_mut(designcraft_doc::ItemId(id.as_u64().unwrap())).unwrap();
+    let shadow = &mut item.effects.drop_shadow;
+    (shadow.on, shadow.color, shadow.opacity) = (true, "[Registration]".into(), 1.0);
+    // The light is at the left, so the shadow falls to the right, 10 pt onto the page.
+    (shadow.angle, shadow.global_light, shadow.distance, shadow.size) = (180.0, false, 20.0, 0.0);
+    st.bump_revision();
+    assert_eq!(registration(&mut s, json!({})), 1, "the shadow");
+}
+
+/// Inks entered in fractions that add up to more than the limit are over it, though each rounds down to a whole
+/// percentage: 85.5 + 85.5 + 85.5 + 45.5 = 302%.
+#[test]
+fn an_ink_total_in_fractions_over_the_limit_is_marked() {
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({}));
+    run(&mut s, "swatch.create", json!({"name": "Dark", "color": {"c": 85.5, "m": 85.5, "y": 85.5, "k": 45.5}}));
+    let id = run(&mut s, "frame.create", json!({"rect": [72, 72, 172, 172]}))["id"].clone();
+    run(&mut s, "object.fill", json!({"swatch": "Dark", "ids": [id]}));
+    let r = run(&mut s, "ink.separations", json!({"inkLimit": 300}));
+    assert!(r["overLimit"]["pixels"].as_u64().unwrap() > 0, "{}", r["overLimit"]);
 }
 
 /// An object off the page prints where its stroke reaches the page.
