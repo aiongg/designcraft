@@ -2710,6 +2710,14 @@ How to read an entry:
 {on?: bool, style?: innerBevel|outerBevel|emboss|pillowEmboss, technique?: smooth|chiselSoft|chiselHard, size?, soften? (points, 0 to 16), direction?: up|down, depth? (%), angle?, altitude? (degrees, 0 to 90), globalLight?: bool (the angle and altitude are the document's), highlight?, highlightOpacity?, highlightMode?: blend mode (screen…), shadow?, shadowOpacity?, shadowMode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
+### `object.blendCaution`
+
+**Blend Mode Caution**
+
+```text
+{ids?, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), blend?: normal|multiply|… (as if the level had this mode; default its own)} → {cautions: [{code: spotBlend, item, level, effect? (the effect whose Mode it is; without it the level's own blend), mode, spots: [name…], message}…] (Difference, Exclusion, Hue, Saturation, Color or Luminosity on something that uses a spot color not converted to process), advice: [differenceBlendSpace] (one of the modes is Difference or Exclusion, with or without a spot color; else empty)}
+```
+
 ### `object.bringForward`
 
 **Bring Forward** · menu: Object › Arrange · shortcut: `Cmd+]`
@@ -3172,6 +3180,14 @@ How to read an entry:
 
 ```text
 {id, content?: bool (prefer the placed graphic's wrap; default the frame's, or the graphic's when only it wraps), path?: [{anchors: [{p, in?, out?}], closed?: bool}] (spread coords) | null} — without path, reports the outline the wrap follows → {custom: bool (a user-modified path), mode, subpaths: [{closed, anchors: [{p, in, out}]}]} (spread coords; anchor indices as the anchor commands with `wrap: true` take them); a path sets it as the wrap's user-modified outline; null drops it, so the wrap follows its contour type again
+```
+
+### `object.transferEffects`
+
+**Transfer Effects**
+
+```text
+{from: id of the object the effects come from, level: object|fill|stroke|text|graphic (its level), to?: [object id…] (default: the same object; a locked one, or one without the level, is skipped), toLevel?: object|fill|stroke|text|graphic (default: level), move?: bool (default false; the source level loses its effects; within one object only)} → {changed} — the effects replace the destination level's; its opacity and blend stay
 ```
 
 ### `object.transparencyGroup`
