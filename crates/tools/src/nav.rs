@@ -706,7 +706,8 @@ impl Tool for PageTool {
         let Some((sr, pi)) = cx.layout.selected_page(cx.doc, cx.selection) else { return vec![] };
         let Some(r) = cx.layout.spread_page_rect(cx.doc, sr, pi) else { return vec![] };
         let Some(pg) = cx.doc.spread(sr).and_then(|sp| sp.pages.get(pi)) else { return vec![] };
-        let mut v = vec![Overlay::PageHandles(r), Overlay::Tag { p: Point::new(r.x0, r.y0 - cx.tol(6.0)), text: liquid_rule_label(pg.liquid).into() }];
+        let tag = Overlay::Tag { p: Point::new(r.x0, r.y0 - cx.tol(6.0)), text: liquid_rule_label(pg.liquid).into() };
+        let mut v = vec![Overlay::PageHandles(r), tag];
         if let Some((_, l, object, page)) = Self::liquid_target(cx) {
             v.push(Overlay::LiquidPins {
                 object,

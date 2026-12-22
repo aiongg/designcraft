@@ -63,7 +63,7 @@ struct Made {
 
 /// The pins and resize settings numbered `n`; every 64 in a row are all of them.
 fn pins(n: usize) -> ObjectLiquid {
-    let on = |bit: usize| n >> bit & 1 == 1;
+    let on = |bit: usize| (n >> bit) & 1 == 1;
     ObjectLiquid { resize_width: on(0), resize_height: on(1), pin_top: on(2), pin_bottom: on(3), pin_left: on(4), pin_right: on(5) }
 }
 

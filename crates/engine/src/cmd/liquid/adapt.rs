@@ -95,7 +95,7 @@ impl Adaptation {
 
     fn objects<'a>(&'a self, d: &'a Document) -> impl Iterator<Item = (&'a Item, PageId, Rect)> {
         let items = d.spreads.iter().chain(&d.parents).flat_map(|sp| sp.items.iter());
-        items.filter_map(|it| self.found.get(&it.id).map(|(page, from)| (it.as_ref(), *page, *from)))
+        items.filter_map(move |it| self.found.get(&it.id).map(|(page, from)| (it.as_ref(), *page, *from)))
     }
 }
 
