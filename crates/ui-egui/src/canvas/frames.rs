@@ -2,6 +2,7 @@ use super::page_decor::dashed;
 use super::render::c32;
 use super::rulers::hair;
 use super::text_overlay::{draw_text_selection, forget_hidden_cell};
+use super::threads::draw_threads;
 use super::{
     Affine, CanvasLayout, Color32, Content, DRect, DesignApp, Document, Item, Point, Pos2, Rect, Selection, Stroke, StrokeKind, Xf, compose, in_view,
     pos2, vec2,
@@ -649,24 +650,7 @@ pub(super) fn draw_selection(app: &DesignApp, painter: &egui::Painter, xf: &Xf, 
             painter.rect_stroke(r, 0.0, Stroke::new(hair(painter), color), StrokeKind::Inside);
         }
     }
-    // Threads.
-    if app.ui.text_threads || sel.items.iter().any(|i| doc.item(*i).is_some_and(|x| x.is_text_frame())) {
-        for id in &sel.items {
-            let Some(sid) = doc.item(*id).and_then(|i| i.text_frame()).map(|t| t.story) else { continue };
-            let Some(story) = doc.story(sid) else { continue };
-            for w in story.frames.windows(2) {
-                // From the out port square to the in port square, where `draw_ports` draws them.
-                let (Some(a), Some(b)) = (
-                    designcraft_tools::thread::port_center(doc, layout, w[0], true, xf.zoom),
-                    designcraft_tools::thread::port_center(doc, layout, w[1], false, xf.zoom),
-                ) else {
-                    continue;
-                };
-                let col = doc.item(w[0]).map(|i| layer_color(doc, i)).unwrap_or(color);
-                painter.line_segment([xf.to_screen(a), xf.to_screen(b)], Stroke::new(1.0, col));
-            }
-        }
-    }
+    draw_threads(app, painter, xf, doc, layout, sel);
     text_rect.or(union)
 }
 

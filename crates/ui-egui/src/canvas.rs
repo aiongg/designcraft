@@ -31,6 +31,7 @@ mod scroll;
 mod swatch_drop;
 pub(crate) mod table_cursor;
 mod text_overlay;
+mod threads;
 mod tool_overlays;
 mod view;
 
