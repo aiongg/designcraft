@@ -392,7 +392,8 @@ impl Way {
     }
 }
 
-/// The parent every reader names; the rulers alone measure the spread in the middle of the view.
+/// The parent every reader names; the rulers alone measure the spread in the middle of the view. The page commands act on
+/// the pages picked in the panel, and on none without.
 fn agreed(app: &mut DesignApp, after: &str) -> usize {
     assert_eq!(app.pane, app.focus_pane, "the panels and the commands act on one pane, {after}");
     let st = app.session.active().unwrap();
@@ -418,6 +419,8 @@ fn agreed(app: &mut DesignApp, after: &str) -> usize {
         (Some(current), vec![current], b.pages + current, Some(current), Some(current), here, here, here),
         "row, panel menu, page box, Properties, Margins and Columns, Control bar, spread, Paste; {after}"
     );
+    let picked = crate::panels::pages::explicit_selection(app, &doc).unwrap_or_else(|| panic!("no page picked is said so {after}"));
+    assert_eq!(crate::panels::pages::pages_to_delete(app), [picked.clone(), picked], "the trash and Delete Page, {after}");
     current
 }
 

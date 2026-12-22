@@ -463,6 +463,14 @@ pub(crate) fn menu_parents(app: &DesignApp) -> Vec<SpreadId> {
     menu::parents_of(&panel_entries(app, &doc, &doc.layouts()).unwrap())
 }
 
+/// The pages the footer's trash and the panel menu's Delete Page act on.
+#[cfg(test)]
+pub(crate) fn pages_to_delete(app: &DesignApp) -> [Vec<usize>; 2] {
+    let doc = app.session.active().unwrap().doc.clone();
+    let cur = crate::canvas::current_page(app).unwrap_or(0);
+    [framework::trash_targets(app, &doc, cur), menu::deleted_by(&panel_entries(app, &doc, &doc.layouts()).unwrap())]
+}
+
 /// Panel Options…, with the panel's current options.
 pub fn open_panel_options(app: &mut DesignApp) {
     let o = &app.ui.pages_panel;
