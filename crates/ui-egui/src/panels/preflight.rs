@@ -12,7 +12,7 @@ use craft_ui_widgets::style::{TypeRole, Variant};
 use designcraft_doc::presets::same_name;
 use designcraft_engine::cmd::preflight::{Resolved, embedded, readable, resolved};
 use designcraft_engine::preflight_profile::{PreflightProfile, RULES};
-use designcraft_engine::presets::{self, Source};
+use designcraft_engine::presets::{self, PresetKind, Source};
 use serde_json::json;
 
 use crate::DesignApp;
