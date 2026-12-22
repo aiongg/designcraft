@@ -64,8 +64,8 @@ impl Exporter<'_> {
         )))
     }
 
-    /// The output of asset `id` ([`designcraft_doc::Asset::output_bytes`]), read once per
-    /// export with its warning recorded. `None` when there is nothing to export (warned once, by
+    /// The output of asset `id` ([`designcraft_images::output_bytes`]: a PNG as its import options
+    /// show it), read once per export with its warning recorded. `None` when there is nothing to export (warned once, by
     /// name).
     pub(super) fn asset_output(&mut self, id: AssetId) -> Option<Output> {
         if let Some(o) = self.outputs.get(&id) {
@@ -74,9 +74,9 @@ impl Exporter<'_> {
         let asset = self.doc.assets.get(&id)?;
         // Embedded bytes cost nothing to hand out again and aren't kept here: a graphic whose
         // converted image is shared by content then holds no second copy of them.
-        let keep = asset.data.is_linked();
+        let keep = asset.data.is_linked() || asset.import_options().changes_png();
         let name = asset.name.clone();
-        let out = match asset.output_bytes() {
+        let out = match designcraft_images::output_bytes(asset) {
             Ok(out) => {
                 if let Some(w) = out.warning {
                     self.warn(w);
@@ -429,6 +429,7 @@ impl Exporter<'_> {
         if let Some(warning) = variant.warning {
             self.warn(format!("{}: {warning}", asset.name));
         }
+        let paper = asset.opaque_paper().then(|| device(&Color::rgb8(255, 255, 255), self.color_out()));
         self.warn_unconverted_vectors(&asset.name);
         let key = (g.asset, variant.hidden);
         let placed = match self.pdfs.get(&key) {
@@ -447,7 +448,14 @@ impl Exporter<'_> {
             Some((placed, _)) => {
                 self.has_optional_content |= variant.has_optional_content;
                 s.push_transform(&tf(g.xf));
-                let clip = shown.and_then(|_| to_path(&Rect::new(0.0, 0.0, g.size.0, g.size.1).to_path(0.1)));
+                let area = to_path(&Rect::new(0.0, 0.0, g.size.0, g.size.1).to_path(0.1));
+                if let (Some(white), Some(area)) = (paper, &area) {
+                    s.set_stroke(None);
+                    s.set_fill(Some(Fill { paint: white.into(), ..Default::default() }));
+                    s.draw_path(area);
+                    s.set_fill(None);
+                }
+                let clip = area.filter(|_| shown.is_some());
                 if let Some(clip) = &clip {
                     s.push_clip_path(clip, &FillRule::NonZero);
                 }

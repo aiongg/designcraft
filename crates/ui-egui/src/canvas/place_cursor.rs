@@ -129,7 +129,7 @@ fn thumb_texture(ctx: &egui::Context, doc: &Document, asset: AssetId, size: (f64
     let a = doc.assets.get(&asset)?;
     // Twice the thumbnail's size in pixels, for high-density screens.
     let scale = (2.0 * f64::from(THUMB) / size.0.max(size.1)).min(1.0);
-    proxy_texture(ctx, "loaded_thumb", &a.data, a.page, size.0, scale, 1024)
+    proxy_texture(ctx, "loaded_thumb", a, size.0, scale, 1024)
 }
 
 #[cfg(test)]

@@ -92,12 +92,11 @@ pub fn decode_pixmap_page_as(bytes: &[u8], page: u32, read: &ReadAs) -> Option<P
 /// on white when its paper is opaque.
 pub fn asset_pixels(asset: &Asset) -> Option<Pixmap> {
     let pm = decode_pixmap_page_as(&asset.data.load().ok()?, asset.page, &ReadAs::imported(asset.import_options()))?;
-    Some(if asset.opaque_paper() { on_white(pm) } else { pm })
+    Some(if asset.opaque_paper() { on_white(&pm) } else { pm })
 }
 
 /// `pm` on opaque white.
-pub fn on_white(pm: Pixmap) -> Pixmap {
-    let (w, h) = (pm.width(), pm.height());
+pub fn on_white(pm: &Pixmap) -> Pixmap {
     let data = pm
         .data()
         .iter()
@@ -107,7 +106,7 @@ pub fn on_white(pm: Pixmap) -> Pixmap {
             vello_cpu::color::PremulRgba8 { r: on(p.r), g: on(p.g), b: on(p.b), a: 255 }
         })
         .collect();
-    Pixmap::from_parts(data, w, h)
+    Pixmap::from_parts(data, pm.width(), pm.height())
 }
 
 /// [`decode_pixmap`] of a JPEG or TIFF at 1/2^`shrink` of its size, `shrink` 1 to
