@@ -751,11 +751,10 @@ impl Exporter<'_> {
     /// composed text under the frame's transform. `f` gets the item, its transform (item →
     /// spread) and the ids of the items it is drawn inside, outermost first.
     pub(super) fn visit_drawn(&mut self, views: &[(usize, Rect)], f: &mut dyn FnMut(&Item, Affine, &[ItemId])) {
-        let mut stack = Vec::new();
+        let doc = self.doc;
+        let mut walk = Walk::new(doc, |story, page| self.composed(story, page));
         for &(si, clip) in views {
-            for (xf, it, page) in spread_items(self.doc, si) {
-                self.visit_item(it, xf, page, clip, &mut stack, f);
-            }
+            walk.sheet(si, clip, &mut |d| f(d.item, d.xf, d.inside));
         }
     }
 
@@ -780,10 +779,10 @@ impl Exporter<'_> {
         }
         let fields = form_fields_exported(opts.standard);
         let mut found = false;
-        let mut stack = Vec::new();
+        let mut walk = Walk::new(doc, |story, page| self.composed(story, page));
         for &(si, clip) in views {
             for (xf, it, page) in spread_items(doc, si).into_iter().filter(|(_, it, _)| off.contains(&it.layer)) {
-                self.visit_item(it, xf, page, clip, &mut stack, &mut |it, _, _| {
+                walk.item(it, xf, page, clip, &mut |Drawn { item: it, .. }| {
                     found |= it.button.is_some()
                         || (fields && (it.form_field.is_some() || (opts.media && it.media.is_some())))
                         || linked.contains(&it.id)
@@ -795,39 +794,85 @@ impl Exporter<'_> {
             self.warn("links, buttons, form fields and media on layers that start hidden work while their layer is hidden");
         }
     }
+}
 
-    /// [`Exporter::visit_drawn`] for `it` under `parent`, as [`Exporter::item`] draws it.
-    fn visit_item(
-        &mut self,
-        it: &Item,
-        parent: Affine,
-        page: Option<usize>,
-        clip: Rect,
-        stack: &mut Vec<ItemId>,
-        f: &mut dyn FnMut(&Item, Affine, &[ItemId]),
-    ) {
-        if stack.len() >= 64 || stack.contains(&it.id) || !item_exported(it) || !reaches(it, parent, clip) {
+/// An item an export draws.
+pub(super) struct Drawn<'d> {
+    pub item: &'d Item,
+    /// Item → spread.
+    pub xf: Affine,
+    /// The items it is drawn inside, outermost first.
+    pub inside: &'d [ItemId],
+    /// The page that shows it, for an item of a parent page and what is in one.
+    pub page: Option<usize>,
+    /// The text composed in it, for a text frame: its whole story, and what the frame shows of it.
+    pub text: Option<(&'d designcraft_compose::ComposedStory, &'d designcraft_compose::FrameText)>,
+}
+
+/// The walk over what an export draws on its sheets, without drawing it (see
+/// [`Exporter::visit_drawn`]). `composed` composes a story for a page ([`Cache::get`]).
+pub(super) struct Walk<'a, C> {
+    doc: &'a Document,
+    composed: C,
+    inside: Vec<ItemId>,
+}
+
+impl<'a, C: FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedStory>> Walk<'a, C> {
+    pub(super) fn new(doc: &'a Document, composed: C) -> Self {
+        Self { doc, composed, inside: Vec::new() }
+    }
+
+    /// Calls `f` for each item drawn on a sheet that shows the area `clip` of spread `si`.
+    pub(super) fn sheet(&mut self, si: usize, clip: Rect, f: &mut dyn FnMut(Drawn)) {
+        for (xf, it, page) in spread_items(self.doc, si) {
+            self.item(it, xf, page, clip, f);
+        }
+    }
+
+    /// [`Walk::sheet`] for `it` under `parent`, as [`Exporter::item`] draws it.
+    fn item(&mut self, it: &Item, parent: Affine, page: Option<usize>, clip: Rect, f: &mut dyn FnMut(Drawn)) {
+        if self.inside.len() >= 64 || self.inside.contains(&it.id) || !item_exported(it) || !reaches(it, parent, clip) {
             return;
         }
         let xf = parent * it.xf;
-        f(it, xf, stack);
-        stack.push(it.id);
-        if !it.children().is_empty() {
-            for child in drawn_children(it) {
-                self.visit_item(child, xf, page, clip, stack, f);
-            }
-        } else if let Content::Text(tfr) = &it.content {
-            let cs = self.composed(tfr.story, page);
-            if let Some(ft) = cs.frame(it.id) {
-                for (object, transform, _, clips) in anchored_objects(ft, xf * self.doc.text_local(it)) {
-                    if !hidden_by_cells(&clips) {
-                        self.visit_item(object, transform, page, clip, stack, f);
-                    }
+        let story = match &it.content {
+            Content::Text(tfr) if it.children().is_empty() => Some((self.composed)(tfr.story, page)),
+            _ => None,
+        };
+        let text = story.as_ref().and_then(|cs| Some((&**cs, cs.frame(it.id)?)));
+        f(Drawn { item: it, xf, inside: &self.inside, page, text });
+        self.inside.push(it.id);
+        for child in drawn_children(it) {
+            self.item(child, xf, page, clip, f);
+        }
+        if let Some((_, ft)) = text {
+            for (object, transform, _, clips) in anchored_objects(ft, xf * self.doc.text_local(it)) {
+                if !hidden_by_cells(&clips) {
+                    self.item(object, transform, page, clip, f);
                 }
             }
         }
-        stack.pop();
+        self.inside.pop();
     }
+}
+
+/// The graphics that fill table cells in `ft`, in nested tables and in footnotes, each with the
+/// transform of its cell's content box and the cell's outline box (`xf`: `ft`'s text space → spread).
+pub(super) fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&designcraft_doc::Graphic, Affine, Rect)> {
+    let mut out = Vec::new();
+    let mut pending = vec![(ft, xf)];
+    while let Some((frame, xf)) = pending.pop() {
+        for note in &frame.notes {
+            pending.extend(note.text.frames.first().map(|f| (f, xf * Affine::translate(note.origin.to_vec2()))));
+        }
+        for cell in frame.tables.iter().flat_map(|t| &t.cells) {
+            match &cell.graphic {
+                Some(g) => out.push((g, xf * Affine::translate((cell.clip.x0, cell.clip.y0)), xf.transform_rect_bbox(cell.rect))),
+                None => pending.extend(cell.text.frames.first().map(|f| (f, xf * cell.text_xf()))),
+            }
+        }
+    }
+    out
 }
 
 /// Whether the cells that clip an anchored object (`clips`, from [`anchored_objects`]) hide it

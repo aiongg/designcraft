@@ -2,6 +2,7 @@ use super::flatten::{
     Pictures, flatten, interactive_effects_kept, rasterize_effects, rasterize_effects_roughly, rasterize_layered, shadow_masks, transparent,
     undecodable_in_effects,
 };
+use super::missing_links::MissingLink;
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use crate::flattener::{FlattenJob, FlattenReason, FlattenerReport, SpreadFlattening};
 use designcraft_doc::FlattenerSettings;
@@ -431,6 +432,10 @@ pub(crate) struct PrintPdf {
     pub(crate) warnings: Vec<String>,
     /// See [`designcraft_pdf::ExportReport::standard_issues`].
     pub(crate) standard_issues: Vec<String>,
+    /// See [`designcraft_pdf::ExportReport::not_found`].
+    pub(crate) not_found: Vec<(designcraft_doc::AssetId, String)>,
+    /// The images an export draws without their linked file, each a warning too.
+    pub(crate) missing_links: Vec<MissingLink>,
     /// [`FlattenerReport::to_json`], with the preset an export names.
     pub(crate) flattening: Value,
 }
@@ -524,7 +529,15 @@ pub(crate) fn print_pdf_with(
         }
     }
     r.warnings.extend(report.warnings());
-    Ok(PrintPdf { bytes: r.bytes, pages: r.pages, warnings: r.warnings, standard_issues: r.standard_issues, flattening: report.to_json() })
+    Ok(PrintPdf {
+        bytes: r.bytes,
+        pages: r.pages,
+        warnings: r.warnings,
+        standard_issues: r.standard_issues,
+        not_found: r.not_found,
+        missing_links: Vec::new(),
+        flattening: report.to_json(),
+    })
 }
 
 /// The spot inks the exported pages of `d` paint within `pictures`, which are RGB. Read from the
@@ -731,6 +744,7 @@ pub(crate) fn pdf_report_with_progress(
     if let Some(preset) = preset {
         r.flattening["preset"] = json!({"name": preset.name, "source": preset.source});
     }
+    super::missing_links::report(&exported, cache, &opts, &mut r)?;
     let spreads = designcraft_pdf::sheet_spreads(doc, &opts);
     let mut cat = cat;
     if let Some(dest) = dest

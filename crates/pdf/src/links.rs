@@ -1,8 +1,10 @@
 //! Interactive PDF: hyperlink annotations (frames and text ranges → URLs, e-mail, pages) and the
 //! bookmark outline.
 
+use std::collections::{HashMap, HashSet};
+
 use craft_pdf::write::backend as krilla;
-use designcraft_doc::{Bookmark, Document, HyperlinkDest, HyperlinkSource, ItemLoc, SpreadRef};
+use designcraft_doc::{Bookmark, Document, Hyperlink, HyperlinkDest, HyperlinkSource, ItemLoc, SpreadRef, Story, StoryId};
 use designcraft_geom::{Affine, Rect};
 use krilla::action::{Action, LinkAction};
 use krilla::annotation::{Annotation, LinkAnnotation, Target};
@@ -255,35 +257,7 @@ pub(crate) fn annotations(
             HyperlinkSource::Text { story, start, .. } => doc.story(*story).map(|st| (*story, st.para_at((*start).min(st.len())))),
             HyperlinkSource::Item { .. } => None,
         };
-        for r in source_rects(doc, cache, &h.source, sh.spread) {
-            let r = r.intersect(sh.bleed);
-            if r.width() <= 0.0 || r.height() <= 0.0 {
-                continue;
-            }
-            let rect = krilla::geom::Rect::from_ltrb(
-                (r.x0 - sh.media.x0) as f32,
-                (r.y0 - sh.media.y0) as f32,
-                (r.x1 - sh.media.x0) as f32,
-                (r.y1 - sh.media.y0) as f32,
-            );
-            let Some(rect) = rect else { continue };
-            let target = match &h.dest {
-                HyperlinkDest::Url(u) => match allowed_link(u) {
-                    Some(u) => Target::Action(Action::Link(LinkAction::new(u.to_string()))),
-                    None => continue,
-                },
-                HyperlinkDest::Email(e) => Target::Action(Action::Link(LinkAction::new(format!("mailto:{e}")))),
-                HyperlinkDest::Page(p) => match sheet_of_page(doc, sheets, *p) {
-                    Some(i) => Target::Destination(XyzDestination::new(i, krilla::geom::Point::from_xy(0.0, 0.0)).into()),
-                    None => continue,
-                },
-                // The page the anchor's text has landed on, as a cross-reference resolves it.
-                HyperlinkDest::Anchor(a) => match cache.xref_index(doc).page_index(*a).and_then(|p| sheet_of_page(doc, sheets, p)) {
-                    Some(i) => Target::Destination(XyzDestination::new(i, krilla::geom::Point::from_xy(0.0, 0.0)).into()),
-                    None => continue,
-                },
-            };
-            let a = Annotation::new_link(LinkAnnotation::new(rect, target), Some(h.name.clone()));
+        for a in hyperlink_annotations(doc, cache, sheets, sh, h) {
             match para {
                 Some(key) => tagged.push((a, key)),
                 None => out.push(a),
@@ -313,30 +287,117 @@ pub(crate) fn annotations(
     }
     // Cross-references link to their destination's page.
     if hyperlinks && doc.stories.values().any(|st| !st.xrefs.is_empty()) {
-        let index = cache.xref_index(doc);
         for st in doc.stories.values().filter(|st| !st.xrefs.is_empty()) {
-            for ((pos, _), x) in st.text.match_indices(designcraft_doc::XREF_MARK).zip(&st.xrefs) {
-                let Some(i) = index.page_index(x.target).and_then(|p| sheet_of_page(doc, sheets, p)) else { continue };
-                let src = HyperlinkSource::Text { story: st.id, start: pos, end: pos + designcraft_doc::XREF_MARK.len_utf8() };
-                for r in source_rects(doc, cache, &src, sh.spread) {
-                    let r = r.intersect(sh.bleed);
-                    let rect = krilla::geom::Rect::from_ltrb(
-                        (r.x0 - sh.media.x0) as f32,
-                        (r.y0 - sh.media.y0) as f32,
-                        (r.x1 - sh.media.x0) as f32,
-                        (r.y1 - sh.media.y0) as f32,
-                    );
-                    let Some(rect) = rect.filter(|_| r.width() > 0.0 && r.height() > 0.0) else { continue };
-                    let target = Target::Destination(XyzDestination::new(i, krilla::geom::Point::from_xy(0.0, 0.0)).into());
-                    tagged.push((
-                        Annotation::new_link(LinkAnnotation::new(rect, target), Some(format!("Cross-reference: {}", x.format))),
-                        (st.id, st.para_at(pos)),
-                    ));
-                }
-            }
+            let links = xref_annotations(doc, cache, sheets, sh, st);
+            tagged.extend(links.into_iter().map(|(a, pos)| (a, (st.id, st.para_at(pos)))));
         }
     }
     (out, tagged)
+}
+
+/// The link annotations of hyperlink `h` on sheet `sh`.
+fn hyperlink_annotations(doc: &Document, cache: &designcraft_compose::Cache, sheets: &[Sheet], sh: &Sheet, h: &Hyperlink) -> Vec<Annotation> {
+    let mut out = Vec::new();
+    for r in source_rects(doc, cache, &h.source, sh.spread) {
+        let r = r.intersect(sh.bleed);
+        if r.width() <= 0.0 || r.height() <= 0.0 {
+            continue;
+        }
+        let rect = krilla::geom::Rect::from_ltrb(
+            (r.x0 - sh.media.x0) as f32,
+            (r.y0 - sh.media.y0) as f32,
+            (r.x1 - sh.media.x0) as f32,
+            (r.y1 - sh.media.y0) as f32,
+        );
+        let Some(rect) = rect else { continue };
+        let target = match &h.dest {
+            HyperlinkDest::Url(u) => match allowed_link(u) {
+                Some(u) => Target::Action(Action::Link(LinkAction::new(u.to_string()))),
+                None => continue,
+            },
+            HyperlinkDest::Email(e) => Target::Action(Action::Link(LinkAction::new(format!("mailto:{e}")))),
+            HyperlinkDest::Page(p) => match sheet_of_page(doc, sheets, *p) {
+                Some(i) => Target::Destination(XyzDestination::new(i, krilla::geom::Point::from_xy(0.0, 0.0)).into()),
+                None => continue,
+            },
+            // The page the anchor's text has landed on, as a cross-reference resolves it.
+            HyperlinkDest::Anchor(a) => match cache.xref_index(doc).page_index(*a).and_then(|p| sheet_of_page(doc, sheets, p)) {
+                Some(i) => Target::Destination(XyzDestination::new(i, krilla::geom::Point::from_xy(0.0, 0.0)).into()),
+                None => continue,
+            },
+        };
+        out.push(Annotation::new_link(LinkAnnotation::new(rect, target), Some(h.name.clone())));
+    }
+    out
+}
+
+/// The link annotations of `st`'s cross-references on sheet `sh`, each with its reference's place in the text.
+fn xref_annotations(doc: &Document, cache: &designcraft_compose::Cache, sheets: &[Sheet], sh: &Sheet, st: &Story) -> Vec<(Annotation, usize)> {
+    let index = cache.xref_index(doc);
+    let mut out = Vec::new();
+    for ((pos, _), x) in st.text.match_indices(designcraft_doc::XREF_MARK).zip(&st.xrefs) {
+        let Some(i) = index.page_index(x.target).and_then(|p| sheet_of_page(doc, sheets, p)) else { continue };
+        let src = HyperlinkSource::Text { story: st.id, start: pos, end: pos + designcraft_doc::XREF_MARK.len_utf8() };
+        for r in source_rects(doc, cache, &src, sh.spread) {
+            let r = r.intersect(sh.bleed);
+            let rect = krilla::geom::Rect::from_ltrb(
+                (r.x0 - sh.media.x0) as f32,
+                (r.y0 - sh.media.y0) as f32,
+                (r.x1 - sh.media.x0) as f32,
+                (r.y1 - sh.media.y0) as f32,
+            );
+            let Some(rect) = rect.filter(|_| r.width() > 0.0 && r.height() > 0.0) else { continue };
+            let target = Target::Destination(XyzDestination::new(i, krilla::geom::Point::from_xy(0.0, 0.0)).into());
+            out.push((Annotation::new_link(LinkAnnotation::new(rect, target), Some(format!("Cross-reference: {}", x.format))), pos));
+        }
+    }
+    out
+}
+
+/// How many link annotations [`annotations`] makes for the document's hyperlinks and
+/// cross-references on all of `sheets`. Each is asked only of the sheets its source can be on.
+pub(crate) fn hyperlink_count(doc: &Document, cache: &designcraft_compose::Cache, sheets: &[Sheet]) -> usize {
+    // `None`: any spread (a parent page's item, or text in an anchored frame).
+    let spread_of = |id| match doc.find(id)?.spread {
+        SpreadRef::Doc(si) => Some(si),
+        SpreadRef::Parent(_) => None,
+    };
+    let mut stories: HashMap<StoryId, Option<HashSet<usize>>> = HashMap::new();
+    let mut spreads_of = |story: StoryId| {
+        stories.entry(story).or_insert_with(|| cache.get(doc, story, None).frames.iter().map(|ft| spread_of(ft.frame)).collect()).clone()
+    };
+    let on = |spreads: &Option<HashSet<usize>>, sh: &Sheet| spreads.as_ref().is_none_or(|s| s.contains(&sh.spread));
+    let mut count = 0usize;
+    for h in &doc.hyperlinks {
+        let spreads = match &h.source {
+            HyperlinkSource::Item { id } => spread_of(*id).map(|si| HashSet::from([si])),
+            HyperlinkSource::Text { story, .. } => spreads_of(*story),
+        };
+        for sh in sheets.iter().filter(|sh| on(&spreads, sh)) {
+            count = count.saturating_add(hyperlink_annotations(doc, cache, sheets, sh, h).len());
+        }
+    }
+    for st in doc.stories.values().filter(|st| !st.xrefs.is_empty()) {
+        let spreads = spreads_of(st.id);
+        for sh in sheets.iter().filter(|sh| on(&spreads, sh)) {
+            count = count.saturating_add(xref_annotations(doc, cache, sheets, sh, st).len());
+        }
+    }
+    count
+}
+
+/// How many entries [`outline`] has.
+pub(crate) fn outline_count(doc: &Document, sheets: &[Sheet]) -> usize {
+    let mut count = 0usize;
+    let mut pending: Vec<&Bookmark> = doc.bookmarks.iter().collect();
+    while let Some(b) = pending.pop() {
+        // An entry whose page isn't exported takes those under it along.
+        if sheet_of_page(doc, sheets, b.page).is_some() {
+            count = count.saturating_add(1);
+            pending.extend(&b.children);
+        }
+    }
+    count
 }
 
 /// The document outline from the bookmarks (bookmarks to pages that weren't exported are skipped).

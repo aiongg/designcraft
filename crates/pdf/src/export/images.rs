@@ -1468,6 +1468,7 @@ mod image_content_cache_tests {
             warnings: Vec::new(),
             images: HashMap::new(),
             outputs: HashMap::new(),
+            not_found: Vec::new(),
             images_by_content: ImageContentCache::default(),
             placed_widths: HashMap::new(),
             visible: HashMap::new(),
