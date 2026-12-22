@@ -25,7 +25,7 @@ const ID: &str = "general";
 /// The 0-based page that was current when the dialog opened; missing when none was.
 const CURRENT_PAGE: &str = "_currentPage";
 /// The guides the check box prints, as `file.print` takes them.
-const GUIDES: &str = "_guides";
+pub(super) const GUIDES: &str = "_guides";
 /// Why the chosen Sequence leaves no page, as the preview was told; missing while it leaves some.
 const NO_PAGE: &str = "_sequenceRefusal";
 /// The button that fills the range with every page of one size.

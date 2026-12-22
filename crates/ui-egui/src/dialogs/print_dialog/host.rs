@@ -9,6 +9,7 @@ use craft_print::ui::{Destination, DriverControls, HostedPrint, PrintFinish, Pri
 use craft_theme::variant::Tone;
 use craft_ui::dialog::{DialogHost, HeldOk, StackDialog as _};
 use craft_ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, open_fields};
+use craft_ui::patterns::presets::BuiltInMark;
 use craft_ui::runtime::env::Label;
 use craft_ui_widgets::contract::{Politeness, Props as _, Show as _, Sizing, announce};
 use craft_ui_widgets::display::Text;
@@ -17,8 +18,8 @@ use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
 use super::{
-    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, color, destination, edited, failed, forget_printer, general,
-    image_quality, listed, pass_through, pdf_preset, same_document, say, scope, separations, settings, setup, system_printer,
+    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, blame, color, destination, edited, failed, forget_printer,
+    general, image_quality, listed, pass_through, pdf_preset, presets, same_document, say, scope, separations, settings, setup, system_printer,
 };
 use crate::DesignApp;
 use crate::dialogs::print_controls::{Printers, Spooler};
@@ -58,7 +59,7 @@ pub(in crate::dialogs) const NOTICE: &str = "notice";
 
 /// Draft fields that no row has under their own name: the hosted dialog gets the others. The printer options' rows have
 /// one key each ([`advanced::row_key`]).
-const OWN_FIELDS: [&str; 17] = [
+const OWN_FIELDS: [&str; 19] = [
     NOTICE,
     "driverOptions",
     "printers",
@@ -74,6 +75,8 @@ const OWN_FIELDS: [&str; 17] = [
     settings::KEPT,
     destination::FIELD,
     image_quality::KEY,
+    presets::FIELD,
+    presets::TAKEN,
     preview::SHEET,
     scope::FIELD,
 ];
@@ -95,6 +98,9 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     settle(&lang, &mut d, ctx, &host.spooler);
+    if let Err(why) = presets::settle(app, &mut d) {
+        blame(&mut d, None, &why);
+    }
     if let Some(said) = separations::settle(app, &mut d) {
         announce(ctx, said, Politeness::Polite);
     }
@@ -116,31 +122,15 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let specs: Vec<&'static SectionSpec> = PRINT_SECTIONS.iter().filter(|spec| (spec.shown)(app, &d)).collect();
     let Some(current) = specs.iter().find(|spec| spec.id == d.s("section")).or(specs.first()).copied() else { return };
     d.fields.insert("section".into(), json!(current.id));
-    // The rows show the settings as the job has them; the draft keeps its own.
-    let sent = pass_through::as_sent(&d);
-    let mut fields = fields_of(&sent);
-    let mut sections = Vec::with_capacity(specs.len());
-    for spec in &specs {
-        let mut rows = pass_through::dim(&lang, &d, destination::dim(&lang, &d, (spec.rows)(app, &sent)));
-        for row in &mut rows {
-            show_value(row, &mut d, &mut fields);
-        }
-        // A field the draft lacks reads as its row's default before the pass, so the default is no edit.
-        open_fields(&rows, &mut fields);
-        sections.push(PrintSection::new(tr(spec.label), rows));
-    }
-    // What a row shows is what prints: a default the draft lacks goes into it. A printer option's stays the queue's.
-    for (key, value) in fields.iter().filter(|(key, _)| advanced::keyword_of(key).is_none()) {
-        if sent.fields.get(key).is_none_or(Value::is_null) {
-            d.fields.insert(key.to_owned(), serde_json::to_value(value).unwrap_or_default());
-        }
-    }
+    let (fields, sections) = sections(app, &mut d, &specs, |_| true);
 
     let captions = scope::captions(app, &d);
     if !host.is_open() {
         say_scope(ctx, &captions);
-        let mut hosted =
-            HostedPrint::new(State::default(), DialogFields::default(), Vec::new()).layout(PrintLayout::Sections).title(tr("Print")).held_ok();
+        let hosted = HostedPrint::new(State::default(), DialogFields::default(), Vec::new()).layout(PrintLayout::Sections).title(tr("Print"));
+        // The names' own check lets `[Default]` through; a craft-print that checks the built-in names itself takes it as an
+        // `overridable_presets` name.
+        let mut hosted = hosted.check_name(presets::refuses).held_ok();
         // The first pass would ask for the printers, which the draft's own lookup does.
         let _ = hosted.take_refresh();
         host.dialogs.open_in(ctx, hosted);
@@ -150,6 +140,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     // A refusal of Print or Save already stands under the rows.
     let in_notice = matches!(hosted.held_state(), Some(HeldOk::Refused(reason)) if reason.as_str() == status);
     let mut header: Vec<Param> = captions.into_iter().enumerate().map(|(at, caption)| Param::content_line(format!("scope.{at}"), caption)).collect();
+    header.insert(0, presets::define_row(app));
     // A file needs no printer.
     let to_file = destination::to_file(&d);
     if !to_file {
@@ -177,6 +168,8 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let idle = HostedPrint::new(State::default(), DialogFields::default(), Vec::new());
     *hosted = std::mem::replace(hosted, idle).header(header);
     hosted.set_sections(sections);
+    let (rows, held, built_in) = presets::rows(app, &d);
+    hosted.set_presets(rows, held, built_in);
     // Its Setup… button; `Properties` would name it after another button.
     hosted.set_driver(if craft_print::HAS_DRIVER_SETTINGS_DIALOG && !to_file { DriverControls::Page } else { DriverControls::None });
     let state = hosted.state_mut();
@@ -199,6 +192,8 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
             |env| {
                 env.direction = Some(direction);
                 env.words = Some(WordsOverride::Replace(words));
+                // The entries' names say it already.
+                env.values.set(BuiltInMark::Untagged);
             },
             |ui| host.dialogs.run(ui),
         );
@@ -248,7 +243,9 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     {
         // Before the action, which may have something of its own to say.
         edited(&mut d);
-        (current.action)(app, &mut d, &id);
+        if !presets::act(app, &mut d, &id) {
+            (current.action)(app, &mut d, &id);
+        }
         // The action opened another dialog, which holds this draft.
         if app.ui.dialog.as_ref().is_some_and(|open| open.id != ID) {
             return host.close(ctx);
@@ -256,6 +253,11 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         settings::release_changed(&mut d);
         ctx.request_repaint();
     }
+    for event in hosted.take_preset_events() {
+        presets::event(app, &mut d, event);
+        ctx.request_repaint();
+    }
+    presets::answer(app, ctx, &mut d);
     if let Some(said) = general::range_announcement(app, &before, &d) {
         announce(ctx, said, Politeness::Polite);
     }
@@ -285,6 +287,37 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     }
 }
 
+/// The sections `specs` over the draft, with the rows that `keep` lets through, and the values they show. What a row shows
+/// is what prints: a default the draft lacks goes into it. A printer option's stays the queue's.
+pub(super) fn sections(
+    app: &mut DesignApp,
+    d: &mut Dialog,
+    specs: &[&'static SectionSpec],
+    keep: impl Fn(&Param) -> bool,
+) -> (DialogFields, Vec<PrintSection>) {
+    let lang = app.ui.language.clone();
+    // The rows show the settings as the job has them; the draft keeps its own.
+    let sent = pass_through::as_sent(d);
+    let mut fields = fields_of(&sent);
+    let mut sections = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let mut rows = pass_through::dim(&lang, d, destination::dim(&lang, d, (spec.rows)(app, &sent)));
+        rows.retain(&keep);
+        for row in &mut rows {
+            show_value(row, d, &mut fields);
+        }
+        // A field the draft lacks reads as its row's default before the pass, so the default is no edit.
+        open_fields(&rows, &mut fields);
+        sections.push(PrintSection::new(crate::i18n::tr(&lang, spec.label).to_owned(), rows));
+    }
+    for (key, value) in fields.iter().filter(|(key, _)| advanced::keyword_of(key).is_none()) {
+        if sent.fields.get(key).is_none_or(Value::is_null) {
+            d.fields.insert(key.to_owned(), serde_json::to_value(value).unwrap_or_default());
+        }
+    }
+    (fields, sections)
+}
+
 /// Says what the dialog opens for, when it isn't the document as a whole.
 fn say_scope(ctx: &egui::Context, captions: &[String]) {
     if !captions.is_empty() {
@@ -295,13 +328,7 @@ fn say_scope(ctx: &egui::Context, captions: &[String]) {
 /// Makes the draft consistent before it is shown: what the control channel may have set, and what
 /// the spooler has answered since the last pass.
 fn settle(lang: &str, d: &mut Dialog, ctx: &egui::Context, spooler: &Spooler) {
-    general::settle(d);
-    marks_bleed::settle(d);
-    color::adopt_grayscale(d);
-    setup::settle(d);
-    if d.b("spreads") && d.s("sequence") != "all" {
-        d.fields.insert("sequence".into(), json!("all"));
-    }
+    settle_fields(d);
     if let Some((found, refreshed)) = d.print_printers.poll(ctx, spooler) {
         if found.is_none() {
             announce(ctx, crate::i18n::tr(lang, PRINTERS_FAILED).to_owned(), Politeness::Polite);
@@ -327,8 +354,19 @@ fn settle(lang: &str, d: &mut Dialog, ctx: &egui::Context, spooler: &Spooler) {
     }
 }
 
+/// Makes the settings of the draft agree with each other, whoever set them.
+pub(super) fn settle_fields(d: &mut Dialog) {
+    general::settle(d);
+    marks_bleed::settle(d);
+    color::adopt_grayscale(d);
+    setup::settle(d);
+    if d.b("spreads") && d.s("sequence") != "all" {
+        d.fields.insert("sequence".into(), json!("all"));
+    }
+}
+
 /// `why`, a refusal or a failure, as the dialog shows it; empty without one.
-fn shown_error(lang: &str, why: &str) -> String {
+pub(super) fn shown_error(lang: &str, why: &str) -> String {
     if why.is_empty() { String::new() } else { format!("{} {}", crate::i18n::tr(lang, "Error:"), crate::i18n::tr(lang, why)) }
 }
 
@@ -423,7 +461,7 @@ fn text_of(value: &FieldValue) -> String {
 }
 
 /// A line above the sections: what the dialog has to say that isn't a refusal under the rows.
-fn notice_row(key: &str, text: String) -> Param {
+pub(super) fn notice_row(key: &str, text: String) -> Param {
     Param::custom(key, "", move |ui, _, _| Text::new(text.clone()).tone(Tone::Bad).sizing(Sizing::FillWidth).show(ui)).full_width()
 }
 
@@ -454,7 +492,7 @@ fn field_value(value: &Value) -> FieldValue {
 
 /// Puts the rows' edits of this pass, from `before` to `now`, into the draft. Returns whether there
 /// were any.
-fn write_back(d: &mut Dialog, before: &DialogFields, now: &DialogFields) -> bool {
+pub(super) fn write_back(d: &mut Dialog, before: &DialogFields, now: &DialogFields) -> bool {
     let mut edited = false;
     for (key, value) in now.iter().filter(|(key, value)| before.get(key) != Some(*value)) {
         let value = serde_json::to_value(value).unwrap_or_default();

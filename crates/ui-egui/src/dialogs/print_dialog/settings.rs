@@ -74,7 +74,7 @@ fn judged_with(key: &str) -> &'static [&'static str] {
 
 /// The members of `stored` the command accepts, each judged by itself or with those of
 /// [`judged_with`], and the others with why each was refused.
-fn usable(s: &Session, stored: &Map<String, Value>) -> (Map<String, Value>, Vec<(String, String)>) {
+pub(super) fn usable(s: &Session, stored: &Map<String, Value>) -> (Map<String, Value>, Vec<(String, String)>) {
     let mut kept = Map::new();
     let mut refused = Vec::new();
     for (key, value) in stored {

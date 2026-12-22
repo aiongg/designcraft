@@ -28,16 +28,19 @@ pub struct NativeMenu {
     /// Keyboard Shortcuts dialog records keys (the menu then has no key equivalents, so the keys
     /// reach the dialog): the menu is rebuilt when any of them changes.
     shown_for: (String, bool, bool),
-    /// File › Open Recent, rebuilt when the list of recent files changes.
-    recent: Option<RecentMenu>,
+    /// The submenus that start with what the user has (File › Open Recent, File › Print Presets), each filled again when
+    /// that changes.
+    filled: Vec<FilledMenu>,
     /// The commands with key equivalents and the shortcut each was given: the menu is rebuilt
     /// when one changes, so a shortcut moved to another command leaves its old item.
     keys: Vec<(String, Option<String>)>,
 }
 
-struct RecentMenu {
+struct FilledMenu {
+    /// Its path in the menu tree.
+    path: &'static str,
     submenu: Submenu,
-    /// The files shown, and the native items standing for them (with their trailing separator).
+    /// What it lists, and the native items standing for that (with their trailing separator).
     shown: Vec<String>,
     ids: Vec<String>,
     separator: Option<PredefinedMenuItem>,
@@ -83,7 +86,7 @@ impl NativeMenu {
         let menu = Menu::new();
         let mut items = HashMap::new();
         let mut counter = 0usize;
-        let mut recent = None;
+        let mut filled = Vec::new();
         // Application menu: our own About splash (with the community links) instead of the stock
         // panel, and Settings… (Edit › Preferences… on the other platforms).
         let app_menu = Submenu::new("DesignCraft", true);
@@ -112,7 +115,7 @@ impl NativeMenu {
                 AppMenuItem::Appearance => {
                     let sub = Submenu::new(menu_title(app, menus::APPEARANCE), true);
                     let path = format!("DesignCraft/{}", menus::APPEARANCE);
-                    build(app, &sub, &menus::appearance_items(), &mut items, &mut counter, &path, &mut recent);
+                    build(app, &sub, &menus::appearance_items(), &mut items, &mut counter, &path, &mut filled);
                     app_menu.append(&sub)
                 }
                 AppMenuItem::Sep => app_menu.append(&PredefinedMenuItem::separator()),
@@ -125,7 +128,7 @@ impl NativeMenu {
         let _ = menu.append(&app_menu);
         for (title, entries) in menus::native_menu_tree() {
             let sub = Submenu::new(menu_title(app, title), true);
-            build(app, &sub, &entries, &mut items, &mut counter, title, &mut recent);
+            build(app, &sub, &entries, &mut items, &mut counter, title, &mut filled);
             let _ = menu.append(&sub);
         }
         menu.init_for_nsapp();
@@ -137,7 +140,8 @@ impl NativeMenu {
             .iter()
             .filter_map(|(id, sc)| sc.as_ref().filter(|sc| !recording && accel(sc).is_some()).map(|sc| (id.clone(), sc.clone())))
             .collect();
-        let recent = recent.map(|submenu| RecentMenu { submenu, shown: Vec::new(), ids: Vec::new(), separator: None });
+        let filled =
+            filled.into_iter().map(|(path, submenu)| FilledMenu { path, submenu, shown: Vec::new(), ids: Vec::new(), separator: None }).collect();
         Self {
             _menu: menu,
             items,
@@ -145,45 +149,51 @@ impl NativeMenu {
             last_refresh: 0.0,
             presenting: false,
             shown_for: (app.ui.language.clone(), designcraft_ui_egui::cjk_features(app), app.shortcut_recording()),
-            recent,
+            filled,
             keys,
         }
     }
 
-    /// Put the current recent files at the top of File › Open Recent when they changed.
-    fn refresh_recent(&mut self, app: &DesignApp) {
-        let Some(r) = self.recent.as_mut() else { return };
-        if r.shown == app.session.prefs.recent_files {
-            return;
-        }
-        for id in r.ids.drain(..) {
-            if let Some((_, _, Handle::Plain(item))) = self.items.remove(&id) {
-                let _ = r.submenu.remove(&item);
+    /// Put the current recent files and print presets at the top of their submenus when they changed.
+    fn refresh_filled(&mut self, app: &DesignApp) {
+        for menu in &mut self.filled {
+            let (now, entries) = if menu.path == menus::OPEN_RECENT {
+                (app.session.prefs.recent_files.clone(), menus::recent_items(app))
+            } else {
+                (designcraft_engine::cmd::print_preset_names(&app.session), menus::print_preset_items(app))
+            };
+            if menu.shown == now {
+                continue;
             }
-        }
-        if let Some(sep) = r.separator.take() {
-            let _ = r.submenu.remove(&sep);
-        }
-        let mut position = 0;
-        for it in menus::recent_items(app) {
-            match it {
-                Item::Cmd { label, id, params, .. } => {
-                    let mid = format!("dc-recent{position}");
-                    let item = MenuItem::with_id(mid.clone(), menus::native_label(&label), true, None);
-                    let _ = r.submenu.insert(&item, position);
-                    self.items.insert(mid.clone(), (id, params, Handle::Plain(item)));
-                    r.ids.push(mid);
+            for id in menu.ids.drain(..) {
+                if let Some((_, _, Handle::Plain(item))) = self.items.remove(&id) {
+                    let _ = menu.submenu.remove(&item);
                 }
-                Item::Sep => {
-                    let sep = PredefinedMenuItem::separator();
-                    let _ = r.submenu.insert(&sep, position);
-                    r.separator = Some(sep);
-                }
-                Item::Sub(..) => continue,
             }
-            position += 1;
+            if let Some(sep) = menu.separator.take() {
+                let _ = menu.submenu.remove(&sep);
+            }
+            let mut position = 0;
+            for entry in entries {
+                match entry {
+                    Item::Cmd { label, id, params, .. } => {
+                        let mid = format!("dc-{}{position}", menu.path);
+                        let item = MenuItem::with_id(mid.clone(), menus::native_label(&label), true, None);
+                        let _ = menu.submenu.insert(&item, position);
+                        self.items.insert(mid.clone(), (id, params, Handle::Plain(item)));
+                        menu.ids.push(mid);
+                    }
+                    Item::Sep => {
+                        let sep = PredefinedMenuItem::separator();
+                        let _ = menu.submenu.insert(&sep, position);
+                        menu.separator = Some(sep);
+                    }
+                    Item::Sub(..) => continue,
+                }
+                position += 1;
+            }
+            menu.shown = now;
         }
-        r.shown = app.session.prefs.recent_files.clone();
     }
 
     pub fn poll(&mut self, app: &mut DesignApp, ctx: &egui::Context) {
@@ -222,7 +232,7 @@ impl NativeMenu {
             self.last_refresh = now;
             self.presenting = presenting;
         }
-        self.refresh_recent(app);
+        self.refresh_filled(app);
         for (cmd, params, h) in self.items.values() {
             let en = menus::native_menu_enabled(app, ctx, cmd);
             match h {
@@ -243,7 +253,7 @@ fn build(
     items: &mut HashMap<String, (String, Value, Handle)>,
     counter: &mut usize,
     path: &str,
-    recent: &mut Option<Submenu>,
+    filled: &mut Vec<(&'static str, Submenu)>,
 ) {
     for (i, e) in entries.iter().enumerate() {
         match e {
@@ -255,9 +265,9 @@ fn build(
             Item::Sub(label, children) => {
                 let sub = Submenu::new(menu_title(app, label), true);
                 let path = format!("{path}/{label}");
-                build(app, &sub, children, items, counter, &path, recent);
-                if path == menus::OPEN_RECENT {
-                    *recent = Some(sub.clone());
+                build(app, &sub, children, items, counter, &path, filled);
+                if let Some(path) = [menus::OPEN_RECENT, menus::PRINT_PRESETS].into_iter().find(|filled| *filled == path) {
+                    filled.push((path, sub.clone()));
                 }
                 let _ = parent.append(&sub);
             }

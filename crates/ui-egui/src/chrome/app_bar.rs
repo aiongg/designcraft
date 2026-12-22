@@ -180,6 +180,11 @@ mod framework {
                     let sub = format!("{path}/{name}");
                     let shown = crate::i18n::tr(lang, name).to_owned();
                     let _ = Menu::submenu_row(ui, shown, |ui, _| {
+                        if sub == menus::PRINT_PRESETS
+                            && let Some((id, params)) = menus::print_preset_rows(app, ui)
+                        {
+                            asks.borrow_mut().push(Ask::Command(id, params));
+                        }
                         if sub == menus::OPEN_RECENT {
                             for recent in menus::recent_items(app) {
                                 match recent {

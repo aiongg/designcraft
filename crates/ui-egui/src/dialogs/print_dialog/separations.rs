@@ -33,6 +33,8 @@ const LIST: &str = "_inkList";
 const DOCUMENT_ALL: &str = "_documentAllSpots";
 /// The Screening menu's choice the inks were last read as.
 const SCREENING_SHOWN: &str = "_screening";
+/// The draft's notes about its ink settings, which other settings make stale.
+pub(super) const NOTES: [&str; 3] = [LIST, DOCUMENT_ALL, SCREENING_SHOWN];
 
 const OUTPUTS: [(&str, &str); 2] = [("plates", "Plates"), ("proof", "Proof of the plates")];
 const FLIPS: [(&str, &str); 4] = [("none", "None"), ("horizontal", "Horizontal"), ("vertical", "Vertical"), ("both", "Horizontal & Vertical")];
