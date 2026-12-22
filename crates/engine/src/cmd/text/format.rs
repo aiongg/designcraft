@@ -842,7 +842,7 @@ pub(super) fn each_run<'a>(
             if range.start >= end {
                 break;
             }
-            f(pi, start.max(range.start)..end.min(range.end), *format);
+            f(pi, start.max(range.start)..end.min(range.end), format);
             if range.end > end {
                 break;
             }

@@ -125,6 +125,7 @@ impl DesignApp {
             pdf_export_names: HashMap::new(),
             pdf_export_file_keys: HashMap::new(),
             preset_rows: Default::default(),
+            print_dialog: Default::default(),
             canvas: CanvasCache::new(),
             #[cfg(not(target_arch = "wasm32"))]
             links_worker: crate::links_worker::State::default(),
@@ -282,6 +283,7 @@ impl DesignApp {
             }
             self.session.sync_color();
         }
+        crate::soft_proof::announce_missing_profile(self);
         // Documents opened before the settings were applied (from the command line) have Detect
         // Edges outlines traced under the defaults.
         self.session.refresh_outlines();
@@ -403,6 +405,7 @@ impl DesignApp {
             }
             self.show_profile_notices(&ctx);
             self.show_eyedropper_notices(&ctx);
+            crate::panels::color_theme::follow(self, &ctx);
         }
         let t0 = now_ms();
         let t = theme::Tokens::get(&ctx);

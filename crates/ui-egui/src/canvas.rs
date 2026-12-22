@@ -51,8 +51,6 @@ pub use input::{begin_frame, context_menu_open, drop_frame};
 use input::{context_menu, draw_cursor_badge, handle_input, pointer_elsewhere};
 #[cfg(test)]
 use input::{press_count, release_clicks};
-#[cfg(test)]
-use page_decor::{MAX_BASELINES, baseline_grid_lines};
 use page_decor::{dashed, draw_flattener_preview, draw_guides, shown_area};
 use render::render_texture;
 pub use render::{DisplayKey, color_at};
@@ -460,8 +458,11 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         crate::taskbar::show(app, &ui.ctx().clone(), r, screen);
     }
     // Cursor.
+    let mut applies_at = None;
     if let Some(p) = resp.hover_pos().filter(|p| screen.contains(*p) && !elsewhere) {
         let c = pointer_cursor(app, ui, &xf, p);
+        // The Color Theme tool's, over something a click colours.
+        applies_at = matches!(c, Cursor::EyedropperHalf | Cursor::EyedropperHalfText).then(|| xf.to_canvas(p));
         let c = locked_rows::lock_cursor(app, &resp, &xf, p, c);
         let c = table_cursor::cursor(app, c);
         let icon = crate::cursors::show(ui.ctx(), &mut app.cursors, c, p);
@@ -471,6 +472,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
             draw_loaded_thumbnail(app, &painter, p);
         }
     }
+    crate::panels::color_theme::hover(app, ui.ctx(), applies_at, ui.input(|i| mods(i, false)));
     table_cursor::draw(app, &painter, &xf);
     // A second viewport has no panels, dialogs or Quick Apply after its canvas: observe here,
     // once, as the end of its pass. The root viewport observes at the end of `DesignApp::ui`.

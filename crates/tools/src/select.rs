@@ -2322,6 +2322,7 @@ mod anchored_content_tests {
             affects_text: false,
             loaded: None,
             eyedropper: None,
+            color_theme: None,
         }
     }
 

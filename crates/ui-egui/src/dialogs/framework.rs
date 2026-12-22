@@ -52,9 +52,9 @@ pub(crate) struct Form {
     pub(crate) fixed_size: bool,
     /// What the dialog asks, for its accessible description.
     pub(crate) description: Option<fn(&DesignApp, &Dialog) -> String>,
-    /// What the draft still needs before it can be accepted (an i18n key): while it needs something the accept button and
-    /// Enter are off, and the button says what.
-    pub(crate) refusal: Option<fn(&Dialog) -> Option<&'static str>>,
+    /// Why the draft can't be accepted, in the interface language: the accept button is disabled with the reason and
+    /// Enter does nothing. The form shows the reason too.
+    pub(crate) blocked: Option<fn(&DesignApp, &Dialog) -> Option<String>>,
     /// The `actions` take the draft as the accept button does (Add): they are off with it.
     pub(crate) actions_need_acceptance: bool,
 }
@@ -74,7 +74,7 @@ impl Form {
             initial_focus: None,
             fixed_size: false,
             description: None,
-            refusal: None,
+            blocked: None,
             actions_need_acceptance: false,
         }
     }
@@ -129,8 +129,8 @@ impl Form {
         self
     }
 
-    pub(crate) const fn refusal(mut self, refusal: fn(&Dialog) -> Option<&'static str>) -> Self {
-        self.refusal = Some(refusal);
+    pub(crate) const fn blocked(mut self, blocked: fn(&DesignApp, &Dialog) -> Option<String>) -> Self {
+        self.blocked = Some(blocked);
         self
     }
 
@@ -138,6 +138,11 @@ impl Form {
         self.actions_need_acceptance = true;
         self
     }
+}
+
+/// The reason `why` (an i18n key) in the interface language, for [`Form::blocked`].
+pub(crate) fn blocked_by(app: &DesignApp, why: Option<&'static str>) -> Option<String> {
+    why.map(|why| crate::i18n::tr(&app.ui.language, why).to_owned())
 }
 
 /// The captions of a section list, one row each, keyed by position.
@@ -327,17 +332,18 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "fittingOptions" => Some(super::frame_forms::FITTING_OPTIONS),
         "polygonSettings" => Some(super::frame_forms::POLYGON_SETTINGS),
         super::eyedropper_form::ID => Some(super::eyedropper_form::FORM),
+        super::color_theme_form::ID => Some(super::color_theme_form::FORM),
         "qrCode" => Some(super::frame_forms::QR_CODE),
         "layerOptions" => Some(super::frame_forms::LAYER_OPTIONS),
         "pdfExport" => Some(super::export_forms::PDF_EXPORT),
         "epubExport" => Some(super::export_forms::EPUB_EXPORT),
         "exportImages" => Some(super::export_forms::IMAGE_EXPORT),
-        "print" => Some(super::export_forms::PRINT),
         "printBooklet" => Some(super::export_forms::PRINT_BOOKLET),
         "colorSettings" => Some(super::document_forms::COLOR_SETTINGS),
         "assignProfiles" => Some(super::colormgmt_forms::ASSIGN_PROFILES),
         "imageColorSettings" => Some(super::colormgmt_forms::IMAGE_COLOR_SETTINGS),
         "profileAlert" => Some(super::colormgmt_forms::PROFILE_ALERT),
+        super::proof_form::ID => Some(super::proof_form::FORM),
         "documentSetup" => Some(super::document_forms::DOCUMENT_SETUP),
         "adjustLayout" => Some(super::document_forms::ADJUST_LAYOUT),
         "fileInfo" => Some(super::document_forms::FILE_INFO),
@@ -367,7 +373,6 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::import_swatches::ID => Some(super::import_swatches::FORM),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),
-        "colorTheme" => Some(super::color_forms::COLOR_THEME),
         "paragraphStyleOptions" => Some(style_forms::PARAGRAPH_STYLE_OPTIONS),
         "characterStyleOptions" => Some(style_forms::CHARACTER_STYLE_OPTIONS),
         "deleteParagraphStyle" => Some(style_forms::DELETE_PARAGRAPH_STYLE),
@@ -423,11 +428,11 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let (ok, cancel) = super::footer_labels(app, &d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
-    let refusal = form.refusal.and_then(|refusal| refusal(&d)).map(tr);
-    let accepts = enabled && refusal.is_none() && form.accepts.is_none_or(|accepts| accepts(&d));
+    let blocked = form.blocked.and_then(|blocked| blocked(app, &d));
+    let accepts = enabled && blocked.is_none() && form.accepts.is_none_or(|accepts| accepts(&d));
     let accepting = |label: String, role: DialogRole| {
         let button = FooterButton::new(label, role).enabled(accepts).stays_open(true);
-        match &refusal {
+        match &blocked {
             Some(why) => button.disabled_reason(why.clone()),
             None => button,
         }

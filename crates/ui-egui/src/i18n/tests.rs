@@ -571,6 +571,10 @@ fn interface_strings() -> HashSet<&'static str> {
     // Eyedropper Options lists the engine's attributes.
     keys.extend(designcraft_engine::cmd::eyedropper::AttributeSet::ALL.iter().map(|set| set.label()));
     keys.extend(designcraft_engine::cmd::eyedropper::ATTRIBUTES.iter().map(|attribute| attribute.label));
+    // The Color Theme panel lists the engine's variations and rules, and the ways a theme's colours are stored.
+    keys.extend(designcraft_engine::cmd::color_theme::ThemeVariation::ALL.iter().map(|variation| variation.label()));
+    keys.extend(designcraft_engine::cmd::color_theme::ThemeConversion::ALL.iter().map(|convert| convert.label()));
+    keys.extend(["Analogous", "Monochromatic", "Triad", "Complementary", "Compound", "Shades"]);
     // UI labels passed to `tr` that no other catalog has yet.
     // The text context menu's spelling rows.
     keys.extend([crate::menus::spelling::NO_SUGGESTIONS, crate::menus::spelling::UNCHECKED]);
@@ -676,6 +680,49 @@ fn interface_strings() -> HashSet<&'static str> {
         "Scale margins with the page size",
         "Scale text with the page size",
         "The document the dialog opened on is no longer the active one",
+        // The Color Theme panel, Color Theme Tool Options and what the Color Theme tool did or refused.
+        "1 color was outside the CMYK range and was adjusted",
+        "Add Color to Swatches",
+        "Add This Theme to Swatches",
+        "Added color group {name} with 1 swatch",
+        "Added color group {name} with {count} swatches",
+        "Added {name} to Swatches",
+        "All themes",
+        "Applied {color} to fill",
+        "Applied {color} to stroke",
+        "Applied {color} to text",
+        "Apply to Selection",
+        "Apply {color} to the fill of {name}",
+        "Apply {color} to the stroke of {name}",
+        "Apply {color} to the text of {name}",
+        "Base color",
+        "Click an object or drag over an area with the Color Theme tool to pick a theme.",
+        "Color Theme Tool Options",
+        "Color Theme, 1 color",
+        "Color Theme, {n} colors",
+        "Color theme cleared",
+        "Color theme picked: 1 color",
+        "Color theme picked: {count} colors",
+        "Color {n} of {count}, {color}",
+        "Current",
+        "From Selection",
+        "Harmony rule",
+        "Nothing to sample there",
+        "Outside the CMYK range",
+        "Pick",
+        "Pick a color theme first",
+        "Pick another theme with the Color Theme tool",
+        "Select an object or text to apply the color to",
+        "Select an object to pick a color theme from",
+        "The area is too large to sample",
+        "Theme",
+        "Use as Current Theme",
+        "Variations",
+        "View All Themes",
+        "When applying colors",
+        "When applying colors:",
+        "{count} colors were outside the CMYK range and were adjusted",
+        "{name} is already in the Swatches panel",
         // Eyedropper Options.
         "Default options restored",
         "Eyedropper Options",

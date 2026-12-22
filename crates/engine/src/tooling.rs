@@ -92,9 +92,9 @@ impl Session {
             self.loaded = None;
             self.loaded_queue.clear();
         }
-        // Leaving a Type tool keeps the text frame selected; the Eyedropper and the Gradient Swatch
-        // tool keep the text selection, which their clicks and drags format or colour.
-        if !matches!(self.tool.id(), "type" | "verticalType" | "eyedropper" | "gradientSwatch") {
+        // Leaving a Type tool keeps the text frame selected; the Eyedropper, the Color Theme and the
+        // Gradient Swatch tool keep the text selection, which their clicks and drags format or colour.
+        if !matches!(self.tool.id(), "type" | "verticalType" | "eyedropper" | "colorTheme" | "gradientSwatch") {
             self.text_selection_to_frame();
         }
     }
@@ -213,6 +213,7 @@ impl Session {
             affects_text: view.affects_text,
             loaded: self.loaded.map(|l| l.size),
             eyedropper: self.eyedropper_load(),
+            color_theme: self.color_theme_to_apply(),
         };
         Some(f(self, &cx))
     }
@@ -284,6 +285,26 @@ impl Session {
     pub fn overlays(&mut self, view: ViewInfo) -> Vec<Overlay> {
         self.sync_tool_doc();
         self.with_ctx(view, |s, cx| s.gesture_tool().overlays(cx)).unwrap_or_default()
+    }
+
+    /// The area a drag with the Color Theme tool has marked.
+    pub(crate) fn theme_area(&mut self, view: ViewInfo) -> Option<(designcraft_doc::SpreadRef, designcraft_geom::Rect)> {
+        self.sync_tool_doc();
+        self.with_ctx(view, |s, cx| s.gesture_tool().theme_area(cx)).flatten()
+    }
+
+    /// What a click with the Color Theme tool at canvas point `p` would colour: `None` where it does nothing, while it picks
+    /// a theme instead, and with another tool.
+    pub fn color_theme_target(
+        &mut self,
+        p: designcraft_geom::Point,
+        mods: Mods,
+        view: ViewInfo,
+    ) -> Option<designcraft_tools::color_theme::ThemeTarget> {
+        if self.tool_id() != "colorTheme" || mods.alt || self.color_theme_to_apply().is_none_or(|t| t.picking) {
+            return None;
+        }
+        self.with_ctx(view, |_, cx| designcraft_tools::color_theme::apply_target(cx, p)).flatten()
     }
 
     pub fn cursor(&mut self, p: designcraft_geom::Point, mods: Mods, view: ViewInfo) -> Cursor {

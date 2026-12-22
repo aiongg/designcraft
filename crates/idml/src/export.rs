@@ -197,6 +197,11 @@ impl<'a> Ex<'a> {
         }
     }
 
+    /// The ids of the swatches the Swatches panel doesn't list. A spot ink is always listed: its name is its plate.
+    fn unlisted_ids(&self) -> HashSet<String> {
+        self.d.swatches.iter().filter(|w| w.hidden && !w.is_special() && !w.is_spot_color()).map(|w| self.sw(&w.name)).collect()
+    }
+
     fn sw(&self, name: &str) -> String {
         self.swatch_ids.get(name).cloned().unwrap_or_else(|| "Swatch/None".into())
     }

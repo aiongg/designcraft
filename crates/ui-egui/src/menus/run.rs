@@ -32,7 +32,7 @@ pub(crate) fn with_save_extension(path: &str, ext: &str) -> String {
 /// refused, not dropped.
 fn print_booklet_route(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     const DIALOG: [&str; 5] = ["path", "type", "spaceBetween", "paper", "orientation"];
-    const PRINT: [&str; 9] = ["print", "printer", "copies", "collate", "duplex", "scaling", "grayscale", "driverOptions", "dryRun"];
+    const PRINT: [&str; 9] = ["print", "printer", "copies", "collate", "duplex", "colorMode", "grayscale", "driverOptions", "dryRun"];
     let keys: Vec<&str> = p.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
     if let Some(k) = keys.iter().find(|k| !DIALOG.contains(k) && !PRINT.contains(k)) {
         return Err(format!("app.printBooklet: unknown option `{k}`"));
@@ -554,6 +554,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         // From the menu, the Print Booklet options first; with a path, straight to the file; with
         // `print`, straight to the printer.
         "app.printBooklet" => print_booklet_route(app, p),
+        "file.printDialog" => crate::dialogs::print_dialog::open_command(app, p),
         "app.menus" => {
             app.ui.dialog = Some(crate::dialogs::Dialog::new("menus", json!({"query": ""})));
             Ok(Value::Null)
@@ -613,6 +614,12 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::eyedropper_form::dialog(app, json!({})));
             Ok(Value::Null)
         }
+        "app.colorThemeOptions" => {
+            app.ui.dialog = Some(crate::dialogs::color_theme_form::dialog(app, json!({})));
+            Ok(Value::Null)
+        }
+        "app.colorThemePanel" => crate::panels::color_theme::open(app),
+        "app.colorThemePick" => Ok(crate::panels::color_theme::pick(app, p.get("on").and_then(Value::as_bool))),
         // The Eyedropper's clicks for the keyboard, on what is selected.
         "app.eyedropperPickUp" | "app.eyedropperApply" => {
             if let Some(Err(why)) = super::state::eyedropper_on_selection(app, id) {
@@ -756,6 +763,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::Dialog::new("findChange", json!({})));
             Ok(Value::Null)
         }
+        "app.findColor" => crate::dialogs::find_color::open(app, p),
         "app.loadGlyphInFind" => match load_glyph(app, p) {
             Ok(glyph) => {
                 // An open Find/Change keeps what it holds and turns to its Glyph page; else it opens there.
@@ -1282,29 +1290,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
 /// One slice of the UI commands: `None` if `id` isn't one of them.
 fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match id {
-        "view.proofColors" => {
-            app.ui.proof_colors = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.proof_colors);
-            app.canvas.shown = None;
-            Ok(json!(app.ui.proof_colors))
-        }
-        "view.proofSetup" => {
-            if let Some(t) = p.get("target").and_then(Value::as_str) {
-                let Some(t) = designcraft_color::cms::ProofTarget::parse(t) else { return Some(Err(format!("unknown proof target `{t}`"))) };
-                app.ui.proof_setup.target = t;
-                app.ui.proof_colors = true;
-            }
-            if let Some(i) = p.get("intent").and_then(Value::as_str) {
-                let Some(i) = designcraft_color::cms::Intent::parse(i) else { return Some(Err(format!("unknown intent `{i}`"))) };
-                app.ui.proof_setup.intent = i;
-            }
-            match p.get("simulatePaper") {
-                Some(Value::Bool(b)) => app.ui.proof_setup.simulate_paper = *b,
-                Some(Value::String(s)) if s == "toggle" => app.ui.proof_setup.simulate_paper = !app.ui.proof_setup.simulate_paper,
-                _ => {}
-            }
-            app.canvas.shown = None;
-            Ok(json!({"target": app.ui.proof_setup.target.id(), "simulatePaper": app.ui.proof_setup.simulate_paper, "on": app.ui.proof_colors}))
-        }
+        "view.proofColors" | "view.proofSetup" | "app.proofSetupDialog" => crate::soft_proof::command(app, id, p),
         "app.colorSettings" => {
             let f = app.session.execute("color.settings", &json!({})).unwrap_or_default();
             app.ui.dialog = Some(crate::dialogs::Dialog::new("colorSettings", f));

@@ -592,7 +592,7 @@ fn selected_objects(st: &crate::DocState) -> Option<Vec<Painted>> {
 }
 
 /// Refuses `targets` when a frame their text runs through is locked, itself, by what holds it or by its layer.
-fn check_text_unlocked(s: &Session, targets: &[Target]) -> Result<()> {
+pub(super) fn check_text_unlocked(s: &Session, targets: &[Target]) -> Result<()> {
     let d = &s.doc()?.doc;
     let locked = |t: &Target| d.story(t.story).is_some_and(|st| st.frames.iter().any(|f| super::anchored::paint_locked(d, &s.cache, *f)));
     if targets.iter().any(locked) { Err(EngineError::Other(TEXT_LOCKED.into())) } else { Ok(()) }
@@ -653,19 +653,21 @@ fn apply_color_to_text(s: &mut Session, l: &Loaded, look: &Look, slot: Slot) -> 
         Slot::Fill => CharAttrs { fill: Some(swatch), fill_tint: tint, ..Default::default() },
         Slot::Stroke => CharAttrs { stroke: Some(swatch), stroke_tint: tint, ..Default::default() },
     };
-    let has = |f: &CharFormat| {
-        let mut with = f.over.clone();
-        with.merge(&attrs);
-        with == f.over
-    };
-    let changes = |t: &&Target| {
-        d.text_story(t.story, t.cell)
-            .is_some_and(|st| st.runs().any(|(r, f)| (r.start < t.range.end && r.end > t.range.start || st.is_empty()) && !has(f)))
-    };
-    let changed = targets.iter().filter(changes).count();
+    let changed = targets.iter().filter(|t| text_lacks(&d, t, &attrs)).count();
     super::text::apply_char_attrs(&mut d, &targets, &attrs, &[]);
     finish(s, d, changed > 0, None)?;
     Ok(applied_to_text(changed))
+}
+
+/// Whether giving `attrs` to the text `t` changes it.
+pub(super) fn text_lacks(d: &Document, t: &Target, attrs: &CharAttrs) -> bool {
+    let has = |f: &CharFormat| {
+        let mut with = f.over.clone();
+        with.merge(attrs);
+        with == f.over
+    };
+    d.text_story(t.story, t.cell)
+        .is_some_and(|st| st.runs().any(|(r, f)| (r.start < t.range.end && r.end > t.range.start || st.is_empty()) && !has(f)))
 }
 
 /// Give `targets` the type attributes in `on`.

@@ -146,6 +146,7 @@ pub(super) fn guide_spot(app: &DesignApp, xf: &Xf, g: &GuideDrag) -> Option<Guid
         affects_text: false,
         loaded: None,
         eyedropper: None,
+        color_theme: None,
     };
     let s = designcraft_tools::snap::snap(
         &cx,
@@ -504,6 +505,7 @@ fn with_selection_ctx<T>(app: &DesignApp, xf: &Xf, f: impl FnOnce(&designcraft_t
         affects_text: vi.affects_text,
         loaded: app.session.loaded.map(|l| l.size),
         eyedropper: None,
+        color_theme: None,
     };
     Some(f(&cx))
 }

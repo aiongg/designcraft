@@ -60,10 +60,11 @@ pub(crate) const NEW_GROUP: Form = Form::new(new_group)
     .width(WIDTH)
     .actions(&[("Preview Swatches", PREVIEW)])
     .letters(&['p'])
-    .refusal(new_refusal)
+    .blocked(|app, d| super::framework::blocked_by(app, new_refusal(d)))
     .actions_need_acceptance()
     .initial_focus(Initial::Field);
-pub(crate) const GROUP_OPTIONS: Form = Form::new(group_options).width(WIDTH).refusal(options_refusal).initial_focus(Initial::Field);
+pub(crate) const GROUP_OPTIONS: Form =
+    Form::new(group_options).width(WIDTH).blocked(|app, d| super::framework::blocked_by(app, options_refusal(d))).initial_focus(Initial::Field);
 pub(crate) const LIMIT: Form = Form::new(limit).width(380.0).fixed_size().description(|app, _| tr(app, OVER));
 
 const OVER: &str = "Some values are over 100%. Continue and limit them to 100%?";

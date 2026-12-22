@@ -91,12 +91,25 @@ selection is in, else every TOC.
 
 ## Color themes
 
-`color.extractTheme {id?}` previews up to five RGB colours from a placed raster image (or the selected image).
-`swatch.addColorTheme {colors, name?}` adds that palette as a colour group in one undo step.
-Extraction samples the whole source image on a bounded grid, weights partial transparency, and ignores fully transparent pixels.
-The image must contain at most 16 million pixels. PDF/SVG graphics are unsupported. This is local median-cut extraction,
-not Adobe's palette algorithm. In the UI, click an image with the Color Theme Tool (Shift+I), or choose Color Theme…
-in the Swatches panel menu with one image selected. Cancel keeps the document unchanged.
+The session keeps one theme of one to five colours, outside every document: `colorTheme.state` reads it, `colorTheme.clear`
+forgets it, and it is not saved. Its colours are `#rrggbb` as the screen shows them.
+
+- `colorTheme.sample {rect | at | ids, spread?}` makes a theme from what the page shows there (text, objects, images,
+  effects), the colour of the largest part first. `commit: false` only returns the colours. Where two flat colours meet, the
+  blends their edge is drawn in are left out.
+- `colorTheme.fromRule {base | at, rule}` makes one of five colours from a base colour and a harmony rule
+  (`analogous`, `monochromatic`, `triad`, `complementary`, `compound`, `shades`…).
+- `colorTheme.variation {name}` varies it (`colorful`, `bright`, `dark`, `deep`, `muted`, `none`), always from its own colours.
+  `colorTheme.state {all: true}` lists every variation and the rules for the active colour.
+- `colorTheme.select {index}` chooses the active colour. `colorTheme.apply {ids?, target?, index?}` gives it to the fill, the
+  stroke or the text of objects; locked ones are left as they are.
+- `colorTheme.addToSwatches {index?, name?}` adds the theme as a colour group, or one colour. `swatch.addColorTheme {colors}` or
+  `{base, rule}` does the same without a session theme.
+- `colorTheme.options {convert}`: `intent` stores CMYK in a print document and RGB in others, `cmyk` and `rgb` always do. A
+  command's own `convert` wins. `outOfGamut` lists the colours CMYK can't show; they are adjusted and added all the same.
+
+`color.extractTheme {id?}` reads up to five colours from the file of a placed raster image of at most 16 million pixels,
+weighting partial transparency and ignoring transparent pixels. All of this is computed locally.
 
 ## PDF/X validation
 
@@ -201,4 +214,6 @@ same letters after `~` in a regular expression. Codes marked "find" are refused 
 `glyph: {family, style, char|unicode|gid}` finds one character in one font, and `changeGlyph` with
 `find.change` replaces it. Object search (`find.objects`, `find.nextObject`, `find.changeObjects`)
 takes `attrs` (dotted paths such as `"stroke.weight"` or `"effects.dropShadow.distance"`),
-`effectsOn` and `objectStyle`.
+`effectsOn` and `objectStyle`. With `color: {"swatch": "Brand"}` the same three find a swatch wherever
+it is used: in objects, styles, and with `text` and `defaults` also in text and in the colors of new
+objects; `change: {"color": {"swatch": "Accent"}}` puts another in its place as one undo step.

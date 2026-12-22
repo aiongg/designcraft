@@ -181,8 +181,11 @@ fn list(app: &mut DesignApp, ui: &mut Ui, doc: &Arc<Document>, identity: DocKey,
         picked.settle(|key| key.swatch().is_some());
     }
     let before = picked.bound().clone();
+    let measuring = ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(&ctx);
+    let renamed = if measuring { None } else { picked.take_renamed() };
+    let current = renamed.into_iter().chain(front.and_then(|name| rows.of_swatch(name))).collect();
     let reveal = if ui.is_sizing_pass() { None } else { groups::take_reveal(&ctx, identity) };
-    let frame = Frame { doc, identity, list_id, lang: &lang, current: front.and_then(|name| rows.of_swatch(name)), reveal, natural };
+    let frame = Frame { doc, identity, list_id, lang: &lang, current, reveal, natural };
     let selection = Bind::bound(picked.bound());
     if view.size.chips_only() {
         let (out, headers) = grid(ui, &frame, &rows, &names, view.size, selection);
@@ -219,8 +222,8 @@ struct Frame<'a> {
     identity: DocKey,
     list_id: egui::Id,
     lang: &'a str,
-    /// The row of the swatch in front.
-    current: Option<RowKey>,
+    /// The row of the swatch in front; ahead of it, in the pass after a rename, the row renamed.
+    current: Vec<RowKey>,
     /// The row to scroll to.
     reveal: Option<RowKey>,
     natural: bool,
@@ -287,7 +290,7 @@ fn tree(
             // Its options hold its name.
             RowKey::MixedGroup(_) => false,
         })
-        .current(frame.current.clone())
+        .current_keys(frame.current.clone())
         .drag_payload(move |drag: &ListDrag<RowKey>| rows_drag(identity, drag))
         .reorder(ReorderRule::new().into_groups().keys(ReorderKeys::AltArrows))
         .can_drag(|key: &RowKey| key.swatch().is_some())
@@ -391,7 +394,7 @@ fn grid(
     let ctx = ui.ctx().clone();
     let grid = if frame.natural { grid.natural_height(true).sizing(Sizing::FillWidth) } else { grid.sizing(Sizing::Fill) };
     let out = grid
-        .current(frame.current.clone())
+        .current_keys(frame.current.clone())
         .drag_payload(move |drag: &ListDrag<RowKey>| rows_drag(identity, drag))
         .reorder(ReorderRule::new().keys(ReorderKeys::AltArrows))
         .accepts(|drag: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize| accepts(&ctx, rows, drag, over, insert))

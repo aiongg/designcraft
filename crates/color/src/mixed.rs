@@ -240,8 +240,8 @@ impl MixedInk {
     }
 
     /// The colour on screen at `tint`: the process inks through the colour settings, and each spot ink
-    /// multiplied over them in its own colour (`spot`), as the plates' composite shows them. A spot ink
-    /// without a colour is left out.
+    /// (`spot`) multiplied over them in the colour a tint of its swatch has on screen. A spot ink without
+    /// a colour is left out.
     pub fn shown(&self, tint: f32, spot: &dyn Fn(&str) -> Option<Color>) -> Color {
         let [c, m, y, k] = self.process(tint);
         let mut rgb = Color::cmyk(c, m, y, k).to_rgb();
@@ -448,7 +448,7 @@ mod tests {
     fn a_groups_swatches_run_through_every_combination_of_its_series() {
         let inks = [InkRef::Process(ProcessInk::Cyan), spot("Gold"), InkRef::Process(ProcessInk::Black), spot("Navy")];
         let mut seed = 0x9e37_79b9_7f4a_7c15;
-        let (mut capped, mut refused, mut too_many) = (0, 0, 0);
+        let (mut capped, mut whole, mut too_many) = (0, 0, 0);
         for _ in 0..400 {
             let series: Vec<GroupInk> = inks
                 .iter()
@@ -458,8 +458,8 @@ mod tests {
                         ink: ink.clone(),
                         included: up_to(4) != 0,
                         initial: up_to(1001) as f32 / 10.0,
-                        repeat: up_to(8),
-                        increment: up_to(400) as f32 / 10.0,
+                        repeat: up_to(12),
+                        increment: up_to(200) as f32 / 10.0,
                     }
                 })
                 .collect();
@@ -496,13 +496,13 @@ mod tests {
             let uncapped = plan_group(&series, false, &all);
             assert_eq!(matches!(uncapped, Err(SeriesFault::Over { .. })), over);
             if over {
-                refused += 1;
+                capped += 1;
             } else {
                 assert_eq!(uncapped.unwrap(), plan);
+                whole += 1;
             }
-            capped += usize::from(over);
         }
-        assert!(capped > 20 && refused > 20 && too_many > 20, "every outcome is generated: {capped} {refused} {too_many}");
+        assert!(capped > 20 && whole > 20 && too_many > 20, "every outcome is generated: {capped} {whole} {too_many}");
     }
 
     #[test]

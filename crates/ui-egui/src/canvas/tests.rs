@@ -1,3 +1,4 @@
+use designcraft_doc::{MAX_BASELINES, baseline_grid_lines};
 use designcraft_geom::Unit;
 use egui_kittest::{Harness, kittest::Queryable};
 
@@ -3035,6 +3036,32 @@ fn esc_that_closes_a_dialog_keeps_the_type_tool_and_its_text_selection() {
     assert_eq!(h.state().session.tool_id(), "selection");
 }
 
+/// Escape reaches the tool through the canvas while that has the focus, and through the window while nothing has.
+#[test]
+fn esc_empties_a_loaded_eyedropper_before_it_leaves_the_tool() {
+    for focused in [true, false] {
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let id = app.run("frame.create", json!({"rect": [72, 72, 200, 200]})).unwrap()["id"].clone();
+        app.run("selection.set", json!({"ids": [id]})).unwrap();
+        app.select_tool("eyedropper");
+        app.run("eyedropper.pickUp", json!({"from": id, "apply": false})).unwrap();
+        let mut h = harness(app);
+        let esc = |h: &mut Harness<'_, DesignApp>| {
+            let canvas = h.ctx.memory(|m| m.focused()).expect("the canvas takes the focus nothing else has");
+            if !focused {
+                h.ctx.memory_mut(|m| m.surrender_focus(canvas));
+            }
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
+            let session = &h.state().session;
+            (session.tool_id().to_owned(), session.eyedropper_load().is_some(), session.doc().unwrap().selection.items.len())
+        };
+        assert_eq!(esc(&mut h), ("eyedropper".to_owned(), false, 1), "canvas focused: {focused}");
+        assert_eq!(esc(&mut h).0, "selection", "canvas focused: {focused}");
+    }
+}
+
 #[test]
 fn slow_clicks_do_not_add_up() {
     let (mut h, id) = typing("One two. Three four!");
@@ -3179,6 +3206,7 @@ fn document_grid_is_drawn_where_points_snap_to_it() {
         affects_text: false,
         loaded: None,
         eyedropper: None,
+        color_theme: None,
     };
     let (snapped, _) = designcraft_tools::snap::snap_point(&cx, sr, Point::new(page.x0 + 31.3, page.y0 + 47.9));
     assert_eq!((snapped.x - page.x0, snapped.y - page.y0), (27.0, 45.0));
@@ -6646,4 +6674,56 @@ fn enter_places_the_armed_table_cursors_table() {
     let margin = page.margin_rect();
     assert_eq!(n, 2, "Enter without the pointer over the canvas makes a table too");
     assert!(corner_near(frame, Point::new(margin.x0, margin.y0)), "the frame's top left {frame:?} is at the margin corner {margin:?}");
+}
+
+/// The first theme the Color Theme tool picks opens its panel. Over an object the status line says what a click colours,
+/// but leaves a message its room. Escape clears the theme, the next hides the panel, and only a third leaves the tool.
+#[test]
+fn the_color_theme_tool_shows_its_panel_and_target_and_escape_clears_before_it_hides() {
+    use crate::panels::color_theme::{ID, hover_text};
+    use crate::test_window::Window;
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    app.run("frame.create", json!({"rect": [100, 100, 300, 300], "content": "unassigned"})).unwrap();
+    app.run("object.color", json!({"color": "#ff0000", "target": "fill"})).unwrap();
+    let mut h = crate::test_window::open(app, vec2(1400.0, 900.0));
+    h.state_mut().app.select_tool(ID);
+    h.run_steps(2);
+    let [on, off] = {
+        let app = &h.state().app;
+        let layout = CanvasLayout::new(&app.session.doc().unwrap().doc, false);
+        let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+        [Point::new(200.0, 200.0), Point::new(150.0, 600.0)].map(|p| xf.to_screen(layout.slots[0].xf * p))
+    };
+    let has_theme = |h: &Harness<'_, Window>| h.state().app.session.color_theme().is_some();
+    let showing = |h: &Harness<'_, Window>| crate::panel_docking::showing(&h.state().app, ID);
+    let selected = |h: &Harness<'_, Window>| h.state().app.session.active().unwrap().selection.items.clone();
+    let escape = |h: &mut Harness<'_, Window>| {
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+    };
+    assert!(!showing(&h));
+    let before = selected(&h);
+    h.hover_at(on);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: on, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.run_steps(2);
+    }
+    assert!(has_theme(&h) && showing(&h));
+    assert_eq!(hover_text(&h.state().app), None, "what the click did is still to be read: {}", h.state().app.ui.status);
+    h.hover_at(off);
+    h.run_steps(2);
+    assert_eq!(hover_text(&h.state().app), None);
+    h.hover_at(on);
+    h.run_steps(2);
+    assert!(hover_text(&h.state().app).is_some_and(|text| text.contains("fill")));
+
+    escape(&mut h);
+    assert!(!has_theme(&h) && showing(&h));
+    assert_eq!(hover_text(&h.state().app), None, "a click would pick a theme");
+    escape(&mut h);
+    assert!(!showing(&h));
+    assert_eq!((h.state().app.session.tool_id(), selected(&h)), (ID, before));
+    escape(&mut h);
+    assert_eq!(h.state().app.session.tool_id(), "selection");
 }

@@ -3,6 +3,7 @@ mod apply_paint;
 mod book_export;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_safety;
+mod booklet;
 #[cfg(target_arch = "wasm32")]
 mod browser_print;
 mod button_commands;
@@ -23,6 +24,8 @@ mod compose_using;
 mod distribute_locks;
 mod export_page_input;
 mod find_codes;
+#[cfg(not(target_arch = "wasm32"))]
+mod find_color;
 mod find_footnotes;
 mod find_objects;
 mod find_scope;
@@ -53,6 +56,7 @@ mod placed_spots;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;
+mod print_summary;
 mod removed_words;
 #[cfg(not(target_arch = "wasm32"))]
 mod save_readability;
@@ -60,6 +64,10 @@ mod save_readability;
 mod save_state_atomicity;
 #[cfg(not(target_arch = "wasm32"))]
 mod scripting_guide;
+#[cfg(not(target_arch = "wasm32"))]
+mod simulate_overprint;
+#[cfg(not(target_arch = "wasm32"))]
+mod spot_transparency;
 #[cfg(not(target_arch = "wasm32"))]
 mod stored_lab;
 mod story_marks;

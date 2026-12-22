@@ -104,6 +104,25 @@ missing), `links.relinkExtensionDialog {asset?}` opens Relink File Extension (de
 `{on}`. The warnings on open and before output are dialogs (`linkWarning`, `linkCheckOutput`); `ui.dialog.cancel`
 closes them.
 
+Booklets: `file.printBooklet` writes or prints imposed pages: `type` (`saddleStitch`, `perfectBound`,
+`twoUpConsecutive`, `threeUpConsecutive`, `fourUpConsecutive`), `pages` (several impositions separated by `;`),
+`pageNumbering`, `signatureSize`, `spaceBetween`, `bleedBetween`, `creep`, `binding`, `printBlankPages`,
+`printBlankSpreads`, `autoMargins`, `margins`, `paper`, `orientation`, `scaleToFit`, `marks`, `bleed`, `output`,
+`sequence`, `reverseOrder`, and the job options of `file.print` with `print: true`. `file.bookletPlan` takes the same
+parameters except `path` and writes nothing: it returns the printer spreads (`cells` are page numbers, `rects` where
+they lie on the sheet and `visible` what is drawn of each: cut at the fold and at margins too small for it, in points),
+each part's sheet, and `conflicts`; one of level `error` is why `file.printBooklet` would refuse.
+
+Soft proof: `view.proofSetup {target?, intent?, simulatePaper?, simulateBlack?, preserveCmyk?, preserveRgb?}` sets the
+condition the window proofs with. `target` is `workingCmyk` (the document's CMYK), `srgb`, `monitorRgb`, `legacyMacRgb`,
+`protanopia`, `deuteranopia`, `tritanopia`, `cmyk:<profile>` or `rgb:<profile>` (`color.proofDevices` lists the names);
+`intent` is `perceptual`, `relative`, `saturation` or `absolute`; `simulatePaper` also takes `"toggle"`. A target turns
+the proof on and turns off the options its device doesn't have; members that aren't given stay. An unknown target,
+intent or profile, an option the device doesn't have, and `simulateBlack` with `simulatePaper` are errors, and nothing
+changes. The result is the whole condition with `on`, and `view.proofSetup {}` reads it. `view.proofColors {on?}` turns
+the proof on or off (toggles without `on`). With colour management off, a target and turning the proof on are errors,
+and a proof that is on goes off. `app.proofSetupDialog` opens the condition as a dialog (`proofCondition`).
+
 Headless window screenshots (locked screen, hidden window): `cargo run -p designcraft-ui-egui --example ui_shot -- script.jsonl`, where each line is one of the requests above, `{"shot": "/abs/out.png"}` or `{"steps": n}` (renders the whole UI offscreen with wgpu).
 
 The MCP server (`designcraft-cli mcp`) wraps the same methods for Claude and other agents.
@@ -173,6 +192,20 @@ the session: it stays from command to command and when `file.activate` changes t
 `shift` limits a call to the colour of `target` (`fill` or `stroke`), or for type to paragraph attributes, as the Shift
 key does on the canvas. The options dialog, the cursors and the drag over text need the window; `to: {frame, point, end}`
 formats what a drag would.
+
+## Color themes
+
+The Color Theme tool and panel run engine commands too. The theme belongs to the session, not to a document.
+
+| Command | Effect |
+| --- | --- |
+| `colorTheme.sample {rect \| at \| ids, spread?, commit?}` | Makes a theme from what the page shows; `commit: false` only returns the colours |
+| `colorTheme.fromRule {base \| at, rule?, commit?}` | Makes one from a base colour and a harmony rule |
+| `colorTheme.variation {name}`, `colorTheme.select {index}`, `colorTheme.clear` | Varies it, chooses its active colour, forgets it |
+| `colorTheme.state {all?}` | The theme; with `all` its variations and rule themes |
+| `colorTheme.apply {ids?, target?, index?, convert?}` | Gives a colour to objects or text; one undo step |
+| `colorTheme.addToSwatches {index?, name?, convert?}` | Adds the theme as a colour group, or one colour; one undo step |
+| `colorTheme.options {convert?, rule?}` | How colours are converted, and the rule for a base colour picked without one |
 
 ## Shared panel docking
 

@@ -67,6 +67,7 @@ fn ctx_on<'a>(doc: &'a Document, sel: &'a Selection, cache: &'a Cache, layout: &
         affects_text: false,
         loaded: None,
         eyedropper: None,
+        color_theme: None,
     }
 }
 

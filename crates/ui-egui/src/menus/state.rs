@@ -40,6 +40,12 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "app.exportBookPdf" {
         return Some(app.session.book.is_some());
     }
+    if id == "app.proofSetupDialog" {
+        return Some(app.session.active().is_some() && crate::soft_proof::available());
+    }
+    if id == "view.proofColors" && !crate::soft_proof::available() {
+        return Some(false);
+    }
     if id == "app.inkManager" {
         return Some(app.session.active().is_some());
     }
@@ -238,10 +244,11 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
             _ => return None,
         },
         "view.proofSetup" => match (params.get("target").and_then(Value::as_str), params.get("simulatePaper")) {
-            (Some(t), _) => app.ui.proof_setup.target.id() == t,
+            (Some(t), _) => app.ui.proof_setup.target.id() == t && crate::soft_proof::in_a_menu_row(app),
             (None, Some(_)) => app.ui.proof_setup.simulate_paper,
             _ => return None,
         },
+        "app.proofSetupDialog" => !crate::soft_proof::in_a_menu_row(app),
         "edit.dynamicSpelling" => app.ui.dynamic_spelling,
         "app.language" => app.ui.language == params.get("lang").and_then(Value::as_str).unwrap_or(""),
         "app.flattener" => app.ui.pdf_export.resolved_flatten(&app.ui.flattener) == params.get("preset").and_then(Value::as_str).unwrap_or(""),
@@ -305,6 +312,9 @@ pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
     }
     if id == "app.loadGlyphInFind" {
         return super::run::selected_glyph_char(app).is_some();
+    }
+    if id == "app.findColor" {
+        return app.session.active().is_some() && crate::panels::swatches::picked(app).is_some();
     }
     if let Some(available) = ui_command_available(app, id) {
         return available;
@@ -410,7 +420,13 @@ pub fn menu_item_enabled(app: &DesignApp, id: &str, params: &Value) -> bool {
     {
         return false;
     }
-    menu_enabled(app, id)
+    menu_row_refusal(app, id, params).is_none() && menu_enabled(app, id)
+}
+
+/// Why a menu row can't be chosen, where the row says it (its tooltip and accessible description).
+pub fn menu_row_refusal(app: &DesignApp, id: &str, params: &Value) -> Option<String> {
+    let why = crate::soft_proof::row_refusal(app, id, params)?;
+    Some(crate::i18n::tr(&app.ui.language, why).to_owned())
 }
 
 /// Whether a native menu bar item can be chosen: as in the in-window menus, but the editing

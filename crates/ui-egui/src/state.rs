@@ -95,6 +95,14 @@ pub enum ScreenMode {
     Presentation,
 }
 
+/// Which guides the canvas draws ([`UiState::shown_guides`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShownGuides {
+    /// Ruler guides, margins and columns.
+    pub rulers: bool,
+    pub baseline_grid: bool,
+}
+
 /// The set of controls the Control panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlBarMode {
@@ -320,6 +328,8 @@ pub struct PdfExportSettings {
     pub color_conversion: String,
     /// Output › Destination: a CMYK profile name or sRGB's; empty = the working CMYK.
     pub destination: String,
+    /// Output › Simulate Overprint.
+    pub simulate_overprint: bool,
     /// Transparency flattener preset (`""` = none, `high`, `medium`, `low`).
     pub flatten: String,
     /// Whether `flatten` was explicitly chosen (so `""` keeps live transparency rather than
@@ -327,10 +337,30 @@ pub struct PdfExportSettings {
     #[serde(default)]
     pub flatten_chosen: bool,
     pub spreads: bool,
+    /// Marks and Bleeds › Use Document Bleed Settings; off, the export takes `bleed_top`… as its
+    /// own bleed.
     pub bleed: bool,
+    /// The export's own bleed (top, bottom, inside, outside) with its unit, as the dialog last
+    /// used it; empty for none.
+    pub bleed_top: String,
+    pub bleed_bottom: String,
+    pub bleed_inside: String,
+    pub bleed_outside: String,
+    /// Marks and Bleeds › Include Slug Area.
+    pub slug: bool,
+    /// The export's own slug area with its unit; empty for the document's.
+    pub slug_top: String,
+    pub slug_bottom: String,
+    pub slug_inside: String,
+    pub slug_outside: String,
     pub marks_crop: bool,
     pub marks_bleed: bool,
+    pub marks_registration: bool,
+    pub marks_color_bars: bool,
     pub marks_page_info: bool,
+    /// `default` or `japanese`.
+    pub marks_type: String,
+    /// The weight and the offset with their unit; a bare number is in points.
     pub marks_weight: String,
     pub marks_offset: String,
     /// File › Export PDF › Advanced › Tagged PDF.
@@ -360,15 +390,28 @@ impl Default for PdfExportSettings {
             mono_above: "1800".into(),
             color_conversion: "none".into(),
             destination: String::new(),
+            simulate_overprint: false,
             flatten: "".into(),
             flatten_chosen: false,
             spreads: false,
             bleed: true,
+            bleed_top: String::new(),
+            bleed_bottom: String::new(),
+            bleed_inside: String::new(),
+            bleed_outside: String::new(),
+            slug: false,
+            slug_top: String::new(),
+            slug_bottom: String::new(),
+            slug_inside: String::new(),
+            slug_outside: String::new(),
             marks_crop: false,
             marks_bleed: false,
+            marks_registration: false,
+            marks_color_bars: false,
             marks_page_info: false,
-            marks_weight: "0.25".into(),
-            marks_offset: "6".into(),
+            marks_type: "default".into(),
+            marks_weight: "0.25 pt".into(),
+            marks_offset: "6 pt".into(),
             tagged: true,
         }
     }
@@ -503,6 +546,10 @@ pub struct UiState {
     pub hidden_panels: u8,
     /// "Don't show again" in the warning before deleting pages that contain objects.
     pub skip_delete_pages_warning: bool,
+    /// The printer chosen last in the Print dialog; empty for none yet.
+    pub print_printer: String,
+    /// The section of the Print dialog shown last, by its id; empty for the first.
+    pub print_section: String,
     /// The Pages panel's parents part as its divider was last dragged, and the height the two
     /// parts shared then (None: a few rows).
     pub pages_parents_height: Option<[f32; 2]>,
@@ -521,6 +568,9 @@ pub struct UiState {
     /// The marker selected on the Gradient panel's ramp, and whether its stop takes the next swatch clicked (session-only).
     #[serde(skip)]
     pub gradient_stop: crate::gradient_stop::StopSelection,
+    /// The Color Theme panel's tab, its Create fields and what it keeps for the theme shown (session-only).
+    #[serde(skip)]
+    pub color_theme: crate::panels::color_theme::ThemePanel,
     /// Which style groups the style panels show open, by kind and group path; a group not here is open (session-only).
     #[serde(skip)]
     pub style_groups_open: std::collections::HashMap<(designcraft_doc::StyleKind, String), bool>,
@@ -560,6 +610,7 @@ pub struct UiState {
     pub relink_search_folder: bool,
     /// View › Proof Colors and View › Proof Setup.
     pub proof_colors: bool,
+    #[serde(with = "prefs::saved_proof")]
     pub proof_setup: designcraft_color::cms::ProofSetup,
     /// Edit › Spelling › Dynamic Spelling: misspelled words underlined on the canvas.
     pub dynamic_spelling: bool,
@@ -858,11 +909,14 @@ impl Default for UiState {
             flattener_preset: String::new(),
             hidden_panels: 0,
             skip_delete_pages_warning: false,
+            print_printer: String::new(),
+            print_section: String::new(),
             pages_parents_height: None,
             pages_selected_parent: None,
             pages_selection: None,
             lists: Default::default(),
             gradient_stop: Default::default(),
+            color_theme: Default::default(),
             style_groups_open: Default::default(),
             style_current_shown: Default::default(),
             style_announcement: None,
@@ -968,6 +1022,13 @@ impl Default for UiState {
 }
 
 impl UiState {
+    /// The guides the canvas draws, which are also those Print Visible Guides prints: none outside the Normal screen mode,
+    /// and the baseline grid only along with the others.
+    pub(crate) fn shown_guides(&self) -> ShownGuides {
+        let rulers = self.guides && self.screen_mode == ScreenMode::Normal;
+        ShownGuides { rulers, baseline_grid: rulers && self.baseline_grid }
+    }
+
     /// Copies the live view switches into the snap engine's view.
     pub fn snap_view(&self) -> SnapView {
         SnapView {

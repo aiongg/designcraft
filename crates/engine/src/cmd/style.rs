@@ -24,8 +24,8 @@ pub(crate) mod swatch_list;
 mod swatch_tint;
 mod swatches;
 
-pub(crate) use color::{ScreenColor, color_swatch, gradient_param, gradient_swatch_of, sampled_color};
-use color::{apply_color, apply_gradient, sample_color};
+pub(crate) use color::{ScreenColor, apply_color, color_swatch, gradient_param, gradient_swatch_of, sampled_color, shown_color_at, shown_region};
+use color::{apply_gradient, sample_color};
 pub(crate) use mixed_inks::missing_ink_warning;
 pub(crate) use object::follow_style as follow_object_style;
 use object::{apply_object, clear_object_overrides, create_object, delete_object, duplicate_object, edit_object};
@@ -36,7 +36,7 @@ pub(crate) use shortcut::drop_adopted_taken as drop_adopted_taken_shortcuts;
 pub(crate) use shortcut::drop_taken as drop_taken_shortcuts;
 pub(crate) use swatch_list::{Brought, SwatchHere, bring_swatch};
 use swatches::{add_to_swatches, create_swatch, new_swatch, swatch_options};
-pub use swatches::{edit_swatches, parse_color, read_color};
+pub use swatches::{edit_swatches, read_color};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -434,7 +434,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Ink Manager",
             [],
             None,
-            "{allToProcess?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch|null, varnish?: bool, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, varnish?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether separated output, which doesn't exist yet, makes the ink's plate; composite PDF and Separations Preview still show it) and `neutralDensity` (0.001–10, three decimals; null: the default) for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; `toProcess`, `alias` (Ink Alias) and `varnish` for a spot swatch. A varnish is a clear coating: it always prints on its own plate, so it takes no conversion and no alias, and composites of the plates draw it clear. `ink` or `inks`, not both; nothing changes when any entry is refused",
+            "{allToProcess?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch|null, varnish?: bool, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, varnish?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether file.print with colorMode separations makes the ink's plate, unless the job says otherwise; composite PDF and Separations Preview still show it) and `neutralDensity` (0.001–10, three decimals; null: the default) for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; `toProcess`, `alias` (Ink Alias) and `varnish` for a spot swatch. A varnish is a clear coating: it always prints on its own plate, so it takes no conversion and no alias, and composites of the plates draw it clear. `ink` or `inks`, not both; nothing changes when any entry is refused",
             has_doc,
             ink_options
         ),

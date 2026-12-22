@@ -1,0 +1,459 @@
+//! The Effects dialog on the framework's components, and the controls its pages share with Object Style Options,
+//! which shows the same effect pages. Every control edits the dialog's draft only; OK and Cancel stay the host's.
+
+use super::{
+    FEATHER_NOTE, FEATHER_PAGES, GLOBAL_LIGHT, PAGES, is_on, level_label, mark_switched, num, preview, set, show_level, summary, switch, turn_on,
+};
+use crate::DesignApp;
+use crate::dialogs::Dialog;
+use craft_behavior::{Codec, ColumnKey, ColumnWidth, DisplayOrder, EditEvents, ItemSource, NotAValue, Selection, SelectionChange, Value as Bindable};
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::contract::{
+    ActivateOn, Bind, CollectionEvent, ColumnSpec, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
+};
+use craft_ui_widgets::display::{Shade, Text};
+use craft_ui_widgets::form::{Field, FieldGroup};
+use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::list::{List, ListRow};
+use craft_ui_widgets::pickers::Select;
+use craft_ui_widgets::runtime::env::{Label, UnitKind};
+use craft_ui_widgets::style::TypeRole;
+use craft_ui_widgets::text::{NumberField, StepArrows, TextField};
+use craft_ui_widgets::value_drag::AngleDial;
+use designcraft_geom::{Unit, format_measure, units::parse_measure};
+use egui::{AsIdSalt, Ui};
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::ops::RangeInclusive;
+use std::rc::Rc;
+
+mod bevel;
+mod feathers;
+mod shadows;
+mod transparency;
+
+/// The value after a control's `events`, when they changed `before`.
+pub(crate) fn edited<T: Bindable>(events: EditEvents<T>, before: T) -> Option<T> {
+    let mut next = before.clone();
+    for event in events {
+        event.apply(&mut next);
+    }
+    (next != before).then_some(next)
+}
+
+/// A length in points in the document's own spelling ("1p6", "0.0972 in"). The framework's length fields have no
+/// pica or cicero spelling, so these fields read and write the measure format every other DesignCraft field uses.
+#[derive(Clone, Copy)]
+struct Measure {
+    unit: Unit,
+    range: Option<(f64, f64)>,
+}
+
+impl Codec for Measure {
+    type Value = f64;
+
+    fn format(&self, v: &f64) -> String {
+        format_measure(*v, self.unit)
+    }
+
+    fn parse(&self, text: &str, _start: &f64) -> Result<f64, NotAValue> {
+        let v = parse_measure(text, self.unit).map_err(|_| NotAValue)?;
+        if !v.is_finite() {
+            return Err(NotAValue);
+        }
+        Ok(self.range.map_or(v, |(min, max)| v.clamp(min, max)))
+    }
+}
+
+/// The width a measure field asks for, in characters: a compact field that holds "0.0972 in" or "0p6.062", beside
+/// the number fields (percentages, the angle) rather than the full field length. The field's shortest length still
+/// applies, so it stays a little wider than a number cell, as the native dialog's measures were.
+const MEASURE_CHARS: u16 = 9;
+
+/// A measure field named `label` over `points`, in the document's `unit`; the new value once it is edited.
+pub(crate) fn measure(ui: &mut Ui, salt: impl AsIdSalt, label: &str, points: f64, unit: Unit, range: Option<(f64, f64)>) -> Option<f64> {
+    // The step halves before the field, as the dialog's number fields have.
+    let (mut stepped, mut out) = (None, None);
+    Row::new().id_salt(salt).show(ui, |ui, _| {
+        let id = ui.make_persistent_id("effects_measure_steps");
+        stepped = crate::framework_transform::measure_steps(ui, id, label, unit, true);
+        let shown = TextField::with_codec(label.to_owned(), Bind::given(points), Measure { unit, range })
+            .id_salt("effects_measure_field")
+            .width_chars(MEASURE_CHARS)
+            .show(ui);
+        out = Some(shown.events);
+    });
+    if let Some(by) = stepped {
+        let next = points + by;
+        let next = range.map_or(next, |(min, max)| next.clamp(min, max));
+        return ((next - points).abs() > 1e-9).then_some(next);
+    }
+    edited(out?, points)
+}
+
+/// A number field named `label` over `value`, in `kind`, kept in `range` and written with at most `decimals`.
+pub(crate) fn number(
+    ui: &mut Ui,
+    salt: impl AsIdSalt,
+    label: &str,
+    value: f64,
+    kind: UnitKind,
+    range: RangeInclusive<f64>,
+    decimals: usize,
+) -> Option<f64> {
+    let field = NumberField::new(label.to_owned(), Bind::given(Some(value)))
+        .id_salt(salt)
+        .unit_kind(kind)
+        .range(range)
+        .step(1.0)
+        .step_arrows(StepArrows::Leading);
+    let field = if decimals == 0 { field.snap_typed(true).fixed_decimals(0) } else { field };
+    let out = field.commit_decimals(decimals).show(ui);
+    edited(out.edit.events, Some(value)).flatten().filter(|v| v.is_finite())
+}
+
+/// A check box labelled `label` over `value`; the new value once it is toggled.
+pub(crate) fn check(ui: &mut Ui, salt: impl AsIdSalt, label: &str, value: bool) -> Option<bool> {
+    let out = Checkbox::new(Bind::given(value)).label(label.to_owned()).id_salt(salt).show(ui);
+    edited(out.events, value)
+}
+
+/// A select named `label` over `value` among `entries`; the new value once one is picked.
+pub(crate) fn choose<T: Bindable>(ui: &mut Ui, salt: impl AsIdSalt, label: &str, value: T, entries: &[Entry<T>]) -> Option<T> {
+    let out = Select::new(label.to_owned(), Bind::given(value.clone()), entries).id_salt(salt).show(ui);
+    edited(out.events, value)
+}
+
+/// The level a style or the Effects dialog sets effects for, among `levels` (id and label), showing `current`: the
+/// level picked. Disabled, it shows the level and takes no pick (Object Style Options, which sets the object level
+/// only).
+pub(crate) fn level(ui: &mut Ui, salt: impl AsIdSalt, label: &str, levels: &[(String, String)], current: &str, enabled: bool) -> Option<String> {
+    let entries: Vec<Entry<String>> = levels.iter().map(|(id, name)| Entry::new(id.clone(), name.clone())).collect();
+    let out = Select::new(label.to_owned(), Bind::given(current.to_owned()), &entries).id_salt(salt).enabled(enabled).show(ui);
+    edited(out.events, current.to_owned()).filter(|_| enabled)
+}
+
+/// The column of the effect list's on boxes, and the column of its effect names.
+const ON: ColumnKey = ColumnKey::new("on");
+const NAME: ColumnKey = ColumnKey::new("name");
+
+/// The rows of the effect list: each page's key, its name, and whether its effect is on (`None` for Transparency,
+/// the object's own, which has no box).
+struct Rows(Vec<(String, String, Option<bool>)>);
+
+impl DisplayOrder<String> for Rows {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, at: usize) -> String {
+        self.0.get(at).map(|row| row.0.clone()).unwrap_or_default()
+    }
+
+    fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
+        self.0.get(at).map(|row| std::borrow::Cow::Borrowed(row.1.as_str()))
+    }
+}
+
+impl ItemSource<String> for Rows {}
+
+/// What the effect list asked for in one pass: the page to show, and the boxes flipped, in order.
+#[derive(Default)]
+struct Picked {
+    page: Option<String>,
+    switched: Vec<(String, bool)>,
+}
+
+/// The effect list, as InDesign's (and as New Object Style's page lists): the row of the effect `shown` is selected, and
+/// each effect but Transparency has its on box before its name. A click on a row, the arrow keys and Enter show its
+/// page. The box is a real check box in the row's on cell, with the check box's own press (a click on it flips it, a
+/// press dragged away does not) and its own key stop (Forward from the row).
+fn effect_list(ui: &mut Ui, label: String, rows: &Rows, shown: &str) -> Picked {
+    let selection = if rows.0.iter().any(|row| row.0 == shown) { Selection::single(shown.to_owned()) } else { Selection::default() };
+    let columns = vec![ColumnSpec::new(ON, Label::Empty, ColumnWidth::Toggle), ColumnSpec::new(NAME, Label::Empty, ColumnWidth::Content)];
+    let flipped: Rc<RefCell<Vec<(String, bool)>>> = Rc::default();
+    let out = List::<String>::new(label)
+        .id_salt("effects_pages")
+        .select(SelectMode::Single)
+        .activate(ActivateOn::Click)
+        .allow_empty(false)
+        .header(false)
+        .sizing(Sizing::Content)
+        .natural_height(true)
+        .columns(columns)
+        .selection(Bind::given(selection))
+        .show_items(ui, rows, &mut |key, icx| {
+            let Some((_, name, on)) = rows.0.iter().find(|row| row.0 == *key) else { return ListRow::spacer() };
+            // The on column holds a cell on every row (empty on Transparency's), so each name stands in the name column.
+            let row = ListRow::new(name.clone()).cells(icx.cells()).cell(ON, "");
+            let Some(before) = *on else { return row };
+            let (page, flipped) = (key.clone(), flipped.clone());
+            // The box is named by its effect ("Drop Shadow"); its label shows no text in a cell.
+            let on = Checkbox::new(Bind::given(before)).label(name.clone()).id_salt(("effects", "include", key.clone()));
+            row.cell_field(ON, on, move |out| {
+                if let Some(next) = edited(out.events, before) {
+                    flipped.borrow_mut().push((page, next));
+                }
+            })
+        });
+    let mut picked = Picked { page: None, switched: flipped.take() };
+    for event in out.events {
+        match event {
+            CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
+                if let Some(key) = keys.last() {
+                    picked.page = Some(key.clone());
+                }
+            }
+            CollectionEvent::Activate(key) => picked.page = Some(key),
+            _ => {}
+        }
+    }
+    picked
+}
+
+/// A heading over a group of fields and the group, named by it.
+fn section(ui: &mut Ui, title: String, mut fields: impl FnMut(&mut Ui)) {
+    Text::new(title.clone()).role(TypeRole::BodyStrong).show(ui);
+    FieldGroup::new(title).show(ui, |ui, _| fields(ui));
+}
+
+/// A labelled field holding one control.
+fn field(ui: &mut Ui, label: &str, mut control: impl FnMut(&mut Ui)) {
+    Field::new(label.to_owned()).show(ui, |ui, _| control(ui));
+}
+
+/// The value of `fx` at `path`.
+fn fx<'a>(d: &'a Dialog, path: &[&str]) -> &'a Value {
+    let mut v = d.fields.get("fx").unwrap_or(&Value::Null);
+    for k in path {
+        v = &v[*k];
+    }
+    v
+}
+
+/// A distance of `fx` at `path`, in the document's unit (stored in points).
+fn distance(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, unit: Unit) {
+    if let Some(v) = measure(ui, ("fx", path.join(".")), label, num(d, path), unit, Some((0.0, 10_000.0))) {
+        set(d, path, json!(v));
+    }
+}
+
+/// An opacity of `fx` at `path` (0–1, shown as %).
+fn percent_of_one(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str) {
+    if let Some(v) = number(ui, ("fx", path.join(".")), label, (num(d, path) * 100.0).round(), UnitKind::Percent, 0.0..=100.0, 0) {
+        set(d, path, json!(v / 100.0));
+    }
+}
+
+/// A percentage of `fx` at `path`, kept in `range`.
+fn percent(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, range: RangeInclusive<f64>) {
+    if let Some(v) = number(ui, ("fx", path.join(".")), label, num(d, path), UnitKind::Percent, range, 0) {
+        set(d, path, json!(v));
+    }
+}
+
+/// A flag of `fx` at `path`.
+fn flag(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str) {
+    if let Some(v) = check(ui, ("fx", path.join(".")), label, fx(d, path).as_bool().unwrap_or(false)) {
+        set(d, path, json!(v));
+    }
+}
+
+/// The effect's own angle at `path`, or with Use Global Light (`own` false) the document's global light angle:
+/// editing it then changes that one, for every effect that uses it. The dial and the field both edit it.
+fn angle(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, own: bool, global: f64) {
+    let value = if own { num(d, path) } else { global };
+    let salt = path.join(".");
+    let mut next = None;
+    Row::new().id_salt(("fx_angle", salt.clone())).show(ui, |ui, _| {
+        let dial = AngleDial::new(Bind::given(value)).label(label.to_owned()).id_salt(("fx_dial", salt.clone())).show(ui);
+        if let Some(v) = edited(dial.events, value) {
+            next = Some(v);
+        }
+        if let Some(v) = number(ui, ("fx_degrees", salt.clone()), label, value, UnitKind::Degrees, -180.0..=180.0, 1) {
+            next = Some(v);
+        }
+    });
+    if let Some(v) = next.map(super::wrap_angle) {
+        if own {
+            set(d, path, json!(v));
+        } else {
+            d.fields.insert(GLOBAL_LIGHT.into(), json!(v));
+        }
+    }
+}
+
+/// Distance and angle as an X (`y_axis` false) or Y offset: InDesign's, the shadow falls away from the light.
+/// Editing an offset sets the distance and (without Global Light) the angle.
+fn offset(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, unit: Unit, global: f64, y_axis: bool) {
+    let gl = fx(d, &[key, "globalLight"]).as_bool().unwrap_or(false);
+    let a = if gl { global } else { num(d, &[key, "angle"]) }.to_radians();
+    let dist = num(d, &[key, "distance"]);
+    let (x, y) = (-dist * a.cos(), dist * a.sin());
+    let shown = if y_axis { y } else { x };
+    let Some(v) = measure(ui, ("fx_offset", key.to_owned(), y_axis), label, shown, unit, None) else { return };
+    let (x, y) = if y_axis { (x, v) } else { (v, y) };
+    set(d, &[key, "distance"], json!(x.hypot(y)));
+    if !gl {
+        set(d, &[key, "angle"], json!(y.atan2(-x).to_degrees()));
+    }
+}
+
+/// The document the dialog's values belong to: the one the Effects dialog opened on (None once
+/// it is closed), or the active one for a dialog that records none (Object Style Options).
+pub(crate) fn dialog_doc<'a>(app: &'a DesignApp, d: &Dialog) -> Option<&'a designcraft_engine::DocState> {
+    match d.fields.get(super::DOC).and_then(Value::as_u64) {
+        Some(uid) => app.session.documents().iter().find(|st| st.uid == uid),
+        None => app.session.active(),
+    }
+}
+
+/// A swatch of the document at `path` of `fx`, picked by name.
+fn swatch(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str) {
+    let cur = fx(d, path).as_str().unwrap_or("[Black]").to_owned();
+    let entries: Vec<Entry<String>> = dialog_doc(app, d).map_or_else(Vec::new, |st| {
+        st.doc.swatches.iter().filter(|w| !w.hidden || w.name == cur).map(|w| Entry::new(w.name.clone(), w.name.clone())).collect()
+    });
+    if let Some(name) = choose(ui, ("fx", path.join(".")), label, cur, &entries) {
+        set(d, path, json!(name));
+    }
+}
+
+/// A blend mode of `fx` at `key` (shadows start Multiply, glows Screen), by its document name.
+fn mode(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, tr: &dyn Fn(&str) -> String) {
+    let fallback = if key.ends_with("Glow") { "Screen" } else { "Multiply" };
+    let name = |m: &designcraft_color::BlendMode| serde_json::to_value(m).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    let cur = fx(d, &[key, "mode"]).as_str().unwrap_or(fallback).to_owned();
+    let entries: Vec<Entry<String>> = designcraft_color::BlendMode::ALL.iter().map(|m| Entry::new(name(m), tr(m.label()))).collect();
+    if let Some(m) = choose(ui, ("fx_mode", key.to_owned()), label, cur, &entries) {
+        set(d, &[key, "mode"], json!(m));
+    }
+}
+
+/// A choice of `fx` at `path` among `options` (value, label), shown as `fallback` while unset.
+fn option(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, options: &[(Value, &str)], fallback: Value, tr: &dyn Fn(&str) -> String) {
+    let cur = match fx(d, path) {
+        Value::Null => fallback,
+        v => v.clone(),
+    };
+    let entries: Vec<Entry<Value>> = options.iter().map(|(v, l)| Entry::new(v.clone(), tr(l))).collect();
+    if let Some(v) = choose(ui, ("fx", path.join(".")), label, cur, &entries) {
+        set(d, path, v);
+    }
+}
+
+/// What a page's controls read besides the draft: the app, the document's unit and its global light angle.
+#[derive(Clone, Copy)]
+struct PageCx<'a> {
+    app: &'a DesignApp,
+    unit: Unit,
+    global: f64,
+}
+
+impl PageCx<'_> {
+    /// `s` in the app's language.
+    fn tr(&self, s: &str) -> String {
+        crate::i18n::tr(self.app.ui.language.as_str(), s).to_owned()
+    }
+}
+
+/// The settings of `page`, as the native page shows them: the same fields, in the document's unit.
+pub(crate) fn page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, page: &str) {
+    let lang = app.ui.language.as_str();
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    let unit = dialog_doc(app, d).map_or(Unit::Points, |st| st.doc.settings.horizontal_units);
+    // The global light angle as the dialog will set it (an edit in it shows at once).
+    let global =
+        d.fields.get(GLOBAL_LIGHT).and_then(Value::as_f64).unwrap_or_else(|| dialog_doc(app, d).map_or(120.0, |st| st.doc.settings.global_light));
+    let title = PAGES.iter().find(|p| p.0 == page).map_or("Transparency", |p| p.1);
+    let cx = PageCx { app, unit, global };
+    Stack::new().id_salt(("fx_page", page.to_owned())).fill_width().show(ui, |ui, _| {
+        Text::new(tr(title)).role(TypeRole::Heading).show(ui);
+        match page {
+            "transparency" => transparency::page(&cx, ui, d),
+            "dropShadow" | "innerShadow" => shadows::shadow(&cx, ui, d, page),
+            "outerGlow" | "innerGlow" => shadows::glow(&cx, ui, d, page),
+            "bevel" => bevel::bevel(&cx, ui, d),
+            "satin" => bevel::satin(&cx, ui, d),
+            "feather" => feathers::basic(&cx, ui, d),
+            "directionalFeather" => feathers::directional(&cx, ui, d),
+            "gradientFeather" => feathers::gradient(&cx, ui, d),
+            _ => {}
+        }
+    });
+}
+
+/// The Effects dialog's form: Settings for, the effect list (a box turns an effect on, choosing its name shows its
+/// settings and turns it on), the summary, the settings of the effect shown and Preview.
+pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
+    let lang = app.ui.language.clone();
+    let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
+    let shown = d.fields.get("page").and_then(Value::as_str).unwrap_or("transparency").to_owned();
+    let view: &DesignApp = app;
+    let group = d.fields.get("group").and_then(Value::as_bool).unwrap_or(false);
+    let current = d.fields.get("level").and_then(Value::as_str).unwrap_or("object").to_owned();
+    let levels: Vec<(String, String)> = match d.fields.get("levels").and_then(Value::as_object) {
+        Some(drafted) => designcraft_doc::Level::ALL
+            .into_iter()
+            .filter(|l| drafted.contains_key(l.id()) || l.id() == current)
+            .map(|l| (l.id().to_owned(), tr(level_label(l, group))))
+            .collect(),
+        None => vec![(current.clone(), tr(level_label(designcraft_doc::Level::Object, group)))],
+    };
+    Stack::new().id_salt("effects_form").fill_width().show(ui, |ui, _| {
+        field(ui, &tr("Settings for:"), |ui| {
+            if let Some(to) = level(ui, "fx_level", &tr("Settings for:"), &levels, &current, levels.len() > 1) {
+                show_level(d, &to);
+            }
+        });
+        Row::new().id_salt("effects_columns").show(ui, |ui, _| {
+            Stack::new().id_salt("effects_list").show(ui, |ui, _| {
+                let fx = d.fields.get("fx").cloned().unwrap_or(Value::Null);
+                let rows = Rows(
+                    PAGES.iter().map(|(key, label)| ((*key).to_owned(), tr(label), (*key != "transparency").then(|| is_on(&fx, key)))).collect(),
+                );
+                let picked = effect_list(ui, tr("Effects"), &rows, &shown);
+                if let Some(f) = d.fields.get_mut("fx") {
+                    for (key, on) in &picked.switched {
+                        switch(f, key, *on);
+                    }
+                }
+                for (key, _) in &picked.switched {
+                    mark_switched(d, key);
+                }
+                if let Some(page) = picked.page.filter(|page| *page != shown) {
+                    d.fields.insert("page".into(), json!(page));
+                    // Choosing an effect turns it on, unless its own box was just turned off in the same pass.
+                    if !picked.switched.iter().any(|(key, _)| *key == page)
+                        && let Some(f) = d.fields.get_mut("fx")
+                    {
+                        turn_on(f, &page);
+                        mark_switched(d, &page);
+                    }
+                }
+                Text::new(summary(&lang, d)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+            });
+            // The settings of each level are fields of their own: a value typed and not yet committed is dropped when
+            // another level is shown, never committed into that level.
+            let level = d.fields.get("level").and_then(Value::as_str).unwrap_or("object").to_owned();
+            Stack::new().id_salt(("effects_settings", level.clone())).fill_width().show(ui, |ui, _| {
+                page(view, ui, d, &shown);
+                // Feathers on the Stroke and Text levels fade from the frame's edge, not the stroke's or the glyphs'.
+                if FEATHER_PAGES.contains(&shown.as_str()) && matches!(level.as_str(), "stroke" | "text") {
+                    Text::new(tr(FEATHER_NOTE)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                }
+            });
+        });
+        if let Some(on) = check(ui, "fx_preview", &tr("Preview"), d.fields.get("preview").and_then(Value::as_bool).unwrap_or(false)) {
+            d.fields.insert("preview".into(), json!(on));
+        }
+        if let Some(status) = d.fields.get("status").and_then(Value::as_str) {
+            Text::new(tr(status)).shade(Shade::Muted).show(ui);
+        }
+    });
+    // The page shows the draft while Preview is on: once per shown pass, never from a measuring one.
+    if !ui.is_sizing_pass() && !craft_ui_widgets::runtime::measure::active(ui.ctx()) {
+        preview(app, d);
+    }
+    None
+}
