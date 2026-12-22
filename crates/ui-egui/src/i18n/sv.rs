@@ -1343,8 +1343,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Erase", "Radera"),
     ("Preflight Book…", "Förhandskontrollera bok…"),
     ("Open Book Document with Its Errors", "Öppna bokdokument med dess fel"),
-    ("Package Book…", "Paketera bok…"),
-    ("Repair All Links", "Reparera alla länkar"),
     ("Export Book to PDF…", "Exportera bok till PDF…"),
     ("Export EPUB (Reflowable)…", "Exportera EPUB (flytande)…"),
     ("Export Selection as Snippet", "Exportera markering som fragment"),

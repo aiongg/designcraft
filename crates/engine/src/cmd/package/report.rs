@@ -9,11 +9,13 @@ use crate::cmd::preflight::{Issue, Resolved, counts};
 
 /// What the report says of one document.
 pub(super) struct Section {
-    /// Its file name, in a report on several.
+    /// Its file name in the package, in a report on several.
     pub(super) heading: Option<String>,
     /// The Document lines.
     pub(super) facts: Vec<(&'static str, String)>,
     pub(super) fonts: Vec<FontRow>,
+    /// What is said of the placed PDFs whose fonts are not all known.
+    pub(super) unsure: Vec<String>,
     pub(super) links: Vec<LinkLine>,
     pub(super) idml_layer_note: bool,
     /// From `ink.list`.
@@ -142,7 +144,8 @@ impl Section {
         let named = self.fonts.iter().filter(|f| f.is_named());
         block(out, "Fonts", named.map(FontRow::line));
         block(out, "Fallback fonts (for characters the fonts above lack)", self.fonts.iter().filter(|f| f.is_fallback()).map(FontRow::line));
-        block(out, "Fonts placed PDFs use and don't embed", self.fonts.iter().filter(|f| f.is_in_placed_pdf()).map(FontRow::line));
+        let in_pdfs = self.fonts.iter().filter(|f| f.is_in_placed_pdf()).map(FontRow::line);
+        block(out, "Fonts placed PDFs use and don't embed", in_pdfs.chain(self.unsure.iter().cloned()));
         let links = self.links.iter().flat_map(|l| {
             let from = l.path.iter().map(|path| format!("  from {}", one_line(path)));
             let to = l.packaged.iter().map(|path| format!("  in the package: {path}"));

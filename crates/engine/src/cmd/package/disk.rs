@@ -41,6 +41,27 @@ pub(super) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 
+/// Has what was written to `file` put on the disk.
+pub(super) fn sync_file(file: &std::fs::File) -> io::Result<()> {
+    step("sync a file")?;
+    craft_atomic::sync_file(file)
+}
+
+/// Has the names in the folder `path` put on the disk, where the system can: Windows and some
+/// network volumes keep them in their own time.
+pub(super) fn sync_dir(path: &Path) -> io::Result<()> {
+    step("sync a folder")?;
+    #[cfg(unix)]
+    if let Err(e) = std::fs::File::open(path).and_then(|folder| craft_atomic::sync_file(&folder))
+        && !matches!(e.kind(), io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput | io::ErrorKind::PermissionDenied)
+    {
+        return Err(e);
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 /// Deletes the folder `path` with everything in it, links in it but not what they lead to.
 pub(super) fn remove_tree(path: &Path) -> io::Result<()> {
     step("delete a folder")?;
@@ -51,6 +72,25 @@ pub(super) fn remove_tree(path: &Path) -> io::Result<()> {
 pub(super) fn remove_empty_dir(path: &Path) -> io::Result<()> {
     step("delete an empty folder")?;
     std::fs::remove_dir(path)
+}
+
+/// The free bytes of the volume that holds `folder`; `None` when it doesn't say.
+pub(super) fn free_space(folder: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(free) = faults::free() {
+        return free;
+    }
+    #[cfg(unix)]
+    {
+        let found = rustix::fs::statvfs(folder).ok()?;
+        // A volume without blocks doesn't tell its size.
+        (found.f_blocks > 0).then(|| found.f_bavail.saturating_mul(found.f_frsize))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        None
+    }
 }
 
 /// `f`, once more when it fails: a folder a scanner or a file manager holds for a moment.
@@ -84,6 +124,19 @@ pub(super) mod faults {
     }
 
     thread_local!(static STATE: RefCell<State> = RefCell::default());
+    thread_local!(static FREE: std::cell::Cell<Option<Option<u64>>> = const { std::cell::Cell::new(None) });
+
+    pub(super) fn free() -> Option<Option<u64>> {
+        FREE.get()
+    }
+
+    /// Runs `f` on a volume that says it has `free` bytes left, or doesn't say.
+    pub(in crate::cmd::package) fn with_free<T>(free: Option<u64>, f: impl FnOnce() -> T) -> T {
+        FREE.set(Some(free));
+        let out = f();
+        FREE.set(None);
+        out
+    }
 
     pub(super) fn step(what: &'static str) -> io::Result<()> {
         let (at, meanwhile) = STATE.with_borrow_mut(|s| {

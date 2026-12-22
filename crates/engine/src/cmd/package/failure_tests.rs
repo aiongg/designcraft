@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
-use super::disk::faults::{Fail, with};
+use super::disk::faults::{Fail, with, with_free};
 use super::progress::{CANCELLED, Progress};
 use super::staging::sweep;
 use crate::Session;
@@ -327,13 +327,19 @@ fn cancelling_at_any_step_leaves_nothing() {
     }
 }
 
-/// Another program puts something in the package's place while it is made: it is never replaced.
+/// Another program puts something in the package's place while it is made: it is never replaced, nor deleted with a
+/// folder the package replaces.
 #[test]
 fn what_appears_meanwhile_is_not_replaced() {
     let source = tempfile::tempdir().unwrap();
     let mut s = session(source.path());
-    for (way, name) in [(Way::New, "Out/Pkg"), (Way::Into, "Out/Links"), (Way::Into, "Out/annual.idml"), (Way::IntoEmpty, "Out/Pkg/Instructions.txt")]
-    {
+    for (way, name) in [
+        (Way::New, "Out/Pkg"),
+        (Way::Into, "Out/Links"),
+        (Way::Into, "Out/annual.idml"),
+        (Way::IntoEmpty, "Out/Pkg/Instructions.txt"),
+        (Way::Replace, "Out/Pkg/saved meanwhile.designcraft"),
+    ] {
         let (_, steps) = whole(&mut s, way, 0xF00D);
         for n in 0..steps {
             let base = tempfile::tempdir().unwrap();
@@ -343,7 +349,8 @@ fn what_appears_meanwhile_is_not_replaced() {
             let was_put = Arc::new(AtomicBool::new(false));
             let (put, done) = (theirs.clone(), Arc::clone(&was_put));
             let meanwhile = Box::new(move |at: usize| {
-                if at == n && std::fs::symlink_metadata(&put).is_err() {
+                // Between its two renames the folder that is replaced is not there.
+                if at == n && std::fs::symlink_metadata(&put).is_err() && put.parent().is_some_and(Path::is_dir) {
                     std::fs::write(&put, b"theirs").unwrap();
                     done.store(true, Ordering::Relaxed);
                 }
@@ -361,6 +368,76 @@ fn what_appears_meanwhile_is_not_replaced() {
             }
         }
     }
+}
+
+/// Files that several documents and links share take their room once. A volume that is too small is told of before
+/// anything is written; one that doesn't say how small it is refuses nothing.
+#[test]
+fn the_room_needed_counts_each_copy_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    let art = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/><!--{}--></svg>"##, "x".repeat(9000));
+    let size = art.len() as u64;
+    let mut documents = Vec::new();
+    for name in ["one", "two"] {
+        s.execute("file.new", &json!({})).unwrap();
+        // The same picture under two names.
+        for copy in ["a", "b"] {
+            let path = dir.path().join(format!("{name} {copy}.svg"));
+            std::fs::write(&path, &art).unwrap();
+            s.execute("edit.deselectAll", &json!({})).unwrap();
+            s.execute("file.place", &json!({"path": path, "x": 5, "y": 5})).unwrap();
+        }
+        crate::cmd::native_links::wait(&mut s);
+        documents.push(dir.path().join(format!("{name}.designcraft")));
+        s.execute("file.saveAs", &json!({"path": documents.last()})).unwrap();
+        s.execute("file.close", &json!({})).unwrap();
+    }
+    s.execute("book.new", &json!({"path": dir.path().join("Guide.dcbook")})).unwrap();
+    s.execute("book.add", &json!({"paths": documents})).unwrap();
+    let out = dir.path().join("Out");
+    let mut package = |free: Option<u64>| {
+        let r = with_free(free, || s.execute("book.package", &json!({"dir": out, "copyFonts": false})));
+        let made = out.exists();
+        let _ = std::fs::remove_dir_all(&out);
+        assert_eq!(r.is_ok(), made, "{r:?}");
+        r.map_err(|e| e.to_string())
+    };
+    assert!(package(Some(size - 1)).unwrap_err().contains("Not enough space"));
+    assert_eq!(package(Some(size)).unwrap()["copied"]["links"], 1);
+    package(None).unwrap();
+}
+
+/// A file that changes in the folder to be replaced, at any step before that folder is out of reach, keeps it.
+#[test]
+fn a_folder_that_changes_meanwhile_is_kept() {
+    let source = tempfile::tempdir().unwrap();
+    let mut s = session(source.path());
+    let (_, steps) = whole(&mut s, Way::Replace, 0xC4A6);
+    let mut kept = 0;
+    for n in 0..steps {
+        let base = tempfile::tempdir().unwrap();
+        let (p, folder) = prepare(base.path(), Way::Replace, 0xC4A6);
+        let theirs = base.path().join(&folder).join("Annual.designcraft");
+        let was = std::fs::read(&theirs).unwrap();
+        // Its new time can't be the old one, however fast this goes.
+        std::fs::File::options().write(true).open(&theirs).unwrap().set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+        let (path, mut edited) = (theirs.clone(), was.clone());
+        edited[0] ^= 1;
+        let now = edited.clone();
+        let meanwhile = Box::new(move |at: usize| {
+            if at == n && std::fs::read(&path).is_ok_and(|bytes| bytes == was) {
+                std::fs::write(&path, &now).unwrap();
+            }
+        });
+        let (r, _) = with(Fail::None, Some(meanwhile), || s.execute("file.package", &p));
+        if let Err(e) = r {
+            kept += 1;
+            assert!(e.to_string().contains("changed while the package was made"), "step {n}: {e}");
+            assert_eq!(std::fs::read(&theirs).unwrap(), edited, "step {n}");
+        }
+    }
+    assert!(kept > 10, "{kept} of {steps}");
 }
 
 /// The next package clears away what a run that was cut short left, and nothing else.

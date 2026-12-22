@@ -27,7 +27,7 @@ pub fn unembedded_font_names(pdf: &[u8]) -> (Vec<String>, bool) {
         _ => name.to_owned(),
     };
     let names: BTreeSet<String> = found.keys().map(|name| untagged(name)).collect();
-    (names.into_iter().collect(), !scan.limited && !scan.depth_limited)
+    (names.into_iter().collect(), !scan.limited && !scan.depth_limited && !scan.unread)
 }
 
 /// The limits a scan reached.
@@ -35,12 +35,14 @@ pub fn unembedded_font_names(pdf: &[u8]) -> (Vec<String>, bool) {
 struct Limits {
     limited: bool,
     depth_limited: bool,
+    /// No page of the file could be read.
+    unread: bool,
 }
 
 /// The fonts that are not embedded, each with the pages (from 1) that use it.
 fn scan_pages(pdf: &[u8]) -> (BTreeMap<String, Vec<usize>>, Limits) {
     let mut found: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    let Ok(file) = craft_pdf::syntax::Pdf::new(pdf.to_vec()) else { return (found, Limits::default()) };
+    let Ok(file) = craft_pdf::syntax::Pdf::new(pdf.to_vec()) else { return (found, Limits { unread: true, ..Limits::default() }) };
     let mut scan = FontScan::default();
     for (i, page) in file.pages().iter().enumerate() {
         scan.font = None;
@@ -55,7 +57,7 @@ fn scan_pages(pdf: &[u8]) -> (BTreeMap<String, Vec<usize>>, Limits) {
             break;
         }
     }
-    (found, Limits { limited: scan.limited, depth_limited: scan.depth_limited })
+    (found, Limits { limited: scan.limited, depth_limited: scan.depth_limited, unread: file.pages().is_empty() })
 }
 
 pub(super) fn unembedded_fonts(pdf: &[u8]) -> Vec<String> {

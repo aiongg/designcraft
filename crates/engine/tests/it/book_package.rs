@@ -81,9 +81,12 @@ fn a_book_is_packaged_into_one_folder_with_each_shared_file_once() {
     let told = r["warnings"].to_string();
     assert_eq!(told.matches("unsaved changes").count(), 1, "{told}");
     assert_eq!(std::fs::read(&paths[1]).unwrap(), on_disk, "the open document's file is not saved");
+    // A document is called what it is called in the package, and its section says where it came from.
+    assert!(told.contains("Chapter 2.designcraft: it was packaged with unsaved changes"), "{told}");
     let report = r["report"].as_str().unwrap();
-    let (first, last) = (report.find("Chapter.designcraft\n==").unwrap(), report.find("End.designcraft\n==").unwrap());
-    assert!(first < last, "{report}");
+    let sections = ["Chapter.designcraft", "Chapter 2.designcraft", "End.designcraft"].map(|name| report.find(&format!("\n{name}\n==")).unwrap());
+    assert!(sections.is_sorted(), "{report}");
+    assert!(report[sections[1]..sections[2]].contains(&format!("Original: {}", paths[1].display())), "{report}");
 
     // Moved elsewhere and with the originals gone, the book opens complete.
     let moved = tempfile::tempdir().unwrap();
@@ -155,6 +158,26 @@ fn an_unsaved_error_in_an_open_document_blocks_the_package() {
     let told = refused(&mut s, blocked);
     assert!(told.contains("Preflight found 1 errors"), "{told}");
     assert!(!dir.path().join("Out").exists());
+}
+
+/// The check before a package becomes the book's latest preflight once the package is made, and not when it is only
+/// prepared, as it is before the question whether a folder is replaced.
+#[test]
+fn the_check_before_the_package_is_the_books_preflight() {
+    use designcraft_engine::cmd::PackageProgress;
+    let (dir, mut s, _) = book();
+    let p = json!({"dir": dir.path().join("Out"), "preflight": "warn"});
+    drop(s.prepare_package("book.package", &p).unwrap());
+    assert!(run(&mut s, "book.preflightResult", json!({})).is_null());
+    let mut job = s.prepare_package("book.package", &p).unwrap();
+    let progress = PackageProgress::default();
+    job.begin(&mut s, &progress);
+    let made = std::thread::scope(|threads| threads.spawn(|| job.run(&progress)).join().unwrap());
+    made.unwrap();
+    assert_eq!(run(&mut s, "book.preflightResult", json!({}))["running"], true);
+    progress.end(&mut s);
+    let found = run(&mut s, "book.preflightResult", json!({}));
+    assert_eq!((&found["running"], &found["checked"]), (&json!(false), &json!(3)), "{found}");
 }
 
 /// Each font and link once, with where it is used and what is wrong with it.

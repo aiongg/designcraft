@@ -2,7 +2,8 @@
 //! what is said when it ends.
 //!
 //! The engine hands over a [`PackageJob`] that holds all it needs, so nothing done in the window meanwhile changes the
-//! package. Closing its document or book cancels it. Closing the app cancels it too, and the window closes once the
+//! package. Closing its document or book cancels it. A step that has begun is finished first: the check of a document,
+//! or writing the PDF, is not interrupted. Closing the app cancels it too, and the window closes once the
 //! job has ended and deleted its staging folder ([`hold_quit`]).
 
 use std::mem::Discriminant;
@@ -24,7 +25,7 @@ use crate::dialogs::Dialog;
 /// asking ([`hold_quit`] waits for as long as it takes).
 const LAST_WAIT: Duration = Duration::from_secs(10);
 /// How often the progress is read again.
-const REFRESH: Duration = Duration::from_millis(100);
+pub(super) const REFRESH: Duration = Duration::from_millis(100);
 
 /// A package being made. Dropping it cancels the package.
 pub(super) struct Job {
@@ -144,14 +145,16 @@ fn ask_to_replace(app: &mut DesignApp, d: Dialog, folder: PathBuf) -> Result<Val
 }
 
 /// Starts `package`. Tests and `DESIGNCRAFT_SYNC_RENDER` make it here and now.
-fn start(app: &mut DesignApp, package: PackageJob, from: Dialog) -> Result<Value, String> {
-    let progress = Arc::new(PackageProgress::default());
+fn start(app: &mut DesignApp, mut package: PackageJob, from: Dialog) -> Result<Value, String> {
     let (tx, result) = channel();
     let background = crate::preflight_worker::background();
     #[cfg(test)]
     let gate = app.package.gate.take();
     #[cfg(test)]
     let background = background || gate.is_some();
+    // On a thread of its own it asks what is open by the time it replaces a folder; [`poll`] answers.
+    let progress = Arc::new(if background { PackageProgress::watched() } else { PackageProgress::default() });
+    package.begin(&mut app.session, &progress);
     let (ctx, shared) = (app.egui_ctx.clone(), Arc::clone(&progress));
     let work = move || {
         #[cfg(test)]
@@ -200,12 +203,16 @@ fn closed(app: &DesignApp, from: &Dialog) -> bool {
 }
 
 /// Takes the end of the package, and keeps its progress shown until then.
-pub(crate) fn poll(app: &mut DesignApp) {
+pub(super) fn poll(app: &mut DesignApp) {
     let Some(job) = &app.package.job else { return };
     let result = match job.result.try_recv() {
         Ok(result) => result,
         Err(TryRecvError::Disconnected) => Err(tr(app, "Packaging stopped")),
         Err(TryRecvError::Empty) => {
+            job.progress.exchange(&mut app.session);
+            if let Some(ctx) = &app.egui_ctx {
+                ctx.request_repaint_after(REFRESH);
+            }
             if closed(app, &job.from) {
                 job.cancel();
             }
@@ -222,6 +229,7 @@ pub(crate) fn poll(app: &mut DesignApp) {
 fn ended(app: &mut DesignApp, result: Result<Value, String>) {
     let Some(job) = app.package.job.take() else { return };
     let (from, quit) = (job.from.clone(), job.then_quit);
+    job.progress.end(&mut app.session);
     drop(job);
     let _ = app.ui.dialog.take_if(|d| d.id == PROGRESS);
     match result {
@@ -279,7 +287,7 @@ fn step_words(app: &DesignApp, progress: &PackageProgress) -> (String, bool) {
         return (tr(app, "Cancelling…"), false);
     }
     let (words, at, of) = match step {
-        PackageStep::Preparing => ("Looking through the document", 0, 0),
+        PackageStep::Preparing | PackageStep::Preflight { .. } => ("Looking through the document", 0, 0),
         PackageStep::Document => ("Writing the document", 0, 0),
         PackageStep::Links { at, of } => ("Copying links {at} of {of}", at, of),
         PackageStep::Fonts { at, of } => ("Copying fonts {at} of {of}", at, of),
@@ -288,6 +296,10 @@ fn step_words(app: &DesignApp, progress: &PackageProgress) -> (String, bool) {
         PackageStep::Report => ("Writing the report", 0, 0),
         PackageStep::Placing => ("Moving the package into place", 0, 0),
     };
+    if let PackageStep::Preflight { at, of } = step {
+        let words = tr(app, "Preflighting {n} of {total}: {file}").replace("{n}", &at.to_string()).replace("{total}", &of.to_string());
+        return (words.replace("{file}", document.as_deref().unwrap_or_default()), true);
+    }
     let words = tr(app, words).replace("{at}", &at.to_string()).replace("{of}", &of.to_string());
     (document.map_or_else(|| words.clone(), |name| format!("{name}: {words}")), step != PackageStep::Placing)
 }

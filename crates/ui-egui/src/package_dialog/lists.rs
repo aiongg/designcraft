@@ -8,7 +8,9 @@ use crate::dialogs::Dialog;
 use crate::i18n::tr;
 
 /// The answer of `package.inventory`.
-const INVENTORY: &str = "inventory";
+pub(super) const INVENTORY: &str = "inventory";
+/// The number of the reading that brings the next one; not there when none is awaited.
+pub(super) const READING: &str = "reading";
 /// The uid of the document that was active when [`HERE`] was found.
 const ACTIVE: &str = "active";
 /// Which document of the book is the active one (its index).
@@ -16,19 +18,27 @@ const HERE: &str = "here";
 /// How a row of a closed document says why it can't be repaired.
 const OPEN_FIRST: &str = "Open the document to repair it";
 
-/// Reads what dialog `d` lists.
-pub(super) fn read(app: &mut DesignApp, d: &mut Dialog) -> Result<(), String> {
-    super::same_target(app, d)?;
-    let params = match d.s("scope").as_str() {
+/// The parameters of `package.inventory` for what dialog `d` is about.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn inventory_params(d: &Dialog) -> Value {
+    match d.s("scope").as_str() {
         "book" => json!({"scope": "book"}),
         "selected" => json!({"documents": d.fields.get("documents")}),
         _ => json!({"scope": "document"}),
-    };
-    let found = app.session.execute("package.inventory", &params).map_err(|e| e.to_string())?;
+    }
+}
+
+/// Takes `found`, the answer of `package.inventory`, for what dialog `d` lists.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn arrived(app: &DesignApp, d: &mut Dialog, found: Value) {
     d.fields.insert(INVENTORY.into(), found);
     d.fields.remove(ACTIVE);
     follow_active(app, d);
-    Ok(())
+}
+
+/// Whether there is anything to list yet.
+pub(super) fn is_read(d: &Dialog) -> bool {
+    d.fields.contains_key(INVENTORY)
 }
 
 /// Notes which document of the book is active, once another one became it: only its links can be repaired.
@@ -98,6 +108,7 @@ pub(super) fn summary_lines(lang: &str, d: &Dialog) -> Vec<(String, bool)> {
     let missing_fonts = count(fonts, &["missing", "substituted"]);
     let (modified, missing) = (count(links, &["modified"]), count(links, &["missing"]));
     let rgb = links.iter().filter(|l| l["rgbInPrint"] == true).count();
+    let unsure = links.iter().filter(|l| l["fontsUnsure"] == true).count();
     let process = inks.iter().filter(|i| i["kind"] == "process").count();
     let spot = inks.iter().filter(|i| i["kind"] == "spot" && i["toProcess"] != true).count();
     let mut out = vec![
@@ -113,6 +124,9 @@ pub(super) fn summary_lines(lang: &str, d: &Dialog) -> Vec<(String, bool)> {
         (line("Embedded images: {embedded}", &[("embedded", count(links, &["embedded"]))]), false),
         (line("Colors and Inks: {process} process, {spot} spot", &[("process", process), ("spot", spot)]), false),
     ];
+    if unsure > 0 {
+        out.insert(1, (line("PDFs whose fonts were not all checked: {unsure}", &[("unsure", unsure)]), true));
+    }
     if let Some(found) = d.fields.get(INVENTORY) {
         out.push(preflight_line(lang, &found["preflight"]));
     }
@@ -259,6 +273,9 @@ fn status(lang: &str, row: &Value) -> Cell {
     let mut words = tr(lang, words).to_owned();
     if row["rgbInPrint"] == true {
         words = format!("{words}, {}", tr(lang, "RGB"));
+    }
+    if row["fontsUnsure"] == true {
+        words = format!("{words}, {}", tr(lang, "it may use other fonts it does not embed"));
     }
     let shown = if row["problem"] == true { format!("\u{26A0} {words}") } else { words.clone() };
     (shown, words)

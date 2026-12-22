@@ -4,7 +4,7 @@
 //! Everything is written into a staging folder ([`super::staging`]). A document at a time is read,
 //! looked through and written; only then does the package take its place.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,14 +16,16 @@ use super::LINKS_FOLDER;
 use super::component::safe_component;
 use super::content::Used;
 use super::fonts::{self, FontCopies, FontRow};
-use super::links::{LinkCopies, Relink};
+use super::guard::{Guard, InUse};
+use super::links::{LinkCopies, Relink, content_of};
 use super::names::{Taken, unique_base, unique_name};
 use super::options::Options;
 use super::progress::{Progress, Step};
 use super::report::{LinkLine, Report, Section, document_facts, print_settings};
 use super::staging::{Destination, Staging};
+use crate::cmd::book::preflight::BookGate;
 use crate::cmd::links::embedded_copy;
-use crate::cmd::links::facts::FileFacts;
+use crate::cmd::links::followed::followed_files;
 use crate::cmd::preflight::{Profiles, Resolved, Scope, full_check_with};
 use crate::cmd::{LinkListChecks, export, list_document_links, preflight, spelling};
 use crate::file_access::AutomationRoots;
@@ -40,6 +42,17 @@ pub(in crate::cmd) struct Member {
     pub(in crate::cmd) held: Held,
 }
 
+impl Member {
+    /// Its file, which tells it from another member of its name; its name while it has none.
+    fn original(&self) -> String {
+        let file = match &self.held {
+            Held::Open(open) => open.path.clone(),
+            Held::File(file) => Some(file.clone()),
+        };
+        file.unwrap_or_else(|| self.name.clone())
+    }
+}
+
 /// Where a document of a package comes from.
 pub(in crate::cmd) enum Held {
     /// Open in the session: as it is in its window.
@@ -48,12 +61,41 @@ pub(in crate::cmd) enum Held {
     File(String),
 }
 
+/// A document ready to be looked through.
+pub(super) struct Opened {
+    pub(super) doc: Arc<Document>,
+    pub(super) path: Option<String>,
+    pub(super) cache: Arc<Cache>,
+    /// Keeps the document's own fonts loaded.
+    pub(super) fonts: Option<Arc<FontScope>>,
+    pub(super) profile: Resolved,
+    unsaved: bool,
+}
+
+impl Held {
+    /// Reads a closed document's file.
+    pub(super) fn open(self, dictionaries: &Arc<UserDictionaries>, profiles: &Profiles) -> Result<Opened> {
+        Ok(match self {
+            Held::Open(open) => {
+                let OpenDocument { doc, path, cache, fonts, profile, unsaved } = *open;
+                // Reads the window's compositions and never changes them.
+                Opened { doc, path, cache: Arc::new(Cache::over(cache)), fonts, profile, unsaved }
+            }
+            Held::File(file) => {
+                let (d, fonts) = crate::cmd::book::preflight::read_member(&file, dictionaries).map_err(EngineError::Other)?;
+                let profile = profiles.opening(&preflight::Kept::of(&d));
+                Opened { doc: Arc::new(d), path: Some(file), cache: Arc::new(Cache::new()), fonts, profile, unsaved: false }
+            }
+        })
+    }
+}
+
 pub(in crate::cmd) struct OpenDocument {
     doc: Arc<Document>,
     path: Option<String>,
     cache: Arc<Cache>,
     /// Keeps the document's own fonts loaded should it be closed while it is packaged.
-    _fonts: Option<Arc<FontScope>>,
+    fonts: Option<Arc<FontScope>>,
     profile: Resolved,
     unsaved: bool,
 }
@@ -67,7 +109,7 @@ impl OpenDocument {
             doc,
             path: st.path.clone(),
             cache: Arc::clone(&s.cache),
-            _fonts: st.fonts.clone(),
+            fonts: st.fonts.clone(),
             profile: preflight::in_window(s, st),
             unsaved: st.is_dirty(),
         }
@@ -91,16 +133,18 @@ pub struct PackageJob {
     title: String,
     members: Vec<Member>,
     book: Option<BookFile>,
-    /// What the check before output said.
+    /// What the check before output said, for a document.
     preflight: Option<String>,
+    /// The check before output, for a book.
+    gate: Option<BookGate>,
     profiles: Profiles,
     /// The user's presets, which the PDF's options may name.
     presets: crate::presets::Place,
     scope: Scope,
     dictionaries: Arc<UserDictionaries>,
     roots: Option<Arc<AutomationRoots>>,
-    /// The files open in the session, which a package never replaces.
-    open: Vec<PathBuf>,
+    /// What was in use in the session when the job was made, for a package that replaces a folder.
+    in_use: Option<InUse>,
 }
 
 /// The name a document's files get: that of its file, else its title.
@@ -148,6 +192,8 @@ struct Prepared {
     cache: Arc<Cache>,
     _fonts: Option<Arc<FontScope>>,
     used: Used,
+    /// How many files only hidden or nonprinting content uses, when that is left out.
+    left_links: usize,
     /// The files to copy into `Links`.
     links: Vec<AssetId>,
     rows: Vec<Value>,
@@ -175,8 +221,7 @@ impl PackageJob {
         let dir = crate::cmd::str_param(p, "dir").filter(|d| !d.is_empty()).ok_or_else(|| crate::cmd::bad(cmd, "missing `dir`"))?;
         let dir = PathBuf::from(dir);
         let destination = Destination::find(cmd, &dir, options.folder.as_deref(), options.overwrite)?;
-        let mut open: Vec<PathBuf> = s.documents().iter().filter_map(|st| st.path.as_deref().map(PathBuf::from)).collect();
-        open.extend(s.book.as_ref().map(|b| PathBuf::from(&b.path)));
+        let in_use = destination.replaces().then(|| InUse::of(s));
         Ok(PackageJob {
             cmd,
             dir,
@@ -186,19 +231,25 @@ impl PackageJob {
             members: Vec::new(),
             book: None,
             preflight: None,
+            gate: None,
             profiles: Profiles::of(s),
             presets: s.preset_place.clone(),
             scope: s.prefs.preflight.scope(),
             dictionaries: Arc::clone(s.user_dictionaries()),
             roots: crate::file_access::current(),
-            open,
+            in_use,
         })
     }
 
-    /// The job for `members` of a book; `files` are all the book's documents.
-    pub(in crate::cmd) fn with(mut self, members: Vec<Member>, book: BookFile, preflight: Option<String>, files: Vec<PathBuf>) -> Self {
-        self.open.extend(files);
-        PackageJob { members, book: Some(book), preflight, ..self }
+    /// The job for `members` of a book, which `gate` checks first.
+    pub(in crate::cmd) fn with(self, members: Vec<Member>, book: BookFile, gate: Option<BookGate>) -> Self {
+        PackageJob { members, book: Some(book), gate, ..self }
+    }
+
+    /// Called before the job runs with `progress`: its check of the book becomes the book's latest
+    /// preflight, whose results [`Progress::exchange`] and [`Progress::end`] give the session.
+    pub fn begin(&mut self, s: &mut Session, progress: &Progress) {
+        progress.checks_for(self.gate.as_mut().and_then(|gate| gate.register(s)));
     }
 
     /// A session without documents that has the user's presets: the job runs away from the one that began it.
@@ -254,7 +305,18 @@ impl PackageJob {
         // the document is opened, whether or not the package has one.
         let folders = [LINKS_FOLDER, designcraft_fonts::DOCUMENT_FONTS_FOLDER];
         self.destination.refuse_clashes(names.iter().map(String::as_str).chain(folders))?;
-        self.destination.refuse_replacing(self.open.iter().map(PathBuf::as_path))?;
+        let mut guard = self.destination.guard()?;
+        if let (Some(guard), Some(in_use)) = (&mut guard, self.in_use.take()) {
+            guard.keep_in_use(in_use, &self.dictionaries, progress)?;
+        }
+
+        if let Some(gate) = self.gate.take() {
+            let mut next = |at: usize, of: usize, name: &str| {
+                progress.document(Some(name.to_owned()));
+                progress.step(Step::Preflight { at, of })
+            };
+            self.preflight = gate.check(&mut next, &mut |checked| progress.checked(checked))?;
+        }
 
         let count = members.len();
         let mut staging: Option<(Staging, Written)> = None;
@@ -262,10 +324,12 @@ impl PackageJob {
         for (member, base) in members.into_iter().zip(&bases) {
             progress.document(in_book.then(|| member.name.clone()));
             progress.step(Step::Preparing)?;
-            let name = member.name.clone();
-            let failed = |e: EngineError| if in_book { EngineError::Other(format!("{name}: {e}")) } else { e };
-            let mut prepared = self.prepare(member, in_book, progress).map_err(failed)?;
-            self.refuse_early(&prepared)?;
+            let original = member.original();
+            let failed = |e: EngineError| if in_book { EngineError::Other(format!("{original}: {e}")) } else { e };
+            // The report and the warnings go by the names in the package: two documents may have had one name.
+            let name = format!("{base}.designcraft");
+            let mut prepared = self.prepare(member, in_book.then_some(name.as_str()), progress).map_err(failed)?;
+            self.refuse_early(&prepared, staging.as_ref().map(|(_, written)| written), guard.as_mut())?;
             let (stage, mut written) = match staging.take() {
                 Some(staging) => staging,
                 None => self.stage()?,
@@ -315,10 +379,17 @@ impl PackageJob {
         }
         .text();
         stage.root.write(&report_path, text.as_bytes()).map_err(during("Report"))?;
+        if let Some(guard) = &mut guard {
+            // Once more, for what was opened, and what links came to lead there, in the meantime.
+            if let Some(in_use) = progress.in_use()? {
+                guard.keep_in_use(in_use, &self.dictionaries, progress)?;
+            }
+            guard.check()?;
+        }
         // From here on Cancel is too late.
         progress.step(Step::Placing)?;
         let folder = self.destination.path().to_path_buf();
-        written.warnings.extend(stage.finish()?);
+        written.warnings.extend(stage.finish(guard.as_ref().map(Guard::contents))?);
         let shown = |path: PathBuf| folder.join(path).to_string_lossy().into_owned();
         let files: Vec<String> = files.into_iter().map(shown).collect();
         let mut out = json!({
@@ -350,22 +421,21 @@ impl PackageJob {
 
     /// What can be told of a document's part of the package before it is written: sources in the
     /// folder to be replaced, and the room it needs.
-    fn refuse_early(&self, m: &Prepared) -> Result<()> {
-        let linked: Vec<PathBuf> = m
-            .used
-            .assets
-            .iter()
-            .chain(&m.used.left_out)
-            .filter_map(|id| m.doc.assets.get(id)?.data.linked_source())
-            .flat_map(crate::asset_io::candidates)
-            .collect();
-        let own = m.path.as_deref().map(Path::new);
-        self.destination.refuse_replacing(linked.iter().map(PathBuf::as_path).chain(m.fonts.iter().filter_map(FontRow::file)).chain(own))?;
+    fn refuse_early(&self, m: &Prepared, written: Option<&Written>, guard: Option<&mut Guard>) -> Result<()> {
+        if let Some(guard) = guard {
+            let file = m.path.as_deref().map(Path::new);
+            let fonts = m.fonts.iter().filter_map(FontRow::file);
+            guard.keep(fonts.chain(file).map(Path::to_path_buf).chain(followed_files(&m.doc, file)))?;
+        }
         let Some(free) = self.destination.free_space() else { return Ok(()) };
-        let missing: BTreeSet<AssetId> = m.rows.iter().filter(|row| row["status"] == "missing").filter_map(asset_of).collect();
-        let sizes = m.links.iter().filter(|id| !missing.contains(id)).filter_map(|id| m.doc.assets.get(id)).map(|a| a.data.len());
-        let document: u64 = m.doc.assets.values().filter_map(|a| a.data.embedded_bytes()).map(|b| b.len() as u64).sum();
-        let need = sizes.chain(m.fonts.iter().map(FontRow::bytes)).chain([document, document]).fold(0u64, u64::saturating_add);
+        // Only what is sure to be written: the files copied as they are, each once, and none that is
+        // in the staging folder already. A disk that turns out full ends in the rollback.
+        let unchanged: BTreeSet<AssetId> = m.rows.iter().filter(|row| row["status"] == "ok").filter_map(asset_of).collect();
+        let mut counted = HashSet::new();
+        let links = m.links.iter().filter(|id| unchanged.contains(id)).filter_map(|id| m.doc.assets.get(id));
+        let links = links.map(|a| (content_of(a), a.data.len())).filter(|(held, _)| written.is_none_or(|w| !w.links.holds(held)));
+        let fonts = m.fonts.iter().filter_map(FontRow::to_copy).filter(|(held, _)| written.is_none_or(|w| !w.fonts.holds(held)));
+        let need = links.chain(fonts).filter(|(held, _)| counted.insert(held.clone())).fold(0u64, |sum, (_, len)| sum.saturating_add(len));
         if need > free {
             let within = self.dir.display();
             return Err(EngineError::Other(format!("Not enough space in {within}: {} needed, {} free", size(need), size(free))));
@@ -373,22 +443,14 @@ impl PackageJob {
         Ok(())
     }
 
-    /// Reads `member` and looks through it.
-    fn prepare(&self, member: Member, in_book: bool, progress: &Progress) -> Result<Prepared> {
+    /// Reads `member` and looks through it. `packaged`: its name in the package of a book.
+    fn prepare(&self, member: Member, packaged: Option<&str>, progress: &Progress) -> Result<Prepared> {
         let mut warnings = Vec::new();
-        let (doc, path, cache, fonts_scope, profile) = match member.held {
-            Held::Open(open) => {
-                if in_book && open.unsaved {
-                    warnings.push("it was packaged with unsaved changes".to_owned());
-                }
-                (open.doc, open.path, Arc::new(Cache::over(open.cache)), open._fonts, open.profile)
-            }
-            Held::File(file) => {
-                let (d, fonts) = crate::cmd::book::preflight::read_member(&file, &self.dictionaries).map_err(EngineError::Other)?;
-                let profile = self.profiles.opening(&preflight::Kept::of(&d));
-                (Arc::new(d), Some(file), Arc::new(Cache::new()), fonts, profile)
-            }
-        };
+        let original = member.original();
+        let Opened { doc, path, cache, fonts: fonts_scope, profile, unsaved } = member.held.open(&self.dictionaries, &self.profiles)?;
+        if packaged.is_some() && unsaved {
+            warnings.push("it was packaged with unsaved changes".to_owned());
+        }
         let file = path.as_deref().map(Path::new);
         let pdf = self.options.pdf.as_ref().map(|raw| pdf_options(&self.preset_session(), self.cmd, &doc, raw)).transpose()?;
         let contents = self.options.contents;
@@ -398,8 +460,8 @@ impl PackageJob {
         let issues = full_check_with(&doc, &cache, file, &profile.profile, self.scope, &mut checks).map_err(|e| e.to_string());
         progress.go_on()?;
         let used = Used::of(&doc, contents.include_hidden);
-        let placed = placed_facts(&doc, &used, &mut checks);
-        let fonts = fonts::rows(&doc, &cache, &used, &placed, contents.copy_fonts);
+        let placed = PlacedFonts::of(&doc, &used, &mut checks);
+        let fonts = fonts::rows(&doc, &cache, &used, &placed.names, contents.copy_fonts);
         progress.go_on()?;
         let links = if contents.copy_links { linked_assets(&doc, &used.assets) } else { Vec::new() };
         if self.options.document_hyphenation {
@@ -413,16 +475,28 @@ impl PackageJob {
                 warnings.push(format!("Placed file {} may link other files; they are not packaged", a.name));
             }
         }
-        let mut left_out: Vec<String> = used.left_out.iter().filter_map(|id| doc.assets.get(id)).map(|a| a.name.clone()).collect();
+        let unsure = rows.iter().filter(|row| placed.unsure_of(row)).filter_map(|row| row["name"].as_str());
+        let unsure: Vec<String> =
+            unsure.map(|name| format!("{name} was not looked at completely; it may use other fonts it does not embed")).collect();
+        warnings.extend(unsure.iter().cloned());
+        // An embedded image is in the packaged document all the same.
+        let left_links = linked_assets(&doc, &used.left_out);
+        let mut left_out: Vec<String> = left_links.iter().filter_map(|id| doc.assets.get(id)).map(|a| a.name.clone()).collect();
+        let left_links = left_out.len();
         let left_fonts = if contents.include_hidden { Vec::new() } else { left_out_fonts(&doc, &cache, &used) };
         left_out.extend(left_fonts);
         let shown = file.and_then(Path::file_name).map_or_else(|| "not saved".to_owned(), |n| n.to_string_lossy().into_owned());
+        let mut facts = document_facts(&doc, packaged.unwrap_or(&shown));
+        if packaged.is_some() {
+            facts.insert(1, ("Original", original));
+        }
         let preset =
             self.options.pdf.as_ref().map(|p| p["preset"].as_str().map_or_else(|| "PDF: default settings".into(), |p| format!("PDF preset: {p}")));
         let section = Section {
-            heading: in_book.then(|| member.name.clone()),
-            facts: document_facts(&doc, &shown),
+            heading: packaged.map(str::to_owned),
+            facts,
             fonts: Vec::new(),
+            unsure,
             links: Vec::new(),
             idml_layer_note: false,
             inks: crate::cmd::style::ink_list_json(&doc),
@@ -432,15 +506,15 @@ impl PackageJob {
             issues,
             left_out,
         };
-        Ok(Prepared { doc, path, cache, _fonts: fonts_scope, used, links, rows, fonts, section, warnings, pdf })
+        Ok(Prepared { doc, path, cache, _fonts: fonts_scope, used, left_links, links, rows, fonts, section, warnings, pdf })
     }
 
     /// Writes a document and its files into the staging folder.
     fn write(&self, stage: &Staging, out: &mut Written, base: &str, m: &mut Prepared, progress: &Progress) -> Result<()> {
         let (root, contents) = (&stage.root, self.options.contents);
         let (links_before, fonts_before, of) = (out.links.files.len(), out.fonts.files.len(), m.links.len());
-        out.left_links += m.used.left_out.len();
-        out.left_fonts += m.section.left_out.len() - m.used.left_out.len();
+        out.left_links += m.left_links;
+        out.left_fonts += m.section.left_out.len() - m.left_links;
         let relink = if contents.update_links { Relink::Beside(LINKS_FOLDER) } else { Relink::Keep };
         let mut next = |n: usize| progress.step(Step::Links { at: n + 1, of });
         let linked = out.links.copy(root, &m.doc, &m.links, relink, &mut next).map_err(during("Links"))?;
@@ -480,8 +554,8 @@ impl PackageJob {
             // The images are in Links beside it: link them there, without embedded copies. One the
             // document embeds has no file there, so it stays embedded whatever file it came from.
             let mut linked = packed.clone();
-            for id in &m.used.assets {
-                if let Some(a) = linked.assets.get_mut(id).filter(|a| embedded_copy(a)) {
+            for a in linked.assets.values_mut() {
+                if embedded_copy(a) {
                     Arc::make_mut(a).set_link(None, None);
                 }
             }
@@ -526,9 +600,31 @@ pub(super) fn linked_assets(d: &Document, ids: &BTreeSet<AssetId>) -> Vec<AssetI
 }
 
 /// What the placed PDFs in scope say of their fonts.
-pub(super) fn placed_facts(d: &Document, used: &Used, checks: &mut LinkListChecks) -> Vec<Arc<FileFacts>> {
-    let pdfs = used.assets.iter().filter_map(|id| d.assets.get(id)).filter(|a| a.mime == "application/pdf");
-    pdfs.filter_map(|a| checks.facts(a)).collect()
+#[derive(Default)]
+pub(super) struct PlacedFonts {
+    /// Those they use and do not embed.
+    pub(super) names: BTreeSet<String>,
+    /// The PDFs that could not be read, or not to their end: they may use others.
+    pub(super) unsure: BTreeSet<AssetId>,
+}
+
+impl PlacedFonts {
+    pub(super) fn of(d: &Document, used: &Used, checks: &mut LinkListChecks) -> Self {
+        let mut out = PlacedFonts::default();
+        for a in used.assets.iter().filter_map(|id| d.assets.get(id)).filter(|a| a.mime == "application/pdf") {
+            let facts = checks.facts(a);
+            if facts.as_ref().is_none_or(|f| !f.fonts_complete) {
+                out.unsure.insert(a.id);
+            }
+            out.names.extend(facts.iter().flat_map(|f| f.fonts.iter().cloned()));
+        }
+        out
+    }
+
+    /// Whether the file of `row` of `links.list` is there and may use fonts that are not among the names.
+    pub(super) fn unsure_of(&self, row: &Value) -> bool {
+        row["status"] != "missing" && asset_of(row).is_some_and(|id| self.unsure.contains(&id))
+    }
 }
 
 /// Whether `a` is a kind of file that links files of its own.

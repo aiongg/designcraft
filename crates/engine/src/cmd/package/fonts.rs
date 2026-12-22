@@ -15,7 +15,6 @@ use super::names::{Taken, font_file_name, safe_file_name, unique_name};
 use super::output::OutputRoot;
 use crate::Result;
 use crate::cmd::fonts::describe_fonts;
-use crate::cmd::links::facts::FileFacts;
 
 /// What the licence bits of a font's OS/2 table say about passing its file on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,9 +224,11 @@ impl FontRow {
         })
     }
 
-    /// The font file's size, when it is to be copied.
-    pub(super) fn bytes(&self) -> u64 {
-        if self.copied == Copied::Yes { self.face.as_ref().map_or(0, |f| f.data().len() as u64) } else { 0 }
+    /// What the font file's copy is told by ([`FontCopies::holds`]) and its size, when it is to be
+    /// copied.
+    pub(super) fn to_copy(&self) -> Option<(String, u64)> {
+        let face = self.face.as_ref().filter(|_| self.copied == Copied::Yes)?;
+        Some((crate::asset_io::content_hash(face.data()), face.data().len() as u64))
     }
 
     /// The file it comes from.
@@ -240,8 +241,8 @@ impl FontRow {
 }
 
 /// The fonts of `d`: those its text in `used` is set in (missing ones first), those that draw
-/// characters these lack, and those the placed PDFs of `placed` name but do not hold.
-pub(super) fn rows(d: &Document, cache: &Cache, used: &Used, placed: &[Arc<FileFacts>], copy: bool) -> Vec<FontRow> {
+/// characters these lack, and those of `placed`, which the placed PDFs use and do not hold.
+pub(super) fn rows(d: &Document, cache: &Cache, used: &Used, placed: &BTreeSet<String>, copy: bool) -> Vec<FontRow> {
     let db = FontDb::global().scoped(d.font_scope);
     let (tally, uses) = used.fonts(d, cache);
     let mut rows = Vec::new();
@@ -284,8 +285,7 @@ pub(super) fn rows(d: &Document, cache: &Cache, used: &Used, placed: &[Arc<FileF
         row.uses.insert("fallback");
         rows.push(row);
     }
-    let names: BTreeSet<&String> = placed.iter().flat_map(|f| &f.fonts).collect();
-    for name in names {
+    for name in placed {
         let found = db.postscript_face(name);
         rows.push(FontRow {
             family: name.clone(),
@@ -314,6 +314,11 @@ pub(super) struct FontCopies {
 impl FontCopies {
     pub(super) fn new(dir: PathBuf) -> Self {
         FontCopies { dir, taken: Taken::default(), copied: HashSet::new(), files: Vec::new() }
+    }
+
+    /// Whether a file with this content was copied.
+    pub(super) fn holds(&self, content: &str) -> bool {
+        self.copied.contains(content)
     }
 
     /// Copies the file of `row`'s font when it is to be copied, and records what became of it. A

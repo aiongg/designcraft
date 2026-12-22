@@ -2,6 +2,7 @@
 //!
 //! - [`job`]: `file.package`, and what `book.package` shares with it
 //! - [`staging`]: where the package goes, and how it takes its place or leaves nothing
+//! - [`guard`]: what keeps a folder from being replaced
 //! - [`content`]: which files, stories and fonts a document uses
 //! - [`inventory`], for `package.inventory`
 
@@ -17,6 +18,8 @@ mod content;
 mod disk;
 #[cfg(not(target_arch = "wasm32"))]
 mod fonts;
+#[cfg(not(target_arch = "wasm32"))]
+mod guard;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod inventory;
 #[cfg(not(target_arch = "wasm32"))]
@@ -39,6 +42,7 @@ mod staging;
 pub(super) use component::safe_component;
 #[cfg(not(target_arch = "wasm32"))]
 pub use {
+    inventory::InventoryJob,
     job::PackageJob,
     progress::{CANCELLED, Progress, Step},
 };
@@ -74,16 +78,31 @@ impl Session {
             _ => Err(super::bad(id, "it does not make a package")),
         }
     }
+
+    /// Takes what `package.inventory` with parameters `p` looks through out of the session.
+    /// [`InventoryJob::run`] then makes the inventory on any thread.
+    pub fn prepare_inventory(&self, p: &Value) -> Result<InventoryJob> {
+        match (super::str_param(p, "scope"), p.get("documents")) {
+            (None | Some("document"), None) => InventoryJob::of_active(self, p),
+            (Some("book"), _) | (None, Some(_)) => super::book::package::inventory(self, p),
+            (Some("document"), Some(_)) => Err(super::bad(INVENTORY, "`documents` are those of the book: leave out `scope`, or make it book")),
+            (Some(other), _) => Err(super::bad(INVENTORY, format!("`scope` is document or book, not {other}"))),
+        }
+    }
 }
 
 /// Makes the package of `job` now, or hands the job to [`Session::prepare_package`].
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn run_or_defer(s: &mut Session, job: PackageJob) -> Result<Value> {
+pub(super) fn run_or_defer(s: &mut Session, mut job: PackageJob) -> Result<Value> {
     if matches!(s.deferred_package, Deferred::Asked) {
         s.deferred_package = Deferred::Ready(Box::new(job));
         return Ok(Value::Null);
     }
-    job.run(&Progress::default())
+    let progress = Progress::default();
+    job.begin(s, &progress);
+    let made = job.run(&progress);
+    progress.end(s);
+    made
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -93,7 +112,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Package…",
             ["File"],
             None,
-            "{dir: the folder the package goes in, folderName?: the folder to make there for it (blank: \"<name> Folder\"; without it the package goes into `dir` itself, beside what is there), overwrite?: false (true: replaces a `folderName` folder that has something in it, deleting all of it), copyFonts?: true, copyLinks?: true, updateLinks?: true (the packaged document links to the copies), includeHidden?: true (false leaves out the fonts and files only hidden or nonprinting content uses), idml?: true, pdf?: false|true|{…options of file.exportPdf, pageNumbering?, preset? and useDocumentSettings? included (the document's sections and stored PDF export settings)}, documentHyphenationOnly?: false (true: the packaged document composes with its own hyphenation exceptions only), instructions?: text|{filename?, contact?, company?, address?, phone?, fax?, email?, projectDetails?, instructions?}, reportName?: \"Instructions\", created?: the date the report says, preflight?: off (default)|warn|block (check the document first with its preflight profile: warn adds a warning that counts the errors and warnings, block writes nothing when there are errors)} — the document (its linked files relinked to Links/), Links/, the font files that draw its text in Document Fonts/ (fallback fonts included; unless their licence restricts them), an IDML copy (linking the files in Links/), an optional PDF and a report. The files are named after the document's file. Nothing that is in `dir` is replaced: a name the package needs that is taken there is refused. A package that fails leaves nothing → {dir, folder, base, files, report, reportFile, copied: {fonts, links}, leftOut: {fonts, links}, warnings: link, font, IDML and PDF export warnings (the IDML copy's include settings it can't hold, such as those of inks without a swatch), and each Bounding Box crop of a PDF that can't be read, which the IDML copy writes with only its size}",
+            "{dir: the folder the package goes in, folderName?: the folder to make there for it (blank: \"<name> Folder\"; without it the package goes into `dir` itself, beside what is there), overwrite?: false (true: replaces a `folderName` folder that has something in it, deleting all of it; refused while it holds a file that an open document, the open book or one of its documents is or uses), copyFonts?: true, copyLinks?: true, updateLinks?: true (the packaged document links to the copies), includeHidden?: true (false leaves out the fonts and files only hidden or nonprinting content uses), idml?: true, pdf?: false|true|{…options of file.exportPdf, pageNumbering?, preset? and useDocumentSettings? included (the document's sections and stored PDF export settings)}, documentHyphenationOnly?: false (true: the packaged document composes with its own hyphenation exceptions only), instructions?: text|{filename?, contact?, company?, address?, phone?, fax?, email?, projectDetails?, instructions?}, reportName?: \"Instructions\", created?: the date the report says, preflight?: off (default)|warn|block (check the document first with its preflight profile: warn adds a warning that counts the errors and warnings, block writes nothing when there are errors)} — the document (its linked files relinked to Links/), Links/, the font files that draw its text in Document Fonts/ (fallback fonts included; unless their licence restricts them), an IDML copy (linking the files in Links/), an optional PDF and a report. The files are named after the document's file. Nothing that is in `dir` is replaced: a name the package needs that is taken there is refused. A package that fails leaves nothing → {dir, folder, base, files, report, reportFile, copied: {fonts, links}, leftOut: {fonts, links}, warnings: link, font, IDML and PDF export warnings (the IDML copy's include settings it can't hold, such as those of inks without a swatch), and each Bounding Box crop of a PDF that can't be read, which the IDML copy writes with only its size}",
             has_doc,
             package
         ),
@@ -102,7 +121,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Package Inventory",
             [],
             None,
-            "{scope?: document (default: the active one)|book (the open book), documents?: [index] (only these documents of the book), copyFonts?, copyLinks?, updateLinks?, includeHidden? (as in file.package: what `copy` goes by)} → {scope: document|book|selection, documents: [{index?, file, title}], fonts: [{family, style, status: ok|missing|substituted|protected|incomplete, source, uses: [text|overset|pasteboard|placedPdf|fallback], licence: ok|restricted|bitmapOnly|notStated|unknown, copy: copied|bundled|restricted|bitmapOnly|noFile|missing|notCopied|off, instead, problem: bool, document?}], links: [{asset, story, name, path, page, pageIndex, kind: graphic|pdf|document|media|text, status: ok|modified|missing|embedded|checking, colorSpace: rgb|cmyk|gray|lab|other|unknown, rgbInPrint: bool, copy: bool, problem: bool, document?}], inks: [{name, kind: process|spot, toProcess}], preflight: {errors, warnings, profile}} — what a package would hold, and what in it needs attention before output. `document` is the index in the book",
+            "{scope?: document (default: the active one)|book (the open book), documents?: [index] (only these documents of the book), copyFonts?, copyLinks?, updateLinks?, includeHidden? (as in file.package: what `copy` goes by)} → {scope: document|book|selection, documents: [{index?, file, title}], fonts: [{family, style, status: ok|missing|substituted|protected|incomplete, source, uses: [text|overset|pasteboard|placedPdf|fallback], licence: ok|restricted|bitmapOnly|notStated|unknown, copy: copied|bundled|restricted|bitmapOnly|noFile|missing|notCopied|off, instead, problem: bool, document?}], links: [{asset, story, name, path, page, pageIndex, kind: graphic|pdf|document|media|text, status: ok|modified|missing|embedded|checking, colorSpace: rgb|cmyk|gray|lab|other|unknown, rgbInPrint: bool, fontsUnsure: bool (a placed PDF that was not looked at completely: it may use other fonts it does not embed), copy: bool, problem: bool, document?}], inks: [{name, kind: process|spot, toProcess}], preflight: {errors, warnings, profile}} — what a package would hold, and what in it needs attention before output. `document` is the index in the book",
             inventory_enabled,
             inventory_query
         ),
@@ -125,12 +144,10 @@ fn inventory_enabled(s: &Session) -> std::result::Result<(), String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn inventory_query(s: &mut Session, p: &Value) -> Result<Value> {
-    match (super::str_param(p, "scope"), p.get("documents")) {
-        (None | Some("document"), None) => inventory::active(s, p),
-        (Some("book"), _) | (None, Some(_)) => super::book::package::inventory(s, p),
-        (Some("document"), Some(_)) => Err(super::bad(INVENTORY, "`documents` are those of the book: leave out `scope`, or make it book")),
-        (Some(other), _) => Err(super::bad(INVENTORY, format!("`scope` is document or book, not {other}"))),
-    }
+    let job = s.prepare_inventory(p)?.knowing(std::mem::take(&mut s.link_checks));
+    let (found, checks) = job.run(&Progress::default());
+    s.link_checks = checks;
+    found
 }
 
 #[cfg(not(target_arch = "wasm32"))]

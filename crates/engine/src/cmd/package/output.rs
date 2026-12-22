@@ -60,6 +60,8 @@ fn ensure_real_directory(path: &Path, ancestor: bool) -> Result<()> {
 pub(super) struct OutputRoot {
     path: PathBuf,
     canonical: PathBuf,
+    /// Each file is on the disk before it gets its name.
+    durable: bool,
 }
 
 impl OutputRoot {
@@ -68,7 +70,13 @@ impl OutputRoot {
         crate::file_access::check_write(&path).map_err(EngineError::Other)?;
         ensure_real_directory(&path, false)?;
         let canonical = std::fs::canonicalize(&path).map_err(|e| path_error(&path, e))?;
-        Ok(Self { path, canonical })
+        Ok(Self { path, canonical, durable: false })
+    }
+
+    /// Has every file put on the disk as it is written, for a package whose place holds something
+    /// that is deleted after it.
+    pub(super) fn durable(self, durable: bool) -> Self {
+        Self { durable, ..self }
     }
 
     pub(super) fn validate_directory(&self, path: &Path) -> Result<()> {
@@ -149,6 +157,9 @@ impl OutputRoot {
     /// Fills `file` with `bytes` and gives it its name.
     fn persist(&self, mut file: tempfile::NamedTempFile, bytes: &[u8], path: &Path) -> Result<()> {
         disk::step("write a file").and_then(|()| file.write_all(bytes)).map_err(|e| path_error(path, e))?;
+        if self.durable {
+            disk::sync_file(file.as_file()).map_err(|e| path_error(path, e))?;
+        }
         // Recheck immediately before replacement. If a name is raced after this check,
         // persist replaces that directory entry rather than following it.
         self.validate_file_entry(path)?;
@@ -161,40 +172,10 @@ impl OutputRoot {
     /// permissions of `from`. The file isn't opened again: what is at its path now may be
     /// something else (a link put there since), and the package must hold what the document used.
     pub(super) fn copy(&self, from: &Path, bytes: &[u8], to: &Path) -> Result<()> {
-        if self.validate_file_entry(to)?
-            && std::fs::canonicalize(to).is_ok_and(|target| std::fs::canonicalize(from).is_ok_and(|source| source == target))
-        {
-            // The destination is the font's own file: nothing to write while it still holds what
-            // was loaded. Overwriting it with the loaded bytes would undo a change made since, and
-            // leaving it would package that change instead of the font the document used.
-            if same_contents(to, bytes) {
-                return Ok(());
-            }
-            return Err(path_error(to, "the font file changed on disk after it was loaded, and this is that file; package to another folder"));
-        }
+        self.validate_file_entry(to)?;
         // What was loaded is copied even when its file has gone since.
         let permissions = std::fs::metadata(from).ok().map(|m| m.permissions());
         let file = self.temporary_file(to, permissions)?;
         self.persist(file, bytes, to)
     }
-}
-
-/// Whether the file at `path` holds exactly `bytes` (read only as far as they go).
-fn same_contents(path: &Path, bytes: &[u8]) -> bool {
-    use std::io::Read;
-    let Ok(mut file) = std::fs::File::open(path) else { return false };
-    if file.metadata().map_or(true, |m| m.len() != bytes.len() as u64) {
-        return false;
-    }
-    // Fixed-size chunks: no second font-sized buffer.
-    let mut chunk = [0u8; 64 * 1024];
-    for expected in bytes.chunks(chunk.len()) {
-        let got = &mut chunk[..expected.len()];
-        if file.read_exact(got).is_err() || got != expected {
-            return false;
-        }
-    }
-    // A file that grew since the length check is not the same.
-    let mut extra = [0u8; 1];
-    matches!(file.read(&mut extra), Ok(0))
 }

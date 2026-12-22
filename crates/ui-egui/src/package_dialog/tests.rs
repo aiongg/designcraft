@@ -75,6 +75,57 @@ fn wait(app: &mut DesignApp) {
     }
 }
 
+/// The Package dialog is there before its lists are read. They go to the dialog that asked for them, for its own document
+/// only, and a dialog that is closed stops its reading.
+#[test]
+fn the_lists_are_read_beside_the_dialog() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = saved_app(dir.path());
+    let open_held = |app: &mut DesignApp| -> Sender<()> {
+        let (go, gate) = channel();
+        app.package.read_gate = Some(gate);
+        open(app).unwrap();
+        poll(app);
+        let d = app.ui.dialog.as_ref().unwrap();
+        assert!(d.id == ID && !lists::is_read(d) && reading_words(app, d).is_some());
+        go
+    };
+    let read = |app: &mut DesignApp, go: Sender<()>| {
+        drop(go);
+        let start = Instant::now();
+        while app.package.reading.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(60), "the lists are read");
+            std::thread::sleep(Duration::from_millis(2));
+            poll(app);
+        }
+    };
+    let go = open_held(&mut app);
+    read(&mut app, go);
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert!(lists::is_read(d) && !lists::rows(d, "fonts").is_empty() && reading_words(&app, d).is_none());
+
+    // Another document is active by the time the lists are there.
+    let go = open_held(&mut app);
+    app.run("file.new", json!({"title": "Other"})).unwrap();
+    read(&mut app, go);
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert!(!lists::is_read(d) && !d.s("status").is_empty());
+
+    // A second dialog doesn't get what the first one asked for.
+    let first = open_held(&mut app);
+    let second = open_held(&mut app);
+    drop(first);
+    read(&mut app, second);
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert_eq!(lists::rows(d, "documents")[0]["title"], app.session.active().unwrap().title().as_str());
+
+    let go = open_held(&mut app);
+    crate::dialogs::cancel(&mut app);
+    poll(&mut app);
+    assert!(app.ui.dialog.is_none() && app.package.reading.is_none());
+    drop(go);
+}
+
 /// What can't be packaged keeps the dialog open with its fields and says why: here a location that is a file. Without
 /// a document there's nothing to open.
 #[test]
@@ -161,6 +212,30 @@ fn a_folder_in_the_way_is_replaced_only_when_agreed() {
     assert!(packed.iter().any(|n| n == "Annual.designcraft") && !packed.iter().any(|n| n == "note.txt"), "{packed:?}");
     assert!(app.ui.dialog.is_none());
     assert!(app.ui.status.contains(&*old.to_string_lossy()), "{}", app.ui.status);
+}
+
+/// A document that comes to use a file of the folder while the package is made keeps that folder.
+#[test]
+fn a_file_that_comes_into_use_meanwhile_keeps_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = saved_app(dir.path());
+    let old = dir.path().join("Annual Folder");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("logo.png"), png(4)).unwrap();
+    app.answer_dialogs(answer_with(None));
+    to_publication(&mut app, dir.path());
+    let (go, gate) = channel();
+    app.package.gate = Some(gate);
+    crate::dialogs::confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    assert!(running(&app));
+    app.run("file.new", json!({"title": "Other"})).unwrap();
+    app.run("file.place", json!({"path": old.join("logo.png"), "x": 40, "y": 40, "width": 40})).unwrap();
+    drop(go);
+    wait(&mut app);
+    assert_eq!(names(&old), ["logo.png"]);
+    let (id, why) = shown(&app);
+    assert!(id == PUBLICATION && why.contains("in use"), "{id}: {why}");
 }
 
 /// Cancel in the progress and a package that fails on the way both lead back to Package Publication with its fields

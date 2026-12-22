@@ -504,30 +504,6 @@ fn packaged_fonts_are_the_loaded_bytes_not_what_is_at_the_path_now() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn packaging_into_a_fonts_own_folder_neither_overwrites_nor_packages_a_changed_font() {
-    use designcraft_fonts::testing::{font_with, installed_face};
-    let dir = std::env::temp_dir().join(format!("dc-package-font-same-file-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let from = dir.join("loaded.ttf");
-    let bytes = font_with("DocFont Package Same File", &['S']).unwrap();
-    std::fs::write(&from, &bytes).unwrap();
-    let face = installed_face(bytes.clone(), from.clone()).unwrap();
-    let root = OutputRoot::new(dir.clone()).unwrap();
-    let copy = || FontCopies::new(dir.clone()).copy(&root, &face);
-    // Unchanged since it loaded: already where it is wanted.
-    assert_eq!(copy().unwrap(), Copied::Yes);
-    assert_eq!(std::fs::read(&from).unwrap(), bytes);
-    // Changed on disk since: the package can't hold the loaded font there, and the new file is kept.
-    let newer = font_with("DocFont Package Same File", &['S', 'T']).unwrap();
-    std::fs::write(&from, &newer).unwrap();
-    let refused = copy().unwrap_err().to_string();
-    assert!(refused.contains("changed on disk"), "{refused}");
-    assert_eq!(std::fs::read(&from).unwrap(), newer);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn packaged_fonts_keep_a_font_extension() {
@@ -881,8 +857,8 @@ fn package_refuses_redirected_destinations() {
     assert!(s.execute("file.package", &json!({"dir": package.to_string_lossy(), "idml": false})).is_err());
     assert!(!outside.join("Annual.designcraft").exists());
     std::fs::remove_file(package.join("Links")).unwrap();
-    std::fs::create_dir(package.join("Links")).unwrap();
 
+    // Nothing but the link is in the way.
     let kept = outside.join("kept.designcraft");
     std::fs::write(&kept, b"kept").unwrap();
     symlink(&kept, package.join("Annual.designcraft")).unwrap();

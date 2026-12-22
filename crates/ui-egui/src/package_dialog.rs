@@ -1,7 +1,7 @@
 //! File › Package… and Package Book…: what a package would hold, and making it.
 //!
 //! 1. Package lists the fonts, links and inks of the document or of the book's documents, as
-//!    `package.inventory` gives them, and repairs links ([`repair`]).
+//!    `package.inventory` gives them, read on another thread ([`reading`]), and repairs links ([`repair`]).
 //! 2. Printing Instructions, when Create Printing Instructions is on.
 //! 3. Package Publication: where the package goes and what goes in.
 //! 4. The progress of the package, made on another thread ([`job`]).
@@ -20,10 +20,14 @@ mod form;
 #[cfg(not(target_arch = "wasm32"))]
 mod job;
 mod lists;
+#[cfg(not(target_arch = "wasm32"))]
+mod reading;
 mod repair;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use job::{confirm_publication, hold_quit, poll, show_progress};
+pub(crate) use job::{confirm_publication, hold_quit, show_progress};
+#[cfg(not(target_arch = "wasm32"))]
+use reading::{read, words as reading_words};
 pub(crate) use repair::repair_all;
 
 /// The Package dialog's id.
@@ -75,9 +79,28 @@ pub(crate) struct State {
     instructions: Map<String, Value>,
     #[cfg(not(target_arch = "wasm32"))]
     job: Option<job::Job>,
+    /// What the Package dialog lists is being read.
+    #[cfg(not(target_arch = "wasm32"))]
+    reading: Option<reading::Reading>,
+    /// How many readings there were, which numbers them.
+    #[cfg(not(target_arch = "wasm32"))]
+    readings: u64,
+    /// What is known of the linked files from one reading to the next.
+    #[cfg(not(target_arch = "wasm32"))]
+    checks: designcraft_engine::cmd::LinkListChecks,
     /// Makes the next package on its thread, which waits for this first.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     gate: Option<std::sync::mpsc::Receiver<()>>,
+    /// Reads the next lists on their thread, which waits for this first.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    read_gate: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+/// Takes what the threads of packaging have done since the last frame.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn poll(app: &mut DesignApp) {
+    reading::poll(app);
+    job::poll(app);
 }
 
 fn tr(app: &DesignApp, s: &str) -> String {
@@ -127,7 +150,7 @@ fn open_on(app: &mut DesignApp, target: Value) -> Result<(), String> {
     for (key, value) in [("page", json!("summary")), ("instructions", json!(false)), ("problemsOnly", json!(false))] {
         d.fields.insert(key.into(), value);
     }
-    lists::read(app, &mut d)?;
+    read(app, &mut d)?;
     crate::dialogs::replace_dialog(app, d);
     Ok(())
 }
@@ -339,6 +362,14 @@ mod web {
         false
     }
 
+    pub(super) fn read(app: &mut DesignApp, _: &mut Dialog) -> Result<(), String> {
+        Err(super::tr(app, super::NEEDS_DESKTOP))
+    }
+
+    pub(super) fn reading_words(_: &DesignApp, _: &Dialog) -> Option<String> {
+        None
+    }
+
     pub(crate) fn confirm_publication(app: &mut DesignApp, _: Dialog) -> Result<Value, String> {
         Err(super::tr(app, super::NEEDS_DESKTOP))
     }
@@ -357,7 +388,7 @@ mod web {
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::{confirm_publication, hold_quit, poll, show_progress};
 #[cfg(target_arch = "wasm32")]
-use web::{running, stop};
+use web::{read, reading_words, running, stop};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]

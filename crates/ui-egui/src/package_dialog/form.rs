@@ -192,6 +192,9 @@ pub(super) fn package(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Optio
         Stack::new().id_salt("package_page").fill_width().show(ui, |ui, _| {
             let title = tr(app, PAGES.iter().find(|p| p.0 == page).map_or("Summary", |p| p.1));
             Text::new(title.clone()).role(TypeRole::BodyStrong).show(ui);
+            if let Some(words) = super::reading_words(app, d) {
+                Text::new(words).sizing(Sizing::FillWidth).show(ui);
+            }
             match page_table(&app.ui.language, d, &page) {
                 Some(listed) => list(ui, d, &title, &listed),
                 None => summary(app, ui, d),
@@ -247,7 +250,10 @@ fn summary(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
         // line that wrapped in the drawn run but not in the measuring one made the block taller than it was measured,
         // and cut its last line off.
         Stack::new().id_salt("package_summary_counts").indent(2).fill_width().show(ui, |ui, _| {
-            lines(ui, "package_summary", lists::summary_lines(lang, d));
+            // Before it is read there is nothing to count.
+            if lists::is_read(d) {
+                lines(ui, "package_summary", lists::summary_lines(lang, d));
+            }
         });
         let documents = lists::document_lines(lang, d);
         if !documents.is_empty() {
