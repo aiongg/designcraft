@@ -375,15 +375,19 @@ enum Fills {
 }
 
 /// An object with both edges on the two edges of a page, or on the outer ones of pages side by side,
-/// keeps them there, each as far off its page edge as it was. `pages`: the edges of each page
-/// before and after, from left to right.
+/// keeps them there, each as far off its page edge as it was, also when the pages change places.
+/// `pages`: the edges of each page before and after, from left to right as they were before.
 fn fills(at: (f64, f64), pages: &[[(f64, f64); 2]]) -> Fills {
     let mut open = false;
-    for (i, [first, first_now]) in pages.iter().enumerate() {
-        for [last, last_now] in &pages[i..] {
+    for (i, [first, _]) in pages.iter().enumerate() {
+        for (j, [last, _]) in pages.iter().enumerate().skip(i) {
             let off = (at.0 - first.0, at.1 - last.1);
             match (on_page_edge(off.0), on_page_edge(off.1)) {
-                (Some(true), Some(true)) => return Fills::At(first_now.0 + off.0, last_now.1 + off.1),
+                (Some(true), Some(true)) => {
+                    let now = pages[i..=j].iter().map(|[_, now]| *now);
+                    let (lo, hi) = now.fold((f64::INFINITY, f64::NEG_INFINITY), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+                    return Fills::At(lo + off.0, hi + off.1);
+                }
                 (Some(false), _) | (_, Some(false)) => {}
                 _ => open = true,
             }
@@ -630,7 +634,7 @@ struct Check<'a> {
     now: HashMap<ItemId, (usize, Arc<Item>)>,
     /// Extents the model placed.
     exact: usize,
-    cleared: u64,
+    cleared: Tally,
     moved: Tally,
     resized: Tally,
     scaled_text: Tally,
@@ -662,7 +666,7 @@ impl<'a> Check<'a> {
             touched,
             now,
             exact: 0,
-            cleared: 0,
+            cleared: Tally::default(),
             moved: Tally::default(),
             resized: Tally::default(),
             scaled_text: Tally::default(),
@@ -681,7 +685,7 @@ impl<'a> Check<'a> {
         let gap = |i: usize| (self.old[i].x - x).max(x - self.old[i].x - self.old[i].axes[0].size).max(0.0);
         let mut pages = self.pages_of(si);
         pages.sort_by(|a, b| gap(*a).total_cmp(&gap(*b)));
-        let clear = pages.get(1).is_none_or(|&second| gap(second) >= 0.5);
+        let clear = pages.get(1).is_none_or(|&second| gap(second) - gap(pages[0]) >= 0.5);
         pages.first().copied().filter(|_| clear)
     }
 
@@ -699,52 +703,107 @@ impl<'a> Check<'a> {
     }
 
     /// The page an upright edge at `x` goes by: its object's, when it is over that or on one of its
-    /// edges; else the page on the object's side of the edge, a hundredth of a point into the
-    /// object. Pages that don't stay beside the object's page don't count.
+    /// edges. Else, where two pages touch, the one on the object's side; elsewhere the page it is
+    /// over or the nearest one, in the middle of a gap the one to the right. The page of the left
+    /// edge, the object's own and that of the right edge stand in this order before and after: a page
+    /// that breaks it, or doesn't stay beside the object's, gives way to the object's own.
     fn edge_page(&self, page: usize, x: f64, side: Side) -> Option<usize> {
-        let together = |i: usize| self.new[i].spread == self.new[page].spread;
         let pages = self.pages_of(self.old[page].spread);
-        if !pages.iter().any(|&i| i != page && together(i)) || self.at_page(page, x)? {
+        if !pages.iter().any(|&i| i != page && self.new[i].spread == self.new[page].spread) || self.at_page(page, x)? {
             return Some(page);
         }
-        let inside = if side == Side::Lo { x + ON_EDGE } else { x - ON_EDGE };
-        for &i in &pages {
-            let (left, right) = (self.old[i].x, self.old[i].x + self.old[i].axes[0].size);
-            if (inside - left).abs() < VAGUE || (inside - right).abs() < VAGUE {
-                return None;
-            }
-            if left < inside && inside < right {
-                return Some(if together(i) { i } else { page });
-            }
-        }
-        // Past the pages it is in the bleed of the outer one, or further out, where the rules say
-        // nothing unless that is the object's own page.
-        let outer = pages.iter().copied().min_by(|&a, &b| {
-            let away = |i: usize| (self.old[i].x - x).max(x - self.old[i].x - self.old[i].axes[0].size);
-            away(a).total_cmp(&away(b))
-        })?;
-        if outer == page || !together(outer) {
+        let found = self.page_beside(&pages, x, side)?;
+        let ahead = |g: &[Geo]| if side == Side::Lo { g[page].x - g[found].x } else { g[found].x - g[page].x };
+        if self.new[found].spread != self.new[page].spread || ahead(&self.old) < 0.0 || ahead(&self.new) < 0.0 {
             return Some(page);
         }
-        self.at_page(outer, x)?.then_some(outer)
+        // Beyond the bleed of an outer page that isn't the object's the rules say nothing.
+        let ends = |i: usize| (self.old[i].x, self.old[i].x + self.old[i].axes[0].size);
+        let outside = pages.iter().all(|&i| x < ends(i).0) || pages.iter().all(|&i| x > ends(i).1);
+        if found != page && outside && !self.at_page(found, x)? { None } else { Some(found) }
+    }
+
+    /// The page of the spread an edge at `x` is on or nearest to; `None` too close to call.
+    fn page_beside(&self, pages: &[usize], x: f64, side: Side) -> Option<usize> {
+        let ends = |i: usize| (self.old[i].x, self.old[i].x + self.old[i].axes[0].size);
+        for &left in pages {
+            for &right in pages {
+                if left != right && (ends(left).1 - ends(right).0).abs() <= EQUAL && on_page_edge(x - ends(left).1)? {
+                    return Some(if side == Side::Hi { left } else { right });
+                }
+            }
+        }
+        let away = |i: usize| (ends(i).0 - x).max(x - ends(i).1).max(0.0);
+        let least = pages.iter().map(|&i| away(i)).fold(f64::INFINITY, f64::min);
+        if pages.iter().any(|&i| away(i) > least + EQUAL && away(i) < least + VAGUE) {
+            return None;
+        }
+        pages.iter().copied().filter(|&i| away(i) <= least + EQUAL).max_by(|&a, &b| ends(a).0.total_cmp(&ends(b).0))
+    }
+
+    /// The pages stand in another order in their spread.
+    fn turned(&self, si: usize) -> bool {
+        let pages = self.pages_of(si);
+        let before = |g: &[Geo], a: usize, b: usize| g[a].spread == g[b].spread && g[a].x < g[b].x;
+        pages.iter().any(|&a| pages.iter().any(|&b| before(&self.old, a, b) && before(&self.new, b, a)))
+    }
+
+    /// Whether an object of `page` fills its spread, or the spread and the bleed beside it, across,
+    /// and where that is once the pages changed places.
+    fn fills_turned(&self, page: usize, at: (f64, f64)) -> Fills {
+        let si = self.old[page].spread;
+        if !self.turned(si) {
+            return Fills::No;
+        }
+        let outer = |g: &[Geo]| {
+            let mut pages = self.pages_of(si);
+            pages.sort_by(|&a, &b| g[a].x.total_cmp(&g[b].x));
+            let (first, last) = (&g[pages[0]], &g[pages[pages.len() - 1]]);
+            let end = last.x + last.axes[0].size;
+            ([first.x, first.bled().x0], [end, last.bled().x1])
+        };
+        let ((lo, hi), (lo_now, hi_now)) = (outer(&self.old), outer(&self.new));
+        // On the page edge first, then on the edge of the bleed.
+        let went = |x: f64, old: [f64; 2], new: [f64; 2]| -> Option<Option<f64>> {
+            for (old, new) in old.into_iter().zip(new) {
+                if on_page_edge(x - old)? {
+                    return Some(Some(new + (x - old)));
+                }
+            }
+            Some(None)
+        };
+        match (went(at.0, lo, lo_now), went(at.1, hi, hi_now)) {
+            (Some(Some(lo)), Some(Some(hi))) => Fills::At(lo, hi),
+            (Some(None), _) | (_, Some(None)) => Fills::No,
+            _ => Fills::Open,
+        }
     }
 
     /// Whether one of `pages` is the page of an object or one that an upright edge of it lies over:
-    /// a change of any of them moves it. So does a page in between that pushes them apart.
+    /// a change of any of them moves it. So does a page under it that changed and pushed them apart,
+    /// and a change of places of the pages it fills.
     fn reached(&self, pages: &[bool], page: usize, from: Rect) -> Option<bool> {
         if pages[page] {
             return Some(true);
         }
         let mut open = false;
+        match self.fills_turned(page, (from.x0, from.x1)) {
+            Fills::At(..) => return Some(true),
+            Fills::Open => return None,
+            Fills::No => {}
+        }
         let went = |i: usize| self.new[i].x - self.old[i].x;
+        let spread = self.pages_of(self.old[page].spread);
+        let under = |i: usize| self.old[i].x < from.x1 && self.old[i].x + self.old[i].axes[0].size > from.x0;
+        let pushed = spread.iter().any(|&i| pages[i] && under(i));
         for (x, side) in [(from.x0, Side::Lo), (from.x1, Side::Hi)] {
             match self.edge_page(page, x, side) {
-                Some(i) if pages[i] || went(i) != went(page) => return Some(true),
+                Some(i) if pages[i] || (pushed && (went(i) - went(page)).abs() > TOLERANCE) => return Some(true),
                 Some(_) => {}
                 None => open = true,
             }
         }
-        let any = self.pages_of(self.old[page].spread).iter().any(|&i| pages[i] || went(i) != went(page));
+        let any = spread.iter().any(|&i| pages[i]);
         if open && any { None } else { Some(false) }
     }
 
@@ -808,7 +867,8 @@ impl<'a> Check<'a> {
         let hidden = it.hidden || layer.is_some_and(|l| !l.visible);
         let locked = it.locked || layer.is_some_and(|l| l.locked);
         let pages = self.pages_of(si);
-        let off = pages.iter().all(|&i| apart(from, self.old[i].bled(), LEAST));
+        // Rule 20: off the pages as soon as it doesn't reach a page or its bleed, however near.
+        let off = pages.iter().all(|&i| apart(from, self.old[i].bled(), VAGUE));
         let on = pages.iter().any(|&i| over(from, self.old[i].bled(), LEAST));
         let page = self.owner(si, from.center().x);
 
@@ -843,6 +903,9 @@ impl<'a> Check<'a> {
             self.scaled_text.add(None, u64::from(it.is_text_frame()));
             // One that only grazes the pages can also count as on the pasteboard, and locked ones there
             // follow no page.
+            if !on {
+                self.cleared.add(None, 1);
+            }
             return if on {
                 self.whatever_its_page(&pages, spread, it, &was, &is, locked && locks)
             } else {
@@ -908,10 +971,15 @@ impl<'a> Check<'a> {
         if !self.same_spreads() {
             return Ok(());
         }
+        // The same goes for pages that changed places.
+        if self.turned(si) {
+            self.cleared.add(None, 1);
+            return Ok(());
+        }
         if spread != si {
             return Err(format!("went from spread {si} to {spread}"));
         }
-        self.cleared += u64::from(dx.abs() > TOLERANCE || dy.abs() > TOLERANCE);
+        self.cleared.add(Some(dx.abs() > TOLERANCE || dy.abs() > TOLERANCE), 1);
         let reached: Vec<&Rect> = around.iter().filter(|r| over(from, **r, TOLERANCE)).collect();
         let want = match reached[..] {
             [] => (0.0, 0.0),
@@ -987,7 +1055,11 @@ impl<'a> Check<'a> {
         let sizes = extents.map(|e| e.1 - e.0);
         let zone = self.rules.snap_zone;
         let down = &self.tables[page][1];
-        let filled = [0, 1].map(|axis| fills(extents[axis], &self.page_edges(page, axis)));
+        let across = match self.fills_turned(page, extents[0]) {
+            Fills::No => fills(extents[0], &self.page_edges(page, 0)),
+            turned => turned,
+        };
+        let filled = [across, fills(extents[1], &self.page_edges(page, 1))];
         let edges = [(from.x0, Side::Lo), (from.x1, Side::Hi)].map(|(x, side)| self.edge_table(page, x, side));
         let want = [
             place(extents[0], &filled[0], edges, &self.tables[page][0], zone, resize),
@@ -1046,8 +1118,8 @@ impl<'a> Check<'a> {
         if self.pages_stayed() && count("guidesMoved")? != guides {
             return Err(format!("reports {} guides moved, {guides} were found", count("guidesMoved")?));
         }
-        if self.same_spreads() && count("pasteboardCleared")? != self.cleared {
-            return Err(format!("reports {} pasteboard objects cleared, {} were found", count("pasteboardCleared")?, self.cleared));
+        if self.same_spreads() && !self.cleared.allows(count("pasteboardCleared")?) {
+            return Err(format!("reports {} pasteboard objects cleared, the model finds {:?}", count("pasteboardCleared")?, self.cleared));
         }
         Ok(())
     }
@@ -1487,6 +1559,10 @@ fn change(rng: &mut Rng, pages: usize, facing: bool) -> (&'static str, Value) {
     }
     if cmd == "layout.documentSetup" {
         p["adjustLayout"] = json!(true);
+        // Another binding makes the two pages of a spread change places.
+        if facing && rng.chance(50) {
+            p["binding"] = json!(rng.pick(&["leftToRight", "rightToLeft", "rightToLeft"]));
+        }
     }
     (cmd, p)
 }
@@ -1526,6 +1602,29 @@ fn facing_pages_follow_the_model() {
         }
     }
     assert!(exact > 1500, "the model placed only {exact} extents");
+}
+
+/// The binding turned: the two pages of the spread change places.
+#[test]
+fn pages_that_change_places_follow_the_model() {
+    let mut exact = 0;
+    for seed in 700..706 {
+        let mut rng = Rng::new(seed);
+        let mut d = Document::new(&some_document(&mut rng, 3, true));
+        if seed % 2 == 0 {
+            uneven(&mut rng, &mut d);
+        }
+        let mut s = fill_document(&mut rng, d, 60);
+        for zone in [0.0, 3.0] {
+            let mut params = json!({"binding": "rightToLeft", "adjustLayout": true});
+            if zone > 0.0 {
+                params["margins"] = json!(some_margins(&mut rng));
+            }
+            let rules = rules(&mut rng, zone);
+            exact += run(&mut s, &format!("binding turned, document {seed}"), "layout.documentSetup", &params, &rules);
+        }
+    }
+    assert!(exact > 300, "the model placed only {exact} extents");
 }
 
 /// Facing pages on and off: pages change spreads, and objects over two pages lose one of them.
@@ -1646,8 +1745,9 @@ fn margins_that_close_the_box_are_refused_and_change_nothing() {
     }
 }
 
-/// One spread of `n` facing pages; `keep`: it doesn't shuffle, so Document Setup leaves it whole.
-fn long_spread(rng: &mut Rng, n: usize, sizes_differ: bool, right_to_left: bool, keep: bool) -> Document {
+/// One spread of `n` facing pages; `keep`: it doesn't shuffle, so Document Setup leaves it whole;
+/// `gaps`: its pages don't touch, as an imported spread can have them.
+fn long_spread(rng: &mut Rng, n: usize, sizes_differ: bool, right_to_left: bool, keep: bool, gaps: bool) -> Document {
     let mut d = Document::new(&NewDocument { right_to_left_binding: right_to_left, ..some_document(rng, n, true) });
     let pages: Vec<_> = d.spreads.iter().flat_map(|sp| sp.pages.iter().cloned()).collect();
     d.spreads.truncate(1);
@@ -1659,6 +1759,14 @@ fn long_spread(rng: &mut Rng, n: usize, sizes_differ: bool, right_to_left: bool,
         }
     }
     sp.relayout();
+    if gaps {
+        let mut by = 0.0;
+        for p in &mut sp.pages {
+            let x = p.x + by;
+            p.move_to(x);
+            by += rng.grid(10.0, 90.0);
+        }
+    }
     d
 }
 
@@ -1667,10 +1775,17 @@ fn long_spread(rng: &mut Rng, n: usize, sizes_differ: bool, right_to_left: bool,
 fn spreads_of_three_and_four_pages_follow_the_model() {
     let mut exact = 0;
     for kind in 0..16usize {
-        let case = format!("{} pages, sizes differ {}, right to left {}, kept {}", 3 + kind % 2, kind & 2 != 0, kind & 4 != 0, kind & 8 != 0);
+        let gaps = kind % 5 == 0;
+        let case = format!(
+            "{} pages, sizes differ {}, right to left {}, kept {}, gaps {gaps}",
+            3 + kind % 2,
+            kind & 2 != 0,
+            kind & 4 != 0,
+            kind & 8 != 0
+        );
         let mut rng = Rng::new(600 + kind as u64);
         let n = 3 + kind % 2;
-        let d = long_spread(&mut rng, n, kind & 2 != 0, kind & 4 != 0, kind & 8 != 0);
+        let d = long_spread(&mut rng, n, kind & 2 != 0, kind & 4 != 0, kind & 8 != 0, gaps);
         let mut s = fill_document(&mut rng, d, 70);
         for zone in [0.0, rng.pick(&[3.0, 72.0])] {
             let (cmd, params) = change(&mut rng, n, true);
