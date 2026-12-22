@@ -219,6 +219,21 @@ fn a_background_export_writes_separate_files_too() {
     assert!(refused["state"] == json!("failed") && refused["error"].to_string().contains("overwrite"), "{refused}");
 }
 
+/// The journal keeps a mark in the place of a password: running a protected export again asks for it, rather than
+/// writing the file open.
+#[test]
+fn a_recorded_protected_export_does_not_run_without_its_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.pdf");
+    let mut s = session(1);
+    s.execute("file.exportPdf", &json!({"path": path, "security": {"openPassword": "open-1"}})).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let (command, params) = s.journal.iter().rev().find(|(id, _)| id == "file.exportPdf").cloned().unwrap();
+    let e = s.execute(&command, &params).unwrap_err().to_string();
+    assert!(e.contains("security.openPassword") && e.contains("give it again"), "{e}");
+    assert!(!path.exists());
+}
+
 #[test]
 fn a_page_over_the_pdf_limit_is_refused_or_cut() {
     let dir = tempfile::tempdir().unwrap();
