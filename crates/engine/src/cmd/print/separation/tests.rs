@@ -102,6 +102,23 @@ fn mentions(result: &Value, text: &str) -> bool {
     result["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(text))
 }
 
+/// The Ink Manager's screen applies until the job has its own.
+#[test]
+fn a_plate_takes_the_documents_screen_unless_the_job_sets_one() {
+    let mut s = four_inks();
+    s.execute("ink.options", &json!({"ink": "Gold", "frequency": 60, "angle": 30})).unwrap();
+    let gold = |s: &mut Session, inks: Value| {
+        let result = printed(s, json!({"colorMode": "separations", "inks": inks})).1;
+        let plates = result["separations"]["pages"][0]["plates"].as_array().unwrap().clone();
+        assert_eq!(plates.iter().filter(|plate| plate["screened"] == true).count(), 1, "only Gold has a screen: {result}");
+        plates.into_iter().find(|plate| plate["ink"] == "Gold").unwrap()
+    };
+    let own = gold(&mut s, json!([]));
+    assert_eq!((own["frequency"].as_f64(), own["angle"].as_f64()), (Some(60.0), Some(30.0)));
+    let set = gold(&mut s, json!([{"ink": "Gold", "frequency": 75}]));
+    assert_eq!((set["frequency"].as_f64(), set["angle"].as_f64()), (Some(75.0), Some(30.0)));
+}
+
 /// S01 to S04.
 #[test]
 fn each_ink_prints_on_a_grey_page_of_its_own_unless_the_job_or_the_document_leaves_it_out() {

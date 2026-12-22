@@ -145,7 +145,7 @@ impl InkChoice {
             Some(Value::Bool(on)) => Some(*on),
             Some(_) => return Err(bad(id, "`inks`: `print` must be a boolean")),
         };
-        let frequency = number(id, entry, "frequency", SCREEN_FREQUENCIES)?.map(|lpi| (lpi * 10.0).round() / 10.0);
+        let frequency = number(id, entry, "frequency", SCREEN_FREQUENCIES)?.map(tenths);
         let angle = match object.get("angle") {
             None | Some(Value::Null) => None,
             Some(v) => {
@@ -154,6 +154,11 @@ impl InkChoice {
         };
         Ok(Self { ink, print, frequency, angle })
     }
+}
+
+/// `lpi` to one decimal.
+fn tenths(lpi: f64) -> f64 {
+    (lpi * 10.0).round() / 10.0
 }
 
 /// `degrees` from 0 up to 360, to three decimals.
@@ -317,11 +322,11 @@ pub fn check_print_separations(p: &Value) -> Result<()> {
     Separation::parse("file.print", p).map(drop)
 }
 
-/// The screen the document sets for ink `name`: its frequency in lines per inch and its angle.
-/// Documents hold neither, so the output device screens the plate, at the ink's default angle. Once they
-/// do, this is `designcraft_pdf::inks::screen`, its `f32`s rounded as [`InkChoice`] rounds the job's.
-fn document_screen(_doc: &Document, _name: &str) -> (Option<f64>, Option<f64>) {
-    (None, None)
+/// The screen the Ink Manager gives ink `name` in the document: its frequency in lines per inch, `None`
+/// when the output device screens it, and its angle. Rounded as [`InkChoice`] rounds the job's.
+fn document_screen(doc: &Document, name: &str) -> (Option<f64>, f64) {
+    let screen = inks::screen(doc, name);
+    (screen.frequency.map(|lpi| tenths(f64::from(lpi))), turn(f64::from(screen.angle)))
 }
 
 /// The screen angle of an ink nothing sets one for.
@@ -352,7 +357,7 @@ impl JobInk {
     fn new(doc: &Document, name: String, kind: InkKind) -> Self {
         let (frequency, angle) = document_screen(doc, &name);
         let print = inks::prints(doc, &name);
-        Self { name, kind, print, own_plate: true, frequency, angle: angle.unwrap_or(default_angle(kind)) }
+        Self { name, kind, print, own_plate: true, frequency, angle }
     }
 }
 
