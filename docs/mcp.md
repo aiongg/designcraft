@@ -201,7 +201,7 @@ config works across the suite) keep the agent to the folders you give it:
 
 - Every file a command reads must lie inside a **read root**: `open_document`, `file.open`,
   `file.openIdml`, `place_image` and `file.place` / `place.load` / `media.options` with a `path`,
-  `links.relink`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `color.loadProfile`, `swatch.load`, `library.open`,
+  `links.relink`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `color.loadProfile`, `swatch.load`, `swatch.read`, `library.open`,
   `book.open`, `book.replace`, `data.source.select`, `data.merge` and `file.importXml` / `xml.loadDtd` with a `path`,
   and `file.recovery.list` / `file.recovery.open` with a `dir`. A DesignCraft document names more
   files than the agent does: linked images, data sources, book chapters, the `Document Fonts` folder

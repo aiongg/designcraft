@@ -11,7 +11,7 @@ use super::framework::Form;
 use super::gradient_form;
 use super::options::{Refusal, confirm_swatch_options};
 use crate::DesignApp;
-use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, srgba};
+use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, mode_select_or, srgba};
 use crate::effects_dialog::form::{choose, edited};
 use craft_ui_widgets::choice::Swatch;
 use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props as _, Show as _, ShowContainer as _, TooltipSpec, announce};
@@ -33,6 +33,8 @@ pub(crate) const OPTIONS_ID: &str = "swatchOptions";
 
 /// The draft field the Add button sets.
 const ADD: &str = "add";
+/// The draft field that Other Library… in the Color Mode list sets.
+const LIBRARY: &str = "otherLibrary";
 /// The draft field naming the field that takes the focus in the next pass.
 const FOCUS: &str = "focusField";
 
@@ -338,6 +340,13 @@ fn new_swatch(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     if add_due(ui, d) {
         add_and_stay(app, ui, d);
     }
+    // The chooser's answer comes in a later pass, when this draft is the open dialog's again.
+    if d.fields.remove(LIBRARY).is_some()
+        && let Err(why) = crate::app::swatch_files::choose_import(app)
+    {
+        say(d, why);
+        ui.ctx().request_repaint();
+    }
     None
 }
 
@@ -444,11 +453,22 @@ fn name_and_type(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, mode: Mode) {
 
 fn color_fields(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let Some(color) = draft_color(d) else { return };
-    let options = EntryOptions { modes: &MODES, hex: true, bar: false, gamut: true, id_salt: "swatch-dialog" };
+    const SALT: &str = "swatch-dialog";
+    // New Color Swatch has a list of its own, which also offers a file's swatches.
+    let library = d.id == NEW_ID;
+    let picked = if library { mode_select_or(ui, &app.ui.language, SALT, &MODES, entry_mode(d), "Other Library…") } else { None };
+    let options = EntryOptions { modes: if library { &[] } else { &MODES }, hex: true, bar: false, gamut: true, id_salt: SALT };
     let target = egui::Id::unique(("swatch-dialog-color", d.id.clone(), d.document, d.s("name")));
     let entry = ColorEntry { color, mode: entry_mode(d), options, target, tandem: app.ui.color_sliders_tandem, lang: &app.ui.language };
-    let out = entry.show(ui);
+    let mut out = entry.show(ui);
     if !measuring(ui) {
+        match picked {
+            Some(None) => {
+                d.fields.insert(LIBRARY.into(), json!(true));
+            }
+            Some(mode) => out.mode_changed = mode,
+            None => {}
+        }
         take_entry(ui, d, out);
     }
     let shown = color_field(d, "preview").or_else(|| draft_color(d)).unwrap_or(color);
@@ -625,7 +645,8 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     })
 }
 
-fn check_document(app: &DesignApp, d: &Dialog) -> Result<(), Refusal> {
+/// Refuses once what the dialog opened on is no longer what the Swatches panel shows.
+pub(super) fn check_document(app: &DesignApp, d: &Dialog) -> Result<(), Refusal> {
     let active = active(app);
     if d.document.is_some_and(|doc| Some(doc) != active) || d.b("forDefaults") && active.is_some() {
         return Err(Refusal::new(tr(app, "The document this dialog opened on is no longer active.")));
