@@ -68,7 +68,7 @@ pub(crate) fn is_duotone(bytes: &[u8]) -> bool {
 
 /// The parsed file and its pixel count, `None` when it is damaged, has no pixels or is past the
 /// RGBA budget.
-fn open(bytes: &[u8]) -> Option<(craft_psd::PsdFile, usize)> {
+pub(crate) fn open(bytes: &[u8]) -> Option<(craft_psd::PsdFile, usize)> {
     let (file, _) = craft_psd::PsdFile::from_bytes_salvaging(bytes).ok()?;
     let header = &file.header;
     let pixels = usize::try_from(header.width).ok()?.checked_mul(usize::try_from(header.height).ok()?)?;
