@@ -217,10 +217,15 @@ pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraf
 }
 
 /// The pages (0-based) whose problems an export with options `p` warns about, `None` for all:
-/// the selection widened to the spreads it touches when the export puts whole spreads on a sheet.
+/// those it draws ([`drawn_pages`]).
 fn warned_pages(d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<usize>>> {
-    let opts = options(p, d.page_count())?;
-    Ok(opts.pages.as_deref().map(|pages| if opts.spreads { with_their_spreads(d, pages) } else { pages.to_vec() }))
+    Ok(drawn_pages(d, &options(p, d.page_count())?))
+}
+
+/// The pages (0-based) an export with `opts` draws, `None` for all: the selection, widened to the
+/// spreads it touches when the export puts whole spreads on a sheet.
+fn drawn_pages(d: &designcraft_doc::Document, opts: &PdfOptions) -> Option<Vec<usize>> {
+    opts.pages.as_deref().map(|pages| if opts.spreads { with_their_spreads(d, pages) } else { pages.to_vec() })
 }
 
 pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
@@ -346,7 +351,7 @@ pub(crate) fn print_pdf(
     opts: &PdfOptions,
     ppi: Option<f64>,
 ) -> Result<designcraft_pdf::ExportReport> {
-    let (pictured, picture_warnings) = with_picture_layers(d);
+    let (pictured, picture_warnings) = with_picture_layers(d, drawn_pages(d, opts).as_deref(), &|| false);
     let d: &designcraft_doc::Document = &pictured;
     // PDF/X-1a: craft-prepress flattens the PDF in its inks; `ppi` sets its resolution.
     let x1a = opts.standard == Standard::PdfX1a;

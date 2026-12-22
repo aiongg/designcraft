@@ -74,7 +74,7 @@ pub(super) fn export_png(app: &mut DesignApp, p: &Value) -> Result<Value, String
         return ask_then_export(app, &name, q, export_png);
     };
     let scale = p.get("scale").and_then(Value::as_f64).unwrap_or(2.0);
-    let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&st.doc);
+    let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&st.doc, Some(&[page]), &|| false);
     let mut r = designcraft_render::Renderer::new();
     let img = r
         .render_page(

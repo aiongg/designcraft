@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::export::{Choices, Pictures, add_warnings, choices_on};
 use super::{CommandSpec, bad, cmd, has_doc, str_param};
 use crate::{EngineError, Result, Session};
 
@@ -395,14 +396,18 @@ fn pdf_params(v: &ExportVersion, pages: &[usize], title: &str) -> Value {
     })
 }
 
+/// The pages file `f` of version `v` shows (0-based): whole spreads for a PDF of spreads.
+fn shown_pages(d: &designcraft_doc::Document, v: &ExportVersion, f: &Planned) -> Vec<usize> {
+    if v.format == ExportFormat::Pdf && v.spreads { super::export::with_their_spreads(d, &f.pages) } else { f.pages.clone() }
+}
+
 /// The bytes of one planned file of `d`, the document of `s` as exports show it.
 fn render(s: &Session, d: &designcraft_doc::Document, v: &ExportVersion, f: &Planned) -> Result<(Vec<u8>, Vec<String>)> {
     match v.format {
         ExportFormat::Pdf => {
             let mut r = super::export::pdf_report(d, &s.cache, &pdf_params(v, &f.pages, &d.title))?;
             // Text the pages have no room for is not in the file: report it as `file.exportPdf` does (#3939).
-            let warn_pages = if v.spreads { super::export::with_their_spreads(d, &f.pages) } else { f.pages.clone() };
-            r.warnings.extend(super::preflight::overset_warnings(s, Some(&warn_pages)));
+            r.warnings.extend(super::preflight::overset_warnings(s, Some(&shown_pages(d, v, f))));
             Ok((r.bytes, r.warnings))
         }
         ExportFormat::Png | ExportFormat::Jpeg => {
@@ -456,11 +461,15 @@ fn export_batch(s: &mut Session, p: &Value) -> Result<Value> {
     let planned = plan(s, &job, &date)?;
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut files = Vec::with_capacity(planned.len());
-    let d = &s.doc()?.doc;
-    // Once, for every file.
-    let (doc, mut warnings) = if dry { (std::borrow::Cow::Borrowed(&**d), Vec::new()) } else { super::with_picture_layers(d) };
+    let d: &designcraft_doc::Document = &s.doc()?.doc;
+    // Which layer choices each file shows; their pictures are drawn once, for every file.
+    let shown = |f: &Planned| job.versions.get(f.version).map_or_else(Choices::new, |v| choices_on(d, Some(&shown_pages(d, v, f))));
+    let choices: Vec<Choices> = if dry { Vec::new() } else { planned.iter().map(shown).collect() };
+    let pictures = Pictures::draw(d, &choices.iter().flatten().cloned().collect(), &|| false);
+    let doc = pictures.as_ref().map_or(d, |pictures| &*pictures.doc);
+    let mut warnings: Vec<String> = Vec::new();
     let mut inline = 0usize;
-    for f in &planned {
+    for (i, f) in planned.iter().enumerate() {
         let v = job.versions.get(f.version).ok_or_else(|| bad(ID, "no such version"))?;
         let mut entry = json!({
             "path": f.path,
@@ -469,13 +478,11 @@ fn export_batch(s: &mut Session, p: &Value) -> Result<Value> {
             "pages": f.pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>(),
         });
         if !dry {
-            let (bytes, w) = render(s, &doc, v, f).map_err(|e| partly(e, &f.path, files.len(), dir.is_some()))?;
-            for w in w {
-                let w = format!("{}: {w}", f.path);
-                if !warnings.contains(&w) {
-                    warnings.push(w);
-                }
+            let (bytes, mut said) = render(s, doc, v, f).map_err(|e| partly(e, &f.path, files.len(), dir.is_some()))?;
+            if let (Some(pictures), Some(choices)) = (&pictures, choices.get(i)) {
+                add_warnings(&mut said, pictures.warnings(d, choices));
             }
+            add_warnings(&mut warnings, said.into_iter().map(|said| format!("{}: {said}", f.path)));
             entry["bytes"] = json!(bytes.len());
             match &dir {
                 Some(dir) => entry["path"] = json!(write_into(dir, &f.path, &bytes).map_err(|e| partly(e, &f.path, files.len(), true))?),

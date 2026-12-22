@@ -7,6 +7,7 @@ use std::{borrow::Cow, sync::Arc};
 use super::{CommandSpec, bad, cmd, has_doc, str_param};
 use crate::{EngineError, Result, Session};
 
+mod drawn_choices;
 mod flatten;
 mod formats;
 mod images;
@@ -29,7 +30,8 @@ pub(crate) use pdf::pdf_export;
 pub(crate) use pdf::{check_pdf_options, pages_param, pdf_report, with_their_spreads};
 pub(crate) use pdf::{flatten_ppi, options, print_pdf};
 pub use picture_layers::with_picture_layers;
-pub(crate) use picture_layers::{add_warnings, with_layer_options};
+pub(crate) use drawn_choices::{Choices, choices_in_table, choices_on, every_choice};
+pub(crate) use picture_layers::{Pictures, add_warnings, with_layer_options, with_pictures_of, with_saved_pictures};
 pub use presets::{pdf_preset, pdf_presets};
 pub use registry::specs;
 pub(crate) use settings::{Stored, book_page_numbering, book_params, effective_params, effective_params_with};

@@ -277,7 +277,7 @@ impl Headless {
         let st = self.session.active().ok_or("no document open")?;
         let page = page_index(p, st.doc.page_count())?;
         let scale = p.get("scale").and_then(Value::as_f64).unwrap_or(2.0).clamp(0.05, 16.0);
-        let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&st.doc);
+        let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&st.doc, Some(&[page]), &|| false);
         let img = self
             .renderer
             .render_page(&doc, &self.session.cache, page, scale, false, &RenderOptions { printing_only: true, ..Default::default() })
