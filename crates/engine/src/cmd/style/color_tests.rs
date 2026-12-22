@@ -179,13 +179,13 @@ fn char_fill_accepts_omitted_and_null_attributes_when_used_at_all_boundaries() {
 fn percent_components_at_most_one_stay_percent() {
     use designcraft_color::Color;
     // {"c": 0.7, ..., "y": 12.2} is a pale cream (C 0.7 %, Y 12.2 %), not C 70 %.
-    let Some(Color::Cmyk { c, m, y, k }) = parse_color(&json!({"c": 0.7, "m": 0, "y": 12.2, "k": 0})) else { panic!("not CMYK") };
+    let Ok(Color::Cmyk { c, m, y, k }) = read_color(&json!({"c": 0.7, "m": 0, "y": 12.2, "k": 0})) else { panic!("not CMYK") };
     assert!((c - 0.007).abs() < 1e-6 && m == 0.0 && (y - 0.122).abs() < 1e-6 && k == 0.0, "got {c} {m} {y} {k}");
     // Fractions take the colour's own form, with its model.
-    let Some(Color::Cmyk { c, k, .. }) = parse_color(&json!({"model": "cmyk", "c": 0.5, "m": 0, "y": 0, "k": 1})) else { panic!("not CMYK") };
+    let Ok(Color::Cmyk { c, k, .. }) = read_color(&json!({"model": "cmyk", "c": 0.5, "m": 0, "y": 0, "k": 1})) else { panic!("not CMYK") };
     assert!((c - 0.5).abs() < 1e-6 && (k - 1.0).abs() < 1e-6);
     // RGB arrays follow the same rule: [1, 128, 255] is 0..255.
-    let Some(Color::Rgb { r, g, b }) = parse_color(&json!([1, 128, 255])) else { panic!("not RGB") };
+    let Ok(Color::Rgb { r, g, b }) = read_color(&json!([1, 128, 255])) else { panic!("not RGB") };
     assert!((r - 1.0 / 255.0).abs() < 1e-6 && (g - 128.0 / 255.0).abs() < 1e-6 && (b - 1.0).abs() < 1e-6);
 }
 
