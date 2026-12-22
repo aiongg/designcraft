@@ -25,12 +25,15 @@ mod find_glyph;
 pub(crate) mod find_missing;
 pub(crate) mod frame_forms;
 pub(crate) mod framework;
+mod gradient_form;
 pub(crate) mod import_forms;
+pub(crate) mod import_swatches;
 mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
 pub(crate) mod marks_bleed;
+pub mod new_color_group;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
@@ -43,6 +46,7 @@ pub(crate) mod print_dialog;
 pub(crate) mod relink_forms;
 pub(crate) mod special_codes;
 mod special_forms;
+pub(crate) mod spots_replaced;
 pub(crate) mod style_cjk;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
@@ -56,6 +60,7 @@ mod successor_pending_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_tests;
+pub(crate) mod swatch_forms;
 pub(crate) mod table_forms;
 #[cfg(test)]
 pub(crate) mod table_layout_kit;
@@ -66,6 +71,7 @@ pub(crate) mod trap_assign_form;
 pub(crate) mod trap_forms;
 pub use options::{open_color_group_options, open_layer_options, open_swatch_options};
 pub use print_dialog::open_print;
+pub(crate) use swatch_forms::open_new as open_new_swatch;
 pub(crate) use table_forms::{
     default_style_dialog, open_alternating_fills, open_alternating_strokes, open_insert_tracks, open_table_options, open_with_default_style,
 };
@@ -143,6 +149,9 @@ pub struct Dialog {
     /// The dialog this one was opened from, which comes back when this one closes.
     #[serde(skip)]
     pub(crate) held: Option<Box<Dialog>>,
+    /// What Import Swatches read from its file, and what is checked in it.
+    #[serde(skip)]
+    pub(crate) import: Option<Box<import_swatches::Picker>>,
     #[cfg(windows)]
     #[serde(skip)]
     print_driver: print_controls::DriverDraft,
@@ -268,6 +277,7 @@ impl Dialog {
             move_pages_source: None,
             preferences: None,
             held: None,
+            import: None,
             #[cfg(windows)]
             print_driver: Default::default(),
             #[cfg(unix)]
@@ -3634,6 +3644,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
     let alert_title = d.s("title");
     let title = match d.id.as_str() {
         "alert" => crate::i18n::tr(&app.ui.language, &alert_title),
+        spots_replaced::ID => crate::i18n::tr(&app.ui.language, spots_replaced::TITLE),
         "ruby" => crate::i18n::tr(&app.ui.language, "Ruby"),
         "newDocument" => crate::i18n::tr(&app.ui.language, "New Document"),
         "frameSize" => crate::i18n::tr(&app.ui.language, "Rectangle"),
@@ -3732,8 +3743,10 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "profileAlert" => crate::i18n::tr(&app.ui.language, colormgmt_forms::profile_alert_title(d)),
         "layerOptions" => crate::i18n::tr(&app.ui.language, "Object Layer Options"),
         "colorPicker" => crate::i18n::tr(&app.ui.language, "Color Picker"),
-        "swatchOptions" => crate::i18n::tr(&app.ui.language, "Swatch Options"),
+        swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => crate::i18n::tr(&app.ui.language, swatch_forms::title(d)),
         delete_swatch::ID => crate::i18n::tr(&app.ui.language, "Delete Swatch"),
+        new_color_group::ID => crate::i18n::tr(&app.ui.language, "New Color Group"),
+        import_swatches::ID => return import_swatches::title(app, d),
         "colorGroupOptions" => crate::i18n::tr(&app.ui.language, "Color Group Options"),
         "layerSettings" => crate::i18n::tr(&app.ui.language, "Layer Options"),
         crate::effects_dialog::ID => crate::i18n::tr(&app.ui.language, "Effects"),
@@ -3762,9 +3775,10 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
 /// open, so OK is all it offers; Escape keeps its defaults), have OK only.
 pub(crate) fn has_cancel(d: &Dialog) -> bool {
     match d.id.as_str() {
-        "alert" => false,
+        "alert" | spots_replaced::ID => false,
         "profileAlert" => colormgmt_forms::asks_paste(d),
         id if link_forms::is_link_dialog(id) => false,
+        swatch_forms::OPTIONS_ID => !swatch_forms::read_only(d),
         _ => true,
     }
 }
@@ -3772,6 +3786,9 @@ pub(crate) fn has_cancel(d: &Dialog) -> bool {
 /// The labels of the dialog's accept and cancel buttons.
 pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static str) {
     if let Some((ok, cancel)) = framework::style_forms::footer_labels(d) {
+        return (crate::i18n::tr(&app.ui.language, ok).to_string(), cancel);
+    }
+    if let Some((ok, cancel)) = swatch_forms::footer_labels(d) {
         return (crate::i18n::tr(&app.ui.language, ok).to_string(), cancel);
     }
     let ok_label = match d.id.as_str() {
@@ -3789,6 +3806,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
         delete_swatch::ID => crate::i18n::tr(&app.ui.language, "Delete").to_string(),
+        import_swatches::ID => crate::i18n::tr(&app.ui.language, "Add").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package…").to_string(),
@@ -3798,7 +3816,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
     };
     let cancel_label = match d.id.as_str() {
         "newDocument" => "Close",
-        "findFont" | trap_assign_form::ID => "Done",
+        "findFont" | trap_assign_form::ID | import_swatches::ID => "Done",
         _ => "Cancel",
     };
     (ok_label, cancel_label)
@@ -4271,6 +4289,10 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(d) = d.as_ref().filter(|d| d.id == "profileAlert") {
         app.asked_paste = None;
         colormgmt_forms::show_after_profile_alert(app, d);
+    }
+    // New Color Swatch comes back from under Import Swatches.
+    if let Some(under) = d.as_ref().and_then(import_swatches::under) {
+        app.ui.dialog = Some(under);
     }
     if d.as_ref().is_some_and(|d| d.id == "idmlLoss")
         && let Err(e) = crate::menus::answer_idml_loss(app, crate::menus::LossyAnswer::Cancel)
@@ -4751,9 +4773,11 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             r
         }
         delete_swatch::ID => delete_swatch::confirm(app, d),
-        "swatchOptions" | "colorGroupOptions" | "layerSettings" => {
+        swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => swatch_forms::confirm(app, d),
+        new_color_group::ID => new_color_group::confirm(app, d),
+        import_swatches::ID => import_swatches::confirm(app, d),
+        "colorGroupOptions" | "layerSettings" => {
             let r = match d.id.as_str() {
-                "swatchOptions" => options::confirm_swatch_options(app, &d),
                 "colorGroupOptions" => options::confirm_color_group_options(app, &d),
                 _ => options::confirm_layer_options(app, &d),
             };
@@ -5190,6 +5214,7 @@ fn confirm_part4(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
                     "autocorrect": d.b("autocorrect"), "showAddedText": d.b("showAddedText"), "showNoteAnchors": d.b("showNoteAnchors"),
                     "recoveryMinutes": d.n("recoveryMinutes").unwrap_or(0.5), "linkTextFiles": d.b("linkTextFiles"),
                     "relinkPreservesDimensions": d.b("relinkPreservesDimensions"), "checkLinksOnOpen": d.b("checkLinksOnOpen"),
+                    "placedSpotsReplace": d.b("placedSpotsReplace"),
                     "recentFilesMax": d.n("recentFilesMax").unwrap_or(20.0).clamp(0.0, f64::from(designcraft_engine::MAX_RECENT_FILES)) as u32,
                     "autocorrectList": d.s("autocorrectText").lines().filter_map(|l| {
                         let (a, b) = l.split_once('→').or_else(|| l.split_once("->"))?;
@@ -5596,7 +5621,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             app.run("xref.insert", params)
         }
         "footnoteOptions" => confirm_footnote_options(app, d),
-        "alert" => Ok(Value::Null),
+        "alert" | spots_replaced::ID => Ok(Value::Null),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
         // Done: the manager has nothing to apply; it goes back to Export Layouts when it came from there.

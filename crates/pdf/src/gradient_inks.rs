@@ -293,6 +293,11 @@ impl Exporter<'_> {
         }
     }
 
+    /// Whether the stop is on `[Paper]`, which prints no ink.
+    pub(crate) fn is_paper_stop(&self, stop: &designcraft_color::GradientStop) -> bool {
+        stop.swatch.as_deref().is_some_and(|n| designcraft_color::swatch::is_paper(&self.doc.swatches, n))
+    }
+
     /// The gradient's stops in its inks, or `None` to write it in device colors (no spot, or
     /// inks that can't share one shading space, which is warned about). `overprint`: the paint
     /// overprints.
@@ -306,7 +311,7 @@ impl Exporter<'_> {
         let has_spot = inks.iter().any(|i| matches!(i, Some(Ink::Spot { .. })));
         // RGB output has no plates: [Registration] is a color there.
         let on_every_plate = !self.rgb_only && inks.iter().any(|i| matches!(i, Some(Ink::All(_))));
-        let on_paper = g.stops.iter().any(|s| s.swatch.as_deref() == Some(designcraft_color::swatch::PAPER));
+        let on_paper = g.stops.iter().any(|s| self.is_paper_stop(s));
         // A spot printing on a process plate keeps that ink's tint, whatever the Output destination.
         let on_process_plate = !self.rgb_only && g.stops.iter().any(|s| self.aliased_stop(s).is_some());
         if !(has_spot || on_every_plate || overprint || on_process_plate || on_paper && self.for_print() && !self.rgb_only) {

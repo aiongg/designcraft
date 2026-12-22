@@ -89,6 +89,7 @@ fn a_spot_ink_with_a_white_alternate_prints() {
             named: true,
             hidden: false,
             overprint: false,
+            imported: false,
         });
     }
     swatches.push(Swatch {
@@ -98,6 +99,7 @@ fn a_spot_ink_with_a_white_alternate_prints() {
         named: true,
         hidden: false,
         overprint: false,
+        imported: false,
     });
     let a = rect(&mut s, [72.0, 72.0, 200.0, 200.0]);
     s.execute("object.fill", &json!({"ids": [a], "swatch": "Opaque White"})).unwrap();

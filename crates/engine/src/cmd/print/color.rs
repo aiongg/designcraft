@@ -220,10 +220,7 @@ impl ColorPlan {
             };
             return Err(bad(id, format!("`colorManagement.handling` `printer` can't be used with {by}")));
         }
-        let all_spots = match p.get("allSpotsToProcess") {
-            None | Some(Value::Null) => None,
-            Some(_) => Some(bool_opt(id, p, "allSpotsToProcess", false)?),
-        };
+        let all_spots = export::all_spots_param(id, p)?;
         let from_plates = mode == ColorMode::Separations || bool_opt(id, p, "simulateOverprint", false)?;
         if from_plates {
             super::separation::check_keeps_inks(id, p, mode)?;

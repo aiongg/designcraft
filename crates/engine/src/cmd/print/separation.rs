@@ -294,8 +294,8 @@ impl Separation {
         let placed = if separates { placed::spots(doc, self.reads_placed) } else { Vec::new() };
         for name in placed {
             if !out.iter().any(|ink| !matches!(ink.kind, InkKind::Process(_)) && same_ink(&ink.name, &name)) {
-                // All Spots to Process converts a placed graphic's spot inks too.
-                let plate = (!doc.inks.all_to_process).then(|| name.clone());
+                // A placed page goes in as it is: no setting converts or moves its inks.
+                let plate = Some(name.clone());
                 out.push(JobInk::new(doc, name, InkKind::Other, plate));
             }
         }
@@ -495,10 +495,7 @@ impl JobInk {
 pub(super) fn print_inks(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "file.printInks";
     let doc = &s.doc()?.doc;
-    let all = match p.get("allSpotsToProcess") {
-        None | Some(Value::Null) => doc.inks.all_to_process,
-        Some(_) => bool_opt(ID, p, "allSpotsToProcess", false)?,
-    };
+    let all = crate::cmd::export::all_spots_param(ID, p)?.unwrap_or(doc.inks.all_to_process);
     let doc = super::color::with_all_spots(doc, all);
     let inks: Vec<Value> = Separation::parse(ID, &json!({"colorMode": "separations", "placedInks": p.get("placedInks")}))?
         .inks(ID, &doc)?

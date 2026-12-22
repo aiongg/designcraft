@@ -34,7 +34,7 @@ const ROWS_SHOWN: u16 = 8;
 #[serde(rename_all = "camelCase", default)]
 struct Ink {
     name: String,
-    /// `process`, `spot` or `other` (a placed graphic's ink with a setting of its own).
+    /// `process`, `spot` or `other` (a placed graphic's ink without a swatch, or another name with a setting).
     kind: String,
     #[serde(default = "yes")]
     print: bool,
@@ -51,6 +51,8 @@ struct Ink {
     angle: f64,
     default_angle: f64,
     frequency: Option<f64>,
+    /// A clear coating, which always prints on its own plate.
+    varnish: bool,
     /// The inks of the same ink `ink.list` lists, at most a few of them.
     duplicates: Vec<Duplicate>,
     /// How many more inks of the same ink there are than `duplicates` lists.
@@ -332,7 +334,8 @@ impl State {
 
     fn plate_when(&self, at: usize, aliases: bool) -> Plate {
         let ink = &self.inks[at];
-        if ink.kind == "process" {
+        // No setting moves or converts a placed graphic's ink, which goes in as it is, or a varnish.
+        if !ink.spot() || ink.varnish {
             return Plate::Own;
         }
         if self.now.all_to_process {
@@ -345,7 +348,7 @@ impl State {
                 None => break,
             }
         }
-        if self.inks[end].spot() && self.edits[end].to_process {
+        if self.inks[end].spot() && !self.inks[end].varnish && self.edits[end].to_process {
             Plate::Process
         } else if end == at {
             Plate::Own
@@ -367,7 +370,7 @@ impl State {
 
     /// Whether row `at` is a spot converted to process by its own setting.
     fn converted(&self, at: usize) -> bool {
-        self.edits[at].to_process && (self.edits[at].alias.is_none() || self.now.disable_aliases)
+        !self.inks[at].varnish && self.edits[at].to_process && (self.edits[at].alias.is_none() || self.now.disable_aliases)
     }
 
     /// Converts row `at` to process or back. An alias is followed before the conversion, so one that is in use goes.
@@ -535,6 +538,7 @@ impl State {
             Plate::Process => (tr("Process"), "ink-process", true),
             Plate::On(to) => (tr("Prints on {target}").replace("{target}", &crate::rtl::isolate(&to)), "ink-alias", true),
             Plate::Own if ink.kind == "process" => (tr("Process"), "ink-process", false),
+            Plate::Own if ink.varnish => (tr("Varnish"), "ink-spot", false),
             Plate::Own if ink.spot() && self.edits[at].alias.is_some() => (tr("Alias not used"), "ink-spot", true),
             Plate::Own if ink.spot() => (tr("Spot"), "ink-spot", false),
             Plate::Own => (tr("Placed"), "ink-spot", false),
@@ -545,6 +549,7 @@ impl State {
     fn fixed_type(&self, at: usize) -> Option<&'static str> {
         match self.inks[at].kind.as_str() {
             "process" => Some("Process inks cannot be converted"),
+            "spot" if self.inks[at].varnish => Some("Varnish prints on its own plate"),
             "spot" if self.now.all_to_process => Some("All Spots to Process converts every spot"),
             "spot" => None,
             _ => Some("This ink has no swatch to convert"),

@@ -233,6 +233,7 @@ fn fixture() -> (DesignApp, [u64; 2]) {
             named: true,
             hidden: false,
             overprint: false,
+            imported: false,
         });
         Ok(())
     })
@@ -690,8 +691,10 @@ fn installed_real_scroll_host_and_full_unicode_names_have_no_sdk_default_length_
         idle(&mut h, 2);
         key(&mut h, Key::End);
         assert!(shows(&h, "Brand"), "End scrolls to the last row");
-        let focused =
-            h.query_all_by_role(egui::accesskit::Role::TreeItem).find(|node| node.accesskit_node().is_focused()).and_then(|node| node.accesskit_node().label());
+        let focused = h
+            .query_all_by_role(egui::accesskit::Role::TreeItem)
+            .find(|node| node.accesskit_node().is_focused())
+            .and_then(|node| node.accesskit_node().label());
         assert!(focused.is_some_and(|label| names_swatch(&label, "Brand")), "and moves the focus there");
         key(&mut h, Key::Home);
         assert!(!shows(&h, "Brand"));

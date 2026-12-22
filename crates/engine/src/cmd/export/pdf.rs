@@ -142,6 +142,30 @@ pub(crate) fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
     Ok(output)
 }
 
+/// The `allSpotsToProcess` parameter: whether this job writes every spot ink but a varnish as
+/// process colour; `None` leaves it to the document's Ink Manager.
+pub(crate) fn all_spots_param(id: &str, p: &Value) -> Result<Option<bool>> {
+    match p.get("allSpotsToProcess") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(all)) => Ok(Some(*all)),
+        Some(_) => Err(bad(id, "`allSpotsToProcess` must be true or false")),
+    }
+}
+
+/// `doc` as job `p` of command `id` writes its inks: a copy with the Ink Manager's All Spots to
+/// Process replaced when `allSpotsToProcess` differs from it. The copy shares `doc`'s stories,
+/// spreads and styles, and no composition depends on inks, so both use one composition cache.
+fn job_document<'a>(doc: &'a designcraft_doc::Document, id: &str, p: &Value) -> Result<std::borrow::Cow<'a, designcraft_doc::Document>> {
+    Ok(match all_spots_param(id, p)? {
+        Some(all) if all != doc.inks.all_to_process => {
+            let mut copy = doc.clone();
+            copy.inks.all_to_process = all;
+            std::borrow::Cow::Owned(copy)
+        }
+        _ => std::borrow::Cow::Borrowed(doc),
+    })
+}
+
 pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
     options_for("file.exportPdf", p, page_count)
 }
@@ -164,6 +188,8 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
     let compress_images = p.get("compressImages").and_then(Value::as_bool).unwrap_or(false);
     let compression = compression_param(id, p, compress_images)?;
     let send = SendData::parse(id, p)?;
+    // Refused here with the other options; `job_document` applies it.
+    all_spots_param(id, p)?;
     Ok(PdfOptions {
         pages,
         spreads,
@@ -454,11 +480,13 @@ pub(crate) fn pdf_report(
     cache: &designcraft_compose::Cache,
     p: &Value,
 ) -> Result<designcraft_pdf::ExportReport> {
-    pdf_report_with(s, doc, cache, p, |_| {})
+    let job = job_document(doc, "file.exportPdf", p)?;
+    pdf_report_with(s, &job, cache, p, |_| {})
 }
 
-/// [`pdf_report`] with `adjust` applied to the options read from `p`: what File › Print sets that
-/// Export PDF has no key for.
+/// [`pdf_report`] of `doc` with its inks as they are, whatever `allSpotsToProcess` says, and with
+/// `adjust` applied to the options read from `p`: what File › Print sets that Export PDF has no key
+/// for. A print job settles its inks itself: composite CMYK converts every spot.
 pub(crate) fn pdf_report_with(
     s: &Session,
     doc: &designcraft_doc::Document,

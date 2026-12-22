@@ -404,3 +404,42 @@ fn colour_commands_agree_on_what_they_are_given() {
         }
     }
 }
+
+/// A gradient swatch made or edited with a stop on another document's swatch gets that swatch, not this
+/// document's of the same name: it comes in once, in the command's undo step, and a refusal leaves nothing.
+#[test]
+fn a_gradient_swatch_takes_stops_from_another_document() {
+    let mut s = session();
+    s.execute("swatch.create", &json!({"name": "Brand", "color": "#1020c0"})).unwrap();
+    let from = s.doc().unwrap();
+    let (key, source) = (json!([from.uid, from.identity_epoch]), from.doc.clone());
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("swatch.create", &json!({"name": "Brand", "color": "#c02010"})).unwrap();
+    let plain = json!([{"location": 0, "color": "#ffffff"}, {"location": 100, "color": "#000000"}]);
+    s.execute("swatch.create", &json!({"name": "Fade", "gradient": {"stops": plain}})).unwrap();
+    let before = s.doc().unwrap().doc.clone();
+
+    let theirs = |at: u32, name: &str| json!({"location": at, "swatch": name, "from": key});
+    let good = json!([theirs(0, "Brand"), {"location": 50, "swatch": "Brand"}, theirs(100, "Brand")]);
+    let gone = json!([theirs(0, "Brand"), theirs(100, "Gone")]);
+    for (cmd, name) in [("swatch.create", "Dusk"), ("swatch.options", "Fade")] {
+        let undo = undo_len(&s);
+        s.execute(cmd, &json!({"name": name, "gradient": {"stops": gone}})).unwrap_err();
+        assert_eq!((&s.doc().unwrap().doc, undo_len(&s)), (&before, undo), "{cmd}: a refusal changes nothing");
+
+        let params = json!({"name": name, "gradient": {"stops": good}});
+        s.execute(cmd, &params).unwrap();
+        let d = s.doc().unwrap().doc.clone();
+        let stops: Vec<_> = designcraft_color::swatch::resolve_gradient(&d.swatches, name).unwrap().stops.iter().map(|s| s.swatch.clone()).collect();
+        assert_eq!((&stops[0], stops[1].as_deref()), (&stops[2], Some("Brand")), "{cmd}");
+        let brought = d.swatch(stops[0].as_deref().unwrap()).unwrap();
+        assert!(brought.same_definition(source.swatch("Brand").unwrap()), "{cmd}: {brought:?}");
+        assert_eq!(d.swatch("Brand"), before.swatch("Brand"), "{cmd}");
+        assert_eq!(undo_len(&s), undo + 1, "{cmd}");
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().doc.swatches, before.swatches, "{cmd}: undone in one step");
+
+        // The default swatches, edited with no document open, have no document to take a swatch from.
+        designcraft_engine::cmd::edit_swatches(&mut (*before).clone(), cmd, &params).unwrap_err();
+    }
+}

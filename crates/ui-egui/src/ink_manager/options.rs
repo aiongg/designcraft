@@ -119,15 +119,15 @@ fn alias(lang: &str, ui: &mut Ui, state: &mut State) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let at = state.selected;
     let ink = &state.inks[at];
-    let on = ink.spot() && !state.now.all_to_process;
+    let on = ink.spot() && state.fixed_type(at).is_none();
     let targets: Vec<String> = if ink.spot() { state.alias_targets(at).into_iter().map(str::to_owned).collect() } else { Vec::new() };
     // An ink can't have an empty name, so it stands for None.
     let mut entries = vec![(String::new(), tr("None"))];
     entries.extend(targets.iter().map(|name| (name.clone(), name.clone())));
     let help = if !ink.spot() {
         Some(tr("Only spot inks can print on another ink's plate."))
-    } else if state.now.all_to_process {
-        state.fixed_type(at).map(tr)
+    } else if let Some(why) = state.fixed_type(at) {
+        Some(tr(why))
     } else if state.now.disable_aliases && state.edits[at].alias.is_some() {
         Some(tr("Alias not used"))
     } else {

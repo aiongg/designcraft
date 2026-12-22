@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use craft_prepress::{Above, CmsConversion, Fallback, InkId, Options, Plates, Process};
+use craft_prepress::{Above, CmsConversion, Fallback, InkId, InkSet, Options, Plates, Process};
 use designcraft_compose::Cache;
 use designcraft_doc::{Document, FlattenerSettings, PageSide};
 use designcraft_geom::Rect;
@@ -158,6 +158,8 @@ pub struct Sheet {
     /// The PDF page's area in spread coordinates: the spread's trim plus the document bleed.
     pub area: Rect,
     pub plates: Plates,
+    /// Which plates are varnishes, indexed by [`InkId::index`].
+    pub varnish: Vec<bool>,
     /// The printing condition the composite converts process plates through.
     cms: CmsConversion,
     /// Export warnings, and one when the resolution was lowered to fit the plate size.
@@ -328,7 +330,20 @@ pub fn separate_trapped(doc: &Document, cache: &Cache, si: usize, area: Rect, dp
         plates.planes = planes;
     }
     plates.inks = designcraft_pdf::inks::with_lab_spots(doc, plates.inks);
-    Ok(Sheet { spread: si, area, plates, cms, warnings })
+    let varnish = varnish_plates(doc, &plates.inks);
+    Ok(Sheet { spread: si, area, plates, varnish, cms, warnings })
+}
+
+/// Which of `inks`, a page's, are varnishes of `doc`: [`Sheet::varnish`].
+fn varnish_plates(doc: &Document, inks: &InkSet) -> Vec<bool> {
+    let mut varnish = vec![false; inks.len()];
+    for id in designcraft_pdf::inks::varnishes(doc).filter_map(|name| inks.lookup(name)) {
+        // The process inks come first and are never varnishes.
+        if let Some(v) = varnish.get_mut(id.index()).filter(|_| id.index() >= Process::ALL.len()) {
+            *v = true;
+        }
+    }
+    varnish
 }
 
 /// Exports spread `si` as Export PDF prints it with `print` (one page for the spread, with
@@ -357,7 +372,8 @@ pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Prin
         let bound = if dpi >= MAX_DPI { "the most" } else { "the least" };
         warnings.push(format!("separated at {dpi:.1} dpi, {bound} supported: {asked} dpi was asked for"));
     }
-    Ok(Sheet { spread: si, area, plates, cms, warnings })
+    let varnish = varnish_plates(doc, &plates.inks);
+    Ok(Sheet { spread: si, area, plates, varnish, cms, warnings })
 }
 
 /// The process ink a plate name denotes in any case, after [`craft_prepress::normalize_name`].
@@ -412,9 +428,9 @@ impl Sheet {
     /// The preview as opaque RGBA8 (`plates.width` × `plates.height`) of the inks `shown`
     /// marks (as [`Sheet::shown`] gives it; inks past its end are shown, so `&[]` shows every
     /// ink): every ink as the composite, several in their own colours, none as paper white, and
-    /// one alone as gray film (black is 100%) with `single_black`, else in its own colour. With an
-    /// `overlay` that image turns gray and the marked areas show in colour: over the ink limit in
-    /// red, darker the further over, and rich black in blue.
+    /// one alone as gray film (black is 100%) with `single_black`, else in its own colour. Several
+    /// inks draw a varnish clear. With an `overlay` that image turns gray and the marked areas show
+    /// in colour: over the ink limit in red, darker the further over, and rich black in blue.
     pub fn image(&self, shown: &[bool], overlay: Overlay, single_black: bool) -> Vec<u8> {
         let p = &self.plates;
         let on: Vec<InkId> = p.inks.iter().map(|(id, _)| id).filter(|id| shown.get(id.index()).copied().unwrap_or(true)).collect();
@@ -422,15 +438,20 @@ impl Sheet {
             [id] if single_black => p.plane(id),
             _ => None,
         };
-        let mut rgb = if on.len() == p.inks.len() {
-            p.composite(&[], &self.cms)
-        } else if on.is_empty() {
+        let mut rgb = if on.is_empty() {
             let len = (p.width as usize).checked_mul(p.height as usize).and_then(|n| n.checked_mul(3)).unwrap_or(0);
             vec![255; len]
         } else if let Some(plane) = film {
             plane.iter().flat_map(|t| [255 - t; 3]).collect()
         } else {
-            p.composite(shown, &self.cms)
+            let mut drawn = vec![false; p.inks.len()];
+            let clear = |i: &usize| on.len() > 1 && self.varnish.get(*i).copied().unwrap_or(false);
+            for i in on.iter().map(|id| id.index()).filter(|i| !clear(i)) {
+                if let Some(d) = drawn.get_mut(i) {
+                    *d = true;
+                }
+            }
+            p.composite(&drawn, &self.cms)
         };
         if let Some(marked) = overlay.marked(p) {
             for px in rgb.as_chunks_mut::<3>().0 {
@@ -560,6 +581,26 @@ mod tests {
         assert_eq!(at(&off, 122.0, 122.0), at(&on, 122.0, 122.0), "the CMYK spot");
         assert_eq!(off.inks(), on.inks());
         assert_eq!(off.plates.planes, on.plates.planes);
+    }
+
+    /// A varnish leaves every composite as it is without the varnish, whichever other plates show, and is film alone.
+    #[test]
+    fn composites_draw_a_varnish_clear_and_its_own_plate_shows_it() {
+        let mut s = document();
+        let id = s.execute("frame.create", &json!({"rect": [250, 72, 350, 172]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"swatch": "Gold", "ids": [id]})).unwrap();
+        s.execute("ink.options", &json!({"ink": "Gold", "varnish": true})).unwrap();
+        let sheet = sheet(&s);
+        let gold = sheet.ink("Gold").unwrap();
+        assert!(sheet.plates.plane(gold).unwrap().iter().any(|t| *t > 250));
+        let without = |hidden: &[&str]| {
+            let hidden: Vec<String> = hidden.iter().map(|n| n.to_string()).collect();
+            sheet.image(&sheet.shown(None, &hidden), Overlay::None, true)
+        };
+        assert!(sheet.image(&[], Overlay::None, true) == without(&["Gold"]), "every plate");
+        assert!(without(&["Cyan"]) == without(&["Cyan", "Gold"]), "some plates");
+        let alone = sheet.image(&sheet.shown(Some("Gold"), &[]), Overlay::None, true);
+        assert!(alone.as_chunks::<4>().0.iter().any(|px| px[0] < 5), "the plate alone is film");
     }
 
     /// #2945: a page too large for 4 megapixels a plate at the dpi asked for is separated at a
@@ -723,7 +764,8 @@ mod tests {
         let tints: &[u8] = if coarse { &[0, 0, 51, 102, 204, 255, 255] } else { &[0, 0, 0, 1, 7, 90, 127, 128, 242, 243, 254, 255, 255] };
         let planes = (0..4 + spots).map(|_| (0..width * height).map(|_| tints[dice.below(tints.len())]).collect()).collect();
         let plates = plates_of(width, height, planes);
-        Sheet { spread: 0, area: Rect::new(0.0, 0.0, 1.0, 1.0), plates, cms: CmsConversion::fogra39(), warnings: Vec::new() }
+        let varnish = vec![false; 4 + spots];
+        Sheet { spread: 0, area: Rect::new(0.0, 0.0, 1.0, 1.0), plates, varnish, cms: CmsConversion::fogra39(), warnings: Vec::new() }
     }
 
     /// Which of `n` inks a view shows: any set, every ink, or one alone.

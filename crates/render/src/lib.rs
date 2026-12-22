@@ -31,8 +31,10 @@ pub mod glyphs;
 mod grid;
 mod pdf_bounds;
 mod pdf_layers;
+mod pdf_spots;
 pub mod proxy;
 pub use pdf_layers::{pdf_hide_layers, pdf_layers};
+pub use pdf_spots::{PdfSpots, pdf_page_spots};
 
 mod color;
 mod decode;

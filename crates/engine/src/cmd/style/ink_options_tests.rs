@@ -120,6 +120,7 @@ fn the_last_value_of_a_setting_in_a_batch_counts() {
         ("sequence", json!([1, 3, null])),
         ("angle", json!([10, 20, null])),
         ("frequency", json!([85, 133, null])),
+        ("varnish", json!([true, false])),
     ] {
         let values = values.as_array().unwrap();
         for (first, last) in values.iter().flat_map(|first| values.iter().map(move |last| (first, last))) {
@@ -225,4 +226,31 @@ fn ink_settings_follow_swatch_rename_and_delete() {
     s.execute("swatch.options", &json!({"name": "Brass", "to": "Cyan"})).unwrap();
     assert_eq!(inks(&s).settings("Cyan").cloned(), cyan, "a spot renamed to a process name leaves the process ink's settings alone");
     assert!(inks(&s).settings("Brass").is_none(), "the renamed spot's own settings go");
+}
+
+#[test]
+fn only_a_spot_swatch_is_a_varnish_and_it_takes_no_conversion_or_alias() {
+    let mut s = with_spots(&["Gloss", "Gold"]);
+    s.execute("swatch.create", &json!({"name": "Red", "color": {"c": 0, "m": 100, "y": 100, "k": 0}})).unwrap();
+    let before = inks(&s);
+    for name in ["Red", "Cyan", "Unlisted"] {
+        assert!(s.execute("ink.options", &json!({"ink": name, "varnish": true})).is_err(), "{name}");
+    }
+    assert!(s.execute("swatch.options", &json!({"name": "Red", "varnish": true})).is_err());
+    assert_eq!(inks(&s), before);
+
+    // The colour type and the flag go together, and one undo takes both back.
+    s.execute("swatch.options", &json!({"name": "Red", "spot": true, "varnish": true})).unwrap();
+    assert_eq!(ink(&mut s, "Red").unwrap()["varnish"], true);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(ink(&mut s, "Red").is_none() && inks(&s) == before);
+
+    s.execute("ink.options", &json!({"ink": "Gloss", "varnish": true})).unwrap();
+    for p in [json!({"ink": "Gloss", "toProcess": true}), json!({"ink": "Gloss", "alias": "Gold"})] {
+        assert!(s.execute("ink.options", &p).is_err(), "{p}");
+    }
+    s.execute("swatch.options", &json!({"name": "Gloss", "spot": false})).unwrap();
+    assert!(ink(&mut s, "Gloss").is_none(), "a process swatch is no ink");
+    s.execute("swatch.options", &json!({"name": "Gloss", "spot": true})).unwrap();
+    assert_eq!(ink(&mut s, "Gloss").unwrap()["varnish"], false, "a swatch made spot again starts without the flag");
 }

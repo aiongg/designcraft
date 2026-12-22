@@ -7,7 +7,7 @@ use designcraft_color::{SwatchClass, SwatchKind, SwatchMode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::rows::{self, RowKey};
+use super::rows::{self, RowKey, RowKind};
 use crate::DesignApp;
 
 /// The display size of the list.
@@ -57,10 +57,12 @@ pub enum SwatchFilter {
     All,
     Color,
     Gradient,
+    /// The colour groups, with the colours in them.
+    Groups,
 }
 
 impl SwatchFilter {
-    pub const ALL: [SwatchFilter; 3] = [SwatchFilter::All, SwatchFilter::Color, SwatchFilter::Gradient];
+    pub const ALL: [SwatchFilter; 4] = [SwatchFilter::All, SwatchFilter::Color, SwatchFilter::Gradient, SwatchFilter::Groups];
 
     /// The value `swatches.view`, `swatch.selectUnused` and the settings file take.
     pub fn id(self) -> &'static str {
@@ -68,6 +70,7 @@ impl SwatchFilter {
             SwatchFilter::All => "all",
             SwatchFilter::Color => "color",
             SwatchFilter::Gradient => "gradient",
+            SwatchFilter::Groups => "groups",
         }
     }
 
@@ -76,12 +79,14 @@ impl SwatchFilter {
             SwatchFilter::All => "Show All Swatches",
             SwatchFilter::Color => "Show Color Swatches",
             SwatchFilter::Gradient => "Show Gradient Swatches",
+            SwatchFilter::Groups => "Show Color Groups",
         }
     }
 
-    /// Whether a swatch of `kind` shows; `[None]` always does.
+    /// Whether a swatch of `kind` shows; `[None]` does except among the colour groups, where it can't be.
     pub fn shows(self, kind: SwatchKind) -> bool {
         match (self, kind.class()) {
+            (SwatchFilter::Groups, class) => class == SwatchClass::Color,
             (SwatchFilter::All, _) | (_, SwatchClass::NoneSwatch) => true,
             (SwatchFilter::Color, class) => class == SwatchClass::Color,
             (SwatchFilter::Gradient, class) => class == SwatchClass::Gradient,
@@ -121,7 +126,7 @@ pub(crate) fn set(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
         view.size = size_of(v).ok_or("swatches.view: size must be name, smallName, smallSwatch or largeSwatch")?;
     }
     if let Some(v) = given("filter") {
-        view.filter = filter_of(v).ok_or("swatches.view: filter must be all, color or gradient")?;
+        view.filter = filter_of(v).ok_or("swatches.view: filter must be all, color, gradient or groups")?;
     }
     app.ui.swatches_view = view;
     rows::settle(app);
@@ -157,20 +162,29 @@ fn mode_id(mode: SwatchMode) -> &'static str {
 }
 
 /// `ui.inspect`'s `swatchRows`: the rows the panel lists for the active document under the current filter, in display
-/// order, whether or not the panel is open. A folded colour group lists its own row only.
+/// order, whether or not the panel is open. A folded colour group lists its own row only; its `memberCount` counts every
+/// swatch in it.
 pub(crate) fn inspect_rows(app: &DesignApp) -> Value {
     let Some(st) = app.session.active() else { return json!([]) };
     let (swatches, groups) = (&st.doc.swatches, &st.doc.color_groups);
     let open = |group: &str| app.egui_ctx.as_ref().is_none_or(|ctx| rows::group_open(ctx, group));
     let selected: HashSet<&RowKey> = app.ui.lists.swatches.keys_of(Some((st.uid, st.identity_epoch))).iter().collect();
     let by_name: HashMap<&str, &designcraft_color::Swatch> = swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
-    let shown = rows::rows(swatches, groups, app.ui.swatches_view.filter, &open);
+    let inks = st.doc.settings.intent == designcraft_doc::Intent::Print;
+    // The marks and tooltips, which the spots are for, are no part of this.
+    let shown = rows::rows(swatches, groups, inks, app.ui.swatches_view.filter, &open, Default::default());
     shown
-        .keys()
-        .map(|key| {
-            let picked = selected.contains(key);
-            match key {
-                RowKey::Group(name) => json!({"key": name, "kind": "group", "mode": null, "selected": picked}),
+        .iter()
+        .map(|row| {
+            let picked = selected.contains(&row.key);
+            match &row.key {
+                RowKey::Group(name) => {
+                    let (open, members) = match row.kind {
+                        RowKind::Group { open, members } => (open, members),
+                        RowKind::Swatch(_) => (false, 0),
+                    };
+                    json!({"key": name, "kind": "group", "mode": null, "selected": picked, "open": open, "memberCount": members})
+                }
                 RowKey::Swatch { group, name } => {
                     let swatch = by_name.get(name.as_str()).copied();
                     let mut row = json!({

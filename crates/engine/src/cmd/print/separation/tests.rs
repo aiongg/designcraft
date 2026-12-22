@@ -321,7 +321,8 @@ fn the_summary_counts_a_sheet_for_each_plate() {
     }
 }
 
-/// A placed PDF's spot ink is one of the job's inks: listed, screened with the others and switched off alone.
+/// A placed PDF's spot ink is one of the job's inks: listed, screened with the others and switched off alone. Placing it
+/// makes a swatch of the ink; a document saved before graphics kept a record of their inks has neither.
 #[test]
 fn a_placed_graphics_spot_ink_is_listed_and_set_like_the_others() {
     let mut other = session(1);
@@ -331,6 +332,16 @@ fn a_placed_graphics_spot_ink_is_listed_and_set_like_the_others() {
     s.execute("file.new", &json!({"width": PAGE.0, "height": PAGE.1, "pages": 1, "facingPages": false})).unwrap();
     let frame = s.execute("frame.create", &json!({"rect": [0, 0, PAGE.0, PAGE.1], "content": "graphic"})).unwrap()["id"].clone();
     s.execute("file.place", &json!({"base64": crate::cmd::base64_encode(&pdf), "name": "gold.pdf", "frame": frame})).unwrap();
+
+    let mut last = |given: Value| s.execute("file.printInks", &given).unwrap()["inks"].as_array().unwrap().last().unwrap().clone();
+    let swatch = last(json!({"placedInks": "known"}));
+    assert_eq!((&swatch["name"], &swatch["kind"], &swatch["plate"]), (&json!("Gold"), &json!("spot"), &json!("Gold")));
+    s.edit(|d, _| {
+        d.swatches.retain(|w| w.name != "Gold");
+        d.assets.values_mut().for_each(|asset| std::sync::Arc::make_mut(asset).spots.clear());
+        Ok(())
+    })
+    .unwrap();
 
     let mut last = |given: Value| s.execute("file.printInks", &given).unwrap()["inks"].as_array().unwrap().last().unwrap().clone();
     assert_eq!(last(json!({"placedInks": "known"}))["name"], "Black", "no file is read for it");
@@ -707,7 +718,7 @@ fn a_page_prints_the_plates_the_model_says_in_its_order() {
         let color = |k| designcraft_color::Color::cmyk(0.0, 0.2, 0.8, k);
         for (at, ink) in SPOTS.into_iter().take(2).enumerate() {
             let value = SwatchValue::Color { color: color(at as f32 / 4.0), color_type: ColorType::Spot };
-            doc.swatches.push(Swatch { name: ink.into(), value, locked: false, named: true, hidden: false, overprint: false });
+            doc.swatches.push(Swatch { name: ink.into(), value, locked: false, named: true, hidden: false, overprint: false, imported: false });
         }
         doc.inks.all_to_process = all;
         match gold {

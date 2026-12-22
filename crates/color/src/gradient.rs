@@ -3,7 +3,10 @@
 use kurbo::{Affine, Point, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::Color;
+use crate::{Color, cms::Cms};
+
+/// How far a midpoint may lie from its stop towards the next one, as a share of the span.
+pub const MIDPOINT_RANGE: std::ops::RangeInclusive<f32> = 0.13..=0.87;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GradientKind {
@@ -33,11 +36,13 @@ pub struct GradientStop {
     pub color: Color,
     #[serde(default = "one")]
     pub opacity: f32,
-    /// Midpoint to the next stop, 0.13..=0.87 (InDesign's diamond), default 0.5.
+    /// Midpoint to the next stop, in [`MIDPOINT_RANGE`] (InDesign's diamond), default 0.5.
     #[serde(default = "half")]
     pub midpoint: f32,
     /// The color swatch the stop takes its ink from: a spot or process color, a tint of one,
-    /// or `[Paper]`. Print export writes the stop in that swatch's inks; `None` is a plain color.
+    /// or `[Paper]` ([`crate::swatch::stop_color`]). Print export writes the stop in that swatch's
+    /// inks, a `[Paper]` stop in none; `None` is a plain color. A `[Paper]` stop is not transparent:
+    /// `opacity` is separate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swatch: Option<String>,
 }
@@ -165,6 +170,18 @@ impl Gradient {
             }
         }
         out
+    }
+    /// The gradient as print output blends it: Lab stops in the CMYK of `cms`, so that they blend
+    /// with their neighbours as inks.
+    pub fn lab_as_inks(&self, cms: &Cms) -> std::borrow::Cow<'_, Gradient> {
+        let mut g = std::borrow::Cow::Borrowed(self);
+        if self.stops.iter().any(|s| matches!(s.color, Color::Lab { .. })) {
+            for s in g.to_mut().stops.iter_mut().filter(|s| matches!(s.color, Color::Lab { .. })) {
+                let [c, m, y, k] = cms.to_cmyk(&s.color, cms.settings().intent);
+                s.color = Color::cmyk(c, m, y, k);
+            }
+        }
+        g
     }
     pub fn reverse(&mut self) {
         // A midpoint belongs to the segment after its stop, so it moves with that segment and mirrors.

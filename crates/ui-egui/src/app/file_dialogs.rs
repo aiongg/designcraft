@@ -289,7 +289,7 @@ impl DesignApp {
         bound: Bound,
         then: impl FnOnce(&mut DesignApp, String) -> Result<Value, String> + 'static,
     ) -> Result<Value, String> {
-        self.ask_save_with(name, &[], None, bound, Box::new(then), None)
+        self.ask_save_titled(name, None, bound, then)
     }
 
     /// As [`DesignApp::ask_save`], for a file in one of several formats, each a name and its extension: the
@@ -302,7 +302,19 @@ impl DesignApp {
         bound: Bound,
         then: impl FnOnce(&mut DesignApp, String) -> Result<Value, String> + 'static,
     ) -> Result<Value, String> {
-        self.ask_save_with(name, formats, None, bound, Box::new(then), None)
+        self.ask_save_with(name, None, formats, None, bound, Box::new(then), None)
+    }
+
+    /// As [`DesignApp::ask_save`], the dialog titled `title` when given.
+    #[track_caller]
+    pub(crate) fn ask_save_titled(
+        &mut self,
+        name: &str,
+        title: Option<&str>,
+        bound: Bound,
+        then: impl FnOnce(&mut DesignApp, String) -> Result<Value, String> + 'static,
+    ) -> Result<Value, String> {
+        self.ask_save_with(name, title, &[], None, bound, Box::new(then), None)
     }
 
     /// As [`DesignApp::ask_save`], starting in `folder`, and running `cancelled` when the dialog is
@@ -317,13 +329,14 @@ impl DesignApp {
         then: impl FnOnce(&mut DesignApp, String) -> Result<Value, String> + 'static,
         cancelled: impl FnOnce(&mut DesignApp) + 'static,
     ) -> Result<Value, String> {
-        self.ask_save_with(name, &[], folder, bound, Box::new(then), Some(Box::new(cancelled)))
+        self.ask_save_with(name, None, &[], folder, bound, Box::new(then), Some(Box::new(cancelled)))
     }
 
     #[track_caller]
     fn ask_save_with(
         &mut self,
         name: &str,
+        title: Option<&str>,
         formats: &[(&str, &str)],
         folder: Option<PathBuf>,
         bound: Bound,
@@ -342,6 +355,9 @@ impl DesignApp {
             let (folder, name) = save_dialog_start(&suggested);
             let ext = suggested_extension(&name).map(str::to_string);
             let mut dialog = craft_dialogs::FileDialog::save().file_name(name.as_str());
+            if let Some(title) = title {
+                dialog = dialog.title(title);
+            }
             if let Some(folder) = folder {
                 dialog = dialog.directory(folder);
             }
@@ -356,7 +372,7 @@ impl DesignApp {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = (formats, folder, bound, then, cancelled);
+            let _ = (title, formats, folder, bound, then, cancelled);
             Err(NO_PICKER.into())
         }
     }
@@ -781,7 +797,10 @@ const GRAPHICS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", 
 #[cfg(not(target_arch = "wasm32"))]
 fn open_filters(purpose: &str) -> &'static [OpenFilter] {
     match purpose {
-        "swatches" => &[OpenFilter { name: "Swatch Exchange (ASE)", extensions: &["ase"] }],
+        "swatches" | "importSwatches" => &[
+            OpenFilter { name: "Swatch files and documents", extensions: &["ase", "designcraft", "idml", "indd", "indt", "pdf", "ai"] },
+            OpenFilter { name: "All files", extensions: &[ALL_FILES] },
+        ],
         "script" => &[OpenFilter { name: "Script", extensions: &["dcscript", "txt", "json"] }],
         "shortcuts" => &[OpenFilter { name: "Shortcut set (JSON, InDesign text)", extensions: &["json", "txt"] }],
         // A preset file, or a document whose embedded presets Import… takes: every extension

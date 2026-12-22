@@ -113,6 +113,8 @@ pub(crate) struct Exporter<'a> {
     image_conversions: usize,
     /// Placed PDFs (embedded as vector pages) and their page counts.
     pdfs: HashMap<(AssetId, Vec<craft_pdf::syntax::object::ObjectIdentifier>), Option<(krilla::pdf::PdfDocument, usize)>>,
+    /// The assets of the placed PDFs drawn, in the order first drawn.
+    drawn_pdfs: Vec<AssetId>,
     variants: HashMap<(AssetId, Option<Vec<String>>), crate::optional_content::Variant>,
     /// Whether a placed PDF takes the layer choice a placement kept from import, by asset, hidden
     /// layers and named layers: refusals are remembered too, so they aren't prepared again.

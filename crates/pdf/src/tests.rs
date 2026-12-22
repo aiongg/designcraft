@@ -126,6 +126,7 @@ fn colours_keep_their_space() {
         named: true,
         hidden: false,
         overprint: false,
+        imported: false,
     });
     add_box(&mut d, Rect::new(320.0, 400.0, 420.0, 500.0), "PANTONE Test");
     let s = uncompressed(&d, PdfOptions::default());
@@ -206,6 +207,7 @@ fn slug_area_widens_the_media_box_and_prints() {
         named: true,
         hidden: false,
         overprint: false,
+        imported: false,
     });
     // A job note in the slug, outside the bleed.
     add_box(&mut d, Rect::new(-19.0, 805.0, 100.0, 815.0), "Slug Ink");
@@ -289,6 +291,7 @@ fn table_gradient_fill_exports_a_shading() {
         named: true,
         hidden: false,
         overprint: false,
+        imported: false,
     });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 336.0, 300.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(1, 1, 2, 0, 0, 200.0);
@@ -2167,6 +2170,7 @@ fn a_swatch_colours_a_greyscale_image() {
             named: true,
             hidden: false,
             overprint: false,
+            imported: false,
         });
         place(&mut d, file.to_vec(), (3, 1));
         if let Some(sw) = swatch {
@@ -2658,6 +2662,7 @@ fn compression_downsamples_images_coloured_by_a_swatch() {
         named: true,
         hidden: false,
         overprint: false,
+        imported: false,
     });
     place(&mut d, grey, (8, 8));
     let id = d.spreads[0].items.last().unwrap().id;
@@ -2948,6 +2953,7 @@ fn compressed_images_include_greyscale_tiffs_coloured_by_a_swatch() {
             named: true,
             hidden: false,
             overprint: false,
+            imported: false,
         });
         place(&mut d, tif.clone(), (64, 32));
         let id = d.spreads[0].items.last().unwrap().id;
@@ -3185,6 +3191,7 @@ fn srgb_output_writes_no_cmyk_and_no_cmyk_profile() {
         named: true,
         hidden: false,
         overprint: false,
+        imported: false,
     });
     let mut gradient = designcraft_color::Gradient::default();
     gradient.stops[0].color = Color::Gray { k: 0.8 };
@@ -3197,6 +3204,7 @@ fn srgb_output_writes_no_cmyk_and_no_cmyk_profile() {
         named: true,
         hidden: false,
         overprint: false,
+        imported: false,
     });
     add_box(&mut d, Rect::new(36.0, 36.0, 136.0, 136.0), "Ink");
     add_box(&mut d, Rect::new(36.0, 200.0, 136.0, 300.0), "Gold");
@@ -3344,6 +3352,7 @@ fn gradient_stops_convert_into_the_destination_once() {
         named: true,
         hidden: false,
         overprint: false,
+        imported: false,
     });
     add_box(&mut d, Rect::new(36.0, 36.0, 136.0, 136.0), "Ink");
     add_box(&mut d, Rect::new(36.0, 200.0, 136.0, 300.0), "Blend");
@@ -3447,6 +3456,79 @@ fn converting_exports_warn_about_placed_vectors_and_convert_the_media_placeholde
     assert!(!rgb(&s), "no RGB left:\n{}", s.chars().take(2500).collect::<String>());
 }
 
+/// A placed PDF's spot inks print on plates of their own whatever the ink settings say, so an export
+/// names those the document converts, moves or has as a process swatch, and no varnish.
+#[test]
+fn exports_name_the_placed_inks_the_ink_settings_do_not_reach() {
+    type Setup<'a> = &'a dyn Fn(&mut Document);
+    let gold = Color::cmyk(0.0, 0.2, 0.6, 0.1);
+    let placed = export_pdf(&doc_with_text("x"), &Cache::new(), &PdfOptions::default()).unwrap();
+    let document = |inks: &[String]| {
+        let mut d = doc_with_text("x");
+        place(&mut d, placed.clone(), (10, 10));
+        for asset in d.assets.values_mut() {
+            std::sync::Arc::make_mut(asset).spots = inks
+                .iter()
+                .map(|name| designcraft_doc::PlacedSpot { name: name.clone(), color: designcraft_doc::SpotColor::Cmyk([0.0, 0.2, 0.6, 0.1]) })
+                .collect();
+        }
+        d
+    };
+    let warning = |d: &Document| {
+        let of = |warnings: Vec<String>| warnings.into_iter().find(|w| w.contains("keeps its own spot inks"));
+        let pages = of(export_pdf_with_report(d, &Cache::new(), &PdfOptions::default()).unwrap().warnings);
+        assert_eq!(of(export_booklet(d, &Cache::new(), &BookletOptions::default()).unwrap().warnings), pages, "a booklet warns alike");
+        pages
+    };
+    let swatch = |d: &mut Document, name: &str, color_type: ColorType| {
+        d.swatches.push(Swatch { value: SwatchValue::Color { color: gold, color_type }, ..Swatch::color(name, gold) });
+    };
+    let cases: [(&str, Setup<'_>, &[&str]); 7] = [
+        ("no swatch", &|_| {}, &[]),
+        ("a spot swatch on its own plate", &|d| swatch(d, "Gold", ColorType::Spot), &[]),
+        ("a process swatch", &|d| swatch(d, "Gold", ColorType::Process), &["Gold"]),
+        (
+            "a converted ink",
+            &|d| {
+                swatch(d, "Gold", ColorType::Spot);
+                d.inks.to_process.push("Gold".into());
+            },
+            &["Gold"],
+        ),
+        (
+            "an ink on another plate",
+            &|d| {
+                swatch(d, "Gold", ColorType::Spot);
+                swatch(d, "Bronze", ColorType::Spot);
+                d.inks.aliases.push(("Gold".into(), "Bronze".into()));
+            },
+            &["Gold"],
+        ),
+        ("all spots converted", &|d| d.inks.all_to_process = true, &["Silver", "Gold"]),
+        (
+            "all spots converted, a varnish",
+            &|d| {
+                swatch(d, "Gold", ColorType::Spot);
+                d.inks.set("Gold", |ink| ink.varnish = true);
+                d.inks.all_to_process = true;
+            },
+            &["Silver"],
+        ),
+    ];
+    for (case, setup, named) in cases {
+        let mut d = document(&["Silver".into(), "Gold".into()]);
+        setup(&mut d);
+        let names = named.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+        let expected = (!named.is_empty()).then(|| format!("Placed content keeps its own spot inks ({names}); they aren't converted."));
+        assert_eq!(warning(&d), expected, "{case}");
+    }
+
+    let mut many = document(&(0..11).map(|i| format!("Ink {i:02}")).collect::<Vec<_>>());
+    many.inks.all_to_process = true;
+    let w = warning(&many).unwrap();
+    assert!(w.contains("`Ink 07` and 3 more)") && !w.contains("Ink 08"), "{w}");
+}
+
 /// A fill level is a transparency group of its own inside the object, and the stroke is drawn
 /// outside it at full opacity.
 #[test]
@@ -3500,7 +3582,15 @@ fn text_black_changes_only_visible_text() {
         d.swatches.push(Swatch::color("White", Color::rgb(1.0, 1.0, 1.0)));
         let mut gradient = designcraft_color::Gradient::default();
         gradient.stops[1].color = blue;
-        d.swatches.push(Swatch { name: "Fade".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, overprint: false });
+        d.swatches.push(Swatch {
+            name: "Fade".into(),
+            value: SwatchValue::Gradient { gradient },
+            locked: false,
+            named: true,
+            hidden: false,
+            overprint: false,
+            imported: false,
+        });
         for style in &mut d.styles_mut().paragraph {
             style.chars.fill = Some(swatch.into());
         }

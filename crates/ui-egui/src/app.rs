@@ -25,6 +25,7 @@ pub(crate) mod link_open;
 pub(crate) mod opening;
 mod quit;
 mod screenshot;
+pub(crate) mod swatch_files;
 mod view;
 
 #[cfg(test)]
@@ -400,6 +401,7 @@ impl DesignApp {
         if ctx.current_pass_index() == 0 {
             #[cfg(not(target_arch = "wasm32"))]
             self.take_pending_drops();
+            swatch_files::forget_panel(&ctx);
             // A screen pick takes the keys while it runs: Escape cancels it in its capture windows.
             if !screen_picker::busy(self) {
                 menus::shortcuts(self, &ctx);

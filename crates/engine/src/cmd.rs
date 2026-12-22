@@ -68,6 +68,9 @@ pub mod params;
 mod paste_image;
 mod paste_svg;
 pub(crate) mod paste_swatches;
+mod placed_spots;
+pub use placed_spots::{Formula, formula};
+pub(crate) use placed_spots::{SpotReport, read_spots};
 mod path_type;
 pub(crate) mod paths;
 mod pdflayers;
@@ -105,6 +108,7 @@ pub use print::separation::{
     SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,
 };
 pub use designcraft_pdf::inks::{SIMULATE_NOTE, SIMULATE_NOTE_MORE, simulate_note};
+pub use style::{edit_swatches, swatch_files};
 mod qr;
 pub mod reference;
 mod rulers;
@@ -320,7 +324,9 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(thread::specs());
         v.extend(tabs::specs());
         v.extend(style::specs());
+        v.extend(placed_spots::specs());
         v.extend(style::swatch_list::specs());
+        v.extend(style::swatch_files::specs());
         v.extend(prepress::specs());
         v.extend(settle_only_edits(trapping::specs()));
         v.extend(settle_only_edits(trapping::assign::specs()));
@@ -381,6 +387,12 @@ pub(crate) fn bool_or(p: &Value, key: &str, default: bool) -> bool {
 }
 pub(crate) fn str_param<'a>(p: &'a Value, key: &str) -> Option<&'a str> {
     p.get(key).and_then(Value::as_str)
+}
+/// Parameter `key` of `cmd` as `read` takes it; absent and null are the same. A value `read` doesn't
+/// take is refused: it must be `what`.
+pub(crate) fn typed_param<'a, T>(p: &'a Value, key: &str, cmd: &str, what: &str, read: impl FnOnce(&'a Value) -> Option<T>) -> Result<Option<T>> {
+    let given = p.get(key).filter(|v| !v.is_null());
+    given.map(|v| read(v).ok_or_else(|| bad(cmd, format!("{key} must be {what}")))).transpose()
 }
 /// Plain text from a parameter, with CR LF and lone CR (classic Mac and InDesign line ends) as
 /// `\n`, the paragraph separator, as edit.paste and text import already do. Kept as they were,

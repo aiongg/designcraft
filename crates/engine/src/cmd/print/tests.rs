@@ -830,7 +830,15 @@ fn a_plain_print_is_the_exported_file() {
                 },
             ),
         ] {
-            d.swatches.push(designcraft_color::Swatch { name: name.into(), value, locked: false, named: true, hidden: false, overprint: false });
+            d.swatches.push(designcraft_color::Swatch {
+                name: name.into(),
+                value,
+                locked: false,
+                named: true,
+                hidden: false,
+                overprint: false,
+                imported: false,
+            });
         }
         Ok(Value::Null)
     })

@@ -61,6 +61,10 @@ pub struct Swatch {
     /// [`overprints_by_default`]: it means nothing on a swatch that isn't a spot colour.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub overprint: bool,
+    /// Made from a placed graphic's spot ink. While a graphic with an ink of this name is placed,
+    /// the graphic defines the swatch; without one it is a swatch like any other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
 }
 
 /// How a gradient swatch runs, for its icon and accessible name.
@@ -241,6 +245,7 @@ impl Swatch {
             named: true,
             hidden: false,
             overprint: false,
+            imported: false,
         }
     }
     pub fn cmyk(c: f32, m: f32, y: f32, k: f32) -> Self {
@@ -252,6 +257,7 @@ impl Swatch {
             named: false,
             hidden: false,
             overprint: false,
+            imported: false,
         }
     }
     /// A spot colour, which prints on a plate of its own.
@@ -283,6 +289,11 @@ pub fn value_name(c: Color) -> String {
             format!("R={} G={} B={}", p(r), p(g), p(b))
         }
     }
+}
+
+/// The name of a `tint` (0 to 1) of swatch `base` that was given none: `Brand 40%`.
+pub fn tint_name(base: &str, tint: f32) -> String {
+    format!("{base} {}%", (tint * 100.0).round() + 0.0)
 }
 
 /// Resolve a swatch name + tint into a display colour. `None` for `[None]` or unknown names.
@@ -353,6 +364,45 @@ pub fn resolve_gradient<'a>(swatches: &'a [Swatch], name: &str) -> Option<&'a Gr
     }
 }
 
+/// Why a gradient stop can't take its colour from a swatch ([`stop_color`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StopRefusal {
+    /// No swatch has that name.
+    Missing,
+    /// The swatch is a gradient.
+    Gradient,
+    /// `[None]` and `[Registration]`, or a tint of one.
+    Special,
+    /// A tint whose base is gone.
+    NoColor,
+}
+
+/// The colour a gradient stop on swatch `name` shows: that of a colour, a tint or `[Paper]`.
+pub fn stop_color(swatches: &[Swatch], name: &str) -> Result<Color, StopRefusal> {
+    stop_color_with(&find_in(swatches), name)
+}
+
+/// [`stop_color`] in the list `find` looks in.
+pub fn stop_color_with(find: FindSwatch<'_, '_>, name: &str) -> Result<Color, StopRefusal> {
+    match find(name).ok_or(StopRefusal::Missing)?.color_source(find).map(|s| &s.value) {
+        Some(SwatchValue::Gradient { .. }) => Err(StopRefusal::Gradient),
+        Some(SwatchValue::None | SwatchValue::Registration) => Err(StopRefusal::Special),
+        Some(SwatchValue::Paper { .. } | SwatchValue::Color { .. }) => resolve_with(find, name, 1.0).ok_or(StopRefusal::NoColor),
+        Some(SwatchValue::Tint { .. }) | None => Err(StopRefusal::NoColor),
+    }
+}
+
+/// Whether swatch `name` is `[Paper]` or a tint of it: it shows the paper colour and prints no ink.
+pub fn is_paper(swatches: &[Swatch], name: &str) -> bool {
+    is_paper_with(&find_in(swatches), name)
+}
+
+/// [`is_paper`] in the list `find` looks in.
+pub fn is_paper_with(find: FindSwatch<'_, '_>, name: &str) -> bool {
+    find(name).and_then(|w| w.color_source(find)).is_some_and(|w| matches!(w.value, SwatchValue::Paper { .. }))
+}
+
 /// Tint = ink percentage: CMYK/Gray components scale; RGB and Lab mix towards white.
 pub fn apply_tint(c: Color, tint: f32) -> Color {
     let t = tint.clamp(0.0, 1.0);
@@ -371,7 +421,15 @@ pub fn apply_tint(c: Color, tint: f32) -> Color {
 /// colours (cyan, magenta, yellow, red, green and blue as C=15 M=100 Y=100, C=75 M=5 Y=100 and
 /// C=100 M=90 Y=10).
 pub fn default_swatches() -> Vec<Swatch> {
-    let special = |name: &str, value: SwatchValue| Swatch { name: name.into(), value, locked: true, named: true, hidden: false, overprint: false };
+    let special = |name: &str, value: SwatchValue| Swatch {
+        name: name.into(),
+        value,
+        locked: true,
+        named: true,
+        hidden: false,
+        overprint: false,
+        imported: false,
+    };
     let mut v = vec![
         special(NONE, SwatchValue::None),
         special(REGISTRATION, SwatchValue::Registration),
@@ -435,6 +493,7 @@ mod tests {
             named: true,
             hidden: false,
             overprint: false,
+            imported: false,
         });
         assert_eq!(resolve(&s, NONE, 1.0), None);
         assert_eq!(resolve(&s, PAPER, 1.0), Some(Color::WHITE));
@@ -453,6 +512,7 @@ mod tests {
                 named: true,
                 hidden: false,
                 overprint: false,
+                imported: false,
             },
             Swatch {
                 name: "b".into(),
@@ -461,6 +521,7 @@ mod tests {
                 named: true,
                 hidden: false,
                 overprint: false,
+                imported: false,
             },
         ];
         assert_eq!(resolve(&s, "a", 1.0), None);

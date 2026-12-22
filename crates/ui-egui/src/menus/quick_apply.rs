@@ -533,6 +533,8 @@ const NOT_SEARCHED: &[&str] = &[
     "window.resize",
     "help.app",
     "app.openRecent",
+    // `swatch.create` opens it under the same label.
+    "app.newColorSwatchDialog",
     "app.swatchOptionsDialog",
     "app.deleteSwatchDialog",
     "app.colorGroupOptionsDialog",

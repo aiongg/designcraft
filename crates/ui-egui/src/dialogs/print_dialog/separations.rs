@@ -8,6 +8,8 @@
 //! carry `inks`, `flip`, `negative` and `simulateOverprint` only where they apply, `plateResolution` and
 //! `separationsOutput` always, and `dotShape` unless it is round; Save keeps the inks also where the job leaves them out ([`stored`]).
 
+use std::collections::BTreeSet;
+
 use craft_ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind};
 use craft_ui::runtime::env::Label;
 use designcraft_engine::cmd::{
@@ -228,11 +230,13 @@ fn pick_screening(entries: &mut Vec<Entry>, list: &[Ink], picked: &str) -> Optio
 }
 
 /// Gives the preset `picked`, which stands for every ink, to the inks of placed graphics that joined
-/// `before` in `now` and have no screen of their own. Returns whether there were any.
-fn give_preset(entries: &mut Vec<Entry>, before: &[Ink], now: &[Ink], picked: &str) -> bool {
+/// `before` in `now` and have no screen of their own: those without a swatch, and those whose swatch, one of
+/// `placed`, a graphic defines. Returns whether there were any.
+fn give_preset(entries: &mut Vec<Entry>, before: &[Ink], now: &[Ink], placed: &BTreeSet<String>, picked: &str) -> bool {
     let Some((lpi, _)) = PRINT_SCREEN_PRESETS.into_iter().find(|preset| preset_id(*preset) == picked) else { return false };
     let mut given = false;
-    for ink in now.iter().filter(|ink| ink.kind == "other" && !before.iter().any(|known| known.name == ink.name)) {
+    let of_graphic = |ink: &&Ink| ink.kind == "other" || placed.contains(&ink.name);
+    for ink in now.iter().filter(of_graphic).filter(|ink| !before.iter().any(|known| known.name == ink.name)) {
         let entry = entry_for(entries, ink, now);
         if entry.frequency.trim().is_empty() && entry.angle.trim().is_empty() {
             entry.frequency = lpi.to_string();
@@ -316,6 +320,7 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog, placed: PlacedInks) ->
     let before = d.fields.contains_key(LIST).then(|| list(d));
     d.fields.insert(LIST.into(), listed["inks"].clone());
     let (now, mut own) = (list(d), entries(d.fields.get("inks")));
+    let defined = super::document(app, d)?.doc.placed_spot_swatches();
     if waits && picked != screening_shown(d, &own, &now) {
         if let Some(dpi) = pick_screening(&mut own, &now, &picked) {
             d.fields.insert("plateResolution".into(), json!(dpi));
@@ -325,7 +330,7 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog, placed: PlacedInks) ->
         }
         d.fields.insert("inks".into(), to_json(&own));
     } else if let Some(before) = &before
-        && give_preset(&mut own, before, &now, &picked)
+        && give_preset(&mut own, before, &now, &defined, &picked)
     {
         d.fields.insert("inks".into(), to_json(&own));
     }

@@ -91,6 +91,8 @@ pub struct Unwritten {
     /// have no ink definition to hold them, aliases that a switch leaves unused, and Use Standard Lab
     /// Values For Spots.
     pub ink_settings: usize,
+    /// Spot swatches flagged as varnish: IDML has no place for the flag.
+    pub varnishes: usize,
     /// Words the document's dictionary removes: not written, so they are spelled correctly again
     /// when the package is opened.
     pub removed_words: usize,
@@ -128,6 +130,7 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         color_profiles,
         output_settings: usize::from(output.pdf_export.is_some()) + usize::from(output.print.is_some()),
         ink_settings: unwritten_ink_settings(d) + unwritten_aliases(d) + usize::from(d.inks.use_lab_for_spots),
+        varnishes: varnishes(d),
         removed_words: d.removed_words.len(),
         compose_using: !d.settings.compose_using.is_both(),
         presets: d.presets.0.values().map(Vec::len).sum(),
@@ -181,12 +184,18 @@ pub(crate) fn unwritten_ink_settings(d: &designcraft_doc::Document) -> usize {
         .inks
         .iter()
         .filter(|i| {
-            !designcraft_doc::is_process_ink(&i.name)
+            i.has_plate_settings()
+                && !designcraft_doc::is_process_ink(&i.name)
                 && !d.swatch(&i.name).is_some_and(|s| {
                     matches!(s.value, designcraft_color::swatch::SwatchValue::Color { color_type: designcraft_color::ColorType::Spot, .. })
                 })
         })
         .count()
+}
+
+/// How many spot swatches are varnishes.
+pub(crate) fn varnishes(d: &designcraft_doc::Document) -> usize {
+    d.inks.inks.iter().filter(|i| d.is_varnish(&i.name)).count()
 }
 
 /// The IDML package mimetype (content of the first, stored `mimetype` entry).

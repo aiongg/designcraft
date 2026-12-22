@@ -1194,7 +1194,8 @@ fn dropping_an_ase_file_loads_its_swatches() {
         let r = app.open_dropped(&path.to_string_lossy());
         let _ = std::fs::remove_file(&path);
         assert!(app.ui.dialog.is_none(), "{name}: {:?}", app.ui.dialog.as_ref().map(|d| &d.fields));
-        assert_eq!(r, Ok(json!({"added": 1, "replaced": 0})), "{name}");
+        let r = r.unwrap();
+        assert_eq!((&r["added"], &r["replaced"]), (&json!(1), &json!(0)), "{name}");
         let doc = &app.session.doc().unwrap().doc;
         assert!(doc.swatches.iter().any(|s| s.name == "Dropped Teal"), "{name}");
         assert!(doc.assets.is_empty(), "{name} isn't placed");

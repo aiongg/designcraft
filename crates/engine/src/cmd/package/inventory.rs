@@ -78,10 +78,9 @@ fn look(
         })
         .collect();
     let list = crate::cmd::style::ink_list_json(d);
-    let all = list["allToProcess"] == true;
     let ink = |i: &Value| {
         let process = i["kind"] == "process";
-        json!({"name": i["name"], "kind": if process { "process" } else { "spot" }, "toProcess": !process && (all || i["process"] == true)})
+        json!({"name": i["name"], "kind": if process { "process" } else { "spot" }, "toProcess": !process && i["process"] == true})
     };
     let inks = list["inks"].as_array().map(|inks| inks.iter().map(ink).collect()).unwrap_or_default();
     let issues = full_check_with(d, cache, path, &profile.profile, scope, checks).map_err(|e| e.to_string());

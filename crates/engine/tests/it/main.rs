@@ -30,10 +30,13 @@ mod find_codes;
 mod find_footnotes;
 mod find_objects;
 mod find_scope;
+mod gradient_swatches;
 mod hyperlink_cell_text;
 mod image_color_settings;
 mod insert_pages_bounds;
 mod insert_pages_parent;
+#[cfg(not(target_arch = "wasm32"))]
+mod job_inks;
 #[cfg(not(target_arch = "wasm32"))]
 mod layer_delete_unused;
 #[cfg(not(target_arch = "wasm32"))]
@@ -50,6 +53,8 @@ mod paste_levels;
 mod pdf_backend;
 #[cfg(not(target_arch = "wasm32"))]
 mod pdf_flatten_print_regressions;
+#[cfg(not(target_arch = "wasm32"))]
+mod placed_spots;
 mod preflight_panel;
 mod preflight_profiles;
 mod preflight_resolution;
@@ -73,7 +78,10 @@ mod structure;
 mod style_delete;
 mod style_groups;
 mod style_load_save;
+#[cfg(not(target_arch = "wasm32"))]
+mod swatch_files;
 mod swatch_list;
+mod swatch_tints;
 mod table_layout;
 mod table_rows_columns;
 mod table_style_apply;

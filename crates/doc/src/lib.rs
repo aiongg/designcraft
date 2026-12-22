@@ -39,12 +39,14 @@ pub mod otf;
 pub mod output;
 pub mod page;
 pub mod page_range;
+mod placed_spots;
 pub mod preflight;
 pub mod presets;
 mod printed_parents;
 pub mod ruby;
 pub mod selection;
 mod slice;
+mod spot_sync;
 pub mod stories;
 pub mod story;
 pub mod structure;
@@ -62,7 +64,7 @@ use std::sync::Arc;
 
 pub use anchored::{AnchorPosition, AnchoredObject, OBJECT_MARK};
 pub use asset_data::{AssetData, LinkedSource, SourceKey, Unavailable, WeakAssetData};
-pub use assets::{AssetIndex, PLACEHOLDER_WEIGHT, crossbar, find_same_asset, insert_asset, remap_story_assets, story_asset_refs};
+pub use assets::{AssetIndex, PLACEHOLDER_WEIGHT, crossbar, find_same_asset, insert_asset, learn_spots, remap_story_assets, story_asset_refs};
 pub use attrs::*;
 pub use datamerge::{
     DataField, DataFieldKind, DataMerge, DataSource, Delimiter, DelimiterOrigin, Fingerprint, MergeOptions, Placeholder, PlaceholderAnchor,
@@ -89,14 +91,18 @@ pub use notes::{
 };
 pub use output::{DocOutput, OutputKind, OutputParams, PdfExportOutput, PrintOutput};
 pub use page::*;
+pub use placed_spots::{PlacedSpot, SpotColor};
 pub use selection::*;
+pub use spot_sync::SyncedSpots;
 pub use stories::StoryMap;
 pub use story::*;
 pub use structure::{
     MAX_STRUCTURE_DEPTH, PRESET_TAGS, ParaRole, PresetTag, StructNode, StructRole, XmlContent, XmlElement, pdf_para_role, preset, struct_role,
 };
 pub use styles::*;
-pub use swatch_list::{SwatchDeletion, SwatchList, SwatchMerge, SwatchOrder, SwatchReplacement, repaired_swatches};
+pub use swatch_list::{
+    ColorGroupDeletion, MAX_GROUP_NAME, SwatchDeletion, SwatchList, SwatchMerge, SwatchOrder, SwatchReplacement, repaired_swatches,
+};
 pub use swatch_refs::{AdoptedStyles, AdoptedSwatches, SwatchAdoption, SwatchClash, SwatchSite, SwatchUsage};
 pub use table::*;
 pub use xref::{ANCHOR_MARK, CrossRef, TextAnchor, XREF_MARK, XrefFormat};
@@ -584,17 +590,37 @@ pub struct InkSettings {
     /// Screen frequency in lines per inch; `None` leaves the screen to the output device.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frequency: Option<f32>,
+    /// A clear coating: it keeps its own plate whatever converts spot inks to process, and
+    /// composites of the plates draw it clear. Counts for a spot swatch only
+    /// ([`Document::is_varnish`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub varnish: bool,
 }
 
 impl Default for InkSettings {
     fn default() -> Self {
-        InkSettings { name: String::new(), print: true, neutral_density: None, ink_type: None, trap_sequence: None, angle: None, frequency: None }
+        InkSettings {
+            name: String::new(),
+            print: true,
+            neutral_density: None,
+            ink_type: None,
+            trap_sequence: None,
+            angle: None,
+            frequency: None,
+            varnish: false,
+        }
     }
 }
 
 impl InkSettings {
     fn is_default(&self) -> bool {
         *self == Self::named(&self.name)
+    }
+
+    /// Whether a setting other than varnish differs from the defaults (print, density, type,
+    /// trapping sequence or screen): the settings an ink without a spot swatch can have.
+    pub fn has_plate_settings(&self) -> bool {
+        *self != InkSettings { varnish: self.varnish, ..Self::named(&self.name) }
     }
 }
 
@@ -649,6 +675,11 @@ impl InkManager {
         self.settings(name).is_none_or(|s| s.print)
     }
 
+    /// The names flagged as varnish, in the order of `inks`.
+    fn varnishes(&self) -> impl Iterator<Item = &str> {
+        self.inks.iter().filter(|s| s.varnish).map(|s| s.name.as_str())
+    }
+
     /// Whether output follows the ink aliases: All Spots to Process and Use Ink Aliases turned off both leave them unused.
     pub fn uses_aliases(&self) -> bool {
         !self.all_to_process && !self.disable_aliases
@@ -667,13 +698,14 @@ impl InkManager {
     }
 
     /// Whether `self` and `other` print the same colours: they differ at most in the per-ink settings (print, density,
-    /// type, sequence and screen), which change neither rendering nor composite output.
+    /// type, sequence and screen) other than varnish, which change neither rendering nor composite output.
     pub fn same_output_colors(&self, other: &InkManager) -> bool {
         self.all_to_process == other.all_to_process
             && self.to_process == other.to_process
             && self.aliases == other.aliases
             && self.disable_aliases == other.disable_aliases
             && self.use_lab_for_spots == other.use_lab_for_spots
+            && self.varnishes().eq(other.varnishes())
     }
 }
 
@@ -1204,6 +1236,13 @@ pub struct Asset {
     /// (`designcraft_render::shown_box`); a file that changed since is measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdf_recorded_box: Option<[f64; 4]>,
+    /// The spot inks the file paints with, read when it was placed
+    /// ([`Document::sync_placed_spots`] makes swatches of them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spots: Vec<PlacedSpot>,
+    /// What couldn't be read of its spot inks, for the command that places it to report.
+    #[serde(skip)]
+    pub spot_notes: Vec<String>,
 }
 
 /// An asset's bytes for output ([`Asset::output_bytes`]) and what to tell the user about them.
@@ -2130,6 +2169,26 @@ impl Document {
 
     pub fn swatch(&self, name: &str) -> Option<&Swatch> {
         self.swatches.iter().find(|s| s.name == name)
+    }
+
+    /// The gradient a fill or stroke gets when none is given: white to black, in a print document as inks (no ink to
+    /// 100 % black), so that it separates to the black plate alone.
+    pub fn default_gradient(&self) -> designcraft_color::Gradient {
+        use designcraft_color::{Color, Gradient, GradientStop};
+        let mut gradient = Gradient::default();
+        if self.settings.intent == Intent::Print {
+            gradient.stops = vec![GradientStop::new(0.0, Color::cmyk(0.0, 0.0, 0.0, 0.0)), GradientStop::new(1.0, Color::cmyk(0.0, 0.0, 0.0, 1.0))];
+        }
+        gradient
+    }
+
+    /// `gradient` as the canvas blends it: in a print document its Lab stops as inks, as a print PDF that keeps inks
+    /// prints them. One for sRGB or PDF/A blends them in RGB.
+    pub fn blended_gradient<'a>(&self, gradient: &'a designcraft_color::Gradient) -> std::borrow::Cow<'a, designcraft_color::Gradient> {
+        match self.settings.intent {
+            Intent::Print => gradient.lab_as_inks(&designcraft_color::cms::active()),
+            _ => std::borrow::Cow::Borrowed(gradient),
+        }
     }
 
     /// Resolve a swatch reference to a display colour.

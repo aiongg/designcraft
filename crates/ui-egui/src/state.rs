@@ -596,6 +596,9 @@ pub struct UiState {
     /// The Preflight panel's closed categories, selected issue and page range (session-only).
     #[serde(skip)]
     pub(crate) preflight_list: crate::panels::preflight::PanelState,
+    /// The marker selected on the Gradient panel's ramp, and whether its stop takes the next swatch clicked (session-only).
+    #[serde(skip)]
+    pub gradient_stop: crate::gradient_stop::StopSelection,
     /// Which style groups the style panels show open, by kind and group path; a group not here is open (session-only).
     #[serde(skip)]
     pub style_groups_open: std::collections::HashMap<(designcraft_doc::StyleKind, String), bool>,
@@ -672,6 +675,8 @@ pub struct UiState {
     pub color_panel_mode: String,
     /// The Color panel's sliders move together without Shift.
     pub color_sliders_tandem: bool,
+    /// The Gradient panel shows its Gradient Fill box, Type, Location, Opacity and Angle.
+    pub gradient_panel_options: bool,
     /// Preferences › General › Interface Language: built-in codes are listed in `i18n::LANGUAGES`,
     /// and optional `craft-i18n`-backed codes (such as `"tr"`) are accepted when their catalog is
     /// embedded (`i18n::is_supported_language`).
@@ -942,6 +947,7 @@ impl Default for UiState {
             color_panel_wheel: false,
             color_panel_mode: String::new(),
             color_sliders_tandem: false,
+            gradient_panel_options: true,
             scripts: vec![
                 ("Number the pages".into(), "# A page-number frame at the bottom of the current page.\nframe.create {\"rect\": [288, 740, 324, 760], \"content\": \"text\", \"text\": \"\"}\ntext.select {\"story\": \"$0.story\", \"anchor\": 0, \"focus\": 0}\ntext.insert {\"text\": \"\\ue000\", \"raw\": true}".into()),
                 ("Two-column grid".into(), "# Four text frames in a 2 × 2 grid.\nframe.grid {\"rect\": [36, 36, 576, 756], \"cols\": 2, \"rows\": 2, \"gutter\": 12}".into()),
@@ -958,6 +964,7 @@ impl Default for UiState {
             pages_selection: None,
             lists: Default::default(),
             preflight_list: Default::default(),
+            gradient_stop: Default::default(),
             style_groups_open: Default::default(),
             style_current_shown: Default::default(),
             style_announcement: None,

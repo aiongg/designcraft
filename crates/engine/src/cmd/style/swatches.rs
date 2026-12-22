@@ -1,100 +1,179 @@
-use super::color::check_text_nesting;
+use super::color::{GradientParam, check_text_nesting, gradient_param};
+use super::swatch_list::flag;
+use super::swatch_tint::{self, Source};
 use super::{Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param};
+use crate::EngineError;
+use designcraft_doc::Document;
 
-pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
-    if let Some(g) = p.get("gradient") {
-        return create_gradient_swatch(s, p, g);
+/// Swatches that got another name, from and to, in order.
+pub(super) type Renames = Vec<(String, String)>;
+
+/// Runs `swatch.create`, `swatch.options`, `swatch.load` or `swatch.read` on `d`: a document, or one that holds the swatches new documents start with.
+/// A gradient stop can't take a swatch `from` an open document here: `d` alone doesn't have it.
+pub fn edit_swatches(d: &mut Document, id: &str, p: &Value) -> Result<Value> {
+    let gradient = gradient_param(p, id)?;
+    if gradient.as_ref().is_some_and(GradientParam::names_a_document) {
+        return Err(bad(id, "a stop can't take a swatch `from` another document here"));
     }
-    let c = p.get("color").ok_or_else(|| bad("swatch.create", "missing color (or gradient)"))?;
-    let color = read_color(c).map_err(|e| bad("swatch.create", e))?;
-    let spot = p.get("spot").and_then(Value::as_bool).unwrap_or(false);
-    let name = str_param(p, "name").map(str::to_string).unwrap_or_else(|| value_name(color));
-    s.edit(|d, _| {
-        let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
-        d.swatches.push(Swatch {
-            name: name.clone(),
-            value: SwatchValue::Color {
-                color,
-                color_type: if spot { designcraft_color::ColorType::Spot } else { designcraft_color::ColorType::Process },
-            },
-            locked: false,
-            named: true,
-            hidden: false,
-            overprint: false,
-        });
-        Ok(json!({"name": name}))
-    })
+    edit_in(d, id, p, gradient.as_ref()).map(|(done, _)| done)
 }
 
-/// `swatch.create {gradient}`: a named gradient swatch. Stops take a colour swatch by name (as a
-/// swatch dragged onto the Gradient panel's stop) or a colour.
-fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value> {
-    use designcraft_color::{Gradient, GradientKind, GradientStop};
-    const ID: &str = "swatch.create";
-    let kind = match g.get("kind").and_then(Value::as_str) {
-        None | Some("linear") => GradientKind::Linear,
-        Some("radial") => GradientKind::Radial,
-        Some(k) => return Err(bad(ID, format!("unknown gradient kind {k}"))),
-    };
-    let doc = &s.doc()?.doc;
-    let mut stops = Vec::new();
-    for st in g.get("stops").and_then(Value::as_array).ok_or_else(|| bad(ID, "a gradient needs stops"))? {
-        // The stop keeps the swatch, so print export writes it in that swatch's inks.
-        let (color, swatch) = match (st.get("swatch").and_then(Value::as_str), st.get("color")) {
-            (Some(n), _) => match doc.swatch(n).map(|w| &w.value) {
-                Some(SwatchValue::Gradient { .. }) => return Err(bad(ID, format!("`{n}` is a gradient; a stop takes a colour"))),
-                Some(_) => (doc.resolve_color(n, 1.0).ok_or_else(|| bad(ID, format!("`{n}` has no color")))?, Some(n.to_string())),
-                None => return Err(bad(ID, format!("no swatch named `{n}`"))),
-            },
-            (None, Some(c)) => (read_color(c).map_err(|e| bad(ID, format!("a stop has a {e}")))?, None),
-            (None, None) => return Err(bad(ID, "a stop needs a swatch or a color")),
-        };
-        let pct = |k: &str, d: f64| st.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(d).clamp(0.0, 100.0) as f32 / 100.0;
-        stops.push(GradientStop {
-            offset: pct("location", 0.0),
-            color,
-            opacity: pct("opacity", 100.0),
-            midpoint: pct("midpoint", 50.0).clamp(0.13, 0.87),
-            swatch,
-        });
+/// `gradient`: the one in `p`, on swatches of `d`.
+fn edit_in(d: &mut Document, id: &str, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
+    match id {
+        "swatch.create" => create_in(d, p, gradient),
+        "swatch.options" => options_in(d, p, gradient),
+        "swatch.load" => Ok((super::swatch_files::load_into(d, p)?, Vec::new())),
+        "swatch.read" => Ok((super::swatch_files::read_for(d, p)?, Vec::new())),
+        _ => Err(EngineError::UnknownCommand(id.to_string())),
     }
-    if stops.len() < 2 {
-        return Err(bad(ID, "a gradient needs at least two stops"));
+}
+
+/// [`edit_in`] on the active document, which gets the swatches the gradient's stops name `from` another one.
+fn edit_active(s: &mut Session, id: &str, p: &Value) -> Result<Value> {
+    let mut gradient = gradient_param(p, id)?;
+    let mut next = (*s.doc()?.doc).clone();
+    if let Some(g) = &mut gradient {
+        g.bring(s, &mut next, id, &mut super::Brought::new())?;
     }
-    let mut gradient = Gradient { kind, stops };
-    gradient.sort();
-    let name = str_param(p, "name").unwrap_or("New Gradient Swatch").to_string();
+    let (done, renames) = edit_in(&mut next, id, p, gradient.as_ref())?;
     s.edit(|d, _| {
-        let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
-        d.swatches.push(Swatch {
-            name: name.clone(),
-            value: SwatchValue::Gradient { gradient },
-            locked: false,
-            named: true,
-            hidden: false,
-            overprint: false,
-        });
-        Ok(json!({"name": name}))
-    })
+        *d = next;
+        Ok(())
+    })?;
+    follow_typing(s, &renames);
+    Ok(done)
+}
+
+/// Makes what is typed next follow `renames`.
+pub(super) fn follow_typing(s: &mut Session, renames: &[(String, String)]) {
+    for (from, to) in renames {
+        crate::cmd::text::rename_typing_swatch(s, from, to);
+    }
+}
+
+/// Whether param `key` is given and not null.
+fn given(p: &Value, key: &str) -> bool {
+    p.get(key).is_some_and(|v| !v.is_null())
+}
+
+/// The text param `key`; one that isn't text is refused, not left out.
+pub(super) fn text_param<'a>(id: &str, p: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_str().map(Some).ok_or_else(|| bad(id, format!("{key} must be text"))),
+    }
+}
+
+/// The true or false param `key`, when given.
+fn switch_param(id: &str, p: &Value, key: &str) -> Result<Option<bool>> {
+    if given(p, key) { flag(id, p, key).map(Some) } else { Ok(None) }
+}
+
+pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
+    let made = edit_active(s, "swatch.create", p)?;
+    if given(p, "base") {
+        s.step_label = Some("New Tint Swatch");
+    }
+    Ok(made)
+}
+
+/// An unnamed colour, which the Swatches panel doesn't list, gives up `name` to a listed swatch and gets a numbered one.
+pub(super) fn free_name(d: &mut Document, id: &str, name: &str) -> Result<Renames> {
+    if d.swatch(name).is_none_or(|w| !w.hidden) {
+        return Ok(Vec::new());
+    }
+    check_text_nesting(d, id)?;
+    let other = Styles::unique_name(|n| d.swatch(n).is_some(), name);
+    if let Some(w) = d.swatches.iter_mut().find(|w| w.name == name) {
+        w.name.clone_from(&other);
+    }
+    d.rename_swatch_refs(name, &other);
+    Ok(vec![(name.to_string(), other)])
+}
+
+/// Whether the Swatches panel lists a swatch named `name`: one it doesn't list gives the name up.
+pub(super) fn is_listed(d: &Document, name: &str) -> bool {
+    d.swatch(name).is_some_and(|w| !w.hidden)
+}
+
+/// Makes what `w` is made from follow `renames`.
+fn follow(w: &mut Swatch, renames: &[(String, String)]) {
+    w.map_references(&mut |v| {
+        if let Some((_, to)) = renames.iter().find(|(from, _)| from == v) {
+            v.clone_from(to);
+        }
+    });
+}
+
+fn create_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
+    const ID: &str = "swatch.create";
+    if given(p, "base") || given(p, "tint") {
+        return swatch_tint::create(d, p);
+    }
+    if let Some(g) = gradient {
+        return create_gradient_swatch(d, p, g);
+    }
+    let c = p.get("color").ok_or_else(|| bad(ID, "missing color (or gradient, or base and tint)"))?;
+    let color = read_color(c).map_err(|e| bad(ID, e))?;
+    let spot = flag(ID, p, "spot")?;
+    let with_value = flag(ID, p, "nameWithValue")?;
+    let wanted = text_param(ID, p, "name")?.filter(|_| !with_value).map_or_else(|| value_name(color), str::to_string);
+    let renames = free_name(d, ID, &wanted)?;
+    let name = Styles::unique_name(|n| d.swatch(n).is_some(), &wanted);
+    d.swatches.push(Swatch {
+        name: name.clone(),
+        value: SwatchValue::Color {
+            color,
+            color_type: if spot { designcraft_color::ColorType::Spot } else { designcraft_color::ColorType::Process },
+        },
+        locked: false,
+        // A numbered name isn't the colour's values.
+        named: !with_value || name != wanted,
+        hidden: false,
+        overprint: false,
+        imported: false,
+    });
+    Ok((json!({"name": name}), renames))
+}
+
+/// `swatch.create {gradient}`: a named gradient swatch.
+fn create_gradient_swatch(d: &mut Document, p: &Value, g: &GradientParam<'_>) -> Result<(Value, Renames)> {
+    const ID: &str = "swatch.create";
+    let gradient = g.made(d, ID)?;
+    let wanted = text_param(ID, p, "name")?.unwrap_or("New Gradient Swatch");
+    let renames = free_name(d, ID, wanted)?;
+    let name = Styles::unique_name(|n| d.swatch(n).is_some(), wanted);
+    let mut made = Swatch {
+        name: name.clone(),
+        value: SwatchValue::Gradient { gradient },
+        locked: false,
+        named: true,
+        hidden: false,
+        overprint: false,
+        imported: false,
+    };
+    // A stop may be on the unnamed colour that gave up the name.
+    follow(&mut made, &renames);
+    d.swatches.push(made);
+    Ok((json!({"name": name}), renames))
 }
 
 /// `swatch.new`: InDesign's New Swatch. An unnamed colour or gradient (the selection's, or
 /// `swatch`) is added to the swatches under a name, and stays applied; a named swatch is
-/// duplicated (`swatch.duplicate`).
+/// duplicated (`swatch.duplicate`). A colour below full tint becomes a tint swatch, applied where
+/// that tint was.
 pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.new";
+    let source = Source::read(s, p, ID)?;
     let st = s.doc()?;
-    let name = match str_param(p, "swatch") {
-        Some(n) => n.to_string(),
-        None => {
-            let Some(id) = st.selection.items.first().copied() else {
-                // Nothing selected: a new colour swatch.
-                return create_swatch(s, &json!({"color": {"c": 0, "m": 50, "y": 100, "k": 0}}));
-            };
-            let it = st.doc.item(id).ok_or_else(|| bad(ID, "no such item"))?;
-            if str_param(p, "target") == Some("stroke") { it.stroke.swatch.clone() } else { it.fill.swatch.clone() }
-        }
-    };
+    if source.makes_tint(&st.doc) {
+        return source.make_tint(s, ID, None);
+    }
+    if str_param(p, "swatch").is_none() && source.is_new_object() {
+        return create_swatch(s, &json!({"color": {"c": 0, "m": 50, "y": 100, "k": 0}}));
+    }
+    let name = source.swatch;
     let w = st.doc.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch named `{name}`")))?;
     if matches!(w.value, SwatchValue::None | SwatchValue::Registration) {
         return Err(bad(ID, format!("`{name}` can't be made a new swatch")));
@@ -102,10 +181,10 @@ pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     if w.hidden {
         // An unnamed gradient takes InDesign's "New Gradient Swatch"; an unnamed colour its values.
         let new = match w.value {
-            SwatchValue::Gradient { .. } => Styles::unique_name(|n| st.doc.swatch(n).is_some(), "New Gradient Swatch"),
+            SwatchValue::Gradient { .. } => Styles::unique_name(|n| is_listed(&st.doc, n), "New Gradient Swatch"),
             _ => name.clone(),
         };
-        return add_to_swatches(s, &json!({"swatch": name, "name": new}));
+        return list_swatch(s, ID, &name, Some(&new));
     }
     let mut made = super::swatch_list::duplicate(s, &json!({"names": [name]}))?;
     made["name"] = made["names"][0].clone();
@@ -180,243 +259,204 @@ pub(super) fn value_name(color: designcraft_color::Color) -> String {
     designcraft_color::swatch::value_name(color)
 }
 
-pub(super) fn load_swatches(s: &mut Session, p: &Value) -> Result<Value> {
-    let bytes = match (str_param(p, "path"), str_param(p, "base64")) {
-        (_, Some(b)) => crate::cmd::file::base64_decode(b),
-        (Some(path), None) => crate::io::read_file(path).map_err(|e| bad("swatch.load", e))?,
-        _ => return Err(bad("swatch.load", "give `path` or `base64`")),
-    };
-    let incoming = designcraft_color::ase::read(&bytes).map_err(|e| bad("swatch.load", e.to_string()))?;
-    let replace = p.get("replace").and_then(Value::as_bool).unwrap_or(false);
-    s.edit(|d, _| {
-        // The position of the first swatch with each name, kept up to date as the file's colors are added.
-        let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for (i, x) in d.swatches.iter().enumerate() {
-            at.entry(x.name.clone()).or_insert(i);
-        }
-        let mut names = FileNames::default();
-        let (mut added, mut replaced) = (0, 0);
-        for mut w in incoming {
-            // An unnamed color is named by its value, and a name the file already gave gets a number.
-            if w.name.is_empty()
-                && let SwatchValue::Color { color, .. } = w.value
-            {
-                w.name = value_name(color);
-                w.named = false;
-            }
-            w.name = names.unique(std::mem::take(&mut w.name));
-            match at.get(&w.name).and_then(|&i| d.swatches.get_mut(i)) {
-                Some(x) if x.locked => {}
-                Some(x) => {
-                    if replace {
-                        x.value = w.value;
-                        x.overprint &= x.is_spot();
-                        x.hidden = false;
-                        replaced += 1;
-                    }
-                }
-                None => {
-                    at.insert(w.name.clone(), d.swatches.len());
-                    d.swatches.push(w);
-                    added += 1;
-                }
-            }
-        }
-        Ok(json!({"added": added, "replaced": replaced}))
-    })
-}
-
-/// The swatch names one `.ase` file has given. A name already given gets the first free number
-/// ("Red 2"), as [`Styles::unique_name`] numbers names.
-#[derive(Default)]
-struct FileNames {
-    taken: std::collections::HashSet<String>,
-    /// The last number tried for each repeated name.
-    last: std::collections::HashMap<String, usize>,
-}
-
-impl FileNames {
-    fn unique(&mut self, base: String) -> String {
-        if self.taken.insert(base.clone()) {
-            return base;
-        }
-        // Each pass tries the next number, and only finitely many names are taken.
-        let n = self.last.entry(base.clone()).or_insert(1);
-        loop {
-            *n += 1;
-            let name = format!("{base} {n}");
-            if self.taken.insert(name.clone()) {
-                return name;
-            }
-        }
-    }
-}
-
-pub(super) fn save_swatches(s: &mut Session, p: &Value) -> Result<Value> {
-    let d = &s.doc()?.doc;
-    let names: Option<Vec<String>> =
-        p.get("names").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
-    let chosen: Vec<Swatch> = d.swatches.iter().filter(|w| names.as_ref().is_none_or(|n| n.contains(&w.name))).cloned().collect();
-    let bytes = designcraft_color::ase::write(&chosen);
-    match str_param(p, "path") {
-        Some(path) => {
-            crate::io::write_file(path, &bytes).map_err(|e| bad("swatch.save", e))?;
-            Ok(json!({"path": path, "bytes": bytes.len()}))
-        }
-        None => Ok(json!({"base64": crate::cmd::file::base64_encode(&bytes)})),
-    }
-}
-
 pub(super) fn add_to_swatches(s: &mut Session, p: &Value) -> Result<Value> {
-    let st = s.doc()?;
-    let name = match str_param(p, "swatch") {
-        Some(n) => n.to_string(),
-        None => {
-            let id = st.selection.items.first().copied().ok_or_else(|| bad("swatch.addToSwatches", "select an object or give `swatch`"))?;
-            let it = st.doc.item(id).ok_or_else(|| bad("swatch.addToSwatches", "no such item"))?;
-            if str_param(p, "target") == Some("stroke") { it.stroke.swatch.clone() } else { it.fill.swatch.clone() }
-        }
+    const ID: &str = "swatch.addToSwatches";
+    let with_tint = match p.get("withTint") {
+        None | Some(Value::Null) => true,
+        Some(v) => v.as_bool().ok_or_else(|| bad(ID, "withTint must be true or false"))?,
     };
-    let rename = str_param(p, "name").map(str::to_string);
-    let result = s.edit(|d, _| {
-        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(|| bad("swatch.addToSwatches", format!("no swatch `{name}`")))?;
+    let source = Source::read(s, p, ID)?;
+    let name = text_param(ID, p, "name")?;
+    if with_tint && source.makes_tint(&s.doc()?.doc) {
+        return source.make_tint(s, ID, name);
+    }
+    if str_param(p, "swatch").is_none() && source.is_new_object() {
+        return Err(bad(ID, "select an object or give `swatch`"));
+    }
+    list_swatch(s, ID, &source.swatch, name)
+}
+
+/// Lists swatch `name`, under the name `rename` when given; every use follows a rename.
+pub(super) fn list_swatch(s: &mut Session, id: &str, name: &str, rename: Option<&str>) -> Result<Value> {
+    let missing = || bad(id, format!("no swatch `{name}`"));
+    let (result, renames) = s.edit(|d, _| {
+        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(missing)?;
         if w.locked {
-            return Err(bad("swatch.addToSwatches", "special swatches are already listed"));
+            return Err(bad(id, "special swatches are already listed"));
         }
         w.hidden = false;
-        let Some(new) = rename.filter(|n| *n != name) else { return Ok(json!({"name": name})) };
-        if d.swatches.iter().any(|w| w.name == new) {
-            return Err(bad("swatch.addToSwatches", format!("a swatch named `{new}` exists")));
+        let Some(new) = rename.filter(|n| *n != name) else { return Ok((json!({"name": name}), Vec::new())) };
+        if d.placed_spot_swatches().contains(name) {
+            return Err(from_graphic(id, name));
         }
-        check_text_nesting(d, "swatch.addToSwatches")?;
-        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(|| bad("swatch.addToSwatches", format!("no swatch `{name}`")))?;
-        w.name = new.clone();
+        if is_listed(d, new) {
+            return Err(bad(id, format!("a swatch named `{new}` exists")));
+        }
+        check_text_nesting(d, id)?;
+        let mut renames = free_name(d, id, new)?;
+        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(missing)?;
+        w.name = new.to_string();
         w.named = true;
-        d.rename_swatch_refs(&name, &new);
-        Ok(json!({"name": new}))
+        w.imported = false;
+        d.rename_swatch_refs(name, new);
+        renames.push((name.to_string(), new.to_string()));
+        Ok((json!({"name": new}), renames))
     })?;
-    if let Some(new) = result.get("name").and_then(Value::as_str) {
-        crate::cmd::text::rename_typing_swatch(s, &name, new);
-    }
+    follow_typing(s, &renames);
     Ok(result)
 }
 
 /// Swatch Options: rename, Name with Color Value, colour type and value, a tint swatch's tint
-/// and base — one undo step. Every use of the swatch follows a rename.
+/// and base, a gradient swatch's type and stops — one undo step. Every use of the swatch follows a rename.
 pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
+    edit_active(s, "swatch.options", p)
+}
+
+/// Refuses to redefine swatch `name`, which a placed graphic defines.
+fn from_graphic(id: &str, name: &str) -> EngineError {
+    bad(id, format!("`{name}` comes from a placed graphic; only its type, varnish and overprint settings can be changed. Remove the graphic to edit it."))
+}
+
+fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
     const ID: &str = "swatch.options";
-    let name = str_param(p, "name").ok_or_else(|| bad(ID, "missing name"))?.to_string();
-    let to = str_param(p, "to").map(|n| n.trim().to_string());
-    let with_value = p.get("nameWithValue").and_then(Value::as_bool);
+    let name = text_param(ID, p, "name")?.ok_or_else(|| bad(ID, "missing name"))?.to_string();
+    let to = text_param(ID, p, "to")?.map(|n| n.trim().to_string());
+    let with_value = switch_param(ID, p, "nameWithValue")?;
     let color = match p.get("color") {
         Some(c) => Some(read_color(c).map_err(|e| bad(ID, e))?),
         None => None,
     };
-    let spot = p.get("spot").and_then(Value::as_bool);
+    let spot = switch_param(ID, p, "spot")?;
+    let varnish = match p.get("varnish") {
+        None => None,
+        Some(Value::Bool(v)) => Some(*v),
+        Some(_) => return Err(bad(ID, "`varnish`: true or false")),
+    };
     let tint = match p.get("tint") {
         Some(v) => Some(v.as_f64().filter(|t| t.is_finite() && (0.0..=1.0).contains(t)).ok_or_else(|| bad(ID, "tint is 0–1"))? as f32),
         None => None,
     };
-    let base = str_param(p, "base").map(str::to_string);
-    let overprint = match p.get("overprint") {
-        Some(v) => Some(v.as_bool().ok_or_else(|| bad(ID, "`overprint` must be true or false"))?),
-        None => None,
-    };
-    let result = s.edit(|d, _| {
-        let w = d.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
-        let mut w2 = w.clone();
-        if w.locked {
-            if to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true) {
-                return Err(bad(ID, format!("`{name}` can't be renamed")));
-            }
-            match (&mut w2.value, color) {
-                (_, None) => {}
-                (SwatchValue::Paper { color: c }, Some(new)) => *c = new,
-                _ => return Err(bad(ID, format!("`{name}` can't be edited"))),
-            }
-            if spot.is_some() || tint.is_some() || base.is_some() {
-                return Err(bad(ID, format!("`{name}` can't be edited")));
-            }
-        } else {
-            match &mut w2.value {
-                SwatchValue::Color { color: c, color_type } => {
-                    if let Some(new) = color {
-                        *c = new;
-                    }
-                    if let Some(sp) = spot {
-                        *color_type = if sp { designcraft_color::ColorType::Spot } else { designcraft_color::ColorType::Process };
-                    }
-                    if tint.is_some() || base.is_some() {
-                        return Err(bad(ID, "only tint swatches have a tint"));
-                    }
-                }
-                SwatchValue::Tint { base: b, tint: t } => {
-                    if color.is_some() || spot.is_some() {
-                        return Err(bad(ID, "a tint swatch takes its colour from its base"));
-                    }
-                    if let Some(v) = tint {
-                        *t = v;
-                    }
-                    if let Some(nb) = &base {
-                        if !d.swatch(nb).is_some_and(|x| matches!(x.value, SwatchValue::Color { .. })) || *nb == name {
-                            return Err(bad(ID, format!("`{nb}` isn't a color swatch")));
-                        }
-                        *b = nb.clone();
-                    }
-                }
-                _ => {
-                    if color.is_some() || spot.is_some() || tint.is_some() || base.is_some() {
-                        return Err(bad(ID, format!("`{name}` only takes a name here")));
-                    }
-                }
-            }
-            // A colour that turns into a process one doesn't keep the setting for a later spot.
-            w2.overprint = w2.is_spot() && overprint.unwrap_or(w.overprint);
-            // Name with Color Value: the name is the colour's values and tracks later edits.
-            let auto = with_value.unwrap_or(!w.named && to.as_ref().is_none_or(|t| *t == name));
-            let derived = match (&w2.value, auto) {
-                (SwatchValue::Color { color, .. }, true) => Some(value_name(*color)),
-                _ => None,
-            };
-            match derived {
-                Some(n) => {
-                    w2.name = n;
-                    w2.named = false;
-                }
-                None => {
-                    if let Some(t) = &to {
-                        if t.is_empty() {
-                            return Err(bad(ID, "a swatch needs a name"));
-                        }
-                        w2.name = t.clone();
-                    }
-                    if with_value == Some(false) || w2.name != name {
-                        w2.named = true;
-                    }
-                }
-            }
-            if w2.name != name && d.swatch(&w2.name).is_some() {
-                return Err(bad(ID, format!("a swatch named `{}` exists", w2.name)));
-            }
-        }
-        if overprint.is_some() && !w2.is_spot() {
-            return Err(bad(ID, "Overprint default is for spot colors"));
-        }
-        let new = w2.name.clone();
-        if new != name {
-            check_text_nesting(d, ID)?;
-        }
-        let slot = d.swatches.iter_mut().find(|x| x.name == name).ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
-        *slot = w2;
-        d.rename_swatch_refs(&name, &new);
-        d.refresh_gradient_stops();
-        let overprint = d.swatch(&new).is_some_and(|w| w.overprint);
-        Ok(json!({"name": new, "overprint": overprint}))
-    })?;
-    if let Some(new) = result.get("name").and_then(Value::as_str) {
-        crate::cmd::text::rename_typing_swatch(s, &name, new);
+    let base = text_param(ID, p, "base")?.map(str::to_string);
+    let overprint = switch_param(ID, p, "overprint")?;
+    let w = d.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
+    let renamed = to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true);
+    if (renamed || color.is_some() || tint.is_some() || base.is_some() || gradient.is_some())
+        && w.imported
+        && d.placed_spot_swatches().contains(&name)
+    {
+        return Err(from_graphic(ID, &name));
     }
-    Ok(result)
+    let mut w2 = w.clone();
+    let mut renames = Vec::new();
+    if let Some(g) = gradient {
+        let SwatchValue::Gradient { gradient: cur } = &w.value else {
+            return Err(bad(ID, format!("`{name}` isn't a gradient")));
+        };
+        w2.value = SwatchValue::Gradient { gradient: g.edited(d, ID, cur)? };
+    }
+    if w.locked {
+        if to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true) {
+            return Err(bad(ID, format!("`{name}` can't be renamed")));
+        }
+        match (&mut w2.value, color) {
+            (_, None) => {}
+            (SwatchValue::Paper { color: c }, Some(new)) => *c = new,
+            _ => return Err(bad(ID, format!("`{name}` can't be edited"))),
+        }
+        if spot.is_some() || tint.is_some() || base.is_some() {
+            return Err(bad(ID, format!("`{name}` can't be edited")));
+        }
+    } else {
+        match &mut w2.value {
+            SwatchValue::Color { color: c, color_type } => {
+                if let Some(new) = color {
+                    *c = new;
+                }
+                if let Some(sp) = spot {
+                    *color_type = if sp { designcraft_color::ColorType::Spot } else { designcraft_color::ColorType::Process };
+                }
+                if tint.is_some() || base.is_some() {
+                    return Err(bad(ID, "only tint swatches have a tint"));
+                }
+            }
+            SwatchValue::Tint { base: b, tint: t } => {
+                if color.is_some() || spot.is_some() {
+                    return Err(bad(ID, "a tint swatch takes its colour from its base"));
+                }
+                if let Some(v) = tint {
+                    *t = v;
+                }
+                if let Some(nb) = &base {
+                    if !d.swatch(nb).is_some_and(|x| matches!(x.value, SwatchValue::Color { .. })) || *nb == name {
+                        return Err(bad(ID, format!("`{nb}` isn't a color swatch")));
+                    }
+                    *b = nb.clone();
+                }
+            }
+            _ => {
+                if color.is_some() || spot.is_some() || tint.is_some() || base.is_some() {
+                    return Err(bad(ID, format!("`{name}` only takes a name here")));
+                }
+            }
+        }
+        // A colour that turns into a process one doesn't keep the setting for a later spot.
+        w2.overprint = w2.is_spot() && overprint.unwrap_or(w.overprint);
+        // Name with Color Value: the name is the colour's values and tracks later edits.
+        let auto = with_value.unwrap_or(!w.named && to.as_ref().is_none_or(|t| *t == name));
+        let derived = match (&w2.value, auto) {
+            (SwatchValue::Color { color, .. }, true) => Some(value_name(*color)),
+            _ => None,
+        };
+        match derived {
+            Some(n) => {
+                w2.name = n;
+                w2.named = false;
+            }
+            None => {
+                if let Some(t) = &to {
+                    if t.is_empty() {
+                        return Err(bad(ID, "a swatch needs a name"));
+                    }
+                    w2.name = t.clone();
+                }
+                if with_value == Some(false) || w2.name != name {
+                    w2.named = true;
+                }
+            }
+        }
+        if w2.name != name {
+            renames = free_name(d, ID, &w2.name)?;
+            follow(&mut w2, &renames);
+        }
+        if w2.name != name && d.swatch(&w2.name).is_some() {
+            return Err(bad(ID, format!("a swatch named `{}` exists", w2.name)));
+        }
+    }
+    if overprint.is_some() && !w2.is_spot() {
+        return Err(bad(ID, "Overprint default is for spot colors"));
+    }
+    // Overprinting is no part of what a graphic defines.
+    if (Swatch { overprint: w.overprint, ..w2.clone() }) != w {
+        w2.imported = false;
+    }
+    let new = w2.name.clone();
+    if new != name {
+        check_text_nesting(d, ID)?;
+    }
+    let left_spot = super::is_spot_swatch(&w) && !super::is_spot_swatch(&w2);
+    let slot = d.swatches.iter_mut().find(|x| x.name == name).ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
+    *slot = w2;
+    d.rename_swatch_refs(&name, &new);
+    if let Some(on) = varnish {
+        super::set_varnish(d, ID, &new, on)?;
+    } else if left_spot && !designcraft_doc::is_process_ink(&new) {
+        // Only a spot ink is a varnish: made spot again, it starts without the flag.
+        d.inks.set(&new, |s| s.varnish = false);
+    }
+    d.refresh_gradient_stops();
+    renames.push((name, new.clone()));
+    let overprint = d.swatch(&new).is_some_and(|w| w.overprint);
+    Ok((json!({"name": new, "overprint": overprint}), renames))
 }
 
 #[cfg(test)]
@@ -567,6 +607,7 @@ mod swatch_options_tests {
                 named: true,
                 hidden: false,
                 overprint: false,
+                imported: false,
             });
             let st = d.styles_mut();
             if let Some(p) = st.para_mut(designcraft_doc::BASIC_PARAGRAPH) {

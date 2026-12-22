@@ -16,11 +16,13 @@ use designcraft_color::Color;
 use egui::Ui;
 use serde_json::json;
 
-use super::shared::{GRAD_SEL, RampSel, color_json, set_stop_color, stops_json};
 use crate::DesignApp;
 use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, color_bar, mode_select, screen_color};
+use crate::gradient_stop::{RampSel, Target, color_stop, stops_json, track};
 use crate::i18n::tr;
 use crate::widgets::fill_stroke::FillStrokeProxy;
+use crate::widgets::gradient_edit::Mark;
+use crate::widgets::stop_color::StopPaint;
 
 /// The colour models of the Color panel, as its mode combo and its menu list them.
 const MODES: [EntryMode; 4] = [EntryMode::Cmyk, EntryMode::Rgb, EntryMode::Hsb, EntryMode::Lab];
@@ -45,7 +47,7 @@ pub(crate) fn set_mode(app: &mut DesignApp, mode: Option<&str>) -> Result<serde_
 
 /// What the panel's edits colour now: the document, what is selected in it, fill or stroke, text or container, the edges
 /// chosen for a cell stroke, and the gradient's stop.
-fn edit_target(app: &DesignApp, stroke: bool, stop: Option<usize>) -> egui::Id {
+fn edit_target(app: &DesignApp, stroke: bool, stop: Option<Mark>) -> egui::Id {
     let selected = app.session.active().map(|st| {
         let s = &st.selection;
         (st.uid, st.identity_epoch, format!("{:?}", (&s.items, s.content, &s.text, &s.cells, &s.anchored)))
@@ -78,15 +80,19 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
         let boxes = proxy.show(ui);
         let affects = crate::panels::affect_buttons(app, ui, "color-affects");
         Text::new(name.clone()).shade(Shade::Faint).elide(Elide::End).sizing(Sizing::FillWidth).show(ui);
-        (boxes, affects, panel_menu(app, ui))
+        (boxes, affects, panel_menu(app, ui, can_add(&doc, &name, if stroke { stroke_tint } else { fill_tint })))
     });
     let (boxes, affects, menu) = shown.inner.unwrap_or_default();
     boxes.run(app);
     if let Some(on) = affects {
         let _ = app.run("app.formattingAffectsText", json!({"on": on}));
     }
-    if let Some((id, params)) = menu {
-        let _ = app.run(id, params);
+    match menu {
+        Some(MenuChoice::Run(id, params)) => {
+            let _ = app.run(id, params);
+        }
+        Some(MenuChoice::Add) => add_to_swatches(app, &name, stroke),
+        None => {}
     }
     // The box clicked this pass is the one edited from here on.
     let stroke = app.ui.stroke_front;
@@ -153,14 +159,36 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
     let out = ColorEntry { color: c, mode: panel_mode(app), options, target: edited, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
     take(app, ui, out, stroke, |app, c| apply_color(app, json!(c), target));
     spectrum_or_wheel(app, ui, stroke, Some(c));
-    let unnamed = sw.as_ref().is_some_and(|w| w.hidden);
-    if Button::new(tr(&lang, "Add to Swatches").to_owned()).id_salt("add-to-swatches").enabled(unnamed).show(ui).clicked() {
-        let _ = app.run("swatch.addToSwatches", json!({"swatch": name, "target": target}));
+    let addable = can_add(&doc, &name, if stroke { stroke_tint } else { fill_tint });
+    if Button::new(tr(&lang, "Add to Swatches").to_owned()).id_salt("add-to-swatches").enabled(addable).show(ui).clicked() {
+        add_to_swatches(app, &name, stroke);
     }
 }
 
-/// The panel menu: the colour models and Move Sliders in Tandem; the command of the row that ran.
-fn panel_menu(app: &DesignApp, ui: &mut Ui) -> Option<(&'static str, serde_json::Value)> {
+/// Whether Add to Swatches makes something of swatch `name` at `tint`: an unnamed colour becomes a swatch, a colour or
+/// tint swatch below 100 % a tint swatch.
+fn can_add(doc: &designcraft_doc::Document, name: &str, tint: f32) -> bool {
+    use designcraft_color::SwatchKind;
+    doc.swatch(name).is_some_and(|w| {
+        w.hidden || tint < super::list::FULL_TINT && matches!(w.kind(), SwatchKind::Process | SwatchKind::Spot | SwatchKind::Black | SwatchKind::Tint)
+    })
+}
+
+fn add_to_swatches(app: &mut DesignApp, name: &str, stroke: bool) {
+    let Ok(mut params) = crate::panels::paint_params(app, stroke) else { return };
+    params["swatch"] = json!(name);
+    super::menu::execute(app, "swatch.addToSwatches", params);
+}
+
+/// What a row of the panel menu asks for.
+enum MenuChoice {
+    Run(&'static str, serde_json::Value),
+    Add,
+}
+
+/// The panel menu: the colour models, Move Sliders in Tandem and Add to Swatches, on when `addable`; what the row that
+/// ran asks for.
+fn panel_menu(app: &DesignApp, ui: &mut Ui, addable: bool) -> Option<MenuChoice> {
     let lang = &app.ui.language;
     let (mode, tandem) = (panel_mode(app), app.ui.color_sliders_tandem);
     let name = tr(lang, "Color").to_owned();
@@ -174,12 +202,16 @@ fn panel_menu(app: &DesignApp, ui: &mut Ui) -> Option<(&'static str, serde_json:
         let mut ran = None;
         for m in MODES {
             if MenuItem::new(tr(lang, m.name()).to_owned()).id_salt(m.id()).radio_mark(m == mode).show(ui).ran {
-                ran = Some(("app.colorEntryMode", json!({"mode": m.id()})));
+                ran = Some(MenuChoice::Run("app.colorEntryMode", json!({"mode": m.id()})));
             }
         }
         Divider::horizontal().show(ui);
         if MenuItem::new(tr(lang, "Move Sliders in Tandem").to_owned()).id_salt("tandem").check(tandem).show(ui).ran {
-            ran = Some(("app.colorSlidersTandem", json!({"on": !tandem})));
+            ran = Some(MenuChoice::Run("app.colorSlidersTandem", json!({"on": !tandem})));
+        }
+        Divider::horizontal().show(ui);
+        if MenuItem::new(tr(lang, "Add to Swatches").to_owned()).id_salt("add-to-swatches").enabled(addable).show(ui).ran {
+            ran = Some(MenuChoice::Add);
         }
         ran
     });
@@ -300,11 +332,11 @@ fn rgb8(c: Srgba) -> [u8; 3] {
 /// selected midpoint), in the panel's colour mode. The entry and its colour bar colour that stop.
 fn gradient_stop(app: &mut DesignApp, ui: &mut Ui, g: &designcraft_color::Gradient, stroke: bool) {
     let lang = app.ui.language.clone();
-    let sel: RampSel = ui.data(|d| d.get_temp(egui::Id::unique(GRAD_SEL))).unwrap_or(RampSel::Stop(0));
-    let i = match sel {
-        RampSel::Stop(i) | RampSel::Mid(i) => i,
-    }
-    .min(g.stops.len().saturating_sub(1));
+    // An image in its frame can show a gradient that no edit reaches: `object.gradient` says why.
+    let target = Target::of(app).ok().filter(|t| t.gradient.is_some());
+    let tracked = target.as_ref().map(|t| track(app, Some(t)));
+    let g = tracked.as_ref().map_or(g, |t| t.gradient());
+    let i = app.ui.gradient_stop.marker.on(g.stops.len()).stop();
     let Some(stop) = g.stops.get(i) else { return };
     let c = stop.color;
     let values = match c {
@@ -313,17 +345,16 @@ fn gradient_stop(app: &mut DesignApp, ui: &mut Ui, g: &designcraft_color::Gradie
     };
     Text::new(values).shade(Shade::Muted).show(ui);
     let options = EntryOptions { modes: &MODES, hex: true, bar: true, gamut: true, id_salt: "stop" };
-    let target = edit_target(app, stroke, Some(i));
-    let out = ColorEntry { color: c, mode: panel_mode(app), options, target, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
-    take(app, ui, out, stroke, |app, c| {
-        let mut stops = stops_json(g);
-        set_stop_color(&mut stops, i, color_json(&c));
-        // `color_panel` shows no stops for a cell stroke, so a cell gradient here is the fill's.
-        let params = if crate::panels::colors_affect_cells(app) {
-            json!({"stops": stops, "target": "fill", "cells": true})
-        } else {
-            json!({"stops": stops, "target": if stroke { "stroke" } else { "fill" }})
-        };
-        app.run("object.gradient", params).is_ok()
+    let edited = edit_target(app, stroke, tracked.as_ref().and_then(|t| t.mark(RampSel::Stop(i))));
+    let out = ColorEntry { color: c, mode: panel_mode(app), options, target: edited, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
+    take(app, ui, out, stroke, |app, color| match &target {
+        Some(target) => color_stop(app, target, StopPaint { color, swatch: None }).is_ok(),
+        None => {
+            let mut stops = g.stops.clone();
+            if let Some(stop) = stops.get_mut(i) {
+                (stop.color, stop.swatch) = (color, None);
+            }
+            app.run("object.gradient", json!({"stops": stops_json(&stops), "target": if stroke { "stroke" } else { "fill" }})).is_ok()
+        }
     });
 }

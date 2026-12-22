@@ -73,10 +73,7 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
         Some(name) => Standard::parse(name).ok_or_else(|| bad(ID, format!("unknown standard `{name}`")))?,
         None => Standard::None,
     };
-    let all_spots = match p.get("allSpotsToProcess") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(v.as_bool().ok_or_else(|| bad(ID, "`allSpotsToProcess` must be true or false"))?),
-    };
+    let all_spots = crate::cmd::export::all_spots_param(ID, p)?;
     let placed = match p.get("placed") {
         None | Some(Value::Null | Value::Bool(true)) => placed_graphics(s)?,
         Some(Value::Bool(false)) => Vec::new(),

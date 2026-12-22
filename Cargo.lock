@@ -2827,6 +2827,7 @@ dependencies = [
  "image",
  "kurbo",
  "log",
+ "proptest",
  "rustix 1.1.6",
  "same-file",
  "serde",

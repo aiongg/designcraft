@@ -77,6 +77,7 @@ impl Exporter<'_> {
 
     /// A gradient's stops in device colors: CMYK, RGB or Gray, as one space.
     fn device_gradient_stops(&mut self, g: &designcraft_color::Gradient, swatch: &str) -> Vec<Stop> {
+        let out = self.color_out();
         let mut g = std::borrow::Cow::Borrowed(g);
         // A stop holds its swatch's own colour; an ink alias may print it as another.
         let aliased: Vec<Option<Color>> = g.stops.iter().map(|s| self.aliased_stop(s)).collect();
@@ -85,13 +86,19 @@ impl Exporter<'_> {
                 s.color = c.unwrap_or(s.color);
             }
         }
-        // [Paper] prints no ink, whatever color the screen shows it in: white, in the space of the others.
-        let paper = |s: &designcraft_color::GradientStop| s.swatch.as_deref() == Some(designcraft_color::swatch::PAPER);
-        if self.for_print() && g.stops.iter().any(paper) {
-            let rgb = g.stops.iter().any(|s| !paper(s) && matches!(s.color, Color::Rgb { .. }));
-            let white = if rgb { Color::WHITE } else { Color::cmyk(0.0, 0.0, 0.0, 0.0) };
-            for s in g.to_mut().stops.iter_mut().filter(|s| paper(s)) {
-                s.color = white;
+        let on_paper: Vec<bool> = g.stops.iter().map(|s| self.is_paper_stop(s)).collect();
+        if self.for_print() && on_paper.contains(&true) {
+            let inked = || g.stops.iter().zip(&on_paper).filter(|(_, paper)| !**paper).map(|(s, _)| out.resolve(&s.color));
+            // No ink, in the space the other stops are written in: [Paper]'s colour is only what the screen shows.
+            let blank = if inked().any(|c| matches!(c, Color::Rgb { .. })) {
+                Color::WHITE
+            } else if inked().all(|c| matches!(c, Color::Gray { .. })) {
+                Color::gray(0.0)
+            } else {
+                Color::cmyk(0.0, 0.0, 0.0, 0.0)
+            };
+            for (s, _) in g.to_mut().stops.iter_mut().zip(on_paper).filter(|(_, paper)| *paper) {
+                s.color = blank;
             }
         }
         // Output conversion first: RGB stops become the destination's CMYK, so the stops stay in
@@ -99,7 +106,6 @@ impl Exporter<'_> {
         // ink and Lab share no numbers: between them, and between two Lab stops, it is halfway
         // between the two as the file holds them, inks as display RGB where the gradient is written
         // in RGB.
-        let out = self.color_out();
         let is_rgb = |c: &Color| matches!(c, Color::Rgb { .. });
         let in_rgb = |c: &Color| {
             if is_rgb(c) {
@@ -151,7 +157,7 @@ impl Exporter<'_> {
         let mut stops: Vec<Stop> = Vec::new();
         let mut last = 0.0f32;
         for (o, c, a) in expanded {
-            let o = o.clamp(last, 1.0);
+            let o = if o.is_finite() { o.clamp(last, 1.0) } else { last };
             last = o;
             let color = if mixed && !matches!(c, Color::Rgb { .. }) {
                 let [r, g, b] = self.cms.display_rgb(&c);

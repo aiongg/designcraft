@@ -7,7 +7,7 @@ use designcraft_doc::inks::{InkType, TrapSlot, move_in_trap_sequence, trap_seque
 use designcraft_doc::{CharAttrs, CharacterStyle, Effects, Item, ObjectStyle, ParaAttrs, ParagraphStyle, Styles};
 use serde_json::{Value, json};
 
-use super::{CommandSpec, bad, cmd, has_doc, has_text_or_frames, has_text_or_selection, ok, str_param};
+use super::{CommandSpec, bad, cmd, has_doc, has_text_or_frames, has_text_or_selection, ok, str_param, typed_param};
 use crate::{Result, Session};
 
 mod color;
@@ -21,7 +21,9 @@ pub(crate) mod refs;
 mod save;
 pub(crate) mod shortcut;
 mod sort;
+pub mod swatch_files;
 pub(crate) mod swatch_list;
+mod swatch_tint;
 mod swatches;
 
 pub(crate) use color::{ScreenColor, check_text_nesting, color_swatch, gradient_param, gradient_swatch_of, sampled_color};
@@ -34,8 +36,8 @@ use save::save_styles;
 pub(crate) use shortcut::drop_adopted_taken as drop_adopted_taken_shortcuts;
 pub(crate) use shortcut::drop_taken as drop_taken_shortcuts;
 pub(crate) use swatch_list::{Brought, SwatchHere, bring_swatch};
-use swatches::{add_to_swatches, create_swatch, load_swatches, new_swatch, save_swatches, swatch_options};
-pub use swatches::{parse_color, read_color};
+use swatches::{add_to_swatches, create_swatch, new_swatch, swatch_options};
+pub use swatches::{edit_swatches, parse_color, read_color};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -267,7 +269,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Color Swatch…",
             [],
             None,
-            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} → {name}",
+            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool, nameWithValue?: bool (the name is the colour's values and follows them; `name` is ignored)} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: the name of a colour or tint swatch or [Paper] | color?, from?: the open document `swatch` is in (as object.applyPaint's), opacity?: 0–100, midpoint?: 13–87}]}} | {name? (\"<base> <n>%\"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} → {name, base?, tint?} — the name is numbered when taken by a listed swatch; `base` and `tint` are those of the tint swatch made; a [Paper] stop shows the paper colour and prints no ink; [None], [Registration] and gradients can't be stops",
             has_doc,
             create_swatch
         ),
@@ -276,7 +278,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Swatch",
             [],
             None,
-            "{swatch?: name, target?: fill|stroke} → {name} — the Swatches panel's New Swatch: `swatch` (default: the selection's fill or stroke) as a new swatch. An unnamed colour or gradient becomes a named one (a gradient: \"New Gradient Swatch\"), still applied; a named swatch is duplicated as swatch.duplicate does (→ {name, names}); with nothing selected and no `swatch`, a new colour swatch",
+            "{swatch?: name, target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), tint?: 0–1} → {name, names?, base?, tint?} — the Swatches panel's New Swatch: `swatch` (default: the selection's fill or stroke, with nothing selected that of new shapes) as a new swatch. A colour or tint swatch in front below full tint becomes a tint swatch \"<base> <n>%\" of the colour (→ base, tint), and each selected target with that paint takes it at full tint, so the page looks the same; an unnamed colour is listed first. At full tint, an unnamed colour or gradient becomes a named one (a gradient: \"New Gradient Swatch\"), still applied, and a named swatch is duplicated as swatch.duplicate does (→ names); with nothing selected and no `swatch`, a new colour swatch. `text`, `cells` and `edges` choose the selected text or table cells as in object.color; `tint` is the tint in front (default: the one read there; 1 for a `swatch` given without target, text or cells)",
             has_doc,
             new_swatch
         ),
@@ -285,7 +287,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Gradient",
             [],
             None,
-            "{kind?: linear|radial, stops?: [{location: 0–100, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1) | swatch: a color swatch's name (as dropped on the Gradient panel: its color on screen, its inks in print), from?: the open document `swatch` is in (as object.applyPaint's), opacity?: 0–100, midpoint?: 13–87}], reverse?: bool, angle?: degrees, from?: [x,y], to?: [x,y] (spread coords: the Gradient Swatch tool's drag), target?: fill|stroke, cells?: bool, ids?} → {swatch, kind, stops: [{location, color, swatch?, opacity, midpoint}], cells?} — edits the fill's (or the stroke's) gradient (an unnamed gradient unless it equals a gradient swatch); `cells`: the selected table cells' fill (the first cell's gradient is edited; each cell gets the swatch at full tint and `angle` when given; no from/to, fill only)",
+            "{kind?: linear|radial, stops?: [{location: 0–100, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1) | swatch: a color or tint swatch's name or [Paper] (its color on screen, its inks in print; [Paper] prints none), from?: the open document `swatch` is in (as object.applyPaint's), opacity?: 0–100, midpoint?: 13–87}], reverse?: bool, angle?: degrees, from?: [x,y], to?: [x,y] (spread coords: the Gradient Swatch tool's drag), target?: fill|stroke, cells?: bool, ids?} → {swatch, kind, stops: [{location, color, value: {model, …}, swatch?, opacity, midpoint}], cells?} — edits the fill's (or the stroke's) gradient (an unnamed gradient unless it equals a gradient swatch), starting from white to black where there is none (in a print document no ink to 100 % black); no undo step when nothing changes; `cells`: the selected table cells' fill (the first cell's gradient is edited; each cell gets the swatch at full tint and `angle` when given; no from/to, fill only)",
             |s| if s.active().is_some_and(|d| d.selection.cells.is_some() || d.selection.anchored.is_some()) {
                 super::has_doc(s)
             } else {
@@ -375,24 +377,6 @@ pub fn specs() -> Vec<CommandSpec> {
             save_styles
         ),
         cmd!(
-            "swatch.load",
-            "Load Swatches…",
-            [],
-            None,
-            "{path?|base64?, replace?: bool} — colour swatches from a swatch exchange (.ase) file; a name the file repeats gets a number (\"Red 2\") and an unnamed color is named by its value; names already in the document are kept unless `replace` → {added, replaced}",
-            has_doc,
-            load_swatches
-        ),
-        cmd!(
-            noundo "swatch.save",
-            "Save Swatches for Exchange…",
-            [],
-            None,
-            "{path?, names?: [swatch names] (default: all colour swatches)} → {base64} or writes `path` (.ase)",
-            has_doc,
-            save_swatches
-        ),
-        cmd!(
             "object.color",
             "Apply Color",
             [],
@@ -415,16 +399,25 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add to Swatches",
             [],
             None,
-            "{swatch?: name (default: the selection's fill), target?: fill|stroke, name?: new name} — makes an unnamed colour a swatch",
+            "{swatch?: name, target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), tint?: 0–1, name?: new name, withTint?: bool (default true)} → {name, base?, tint?} — lists an unnamed colour (default: the selection's fill). A colour or tint swatch in front below full tint also gives a tint swatch, applied as swatch.new does (→ base, tint); `name` is then the unnamed colour's, or for a listed swatch the tint swatch's. `withTint: false` ignores the tint. `text`, `cells` and `edges` choose the selected text or table cells as in object.color; `tint` is the tint in front (default: the one read there; 1 for a `swatch` given without target, text or cells)",
             has_doc,
             add_to_swatches
+        ),
+        cmd!(
+            query "swatch.gradient",
+            "Gradient Swatch",
+            [],
+            None,
+            "{name} → {swatch, kind: linear|radial, stops: [{location: 0–100, color: \"#rrggbb\" (as shown), value: {model, …}, swatch?, opacity, midpoint}]} — a gradient swatch's type and stops",
+            has_doc,
+            color::gradient_of
         ),
         cmd!(
             "swatch.options",
             "Swatch Options…",
             [],
             None,
-            "{name, to?: new name, nameWithValue?: bool, color?: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches), overprint?: bool (spot colours: every paint in the swatch, in a tint of it or in a gradient of such swatches overprints what is beneath it, whatever its own overprint attribute says)} → {name, overprint} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names",
+            "{name, to?: new name, nameWithValue?: bool, color?: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, varnish?: bool (spot swatches: a clear coating, as ink.options), tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches), overprint?: bool (spot colours: every paint in the swatch, in a tint of it or in a gradient of such swatches overprints what is beneath it, whatever its own overprint attribute says), gradient?: {kind?, stops?} (gradient swatches; as swatch.create, a part left out stays)} → {name, overprint} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names",
             has_doc,
             swatch_options
         ),
@@ -433,7 +426,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Ink Manager",
             [],
             None,
-            "{} → {allToProcess, disableAliases, useLabForSpots, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias? (one output can follow), aliasEnd? (the ink its alias chain ends at, converted or not, when not itself; absent while aliases aren't used), toProcess: bool, inkType, defaultInkType: normal|transparent|opaque|opaqueIgnore, sequence: number|null (its number in the trapping sequence, from 1; null: no plate of its own), storedSequence: number|null (what the sequence sorts it by once moved; null: its place in this list), angle, defaultAngle: degrees, frequency: lines per inch|null (null: the output device screens it), duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then other inks with settings (a placed graphic's spot inks); `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest",
+            "{} → {allToProcess, disableAliases, useLabForSpots, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias? (one output can follow), aliasEnd? (the ink its alias chain ends at, converted or not, when not itself; absent while aliases aren't used), toProcess: bool, inkType, defaultInkType: normal|transparent|opaque|opaqueIgnore, sequence: number|null (its number in the trapping sequence, from 1; null: no plate of its own), storedSequence: number|null (what the sequence sorts it by once moved; null: its place in this list), angle, defaultAngle: degrees, frequency: lines per inch|null (null: the output device screens it), varnish: bool, duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then the inks that are neither: a placed graphic's spot inks without a spot swatch, and other names with settings; `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest",
             has_doc,
             |s, _| Ok(ink_list_json(&s.doc()?.doc))
         ),
@@ -443,73 +436,10 @@ pub fn specs() -> Vec<CommandSpec> {
             "Ink Manager",
             [],
             None,
-            "{allToProcess?: bool, disableAliases?: bool, useLabForSpots?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch or process ink|null, type?: normal|transparent|opaque|opaqueIgnore|null, sequence?: number|null, angle?: number|null, frequency?: number|null, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, type?, sequence?, angle?, frequency?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether file.print with colorMode separations makes the ink's plate, unless the job says otherwise; composite PDF and Separations Preview still show it), `neutralDensity` (0.001–10, three decimals), `type` (how trapping treats the ink), `sequence` (its number in the trapping sequence, 1 to the number of inks with plates of their own; the others move along), `angle` (degrees, kept within one turn) and `frequency` (10–400 lines per inch; null: the output device screens the ink), which printed separations use unless the job sets its own, for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; null: the default; `toProcess` and `alias` (Ink Alias) for a spot swatch. Type, sequence and density matter only to separations printed with traps. `allToProcess` and `disableAliases` leave the aliases stored and unused; `useLabForSpots`: Overprint Preview and plate composites show Lab spots by their Lab values, not their CMYK equivalents. `ink` or `inks`, not both; the entries of `inks` count as one change, of a setting given twice for an ink the last counts, and nothing changes when any is refused. A call that changes nothing makes no undo step",
+            "{allToProcess?: bool, disableAliases?: bool, useLabForSpots?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch or process ink|null, type?: normal|transparent|opaque|opaqueIgnore|null, sequence?: number|null, angle?: number|null, frequency?: number|null, varnish?: bool, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, type?, sequence?, angle?, frequency?, varnish?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether file.print with colorMode separations makes the ink's plate, unless the job says otherwise; composite PDF and Separations Preview still show it), `neutralDensity` (0.001–10, three decimals), `type` (how trapping treats the ink), `sequence` (its number in the trapping sequence, 1 to the number of inks with plates of their own; the others move along), `angle` (degrees, kept within one turn) and `frequency` (10–400 lines per inch; null: the output device screens the ink), which printed separations use unless the job sets its own, for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; null: the default; `toProcess`, `alias` (Ink Alias) and `varnish` for a spot swatch. Type, sequence and density matter only to separations printed with traps. `allToProcess` and `disableAliases` leave the aliases stored and unused; `useLabForSpots`: Overprint Preview and plate composites show Lab spots by their Lab values, not their CMYK equivalents. A varnish is a clear coating: it always prints on its own plate, so it takes no conversion and no alias, and composites of the plates draw it clear. `ink` or `inks`, not both; the entries of `inks` count as one change, of a setting given twice for an ink the last counts, and nothing changes when any is refused. A call that changes nothing makes no undo step",
             has_doc,
             ink_options
         ),
-        cmd!(
-            "swatch.newColorGroup",
-            "New Color Group",
-            [],
-            None,
-            "{name?, swatches?: [names]} — a Swatches panel folder (the swatches move into it) → {name}",
-            has_doc,
-            |s, p| {
-                let names: Vec<String> = p
-                    .get("swatches")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-                    .unwrap_or_default();
-                let want = str_param(p, "name").map(str::to_string);
-                s.edit(|d, _| {
-                    for n in &names {
-                        if d.swatch(n).is_none_or(|w| w.locked) {
-                            return Err(bad("swatch.newColorGroup", format!("`{n}` can't go in a group")));
-                        }
-                    }
-                    let taken = |n: &str| d.color_groups.iter().any(|g| g.name == n);
-                    let name = match want {
-                        Some(n) if taken(&n) => return Err(bad("swatch.newColorGroup", format!("a group named `{n}` exists"))),
-                        Some(n) => n,
-                        None => (1..=d.color_groups.len() + 1)
-                            .map(|i| format!("Color Group {i}"))
-                            .find(|n| !taken(n))
-                            .ok_or_else(|| bad("swatch.newColorGroup", "no free group name"))?,
-                    };
-                    for g in &mut d.color_groups {
-                        g.swatches.retain(|w| !names.contains(w));
-                    }
-                    d.color_groups.push(designcraft_doc::ColorGroup { name: name.clone(), swatches: names });
-                    Ok(json!({"name": name}))
-                })
-            }
-        ),
-        cmd!("swatch.ungroupColorGroup", "Ungroup Color Group", [], None, "{name} — its swatches go back to the top level", has_doc, |s, p| {
-            let name = str_param(p, "name").unwrap_or("").to_string();
-            s.edit(|d, _| {
-                let n = d.color_groups.len();
-                d.color_groups.retain(|g| g.name != name);
-                if d.color_groups.len() == n {
-                    return Err(bad("swatch.ungroupColorGroup", format!("no color group `{name}`")));
-                }
-                ok()
-            })
-        }),
-        cmd!("swatch.renameColorGroup", "Color Group Options", [], None, "{name, to}", has_doc, |s, p| {
-            let (name, to) = (str_param(p, "name").unwrap_or("").to_string(), str_param(p, "to").unwrap_or("").trim().to_string());
-            s.edit(|d, _| {
-                if to.is_empty() || d.color_groups.iter().any(|g| g.name == to) {
-                    return Err(bad("swatch.renameColorGroup", format!("can't rename to `{to}`")));
-                }
-                let g = d
-                    .color_groups
-                    .iter_mut()
-                    .find(|g| g.name == name)
-                    .ok_or_else(|| bad("swatch.renameColorGroup", format!("no color group `{name}`")))?;
-                g.name = to;
-                ok()
-            })
-        }),
     ]
 }
 
@@ -556,6 +486,7 @@ pub(super) fn ink_list_json(d: &designcraft_doc::Document) -> Value {
                 "angle": thousandths(i.angle),
                 "defaultAngle": thousandths(i.default_angle),
                 "frequency": i.frequency.map(thousandths),
+                "varnish": i.varnish,
                 "duplicates": duplicates,
                 "moreDuplicates": i.more_duplicates,
             });
@@ -585,7 +516,7 @@ fn thousandths(v: f32) -> f64 {
 }
 
 /// The settings an `ink.options` entry can carry.
-const INK_KEYS: [&str; 8] = ["print", "neutralDensity", "toProcess", "alias", "type", "sequence", "angle", "frequency"];
+const INK_KEYS: [&str; 9] = ["print", "neutralDensity", "toProcess", "alias", "type", "sequence", "angle", "frequency", "varnish"];
 
 /// One ink's changes in an `ink.options` call. `None` leaves a setting as it is, `Some(None)`
 /// puts it back to its default.
@@ -601,6 +532,7 @@ struct InkChange {
     sequence: Option<Option<u32>>,
     angle: Option<Option<f32>>,
     frequency: Option<Option<f32>>,
+    varnish: Option<bool>,
 }
 
 /// Reads one `ink.options` entry (`p` itself, or an element of `inks`), checking each value's
@@ -652,6 +584,7 @@ fn ink_change(p: &Value) -> Result<InkChange> {
         sequence,
         angle: number("angle", designcraft_doc::inks::checked_angle, "a number within ±1000000, or null")?,
         frequency: number("frequency", designcraft_doc::inks::checked_frequency, "10-400, or null")?,
+        varnish: flag("varnish")?,
     })
 }
 
@@ -686,7 +619,7 @@ fn keep_last_values(changes: &mut [InkChange]) {
     }
     let mut later: HashMap<String, [bool; INK_KEYS.len()]> = HashMap::new();
     for c in changes.iter_mut().rev() {
-        let [print, neutral_density, to_process, alias, ink_type, sequence, angle, frequency] = later.entry(c.ink.clone()).or_default();
+        let [print, neutral_density, to_process, alias, ink_type, sequence, angle, frequency, varnish] = later.entry(c.ink.clone()).or_default();
         claim(&mut c.print, print);
         claim(&mut c.neutral_density, neutral_density);
         claim(&mut c.to_process, to_process);
@@ -695,18 +628,25 @@ fn keep_last_values(changes: &mut [InkChange]) {
         claim(&mut c.sequence, sequence);
         claim(&mut c.angle, angle);
         claim(&mut c.frequency, frequency);
+        claim(&mut c.varnish, varnish);
     }
 }
 
 /// Applies the entries of one `ink.options` call to `d`. What an entry may set can depend on the
 /// others (an alias one of them removes, a plate another gives back), so they go in turn by
-/// setting, not by entry: conversions and aliases, then types and screens, then the trapping
-/// sequence over the plates that leaves. An error leaves `d` half changed: the caller discards it.
+/// setting, not by entry: varnishes, conversions and aliases, then types and screens, then the
+/// trapping sequence over the plates that leaves. An error leaves `d` half changed: the caller discards it.
 fn apply_ink_changes(d: &mut designcraft_doc::Document, mut changes: Vec<InkChange>) -> Result<()> {
     for c in &mut changes {
         c.ink = ink_called(d, std::mem::take(&mut c.ink));
     }
     keep_last_values(&mut changes);
+    // A varnish has no alias that counts, so the flags come before what depends on aliases.
+    for c in &changes {
+        if let Some(on) = c.varnish {
+            set_varnish(d, "ink.options", &c.ink, on)?;
+        }
+    }
     if changes.iter().any(|c| c.alias.is_some()) {
         designcraft_pdf::inks::drop_alias_loops(d);
     }
@@ -720,6 +660,9 @@ fn apply_ink_changes(d: &mut designcraft_doc::Document, mut changes: Vec<InkChan
             }
         } else if !is_ink_name(d, name) {
             return Err(bad("ink.options", format!("`{name}` isn't an ink name")));
+        }
+        if d.is_varnish(name) && (c.to_process == Some(true) || matches!(c.alias, Some(Some(_)))) {
+            return Err(bad("ink.options", format!("`{name}` is a varnish: it prints on its own plate")));
         }
         match c.to_process {
             Some(true) if !d.inks.to_process.contains(name) => d.inks.to_process.push(name.clone()),
@@ -742,8 +685,8 @@ fn apply_ink_changes(d: &mut designcraft_doc::Document, mut changes: Vec<InkChan
     let needs_plate = changes.iter().any(|c| c.ink_type.is_some() || c.sequence.is_some());
     let slots = if needs_plate { designcraft_pdf::inks::trap_slots(d) } else { Vec::new() };
     for c in &changes {
-        // A name not listed yet is a placed graphic's ink: it has a plate unless every spot converts.
-        let own = slots.iter().find(|(n, _)| *n == c.ink).map_or(!d.inks.all_to_process, |(_, s)| s.own_plate);
+        // A name not listed yet is a placed graphic's ink, which always has a plate.
+        let own = slots.iter().find(|(n, _)| *n == c.ink).is_none_or(|(_, s)| s.own_plate);
         if (c.ink_type.is_some() || c.sequence.is_some()) && !own {
             return Err(bad("ink.options", format!("`{}` has no plate of its own", c.ink)));
         }
@@ -803,6 +746,15 @@ fn move_ink(d: &mut designcraft_doc::Document, name: &str, to: u32) -> Result<()
             d.inks.set(name, |s| s.trap_sequence = after.stored);
         }
     }
+    Ok(())
+}
+
+/// Flags spot swatch `name` as varnish, or not. A spot swatch named as a process ink is that ink.
+fn set_varnish(d: &mut designcraft_doc::Document, id: &'static str, name: &str, on: bool) -> Result<()> {
+    if designcraft_doc::is_process_ink(name) || !d.swatch(name).is_some_and(is_spot_swatch) {
+        return Err(bad(id, format!("`{name}` isn't a spot ink")));
+    }
+    d.inks.set(name, |s| s.varnish = on);
     Ok(())
 }
 
