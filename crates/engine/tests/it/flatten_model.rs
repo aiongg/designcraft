@@ -33,10 +33,21 @@ const PIXELS: u32 = 5;
 
 #[test]
 fn flattened_files_print_what_the_transparency_model_gives() {
+    compare(cases::generate);
+}
+
+/// The same without the cases that need a corrected craft-prepress ([`cases::generate_settled`]),
+/// so that a fault of the export itself doesn't hide behind those.
+#[test]
+fn flattened_files_print_what_the_model_gives_where_the_flattener_follows_it() {
+    compare(cases::generate_settled);
+}
+
+fn compare(generate: fn(u64) -> Vec<Object>) {
     let one: Option<u64> = std::env::var("FLATTEN_MODEL_SEED").ok().map(|v| v.parse().unwrap());
     let mut failed = Vec::new();
     for seed in one.map_or(SEEDS, |s| s..=s) {
-        let objects = cases::generate(seed);
+        let objects = generate(seed);
         let problems = check(seed, &objects).unwrap_or_else(|e| vec![e]);
         if !problems.is_empty() {
             failed.push(format!("seed {seed}, objects bottom to top:\n{}{}\n", cases::listing(&objects), problems.join("\n")));
