@@ -19,6 +19,7 @@ mod editorial;
 mod endnotes;
 mod export;
 pub use export::booklet_spread_is_landscape;
+pub(crate) use export::pdf_export_report_with_progress;
 pub(crate) use export::print_pdf;
 pub use export::{
     Unknown as UnknownOutputSetting, check_export_pdf, from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset,
@@ -124,9 +125,14 @@ pub struct CommandSpec {
     pub journal: bool,
     /// Record an undo step when the document changes.
     pub undoable: bool,
+    /// Changes the document, so it is refused while the document is being exported.
+    pub mutates: bool,
     /// Opt-in only: an unchanged handler must not trigger unrelated pending layout work.
     pub(crate) success_passes: SuccessPasses,
 }
+
+/// Why a mutating command is refused while its document is exported.
+pub const EXPORTING: &str = "the document is being exported";
 
 #[derive(Clone, Debug, Serialize)]
 pub struct CommandInfo {
@@ -142,7 +148,9 @@ pub struct CommandInfo {
 
 impl CommandSpec {
     pub fn info(&self, s: &Session) -> CommandInfo {
-        let e = (self.enabled)(s);
+        // The export lock comes first: it explains why a command is dead while its document is
+        // being exported, rather than the command's own reason ("nothing selected").
+        let e = if self.mutates { s.check_not_exporting().and_then(|()| (self.enabled)(s)) } else { (self.enabled)(s) };
         CommandInfo {
             id: self.id,
             label: self.label,
@@ -208,13 +216,21 @@ macro_rules! cmd {
         }
     };
     ($id:literal, $label:literal, [$($m:literal),*], $sc:expr, $params:literal, $en:expr, $run:expr) => {
-        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, params: $params, enabled: $en, run: $run, journal: true, undoable: true, success_passes: $crate::cmd::SuccessPasses::Always }
+        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, params: $params, enabled: $en, run: $run, journal: true, undoable: true, mutates: true, success_passes: $crate::cmd::SuccessPasses::Always }
     };
     (query $id:literal, $label:literal, [$($m:literal),*], $sc:expr, $params:literal, $en:expr, $run:expr) => {
-        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, params: $params, enabled: $en, run: $run, journal: false, undoable: false, success_passes: $crate::cmd::SuccessPasses::Always }
+        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, params: $params, enabled: $en, run: $run, journal: false, undoable: false, mutates: false, success_passes: $crate::cmd::SuccessPasses::Always }
+    };
+    // A query that still changes the document (Data Merge Preview): refused while it is exported.
+    (query_mut $id:literal, $label:literal, [$($m:literal),*], $sc:expr, $params:literal, $en:expr, $run:expr) => {
+        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, params: $params, enabled: $en, run: $run, journal: false, undoable: false, mutates: true, success_passes: $crate::cmd::SuccessPasses::Always }
     };
     (noundo $id:literal, $label:literal, [$($m:literal),*], $sc:expr, $params:literal, $en:expr, $run:expr) => {
-        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, params: $params, enabled: $en, run: $run, journal: true, undoable: false, success_passes: $crate::cmd::SuccessPasses::Always }
+        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, params: $params, enabled: $en, run: $run, journal: true, undoable: false, mutates: false, success_passes: $crate::cmd::SuccessPasses::Always }
+    };
+    // A command that is not undoable but does change the document: refused while it is exported.
+    (noundo_mut $id:literal, $label:literal, [$($m:literal),*], $sc:expr, $params:literal, $en:expr, $run:expr) => {
+        $crate::cmd::CommandSpec { id: $id, label: $label, menu: &[$($m),*], shortcut: $sc, params: $params, enabled: $en, run: $run, journal: true, undoable: false, mutates: true, success_passes: $crate::cmd::SuccessPasses::Always }
     };
 }
 pub(crate) use cmd;

@@ -102,13 +102,20 @@ impl Look {
 
 /// Profiles resolved by name under one colour settings generation: [`Look::of`] runs for every
 /// placed image on every frame, and an unknown name is logged once, not on each frame.
-static NAMED: Mutex<Option<(u64, HashMap<String, Option<Arc<Profile>>>)>> = Mutex::new(None);
+static NAMED: Mutex<Named> = Mutex::new(None);
+
+/// [`NAMED`] for a background export whose colour settings are no longer the window's
+/// ([`designcraft_color::cms::apart`]).
+static NAMED_APART: Mutex<Named> = Mutex::new(None);
+
+type Named = Option<(u64, HashMap<String, Option<Arc<Profile>>>)>;
 
 /// The profile `name` names, resolved once per [`designcraft_color::cms::generation`] (loading a
 /// profile advances it).
 fn resolved_profile(name: &str) -> Option<Arc<Profile>> {
     let generation = designcraft_color::cms::generation();
-    let mut g = NAMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let slot = if designcraft_color::cms::apart() { &NAMED_APART } else { &NAMED };
+    let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (at, names) = g.get_or_insert_with(|| (generation, HashMap::new()));
     if *at != generation {
         *at = generation;
@@ -202,12 +209,24 @@ impl Cache {
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 
+/// [`CACHE`] for a background export whose colour settings are no longer the window's
+/// ([`designcraft_color::cms::apart`]), so neither empties the other's; the export empties it when
+/// it ends ([`forget_apart`]).
+static CACHE_APART: Mutex<Option<Cache>> = Mutex::new(None);
+
+/// Lets go of what threads with their own colour settings decoded.
+pub fn forget_apart() {
+    *CACHE_APART.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *NAMED_APART.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
 fn size_of(pm: &Pixmap) -> usize {
     pm.width() as usize * pm.height() as usize * 4
 }
 
 fn with<R>(f: impl FnOnce(&mut Cache) -> R) -> R {
-    let mut g = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let slot = if designcraft_color::cms::apart() { &CACHE_APART } else { &CACHE };
+    let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let c = g.get_or_insert_with(Cache::default);
     // Decoding converts CMYK through the working space: new colour settings, new pixels.
     let colour = designcraft_color::cms::generation();
@@ -1335,9 +1354,11 @@ fn run_jobs(workers: usize, jobs: Vec<(usize, Vec<Want>)>) -> usize {
     let next = AtomicUsize::new(0);
     // This call's bytes decoding, and the most there were.
     let (mine, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    // Decoding converts colours, so the threads take this one's colour settings along.
+    let colour = designcraft_color::cms::current_context();
     std::thread::scope(|s| {
         for _ in 0..workers.min(jobs.len()) {
-            let work = || {
+            let decode = || {
                 while let Some((size, job)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let id = job.first().map_or(SourceKey(0), Want::id);
                     let (_release, now) = reserve(*size, id, Some(&mine));
@@ -1351,6 +1372,11 @@ fn run_jobs(workers: usize, jobs: Vec<(usize, Vec<Want>)>) -> usize {
                         }
                     }
                 }
+            };
+            let colour = &colour;
+            let work = move || match colour {
+                Some(c) => c.run(decode),
+                None => decode(),
             };
             // A thread that can't start leaves its share to the others, or to the render.
             if std::thread::Builder::new().name("image decode".into()).spawn_scoped(s, work).is_err() {
