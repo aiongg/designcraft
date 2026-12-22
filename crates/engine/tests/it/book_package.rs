@@ -81,9 +81,12 @@ fn a_book_is_packaged_into_one_folder_with_each_shared_file_once() {
     let told = r["warnings"].to_string();
     assert_eq!(told.matches("unsaved changes").count(), 1, "{told}");
     assert_eq!(std::fs::read(&paths[1]).unwrap(), on_disk, "the open document's file is not saved");
+    // A document is called what it is called in the package, and its section says where it came from.
+    assert!(told.contains("Chapter 2.designcraft: it was packaged with unsaved changes"), "{told}");
     let report = r["report"].as_str().unwrap();
-    let (first, last) = (report.find("Chapter.designcraft\n==").unwrap(), report.find("End.designcraft\n==").unwrap());
-    assert!(first < last, "{report}");
+    let sections = ["Chapter.designcraft", "Chapter 2.designcraft", "End.designcraft"].map(|name| report.find(&format!("\n{name}\n==")).unwrap());
+    assert!(sections.is_sorted(), "{report}");
+    assert!(report[sections[1]..sections[2]].contains(&format!("Original: {}", paths[1].display())), "{report}");
 
     // Moved elsewhere and with the originals gone, the book opens complete.
     let moved = tempfile::tempdir().unwrap();

@@ -9,7 +9,7 @@ use crate::cmd::preflight::{Issue, Resolved, counts};
 
 /// What the report says of one document.
 pub(super) struct Section {
-    /// Its file name, in a report on several.
+    /// Its file name in the package, in a report on several.
     pub(super) heading: Option<String>,
     /// The Document lines.
     pub(super) facts: Vec<(&'static str, String)>,

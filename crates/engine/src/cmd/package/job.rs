@@ -42,6 +42,17 @@ pub(in crate::cmd) struct Member {
     pub(in crate::cmd) held: Held,
 }
 
+impl Member {
+    /// Its file, which tells it from another member of its name; its name while it has none.
+    fn original(&self) -> String {
+        let file = match &self.held {
+            Held::Open(open) => open.path.clone(),
+            Held::File(file) => Some(file.clone()),
+        };
+        file.unwrap_or_else(|| self.name.clone())
+    }
+}
+
 /// Where a document of a package comes from.
 pub(in crate::cmd) enum Held {
     /// Open in the session: as it is in its window.
@@ -265,9 +276,11 @@ impl PackageJob {
         for (member, base) in members.into_iter().zip(&bases) {
             progress.document(in_book.then(|| member.name.clone()));
             progress.step(Step::Preparing)?;
-            let name = member.name.clone();
-            let failed = |e: EngineError| if in_book { EngineError::Other(format!("{name}: {e}")) } else { e };
-            let mut prepared = self.prepare(member, in_book, progress).map_err(failed)?;
+            let original = member.original();
+            let failed = |e: EngineError| if in_book { EngineError::Other(format!("{original}: {e}")) } else { e };
+            // The report and the warnings go by the names in the package: two documents may have had one name.
+            let name = format!("{base}.designcraft");
+            let mut prepared = self.prepare(member, in_book.then_some(name.as_str()), progress).map_err(failed)?;
             self.refuse_early(&prepared, staging.as_ref().map(|(_, written)| written), guard.as_mut())?;
             let (stage, mut written) = match staging.take() {
                 Some(staging) => staging,
@@ -382,12 +395,13 @@ impl PackageJob {
         Ok(())
     }
 
-    /// Reads `member` and looks through it.
-    fn prepare(&self, member: Member, in_book: bool, progress: &Progress) -> Result<Prepared> {
+    /// Reads `member` and looks through it. `packaged`: its name in the package of a book.
+    fn prepare(&self, member: Member, packaged: Option<&str>, progress: &Progress) -> Result<Prepared> {
         let mut warnings = Vec::new();
+        let original = member.original();
         let (doc, path, cache, fonts_scope, profile) = match member.held {
             Held::Open(open) => {
-                if in_book && open.unsaved {
+                if packaged.is_some() && open.unsaved {
                     warnings.push("it was packaged with unsaved changes".to_owned());
                 }
                 (open.doc, open.path, Arc::new(Cache::over(open.cache)), open._fonts, open.profile)
@@ -426,11 +440,15 @@ impl PackageJob {
         let left_fonts = if contents.include_hidden { Vec::new() } else { left_out_fonts(&doc, &cache, &used) };
         left_out.extend(left_fonts);
         let shown = file.and_then(Path::file_name).map_or_else(|| "not saved".to_owned(), |n| n.to_string_lossy().into_owned());
+        let mut facts = document_facts(&doc, packaged.unwrap_or(&shown));
+        if packaged.is_some() {
+            facts.insert(1, ("Original", original));
+        }
         let preset =
             self.options.pdf.as_ref().map(|p| p["preset"].as_str().map_or_else(|| "PDF: default settings".into(), |p| format!("PDF preset: {p}")));
         let section = Section {
-            heading: in_book.then(|| member.name.clone()),
-            facts: document_facts(&doc, &shown),
+            heading: packaged.map(str::to_owned),
+            facts,
             fonts: Vec::new(),
             links: Vec::new(),
             idml_layer_note: false,
