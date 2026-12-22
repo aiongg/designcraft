@@ -416,3 +416,16 @@ fn deleting_the_last_visible_pages_is_refused() {
     d.delete_pages(&[1, 2]).unwrap();
     assert_eq!(d.spreads.iter().map(|sp| sp.hidden).collect::<Vec<_>>(), [false, true]);
 }
+
+#[test]
+fn hiding_single_pages_leaves_the_others_visible() {
+    for facing in [true, false] {
+        let mut d = Document::new(&NewDocument { pages: 7, facing_pages: facing, ..Default::default() });
+        d.set_spreads_shuffle(&[1], false).unwrap();
+        let ids = d.page_ids();
+        d.hide_pages(&[1, 4, 5]);
+        assert_eq!(d.page_ids(), ids);
+        assert_eq!(d.hidden_pages(), [1, 4, 5], "facing {facing}");
+        d.check().unwrap();
+    }
+}

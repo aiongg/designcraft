@@ -1427,6 +1427,25 @@ fn a_two_page_template_merges_onto_consecutive_pages() {
     d.check().unwrap();
 }
 
+/// Every record hides the pages the template hides, also where a hidden page and one of the next
+/// record would share a spread (facing pages, an odd number of template pages).
+#[test]
+fn every_merged_record_keeps_the_hidden_pages_of_the_template() {
+    for facing in [false, true] {
+        let mut s = Session::new();
+        exec(&mut s, "file.new", json!({"facingPages": facing, "pages": 3}));
+        text_frame(&mut s, [72.0, 72.0, 172.0, 172.0], "<<Name>>", None);
+        exec(&mut s, "layout.spreadVisibility", json!({"pages": [3], "hidden": true}));
+        let hidden = s.doc().unwrap().doc.hidden_pages();
+        select_csv(&mut s, "Name\nA\nB\nC\n");
+        exec(&mut s, "data.merge", json!({}));
+        let d = &s.doc().unwrap().doc;
+        let want: Vec<usize> = (0..3).flat_map(|record| hidden.iter().map(move |p| record * 3 + p)).collect();
+        assert_eq!((d.page_count(), d.hidden_pages()), (9, want), "facing {facing}");
+        d.check().unwrap();
+    }
+}
+
 /// An IME delete-surrounding while a record is previewed edits the template, not the filled
 /// record, and its undo step restores the template.
 #[test]

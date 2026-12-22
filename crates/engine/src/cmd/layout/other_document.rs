@@ -188,6 +188,14 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
         let id = d.insert_pages(after, 1, parent)?.first().copied().ok_or_else(|| bad(COPY, "inserting a page failed"))?;
         copies.push((abs, id));
     }
+    // A hidden spread that goes with all its pages stays hidden; single pages of one are shown.
+    let whole = |abs: usize| {
+        let Some((si, pi)) = src.page_loc(abs) else { return false };
+        let first = abs.saturating_sub(pi);
+        src.spreads.get(si).is_some_and(|sp| sp.hidden && (first..first.saturating_add(sp.pages.len())).all(|p| pages.binary_search(&p).is_ok()))
+    };
+    let hidden: std::collections::HashSet<PageId> = copies.iter().filter(|(abs, _)| whole(*abs)).map(|(_, id)| *id).collect();
+    d.hide_pages(&d.pages().filter(|(_, _, pg)| hidden.contains(&pg.id)).map(|(abs, _, _)| abs).collect::<Vec<_>>());
     for &(abs, id) in &copies {
         let Some(from) = src.page(abs) else { continue };
         // The other pages of its spread keep their objects and guides when its width changes.
