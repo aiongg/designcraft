@@ -40,6 +40,7 @@ mod list_deletes;
 mod output_settings;
 mod page_commands;
 mod page_owners;
+mod pages_in_threads;
 mod param_keys;
 mod parent_sets;
 mod parent_transfer;

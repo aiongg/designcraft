@@ -20,6 +20,7 @@ mod parent_use;
 mod parents;
 mod registry;
 mod sections;
+mod thread_pages;
 
 pub(crate) use pages::{resize_pages, resize_pages_owned};
 pub use sections::chapter_numbering;

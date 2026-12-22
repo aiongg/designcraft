@@ -138,6 +138,8 @@ pub(super) fn duplicate(d: &mut Document, id: &str, parts: &[Part], at_end: bool
         source.copy_guides(d, ids);
     }
     copy_objects(d, &src, &copies, &mut owners)?;
+    // A copy on the other side of the spine shows the other page of its parent.
+    d.relink_primary_frames();
     let Some((_, first)) = copies.first() else { return Ok(0) };
     let placed = d.page_positions(first);
     let at = placed.first().copied().ok_or_else(|| bad(id, "inserting a page failed"))?;

@@ -110,7 +110,7 @@ impl Document {
     /// A facing page that changes sides shows the other page of its parent spread: its frame that
     /// overrides the primary text frame there overrides the one of the page it shows now. The
     /// frame itself stays as it is.
-    pub(crate) fn relink_primary_frames(&mut self) {
+    pub fn relink_primary_frames(&mut self) {
         let primary = self.primary_parent_frames();
         if primary.is_empty() {
             return;

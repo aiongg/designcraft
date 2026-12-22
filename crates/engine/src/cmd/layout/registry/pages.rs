@@ -3,6 +3,7 @@
 use super::super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout, adjust_mode, with_report};
 use super::super::duplicate_pages::{Part, duplicate};
 use super::super::parents::parent_ref;
+use super::super::thread_pages::{balanced, thread_through};
 use super::super::{CommandSpec, Result, Session, Value, bad, cmd, has_doc, json, ok};
 use super::{apply_parent_pages, distinct_pages, edit_spreads, named_pages, page_indices};
 
@@ -13,7 +14,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Insert Pages…",
             ["Layout", "Pages"],
             None,
-            "{count?: 1 (1 to 9999), after?: 0-based page index (default: the last page; past it: at the end), before?: 0-based page index (instead of `after`), parent?: id|\"A-Parent\"|\"A\"|null (default: the parent of the page they follow, or of the first page), join?: bool (default true: next to a page named by `after` or `before` in a spread that doesn't shuffle, they go into that spread, up to 10 pages; false: after or before the whole spread, so `before` 0 is the start of the document)} → {page: the first new page (0-based), pages: how many, total} — new pages have the size of the parent's page on their side, or of the page they follow when that has the same parent or they have none",
+            "{count?: 1 (1 to 9999), after?: 0-based page index (default: the last page; past it: at the end), before?: 0-based page index (instead of `after`), parent?: id|\"A-Parent\"|\"A\"|null (default: the parent of the page they follow, or of the first page), join?: bool (default true: next to a page named by `after` or `before` in a spread that doesn't shuffle, they go into that spread, up to 10 pages; false: after or before the whole spread, so `before` 0 is the start of the document)} → {page: the first new page (0-based), pages: how many, total, threaded: how many text frames went on them} — a story that Smart Text Reflow lets flow, with a primary text frame on the page before the new ones and its next frame after them, goes on through the primary text frames of the new pages' parent; for such a story an odd `count` between facing pages gets one page more while Preserve Facing-Page Spreads is on. New pages have the size of the parent's page on their side, or of the page they follow when that has the same parent or they have none",
             has_doc,
             insert
         ),
@@ -124,8 +125,11 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 let parent = parent_ref(ID, &s.doc()?.doc, p.get("parent"))?.unwrap_or(None);
                 let mode = adjust_mode(ID, p, &s.doc()?.doc)?;
                 s.edit(|d, _| {
-                    let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
+                    let mut before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
                     let unflowed = crate::cmd::primary_frame::apply_parent(d, &pages, parent)?;
+                    if let Some(before) = before.as_mut() {
+                        before.leave_out_reflowed(d);
+                    }
                     let opts = AdjustOptions::from(&d.settings.layout_adjustment);
                     let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
                     Ok(with_report(json!({"applied": applied, "unflowed": unflowed}), mode, adjusted))
@@ -135,8 +139,13 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// `layout.pages.insert`, which the commands that add a page run too.
-pub(super) fn insert(s: &mut Session, p: &Value) -> Result<Value> {
+fn insert(s: &mut Session, p: &Value) -> Result<Value> {
+    insert_pages(s, p, true)
+}
+
+/// `layout.pages.insert`, which the commands that add a page run too: these add just that one (`balance`: an odd number of
+/// pages can become even, [`balanced`]).
+pub(super) fn insert_pages(s: &mut Session, p: &Value, balance: bool) -> Result<Value> {
     const ID: &str = "layout.pages.insert";
     // A count that is given but is not a number of pages used to insert one page:
     // `0`, `-1` and `1.5` all came out as 1, and 10000 was quietly capped.
@@ -196,16 +205,17 @@ pub(super) fn insert(s: &mut Session, p: &Value) -> Result<Value> {
         Some(pg) => pg.parent,
         None => st.doc.parents.first().map(|x| x.id),
     });
+    let joins = island.filter(|_| join);
+    let after = island.map_or(after, |(_, _, outside)| outside);
+    let count = if balance && joins.is_none() { balanced(&st.doc, after.map_or(0, |page| page.saturating_add(1)), count, parent) } else { count };
     s.edit(|d, _| {
-        let ids = match island {
-            Some((page, before, _)) if join => {
-                d.insert_pages_in_spread(page, before, count, parent).map_err(|e| bad(ID, e.to_string()))?
-            }
-            Some((_, _, outside)) => d.insert_pages(outside, count, parent)?,
+        let ids = match joins {
+            Some((page, before, _)) => d.insert_pages_in_spread(page, before, count, parent).map_err(|e| bad(ID, e.to_string()))?,
             None => d.insert_pages(after, count, parent)?,
         };
+        let threaded = thread_through(d, &ids)?;
         let page = d.page_positions(&ids).first().copied();
-        Ok(json!({"page": page, "pages": ids.len(), "total": d.page_count()}))
+        Ok(json!({"page": page, "pages": ids.len(), "total": d.page_count(), "threaded": threaded}))
     })
 }
 

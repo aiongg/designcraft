@@ -290,6 +290,8 @@ fn copy_pages(
             walk_mut(it, &mut |i| i.overrides = i.overrides.and_then(|o| parent_items.get(&o).copied()), 0);
         }
     }
+    // A copy on the other side of the spine shows the other page of its parent.
+    d.relink_primary_frames();
     let mut roots = new;
     roots.extend(brought.objects(d));
     let dropped = adopt_styles(d, src, &roots, &variables, COPY)?;

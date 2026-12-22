@@ -2,11 +2,11 @@
 
 use super::super::duplicate_pages::{Part, duplicate};
 use super::super::{CommandSpec, Result, Session, Value, bad, cmd, has_doc, json};
-use super::pages::insert;
+use super::pages::insert_pages;
 
 /// Insert one page after page `after`, like it, or after its whole spread when that doesn't shuffle.
 fn add_after(s: &mut Session, after: usize) -> Result<Value> {
-    insert(s, &json!({"after": after, "join": false}))
+    insert_pages(s, &json!({"after": after, "join": false}), false)
 }
 
 /// The `page` parameter of command `id`: the 0-based index of a page of the document, if given.
@@ -28,7 +28,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Add Page",
             ["Layout", "Pages"],
             None,
-            "{page?: 0-based index of the page to follow (default: in the app the active page, which is the last page selected in the Pages panel, else the page in view; without a window the last page)} → {page: the new page (0-based), pages: 1, total} — one page with the parent and the size of the page it follows; after the whole spread when that doesn't shuffle",
+            "{page?: 0-based index of the page to follow (default: in the app the active page, which is the last page selected in the Pages panel, else the page in view; without a window the last page)} → {page: the new page (0-based), pages: 1, total, threaded: as for `layout.pages.insert`} — one page with the parent and the size of the page it follows; after the whole spread when that doesn't shuffle",
             has_doc,
             |s, p| {
                 let page = page_param("layout.pages.add", s, p)?;
@@ -41,7 +41,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Add Page at End of Document",
             ["Layout", "Pages"],
             Some("Cmd+Shift+P"),
-            "{} → {page: the new page (0-based), pages: 1, total} — one page after the last, with its parent and size",
+            "{} → {page: the new page (0-based), pages: 1, total, threaded: 0} — one page after the last, with its parent and size",
             has_doc,
             |s, _| {
                 let after = last_page(s)?;
