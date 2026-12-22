@@ -434,7 +434,10 @@ impl Document {
         }
         for (a, b) in &mut self.inks.aliases {
             n.s(a);
-            n.s(b);
+            // An alias to a process ink names the ink, whatever swatch has that name.
+            if !crate::is_process_ink(b) {
+                n.s(b);
+            }
         }
         for ink in &mut self.inks.inks {
             if !crate::is_process_ink(&ink.name) {
