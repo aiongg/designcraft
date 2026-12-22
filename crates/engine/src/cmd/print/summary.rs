@@ -11,7 +11,7 @@ use designcraft_geom::{Unit, format_measure};
 use designcraft_pdf::{MarkStyle, PageSheet, PdfOptions, Slug, mark_warnings, page_sheets};
 use serde_json::{Value, json};
 
-use super::color::{self, ColorMode, ColorPlan, Handling};
+use super::color::{self, ColorMode, ColorPlan, Handling, PageColors, Pictures};
 use super::graphics::{Fonts, SendData};
 use super::paper::{Ask, SheetKeys, Sheets};
 use super::selection::{self, Jobs};
@@ -121,7 +121,7 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let checked = &run::check(p, &job)?;
     let on_paper = Sheets::find("file.print", p, keys, Ask::Nobody, craft_print::backend())?;
-    let jobs = &selection::visible_jobs(doc, p, &opts, &order)?;
+    let jobs = &selection::visible_jobs(doc, &s.cache, p, &opts, &order)?;
     // The checks each job's PDF makes, under the id it makes them.
     export::check_pdf_options(s, "file.exportPdf", &applied, doc.page_count())?;
     let flatten = crate::flattener::resolve(s, "file.exportPdf", applied.get("flatten"))?;
@@ -334,7 +334,12 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some((name, _)) => Line::named("flatten", "Transparency flattener", name.as_str()),
     };
     let color = match cx.colors.mode {
-        ColorMode::Unchanged => "Composite Leave Unchanged",
+        ColorMode::Unchanged => match (cx.colors.sent.pictures, &cx.colors.sent.pages) {
+            (Some(_), _) => "Written as RGB pictures",
+            (None, PageColors::Document) => "Composite Leave Unchanged",
+            (None, PageColors::Srgb) => "Written as sRGB",
+            (None, PageColors::Cmyk(_)) => "Written as CMYK",
+        },
         ColorMode::Gray => "Composite Gray",
         ColorMode::Rgb => "Composite RGB",
         ColorMode::Cmyk => "Composite CMYK",
@@ -392,22 +397,31 @@ fn lines_graphics(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     Ok(lines)
 }
 
-/// Who converts the colours, and into which profile. Nothing converts unchanged colours, so they
-/// have no lines unless the printer is chosen to.
+/// Who converts the colours, and what the sent file holds. The document's own colours have no lines
+/// unless the printer is chosen to convert them.
 fn lines_color_management(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
-    let colors = cx.colors;
-    if colors.mode == ColorMode::Unchanged && colors.handling == Handling::App {
+    let (handling, sent) = (cx.colors.handling, &cx.colors.sent);
+    if handling == Handling::App && !sent.converted() && sent.pictures.is_none() {
         return Ok(Vec::new());
     }
-    let mut lines = vec![Line::new("colorHandling", "Color handling", if colors.handling == Handling::App { "DesignCraft" } else { "Printer" })];
-    if matches!(colors.mode, ColorMode::Rgb | ColorMode::Cmyk) {
-        let (conversion, name) = colors.written(cx.opts);
-        lines.extend(color::destination(cx.doc, conversion, name).map(|name| Line::named("printerProfile", "Printer profile", name)));
-        if colors.preserve {
-            let kept = if colors.mode == ColorMode::Rgb { "RGB" } else { "CMYK" };
-            lines.push(Line::new("preserveNumbers", "Preserved numbers", kept));
+    let mut lines = vec![Line::new("colorHandling", "Color handling", if handling == Handling::App { "DesignCraft" } else { "Printer" })];
+    let profile = || sent.profile(cx.doc).map(|name| Line::named("printerProfile", "Printer profile", name));
+    match sent.pictures {
+        Some(pictures) => {
+            let what = match pictures {
+                Pictures::Gray => "Gray pictures",
+                Pictures::Rgb | Pictures::Proof => "RGB pictures",
+                Pictures::Cmyk => "CMYK pictures",
+                Pictures::Plates => "Plates",
+            };
+            lines.push(Line::new("pictures", "Pages sent as", what));
+            if pictures == Pictures::Cmyk {
+                lines.extend(profile());
+            }
         }
+        None => lines.extend(profile()),
     }
+    lines.extend(sent.preserved.map(|kept| Line::new("preserveNumbers", "Preserved numbers", kept)));
     Ok(lines)
 }
 

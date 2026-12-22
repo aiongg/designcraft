@@ -2,9 +2,10 @@
 //! successful Print. They go through `document.outputSettings`, which adds one undo step when they
 //! differ from the stored ones and none when they are the same.
 //!
-//! A stored member this build doesn't know or refuses (from a later version, or a profile that isn't
-//! loaded here) stays in the document until the user changes the control it belongs to. So does the
-//! choice of guides, as a job takes its guides from the canvas. The draft lists those members in [`KEPT`].
+//! Settings that decide something together are a group ([`GROUPS`]). A group whose result in the draft
+//! is what it was when the dialog opened keeps what the document stores for it, as it is written there,
+//! known to this build or not. A group with another result is written from the draft, whole. What prints
+//! is always the draft; when the document says something else, the dialog says so as it opens.
 
 use designcraft_doc::OutputKind;
 use designcraft_engine::Session;
@@ -17,111 +18,291 @@ use crate::dialogs::Dialog;
 
 const COMMAND: &str = "document.outputSettings";
 
-/// The draft field with the stored members that stay as they are: each one's key, and what the
-/// controls it belongs to stood for when the dialog opened ([`controls`]).
-pub(super) const KEPT: &str = "keptSettings";
+/// The draft field with the parameters the draft stood for when the dialog opened.
+pub(super) const OPENED: &str = "openedSettings";
 
-/// What the controls of the stored member `key` stand for in the job `params`; null for a member
-/// without a control. Members that are one choice in the dialog share their controls:
-/// - the colour keys: a profile is for the mode it was stored with, and a conversion in `output` gives
-///   way to a mode that converts;
-/// - Paper Size names a size (`paper`) or the queue's own paper (`media`, which is never stored);
-/// - Scaling is `scaling` or, with percentages, `scale`;
-/// - Scale To Fit, tiles and thumbnails turn each other off;
-/// - the check box of `guides` says whether they print, not which.
-fn controls(params: &Value, key: &str) -> Value {
-    match key {
-        "colorMode" | "grayscale" | "colorManagement" => json!([params["colorMode"], params["colorManagement"]]),
-        "output" => json!(matches!(params["colorMode"].as_str(), Some("rgb" | "cmyk"))),
-        "paper" => json!([params["paper"], params["media"]]),
-        "scaling" | "scale" => json!([params["scaling"], params["scale"]]),
-        "tile" | "thumbnails" => {
-            let fits = params["scale"].is_null() && params["scaling"] != "exact";
-            json!([params["tile"], params["thumbnails"], fits])
-        }
-        "guides" => json!(!params["guides"].is_null()),
-        _ => params[key].clone(),
-    }
+/// The settings a document keeps, each in one group.
+pub(super) const GROUPS: &[&[&str]] = &[
+    // What the colors print as: the command refuses or changes most of them by the color mode.
+    &[
+        "colorMode",
+        "grayscale",
+        "output",
+        "colorManagement",
+        "textAsBlack",
+        "inks",
+        "allSpotsToProcess",
+        "flip",
+        "negative",
+        "plateResolution",
+        "separationsOutput",
+        "simulateOverprint",
+    ],
+    // Odd and even pages, which spreads have none of.
+    &["spreads", "sequence"],
+    &["bleed"],
+    &["slug"],
+    &["marks"],
+    &["standard"],
+    &["compressImages"],
+    &["compression"],
+    &["flatten"],
+    &["tagged"],
+    &["copies"],
+    &["collate"],
+    &["duplex"],
+    // How large the pages come out and on how many sheets: Scale To Fit, tiles and thumbnails exclude each other.
+    &["scaling", "scale", "tile", "thumbnails"],
+    &["paper"],
+    &["orientation"],
+    &["position"],
+    &["reverseOrder"],
+    &["sendData"],
+    &["outputResolution"],
+    &["fonts"],
+    &["asBitmap"],
+    &["bitmapResolution"],
+    &["pagesPerJob"],
+    &["layers"],
+    &["nonPrinting"],
+    &["printBlankPages"],
+    &["guides"],
+];
+
+/// The group of the setting `key`; `None` for a key no document of this build keeps, such as one chosen
+/// per job.
+fn group(key: &str) -> Option<&'static [&'static str]> {
+    GROUPS.iter().copied().find(|group| group.contains(&key))
 }
 
-/// Fills the draft `d` from the document's stored print settings. The control of a member this build
-/// can't use keeps its default, and the dialog names every one of them.
+/// Fills the draft `d` from the document's stored print settings, and says which of them the dialog
+/// shows otherwise than they are stored. Those leave their controls at the defaults, except that `marks`
+/// shows the marks this build knows.
 pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
-    let stored = app.session.execute(COMMAND, &json!({"kind": OutputKind::Print.id()})).unwrap_or_default();
-    let Some(stored) = stored["settings"].as_object() else { return };
-    let (usable, refused) = usable(&app.session, stored);
-    print_seed(d, &Value::Object(usable));
-    let shown = print_params(d);
-    let guides = stored.contains_key("guides").then_some("guides");
-    let keys = refused.iter().map(|(key, _)| key.as_str()).chain(guides);
-    let kept: Map<String, Value> = keys.map(|key| (key.to_owned(), controls(&shown, key))).collect();
-    if !kept.is_empty() {
-        d.fields.insert(KEPT.into(), Value::Object(kept));
+    let stored = stored(app);
+    let given_back = |settings: &Map<String, Value>| {
+        let mut untouched = d.clone();
+        print_seed(&mut untouched, &Value::Object(settings.clone()));
+        result(&untouched)
+    };
+    let (mut usable, mut otherwise) = usable(&app.session, &stored, given_back);
+    let shown = given_back(&usable);
+    for (key, value) in stored.iter().filter(|(key, _)| usable.contains_key(*key)) {
+        if understood(key, value, &shown) {
+            continue;
+        }
+        let mut alone = partners(key, &shown);
+        alone.insert(key.clone(), value.clone());
+        let why =
+            if understood(key, value, &given_back(&alone)) { "contradicts another saved setting" } else { "this version doesn't know all of it" };
+        otherwise.push((key.clone(), format!("`{key}` ({why})")));
     }
-    if refused.is_empty() {
+    usable.retain(|key, _| key == "marks" || !otherwise.iter().any(|(name, _)| name == key));
+    print_seed(d, &Value::Object(usable));
+    let opened = result(d);
+    d.fields.insert(OPENED.into(), opened);
+    if otherwise.is_empty() {
         return;
     }
-    let whys: Vec<&str> = refused.iter().map(|(_, why)| why.as_str()).collect();
+    let whys: Vec<&str> = otherwise.iter().map(|(_, why)| why.as_str()).collect();
     let said = "Some saved print settings could not be used here. They stay saved with the document until you change them: {message}";
     super::say(d, crate::i18n::tr(&app.ui.language, said).replace("{message}", &whys.join("; ")));
 }
 
-/// The stored settings `key` is judged with: those that say whether it applies.
+/// What the draft `d` stands for: its parameters, with the ink settings its color mode has no use for.
+fn result(d: &Dialog) -> Value {
+    let mut params = print_params(d);
+    super::separations::stored(d, &mut params);
+    params
+}
+
+/// The print settings stored with the active document; empty without any.
+fn stored(app: &mut DesignApp) -> Map<String, Value> {
+    let answer = app.session.execute(COMMAND, &json!({"kind": OutputKind::Print.id()})).unwrap_or_default();
+    answer["settings"].as_object().cloned().unwrap_or_default()
+}
+
+/// The settings that say whether the setting `key` applies.
 fn judged_with(key: &str) -> &'static [&'static str] {
     match key {
-        "colorManagement" | "simulateOverprint" => &["colorMode", "grayscale"],
-        "flip" | "negative" => &["colorMode", "grayscale", "separationsOutput"],
+        // A profile is for one color mode.
+        "colorManagement" | "simulateOverprint" => &["colorMode"],
+        "flip" | "negative" => &["colorMode", "separationsOutput"],
         "inks" => &["colorMode", "plateResolution", "separationsOutput"],
         "tile" => &["scaling", "scale"],
         _ => &[],
     }
 }
 
-/// The members of `stored` the command accepts, each judged by itself or with those of
-/// [`judged_with`], and the others with why each was refused.
-fn usable(s: &Session, stored: &Map<String, Value>) -> (Map<String, Value>, Vec<(String, String)>) {
-    let mut kept = Map::new();
+/// The settings `key` is [`judged_with`], as a draft with the parameters `shown` has them.
+fn partners(key: &str, shown: &Value) -> Map<String, Value> {
+    judged_with(key).iter().map(|partner| ((*partner).to_owned(), shown[*partner].clone())).collect()
+}
+
+/// The members of `stored` the command accepts, each judged by itself or with its [`partners`], and the
+/// others with why each was refused. `given_back` says which parameters a draft of some of them has.
+fn usable(s: &Session, stored: &Map<String, Value>, given_back: impl Fn(&Map<String, Value>) -> Value) -> (Map<String, Value>, Vec<(String, String)>) {
+    let mut usable = Map::new();
     let mut refused = Vec::new();
-    for (key, value) in stored {
-        let mut one = Map::new();
-        one.insert(key.clone(), value.clone());
-        one.extend(stored.iter().filter(|(k, _)| judged_with(key).contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())));
-        match output_settings_from_params(s, OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
-            Ok(valid) => kept.extend(valid.0),
-            Err(e) => refused.push((key.clone(), format!("`{key}` ({e})"))),
+    let (paired, alone): (Vec<_>, Vec<_>) = stored.iter().partition(|(key, _)| !judged_with(key).is_empty());
+    for members in [alone, paired] {
+        // The draft shows one of two settings that contradict each other: that one is the partner.
+        let shown = given_back(&usable);
+        for (key, value) in members {
+            let mut one = partners(key, &shown);
+            one.insert(key.clone(), value.clone());
+            match output_settings_from_params(s, OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
+                Ok(valid) => usable.extend(valid.0.into_iter().filter(|(member, _)| member == key)),
+                Err(e) => refused.push((key.clone(), format!("`{key}` ({e})"))),
+            }
         }
     }
-    (kept, refused)
+    (usable, refused)
 }
 
-/// Ends the keeping of stored members whose controls stand for something else than when the dialog
-/// opened. It runs at every change, so changing a control back doesn't bring the old member back.
-pub(super) fn release_changed(d: &mut Dialog) {
-    if !d.fields.contains_key(KEPT) {
-        return;
+/// Whether a draft whose parameters are `shown` gives back the stored member `key` as the setting it
+/// was: `value`, however it was written.
+fn understood(key: &str, value: &Value, shown: &Value) -> bool {
+    if key == "grayscale" {
+        // Composite Gray, by its older name.
+        return *value == json!(false) || (*value == json!(true) && shown["colorMode"] == "gray");
     }
-    let shown = print_params(d);
-    if let Some(Value::Object(kept)) = d.fields.get_mut(KEPT) {
-        kept.retain(|key, then| controls(&shown, key) == *then);
+    if key == "slug" && shown[key] == true && (value.is_number() || value.is_array()) {
+        // Amounts that are the document's own.
+        return true;
+    }
+    let shown = match (key, &shown[key]) {
+        // Percentages take the place of `scaling`, and 100 of them of `scale`.
+        ("scaling", Value::Null) if !shown["scale"].is_null() => json!("exact"),
+        ("scale", Value::Null) if shown["scaling"] == "exact" => json!({}),
+        ("scale", Value::Null) => return false,
+        (_, Value::Null) => left_out(key),
+        (_, shown) => shown.clone(),
+    };
+    let value = in_full(key, value);
+    // Nothing in it, nothing to show.
+    value.is_null() || is_blank(&value) || value.as_object().is_some_and(Map::is_empty) || same(&value, &in_full(key, &shown))
+}
+
+/// Whether `value` is a text with nothing to read in it.
+fn is_blank(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| text.trim().is_empty())
+}
+
+/// What the setting `key` is when a job leaves it out; null when the dialog always writes it, or when the
+/// document or nothing stands for it.
+fn left_out(key: &str) -> Value {
+    match key {
+        "slug" | "nonPrinting" | "guides" | "negative" | "simulateOverprint" => json!(false),
+        "printBlankPages" => json!(true),
+        "layers" => json!("visiblePrintable"),
+        "orientation" => json!("auto"),
+        "position" => json!("center"),
+        "flip" => json!("none"),
+        "paper" | "tile" => json!({}),
+        "inks" => json!([]),
+        _ => Value::Null,
     }
 }
 
-/// Keeps the settings of the job `params` of the draft `d` with the document: the keys a document
-/// stores, without the ones chosen per job, around the members that stay as they are.
+/// `value` of the setting `key` as the dialog writes it: without null members, those the job leaves out at
+/// their defaults, one amount as four, and no conversion or profile named by a word for none. Members this
+/// build doesn't know stay.
+fn in_full(key: &str, value: &Value) -> Value {
+    let mut full = match key {
+        "marks" => json!({"crop": false, "bleed": false, "registration": false, "colorBars": false, "pageInfo": false, "type": "default",
+            "weight": 0.25, "offset": 6.0}),
+        "guides" => json!({"rulers": false, "baselineGrid": false}),
+        "paper" => json!({"size": "default"}),
+        "scale" => json!({"width": 100, "height": 100}),
+        "tile" => json!({"mode": "off"}),
+        "bleed" | "slug" => {
+            let sides = if value.is_number() { json!([value, value, value, value]) } else { value.clone() };
+            let none = sides.as_array().is_some_and(|sides| !sides.is_empty() && sides.iter().all(|side| side.as_f64() == Some(0.0)));
+            return if none { json!(false) } else { sides };
+        }
+        "inks" => {
+            let entries = value.as_array().into_iter().flatten().map(without_nulls);
+            // An entry with a name only sets nothing.
+            let entries: Vec<Value> = entries.filter(|entry| entry.as_object().is_none_or(|entry| entry.len() > 1)).collect();
+            return if value.is_array() { json!(entries) } else { value.clone() };
+        }
+        "colorManagement" => json!({"handling": "app", "preserveRgb": false, "preserveCmyk": false}),
+        "output" => json!({}),
+        "standard" if *value == json!(false) => return json!("none"),
+        _ => return without_nulls(value),
+    };
+    match without_nulls(value) {
+        Value::Bool(on) if key == "marks" => {
+            for mark in ["crop", "bleed", "pageInfo"] {
+                full[mark] = json!(on);
+            }
+        }
+        Value::Bool(on) if key == "guides" => {
+            full["rulers"] = json!(on);
+            full["baselineGrid"] = json!(on);
+        }
+        Value::Object(given) => {
+            // The zero point places a manual tile, and nothing overlaps without tiles.
+            let overlaps = matches!(given.get("mode").and_then(Value::as_str), Some("auto" | "autoJustified"));
+            let none = |member: &str, v: &Value| match member {
+                "profile" => is_blank(v) || *v == designcraft_engine::cmd::DOCUMENT_CMYK,
+                "conversion" => *v == "none",
+                "destination" => is_blank(v),
+                "width" | "height" => *v == "auto",
+                "gap" => v.as_f64() == Some(0.0),
+                "offset" => key == "paper" && v.as_f64() == Some(0.0),
+                "transverse" => *v == false,
+                "overlap" => !overlaps || v.as_f64() == Some(0.0),
+                _ => false,
+            };
+            for (member, v) in given.into_iter().filter(|(member, v)| !none(member, v)) {
+                full[member.as_str()] = v;
+            }
+        }
+        other => return other,
+    }
+    full
+}
+
+/// `value` without its null members, at any depth: null is a setting left out.
+fn without_nulls(value: &Value) -> Value {
+    match value {
+        Value::Object(members) => {
+            Value::Object(members.iter().filter(|(_, v)| !v.is_null()).map(|(key, v)| (key.clone(), without_nulls(v))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// Whether two values are one setting, however their numbers are written. A field keeps the exact length
+/// it was given, so the least change of one counts.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a == b),
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
+        (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(key, v)| b.get(key).is_some_and(|other| same(v, other))),
+        _ => a == b,
+    }
+}
+
+/// The parameters that say what `group` comes out as.
+fn decided_by(group: &[&'static str]) -> impl Iterator<Item = &'static str> {
+    // The queue's own paper, which no document keeps, takes the place of `paper`.
+    group.iter().copied().chain(group.contains(&"paper").then_some("media"))
+}
+
+/// Keeps the settings of the job `params` of the draft `d` with the document. What is stored for a group
+/// stays, and nothing is added beside it, while the draft gives the group the result it had when the
+/// dialog opened; the other groups are written from `params`. A stored key of no group always stays. The
+/// command gets the draft's settings whole, so whatever the draft can print can be stored.
 pub(super) fn store(app: &mut DesignApp, d: &Dialog, params: &Value) -> Result<Value, String> {
-    let kept = d.fields.get(KEPT).and_then(Value::as_object).cloned().unwrap_or_default();
-    let stays = |key: &str| kept.get(key).is_some_and(|then| controls(params, key) == *then);
-    let mut keep: Vec<&str> = kept.keys().map(String::as_str).filter(|key| stays(key)).collect();
-    if stays("scale") {
-        // Both are the Scaling control's, which nobody changed.
-        keep.push("scaling");
-    }
-    let mut settings = to_store(d, params);
-    if let Some(settings) = settings.as_object_mut() {
-        // The control shows its default for a member that stays, and the older `grayscale` is the colour mode's.
-        settings.retain(|key, _| !keep.contains(&key.as_str()) && !(key == "colorMode" && stays("grayscale")));
-    }
-    app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": settings, "keep": keep}))
+    let stored = stored(app);
+    let (now, opened) = (result(d), d.fields.get(OPENED).cloned().unwrap_or_default());
+    let stays = |group: &[&'static str]| group.iter().any(|key| stored.contains_key(*key)) && decided_by(group).all(|key| same(&opened[key], &now[key]));
+    let of_groups = GROUPS.iter().copied().filter(|group| stays(group)).flatten().copied();
+    let keep: Vec<&str> = of_groups.chain(stored.keys().map(String::as_str).filter(|key| group(key).is_none())).collect();
+    app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": to_store(d, params), "keep": keep}))
 }
 
 /// The settings a document keeps of the draft `d` that prints with `params`: its parameters, and what the job has no use

@@ -34,7 +34,7 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
         let job = build_job("file.print", p, String::new(), craft_print::backend())?;
         check(p, &job)?;
-        visible_jobs(d, p, &opts, &order)?;
+        visible_jobs(d, &s.cache, p, &opts, &order)?;
         Err(bad("file.print", "printing isn't available on the web: export a PDF and print it"))
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -136,7 +136,7 @@ pub(super) fn print_within(
     };
     let sheets = Sheets::find("file.print", p, &sheet_keys, Ask::Printer, backend)?;
     // In groups of `pagesPerJob`.
-    let jobs = visible_jobs(d, p, &opts, &order)?;
+    let jobs = visible_jobs(d, &s.cache, p, &opts, &order)?;
     let mut parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
     groups::tell_apart(&mut parts);
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
@@ -264,7 +264,7 @@ pub(super) fn print_within(
     out["warnings"] = json!(warnings);
     out["jobs"] = json!(titles);
     out["submissions"] = json!(submissions);
-    out["colour"] = colors.describe(&s.doc()?.doc, &opts);
+    out["colour"] = colors.describe(&s.doc()?.doc);
     Ok(out)
 }
 

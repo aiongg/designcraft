@@ -47,8 +47,20 @@ const DOCUMENT: &str = "doc";
 /// system's default when the spooler doesn't list it.
 const PRINTER_CHOSEN: &str = "printerChosen";
 
-/// The draft's own notes, which only this module writes.
-const BOOKKEEPING: [&str; 4] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::KEPT];
+/// The draft's own notes. The control channel reads them and is refused when it sets one: see
+/// [`note_refusal`].
+const BOOKKEEPING: [&str; 4] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::OPENED];
+
+/// Whether the draft field `key` is a note of the dialog itself, no setting.
+fn is_note(key: &str) -> bool {
+    BOOKKEEPING.contains(&key)
+}
+
+/// Why the control channel can't set `fields` in the dialog `id`: one of them is a note of this dialog.
+pub(crate) fn note_refusal(id: &str, fields: impl IntoIterator<Item = impl AsRef<str>>) -> Option<String> {
+    let note = fields.into_iter().find(|field| id == ID && is_note(field.as_ref()))?;
+    Some(format!("`{}` is the dialog's own note and can't be set", note.as_ref()))
+}
 
 /// One section of the dialog. Its fields in the draft have the names of its rows' keys; no other
 /// section writes them.
@@ -193,8 +205,8 @@ pub(super) fn defaults() -> Value {
 }
 
 /// A draft for the active document: its stored print settings over the defaults, on the printer and
-/// the section used last, with the fields `given` over that. Every way of opening the dialog makes its
-/// draft here.
+/// the section used last, with the fields `given` over that; null is a field left out. Every way of
+/// opening the dialog makes its draft here.
 pub(crate) fn draft(app: &mut DesignApp, given: Value) -> Dialog {
     let mut d = Dialog::new(ID, json!({}));
     d.unit = super::doc_unit(app);
@@ -207,13 +219,13 @@ pub(crate) fn draft(app: &mut DesignApp, given: Value) -> Dialog {
     if let Some(spec) = section(&app.ui.print_section).filter(|spec| (spec.shown)(app, &d)) {
         d.fields.insert("section".into(), json!(spec.id));
     }
-    let Value::Object(given) = given else { return d };
+    let Value::Object(mut given) = given else { return d };
+    given.retain(|key, value| !value.is_null() && !is_note(key));
     if given.contains_key("printer") {
         d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
     }
-    d.fields.extend(given.into_iter().filter(|(key, _)| !BOOKKEEPING.contains(&key.as_str())));
+    d.fields.extend(given);
     separations::settle(app, &mut d);
-    settings::release_changed(&mut d);
     d
 }
 
@@ -259,12 +271,11 @@ fn same_document(app: &DesignApp, d: &Dialog) -> Result<(), String> {
 }
 
 /// What follows a change of the draft's settings, whoever made it: a refusal or a notice was about the
-/// settings as they were, and a stored member kept for a control gives way to the control once it changed.
+/// settings as they were.
 pub(super) fn edited(d: &mut Dialog) {
     d.fields.remove("status");
     d.fields.remove("statusSection");
     d.announce_status = false;
-    settings::release_changed(d);
 }
 
 /// Shows `text` above the sections until the next change, and announces it.
@@ -285,10 +296,17 @@ fn system_printer(d: &Dialog) -> String {
     default.or_else(|| d.fields.get("printers")?.as_array()?.first()?.as_str()).unwrap_or_default().to_owned()
 }
 
-/// Another printer is chosen for the draft: what belonged to the old one goes.
-pub(super) fn leave_printer(d: &mut Dialog) {
-    forget_printer(d);
+/// The printer `name` is chosen for the draft (empty: the system's default queue), also when it is the
+/// one the draft has. What belonged to another one goes. Returns whether the printer changed.
+pub(super) fn choose_printer(d: &mut Dialog, name: &str) -> bool {
     d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
+    if d.s("printer") == name {
+        return false;
+    }
+    forget_printer(d);
+    d.fields.insert("printer".into(), json!(name));
+    edited(d);
+    true
 }
 
 /// Drops what belongs to the printer the draft leaves: its paper, its options and its driver settings.

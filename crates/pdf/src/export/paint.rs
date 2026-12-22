@@ -79,23 +79,26 @@ impl Exporter<'_> {
         // Output conversion first: RGB stops become the destination's CMYK, so the stops stay in
         // one space. A midpoint is halfway in the stops' own numbers, converted as a stop is. RGB
         // and ink share no numbers: between them it is halfway between the two as the file holds
-        // them, and in display RGB where the file keeps both spaces.
+        // them, inks as display RGB where the gradient is written in RGB.
         let out = self.color_out();
         let is_rgb = |c: &Color| matches!(c, Color::Rgb { .. });
-        let display = |c: &Color| {
+        let in_rgb = |c: &Color| {
+            if is_rgb(c) {
+                return *c;
+            }
             let [r, g, b] = out.cms.display_rgb(c);
             Color::rgb(r, g, b)
         };
         let written = |c: &Color| {
             let c = out.resolve(c);
-            if out.rgb_only && !is_rgb(&c) { display(&c) } else { c }
+            if out.rgb_only { in_rgb(&c) } else { c }
         };
         let halfway = |a: &Color, b: &Color, t: f32| {
             if is_rgb(a) == is_rgb(b) {
                 return out.resolve(&a.lerp(b, t));
             }
             let (a, b) = (written(a), written(b));
-            if is_rgb(&a) == is_rgb(&b) { a.lerp(&b, t) } else { display(&a).lerp(&display(&b), t) }
+            if is_rgb(&a) == is_rgb(&b) { a.lerp(&b, t) } else { in_rgb(&a).lerp(&in_rgb(&b), t) }
         };
         let mut expanded = g.expanded_with(&|c| out.resolve(c), &halfway);
         // Gray and CMYK stops blend as inks, so a gray stop beside a CMYK one is the K ink.

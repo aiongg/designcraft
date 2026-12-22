@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
+use designcraft_compose::Cache;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::{Document, OutputKind};
-use designcraft_geom::format_measure;
-use designcraft_pdf::{PdfError, PdfOptions, page_is_blank, page_sheets};
+use designcraft_geom::{Rect, format_measure};
+use designcraft_pdf::{BlankCheck, PdfError, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
 use super::bool_opt;
@@ -116,22 +117,25 @@ pub(super) struct Jobs {
 /// `printBlankPages: false` blank ones, then those `sequence` doesn't take. A layout with none left, whichever of these took
 /// them, is no job, and a print without a job is refused. So is one with a page larger than a PDF page can be.
 /// `separateSizes` makes a job for each size.
-pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<Jobs> {
+pub(super) fn visible_jobs(d: &Document, cache: &Cache, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<Jobs> {
     let keep_blank = keeps_blank(p)?;
     let by_size = bool_opt(PRINT, p, "separateSizes", false)?;
     let scoped = opts.scope.document(d);
-    let is_blank = |page: usize| !keep_blank && prints_blank(&scoped, page, opts.spreads);
+    let mut check = BlankCheck::new(&scoped, cache);
     let parents = d.laid_parent_pages();
     let parents: Option<Vec<usize>> = (!parents.is_empty()).then(|| parents.collect());
     let mut out = Jobs { list: Vec::new(), skipped_hidden: 0, skipped_blank: Vec::new(), sizes: 0, mixed: false };
     let mut sizes: Vec<PageSize> = Vec::new();
+    let mut unmatched = false;
     for (title, pages) in layout_jobs(d, p)? {
         let base = pages.as_deref().or(parents.as_deref()).or(opts.pages.as_deref());
-        let JobPages { pages, hidden, blank } = order.job_pages(d, base, is_blank)?;
-        let none_left = pages.as_ref().is_some_and(Vec::is_empty) && (hidden > 0 || !blank.is_empty());
+        let job = order.job_pages(d, base, |page| !keep_blank && prints_blank(&mut check, &scoped, page, opts));
+        unmatched |= job.unmatched;
+        let empty = job.is_empty();
+        let JobPages { pages, hidden, blank, .. } = job;
         out.skipped_hidden += hidden;
         out.skipped_blank.extend(blank);
-        if none_left {
+        if empty {
             continue;
         }
         let groups = page_sizes(d, pages.as_deref(), opts.spreads);
@@ -146,6 +150,9 @@ pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &P
             out.mixed |= groups.len() > 1;
             out.list.push((title, pages));
         }
+    }
+    if out.list.is_empty() && unmatched {
+        return Err(order.no_match());
     }
     out.sizes = sizes.len();
     for (_, pages) in &out.list {
@@ -205,10 +212,26 @@ pub(super) fn plate_warnings(p: &Value, opts: &PdfOptions) -> Result<Vec<&'stati
     Ok(out)
 }
 
-/// Whether nothing prints on page `abs`, or with `spreads` on any page of its spread, which prints whole.
-fn prints_blank(d: &Document, abs: usize, spreads: bool) -> bool {
-    let Some((si, pi)) = d.page_loc(abs) else { return false };
-    if spreads { (0..d.spreads[si].pages.len()).all(|pi| page_is_blank(d, si, pi)) } else { page_is_blank(d, si, pi) }
+/// Whether nothing prints on page `abs` of `d`, or with [`PdfOptions::spreads`] on any page of its spread, which prints
+/// whole: neither on the page nor, when the slug prints, in the slug area outside the bleed. Something in the bleed alone
+/// doesn't count.
+fn prints_blank(check: &mut BlankCheck<'_>, d: &Document, abs: usize, opts: &PdfOptions) -> bool {
+    // A page that has no sheet is refused later.
+    let Some(sheet) = page_sheets(d, &PdfOptions { pages: Some(vec![abs]), ..opts.clone() }).ok().and_then(|sheets| sheets.into_iter().next())
+    else {
+        return false;
+    };
+    let pages = d.spreads.get(sheet.spread).map(|spread| spread.pages.as_slice()).unwrap_or_default();
+    let first = d.first_page_of_spread(sheet.spread);
+    let mut counted: Vec<Rect> = sheet.pages.iter().filter_map(|page| pages.get(page.checked_sub(first)?)).map(|page| page.bounds()).collect();
+    let (bleed, slug) = (sheet.bleed, sheet.slug.unwrap_or(sheet.bleed));
+    counted.extend([
+        Rect::new(slug.x0, slug.y0, slug.x1, bleed.y0),
+        Rect::new(slug.x0, bleed.y1, slug.x1, slug.y1),
+        Rect::new(slug.x0, slug.y0, bleed.x0, slug.y1),
+        Rect::new(bleed.x1, slug.y0, slug.x1, slug.y1),
+    ]);
+    check.is_blank(sheet.spread, slug, &counted)
 }
 
 /// Pages of one size.

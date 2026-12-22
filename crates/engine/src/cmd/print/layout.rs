@@ -116,7 +116,7 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     let ask = if p.get("paperSize").is_none_or(Value::is_null) { Ask::Printer } else { Ask::Nobody };
     let sheets = Sheets::find("file.print", p, &keys, ask, craft_print::backend())?;
     let printers_own = if sheets.is_none() { paper(ID, p)? } else { None };
-    let jobs = selection::visible_jobs(doc, p, &opts, &order)?;
+    let jobs = selection::visible_jobs(doc, &s.cache, p, &opts, &order)?;
     // The browser prints nothing, so there `file.print` doesn't come this far.
     #[cfg(not(target_arch = "wasm32"))]
     separation.inks("file.print", &colors.document(doc))?;

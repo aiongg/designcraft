@@ -296,6 +296,14 @@ fn resolve(
     if !given.contains_key("preset") && !given.contains_key("useDocumentSettings") {
         return Ok(p.clone());
     }
+    let own;
+    let given = match kind {
+        OutputKind::Print => {
+            own = crate::cmd::print::color::without_blank_destination(given);
+            &own
+        }
+        OutputKind::PdfExport => given,
+    };
     let preset = match given.get("preset") {
         None | Some(Value::Null) => None,
         Some(Value::String(name)) => {
@@ -325,8 +333,7 @@ fn resolve(
         },
         (None, false) => Map::new(),
     };
-    crate::cmd::print::color::settle_stored(&mut merged, given);
-    crate::cmd::print::paper::settle_stored(&mut merged, given);
+    settle(kind, id, &mut merged, given)?;
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" {
             merge_setting(&mut merged, k, v);
@@ -353,8 +360,7 @@ fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Val
     // Only `given`'s keys of `kind` merge here: its per-job keys aren't settings, and a stored key
     // this build doesn't know stays in the trial so it is still refused.
     let mut trial = stored.clone();
-    crate::cmd::print::color::settle_stored(&mut trial, given);
-    crate::cmd::print::paper::settle_stored(&mut trial, given);
+    settle(kind, id, &mut trial, given)?;
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" && keys(kind).contains(&k.as_str()) {
             merge_setting(&mut trial, k, v);
@@ -363,6 +369,19 @@ fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Val
     match from_params(s, kind, command, &Value::Object(trial), Unknown::Refuse) {
         Ok(_) => Ok(stored.clone()),
         Err(_) => Err(from_document(err, id, kind)),
+    }
+}
+
+/// Takes out of the stored settings `base` of `kind` what `given` chooses another way. Only printing
+/// has settings that say one thing in two keys; to another command its keys mean nothing.
+fn settle(kind: OutputKind, id: &str, base: &mut Map<String, Value>, given: &Map<String, Value>) -> Result<()> {
+    match kind {
+        OutputKind::Print => {
+            crate::cmd::print::color::settle_stored(id, base, given)?;
+            crate::cmd::print::paper::settle_stored(base, given);
+            Ok(())
+        }
+        OutputKind::PdfExport => Ok(()),
     }
 }
 
