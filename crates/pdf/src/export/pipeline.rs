@@ -479,6 +479,31 @@ fn left_out_warning(doc: &Document, sheets: &[Sheet], opts: &PdfOptions, failed:
     })
 }
 
+/// The converter to the Output's CMYK destination, or `None` when the export keeps its colours or
+/// writes RGB (`srgb`: the destination is sRGB). A conversion the standard rules out is left out,
+/// with a warning.
+fn output_converter(
+    opts: &PdfOptions,
+    cms: &designcraft_color::cms::Cms,
+    srgb: bool,
+    warnings: &mut Vec<String>,
+) -> Result<Option<std::sync::Arc<crate::color_out::CmykConverter>>> {
+    match opts.standard {
+        Standard::PdfA2b if opts.output.conversion != crate::ColorConversion::None && !srgb => {
+            warnings.push("PDF/A: Output colour conversion was left out (PDF/A exports are RGB)".to_string());
+            Ok(None)
+        }
+        Standard::PdfA2b => Ok(None),
+        s if srgb => {
+            if s.is_pdfx() {
+                warnings.push(format!("{}: the sRGB destination was left out (PDF/X output is CMYK)", s.label()));
+            }
+            Ok(None)
+        }
+        _ => crate::color_out::CmykConverter::with_source(&opts.output, std::sync::Arc::new(cms.clone())),
+    }
+}
+
 /// `hide_field_text`: leave a form-field frame's text out of the page for its widget, and draw it
 /// instead when the fields can't be added (the export is redone once without this). The redo
 /// also writes buttons as links, without push-button fields or show/hide groups.
@@ -503,20 +528,7 @@ fn export_with_form_fields(
     // Output: colour conversion to a CMYK destination; PDF/A stays RGB. Into sRGB the export
     // writes RGB only (`rgb_only`), which PDF/X can't be.
     let srgb = crate::srgb_destination(&opts.output);
-    let to_cmyk = match opts.standard {
-        Standard::PdfA2b if opts.output.conversion != crate::ColorConversion::None && !srgb => {
-            warnings.push("PDF/A: Output colour conversion was left out (PDF/A exports are RGB)".to_string());
-            None
-        }
-        Standard::PdfA2b => None,
-        s if srgb => {
-            if s.is_pdfx() {
-                warnings.push(format!("{}: the sRGB destination was left out (PDF/X output is CMYK)", s.label()));
-            }
-            None
-        }
-        _ => crate::color_out::CmykConverter::with_source(&opts.output, std::sync::Arc::new(cms.clone()))?,
-    };
+    let to_cmyk = output_converter(opts, cms, srgb, &mut warnings)?;
     let mut x1a_process = None;
     let (base, cmyk_icc) = if print_color(doc, opts) {
         // An output intent only for PDF/X, as in InDesign; a converting export blends in, and
