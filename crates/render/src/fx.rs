@@ -311,7 +311,7 @@ impl Renderer {
     /// its `sigma`, clipped to the shape and blended with its `mix`. With `painted`, the shape is
     /// that of what the object paints ([`Renderer::draw_shape`]), so a transparent part of an image is
     /// outside it: the edge runs along the image's opaque pixels, not the frame; in a group it runs
-    /// round its objects together and grows by the `choke`. With `fade`, the edge fades with the
+    /// round its objects together. It grows by the `choke`. With `fade`, the edge fades with the
     /// object's feathers.
     fn inner_edge(&mut self, ctx: &mut RenderContext, f: &Frame, inside: Inside, edge: Edge) {
         let Inside { reach, bp, xf, painted, .. } = inside;
@@ -320,8 +320,12 @@ impl Renderer {
         let choke = bound(choke);
         if let Some(painted) = painted {
             let choked = match painted {
-                Painted::Group(_, shape) if choke > 0.0 => Some(shape.choked(choke)),
-                _ => None,
+                _ if choke <= 0.0 => None,
+                Painted::Group(_, shape) => Some(shape.choked(choke)),
+                Painted::Body(..) => {
+                    let spread = off.hypot() + choke + sigma * 3.0;
+                    self.silhouette(ctx, f, reach, spread, |me, c, fr| me.draw_shape(c, fr, inside)).map(|shape| shape.choked(choke))
+                }
             };
             self.with_blended_filters(ctx, f, inside, sigma, mix, grain, |me, c, fr| {
                 let pad = sigma * 4.0 + choke + off.hypot() + 4.0 * fr.px;

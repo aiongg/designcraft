@@ -1046,6 +1046,42 @@ fn an_inner_effect_follows_the_edge_of_a_translucent_object_not_its_opacity() {
     }
 }
 
+/// Choke grows the band inside a placed image and a stroke, as it does inside a path: at 100 % a glow of 12 pt is
+/// solid for about that far from the edge, and leaves what is farther in alone.
+#[test]
+fn choke_grows_an_inner_glow_in_an_image_and_a_stroke() {
+    let glow = designcraft_doc::InnerGlow { on: true, color: "[Paper]".into(), opacity: 1.0, size: 12.0, choke: 100.0, ..Default::default() };
+    let image = |d: &mut Document, glow: Option<designcraft_doc::InnerGlow>| {
+        // Its left edge is at 10.
+        let whole = Rect::new(10.0, 10.0, 150.0, 150.0);
+        let id = image_frame(d, whole, whole, |_, _| [0, 160, 230, 255]);
+        d.item_mut(id).unwrap().effects.inner_glow = glow.unwrap_or_default();
+    };
+    let stroke = |d: &mut Document, glow: Option<designcraft_doc::InnerGlow>| {
+        // A line 140 pt wide from the left edge at 10 to 150.
+        let path = shapes::line(designcraft_geom::Point::new(80.0, -40.0), designcraft_geom::Point::new(80.0, 200.0));
+        let mut it = Item::new(ItemId(d.alloc()), d.default_layer(), Shape::GraphicLine, path);
+        it.stroke = designcraft_doc::Stroke { swatch: "C=100 M=0 Y=0 K=0".into(), weight: 140.0, ..Default::default() };
+        it.levels.stroke.effects.inner_glow = glow.unwrap_or_default();
+        d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+    };
+    type Build<'a> = &'a dyn Fn(&mut Document, Option<designcraft_doc::InnerGlow>);
+    for (what, build) in [("an image", &image as Build), ("a stroke", &stroke)] {
+        for threads in [0, 3] {
+            let picture = |glow: Option<designcraft_doc::InnerGlow>| {
+                let mut d = doc();
+                build(&mut d, glow);
+                render_with(&d, threads)
+            };
+            let (plain, img) = (picture(None), picture(Some(glow.clone())));
+            for x in [12, 18] {
+                assert!(lum(img.pixel(x, 80)) + 20 > WHITE, "{what}, {threads} threads: solid at x {x}: {:?}", img.pixel(x, 80));
+            }
+            assert_eq!(img.pixel(40, 80), plain.pixel(40, 80), "{what}, {threads} threads: nothing far from the edge");
+        }
+    }
+}
+
 /// An effect so wide that it is drawn at a lower resolution (3σ is over 1,024 px) stays on what it lies in to the
 /// pixel, for everything whose effects follow what is painted. The right edge of each but the text is at pt 80, px 80.
 #[test]

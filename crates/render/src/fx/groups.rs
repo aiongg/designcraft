@@ -1,4 +1,4 @@
-//! What a group's objects paint together, and the effects drawn inside it.
+//! The shape of what an object or the objects of a group paint, and the effects drawn inside a group.
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use super::shadows::dilate;
 use super::{Cast, Caster, Inside, Painted, bevel, bound, mask_area, moved_frame};
 use crate::{Frame, Renderer};
 
-/// The shape of what a group's objects paint together, drawn once ([`Renderer::group_silhouette`]).
+/// The shape of what a group's objects paint together, or a single object, drawn once ([`Renderer::silhouette`]).
 pub(super) struct Silhouette {
     /// The objects at full strength; only the alpha counts.
     image: Arc<Pixmap>,
@@ -122,12 +122,32 @@ impl Renderer {
     /// (fill, stroke, text, images), each at full strength whatever its opacity (one at 0 % left out)
     /// and faded by its feathers, without the objects' own shadows, glows and inner effects.
     ///
-    /// `ctx` is what the group is drawn on in `f`, and `reach` the spread-space box of what its
-    /// objects paint ([`Renderer::group_reach`]). The image takes in what lies within `spread`
-    /// (spread space) of `ctx`'s edges: as far as the effect made from it carries a change. It is
-    /// at `ctx`'s resolution, lower only when it would be more than [`crate::MAX_SIDE`] a side or
-    /// [`super::MAX_MASK_PIXELS`] in all. `None` when the objects paint nothing there.
+    /// The rest as for [`Renderer::silhouette`], with `reach` from [`Renderer::group_reach`].
     pub(super) fn group_silhouette(&mut self, ctx: &RenderContext, f: &Frame, who: Caster, reach: Rect, spread: f64) -> Option<Silhouette> {
+        let raised = std::mem::replace(&mut self.raised, false);
+        let mut silhouette = self.silhouette(ctx, f, reach, spread, |me, c, fr| me.draw_silhouette(c, fr, who, Cast { faded: false, shape: true }));
+        if let Some(s) = &mut silhouette {
+            s.as_painted &= !self.raised;
+        }
+        self.raised |= raised;
+        silhouette
+    }
+
+    /// The shape of what `draw` paints, as an image.
+    ///
+    /// `ctx` is what the object or group is drawn on in `f`, and `reach` the spread-space box of what
+    /// it paints. The image takes in what lies within `spread` (spread space) of `ctx`'s edges: as
+    /// far as the effect made from it carries a change. It is at `ctx`'s resolution, lower only when
+    /// it would be more than [`crate::MAX_SIDE`] a side or [`super::MAX_MASK_PIXELS`] in all. `None`
+    /// when nothing is painted there.
+    pub(super) fn silhouette(
+        &mut self,
+        ctx: &RenderContext,
+        f: &Frame,
+        reach: Rect,
+        spread: f64,
+        draw: impl FnOnce(&mut Self, &mut RenderContext, &Frame),
+    ) -> Option<Silhouette> {
         if f.view.determinant() == 0.0 {
             return None;
         }
@@ -139,14 +159,11 @@ impl Renderer {
         let o = mask_area(area, window, 0.0)?;
         // Objects outside the view but within the margin are drawn too.
         let wide = moved_frame(f, Vec2::ZERO, spread + 2.0 * f.px);
-        let raised = std::mem::replace(&mut self.raised, false);
-        let image = self.draw_offscreen(&wide, &o, None, |me, c, fr| me.draw_silhouette(c, fr, who, Cast { faded: false, shape: true }));
-        let as_painted = o.scale == 1.0 && !self.raised;
-        self.raised |= raised;
+        let image = self.draw_offscreen(&wide, &o, None, draw);
         if image.data().iter().all(|p| p.a == 0) {
             return None;
         }
         let to_spread = f.view.inverse() * Affine::translate((o.x0, o.y0)) * Affine::scale(o.scale);
-        Some(Silhouette { image: Arc::new(image), to_spread, px: f.px * o.scale, as_painted })
+        Some(Silhouette { image: Arc::new(image), to_spread, px: f.px * o.scale, as_painted: o.scale == 1.0 })
     }
 }
