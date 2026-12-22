@@ -108,6 +108,22 @@ impl Object {
         inside || self.opacity < 100 || self.blend != BlendMode::Normal
     }
 
+    /// The object as the file holds it: a group without a setting of its own leaves no trace there,
+    /// so what is grouped in it counts one by one.
+    pub fn parts(&self) -> Vec<&Object> {
+        match &self.kind {
+            Kind::Group { isolate: false, knockout: false, children } if self.opacity == 100 && self.blend == BlendMode::Normal => {
+                children.iter().flat_map(Object::parts).collect()
+            }
+            _ => vec![self],
+        }
+    }
+
+    /// It is, or holds, a group that isolates its blending.
+    pub fn isolates(&self) -> bool {
+        matches!(&self.kind, Kind::Group { isolate, children, .. } if *isolate || children.iter().any(Object::isolates))
+    }
+
     /// The rectangles of the object and what is grouped in it.
     pub fn rects(&self) -> Vec<[i32; 4]> {
         match &self.kind {

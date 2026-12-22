@@ -12,6 +12,7 @@ use designcraft_geom::{Rect, Vec2};
 use designcraft_pdf::{PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
 use serde_json::{Value, json};
 
+use super::pictures::TransparentArt;
 use super::{painted, prints};
 use crate::{EngineError, Result};
 
@@ -406,7 +407,11 @@ pub(super) fn holds_artwork(st: &Story) -> bool {
 
 /// Whether a gradient swatch of `doc` has a stop that isn't opaque: whatever it paints is transparent.
 pub(super) fn translucent_gradient(doc: &Document) -> bool {
-    doc.swatches.iter().any(|s| matches!(&s.value, SwatchValue::Gradient { gradient } if gradient.stops.iter().any(|stop| stop.opacity < 1.0)))
+    doc.swatches.iter().any(|s| translucent(&s.value))
+}
+
+pub(super) fn translucent(swatch: &SwatchValue) -> bool {
+    matches!(swatch, SwatchValue::Gradient { gradient } if gradient.stops.iter().any(|stop| stop.opacity < 1.0))
 }
 
 /// False only when nothing in `it` can have transparency: placed artwork and objects anchored in
@@ -454,34 +459,74 @@ fn with_regions(doc: &Document, stack: &[Drawn<'_>], regions: Vec<FlatRegion>, a
     let page = doc.spreads.get(spread.spread).map_or(Rect::ZERO, |sp| sp.bounds());
     spread.flattened = !regions.is_empty() || !areas.is_empty();
     let inks = designcraft_pdf::inks::ink_set(doc);
-    // The regions each object is drawn into: those it meets with a transparent object above it, or
-    // itself, meeting them too.
-    let mut into: Vec<Vec<&FlatRegion>> = vec![Vec::new(); stack.len()];
-    for region in &regions {
-        let meets = |s: &Drawn<'_>| s.rect.intersect(region.rect).area() > 0.0;
-        let top = match region.source {
-            Some(id) => stack.iter().rposition(|s| !s.parent && s.item.id == id),
-            None if spread.pictures_only => None,
-            None => stack.iter().rposition(|s| s.item.involves_transparency() && meets(s)),
-        };
-        // Without one it is a picture of everything there, or the transparency is inside a placed
-        // graphic, and any object can be over it.
-        let top = top.unwrap_or(stack.len());
-        for (_, into) in stack.iter().zip(&mut into).take(top.saturating_add(1)).filter(|(s, _)| meets(s)) {
-            into.push(region);
-        }
-    }
+    let into = if spread.pictures_only { pictured_in(stack, &regions) } else { cut_into(doc, stack, &regions) };
     spread.affected = stack
         .iter()
         .zip(&into)
         .filter_map(|(s, regions)| {
-            let on_flattened_page = areas.iter().any(|area| s.rect.intersect(*area).area() > 0.0);
-            let listed = s.item.involves_transparency() && s.rect.intersect(page).area() > 0.0;
+            let on_flattened_page = areas.iter().any(|area| overlap(s.rect, *area));
+            let listed = s.item.involves_transparency() && overlap(s.rect, page);
             affected(doc, &inks, s, regions, on_flattened_page, &settings).filter(|_| listed || on_flattened_page || !regions.is_empty())
         })
         .collect();
     spread.regions = regions;
     spread
+}
+
+/// Whether `a` and `b` share more than an edge. An edge reckoned in two ways can differ in its last
+/// digits.
+fn overlap(a: Rect, b: Rect) -> bool {
+    let shared = a.intersect(b);
+    shared.width() > 0.001 && shared.height() > 0.001
+}
+
+/// The pictures of an export that blends in RGB each object of `stack` is in: a picture shows the
+/// object it is made for and what is under it there, or everything on the spread.
+fn pictured_in<'r>(stack: &[Drawn<'_>], regions: &'r [FlatRegion]) -> Vec<Vec<&'r FlatRegion>> {
+    let mut into = vec![Vec::new(); stack.len()];
+    for region in regions {
+        let source = region.source.and_then(|id| stack.iter().rposition(|s| !s.parent && s.item.id == id));
+        let shown = source.map_or(stack.len(), |at| at.saturating_add(1));
+        for (_, into) in stack.iter().zip(&mut into).take(shown).filter(|(s, _)| overlap(s.rect, region.rect)) {
+            into.push(region);
+        }
+    }
+    into
+}
+
+/// The regions each object of `stack` is drawn into on pages cut in their inks. The flattener cuts
+/// what is transparent, and an opaque object where something it cuts lies over it. An object above
+/// those stays whole, also when it is in the box of a region.
+fn cut_into<'r>(doc: &Document, stack: &[Drawn<'_>], regions: &'r [FlatRegion]) -> Vec<Vec<&'r FlatRegion>> {
+    let art = TransparentArt::new(doc);
+    // Only what a region reaches is looked into, as that can decode placed images.
+    let looked_into = |s: &Drawn<'_>| regions.iter().any(|r| overlap(s.rect, r.rect)) && art.may_be_cut(s.item);
+    let by_itself: Vec<bool> = stack.iter().map(|s| s.item.involves_transparency() || looked_into(s)).collect();
+    let mut cut = vec![false; stack.len()];
+    let mut above: Vec<Rect> = Vec::new();
+    for ((s, by_itself), cut) in stack.iter().zip(&by_itself).zip(&mut cut).rev() {
+        *cut = *by_itself || above.iter().any(|a| overlap(*a, s.rect));
+        if *cut {
+            above.push(s.rect);
+        }
+    }
+    let mut into = vec![Vec::new(); stack.len()];
+    for region in regions {
+        let meets = |s: &Drawn<'_>| overlap(s.rect, region.rect);
+        // These pictures show all there is up to the topmost object they are made for. So does,
+        // as far as is known, a region that none of the objects explains.
+        let everything = region.unclipped
+            || matches!(region.reason, Some(RasterReason::Balance | RasterReason::Degenerate))
+            || !stack.iter().zip(&cut).any(|(s, cut)| *cut && meets(s));
+        let top = stack.iter().zip(&by_itself).rposition(|(s, by_itself)| *by_itself && meets(s)).unwrap_or(stack.len());
+        for (i, ((s, cut), into)) in stack.iter().zip(&cut).zip(&mut into).enumerate() {
+            let drawn = if everything { i <= top } else { *cut };
+            if drawn && meets(s) {
+                into.push(region);
+            }
+        }
+    }
+    into
 }
 
 fn region_on_spread(doc: &Document, r: &PageRegion, origin: Vec2, stack: &[Drawn<'_>]) -> FlatRegion {
@@ -526,7 +571,7 @@ pub(crate) fn draws_off_layer(doc: &Document, si: usize, area: Rect, layer: Laye
 }
 
 /// Whether `f` holds for `it` or an object drawn inside it.
-fn any(it: &Item, f: &dyn Fn(&Item) -> bool) -> bool {
+pub(super) fn any(it: &Item, f: &dyn Fn(&Item) -> bool) -> bool {
     f(it) || designcraft_pdf::drawn_children(it).any(|c| designcraft_pdf::item_exported(c) && any(c, f))
 }
 

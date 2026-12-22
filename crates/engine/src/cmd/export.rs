@@ -17,7 +17,7 @@ mod presets;
 mod registry;
 mod settings;
 
-pub(crate) use flatten::{drawn_as_effects_image, effects_reach};
+pub(crate) use flatten::{drawn_as_effects_image, effects_reach, printed_reach};
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
 pub use formats::booklet_spread_is_landscape;

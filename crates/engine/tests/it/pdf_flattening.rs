@@ -170,6 +170,23 @@ fn pdf_1_3_flattens_by_itself_and_later_versions_when_asked() {
     }
 }
 
+/// Text on a panel stays text where a transparent object covers another part of the panel, and is
+/// not reported as outlined. A panel under a cut one is cut too, though nothing transparent is over it.
+#[test]
+fn an_object_on_a_cut_one_stays_whole() {
+    let mut s = page();
+    let lower = filled(&mut s, [10.0, 80.0, 50.0, 200.0], "C=0 M=100 Y=0 K=0");
+    let panel = filled(&mut s, [20.0, 20.0, 160.0, 160.0], "C=0 M=0 Y=100 K=0");
+    let text = s.execute("frame.create", &json!({"rect": [30, 30, 90, 60], "content": "text", "text": "Whole", "caret": false})).unwrap();
+    let glass = filled(&mut s, [120.0, 120.0, 200.0, 200.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    let r = s.execute("file.exportPdf", &json!({"compatibility": "1.3"})).unwrap();
+    assert_eq!(r["flattening"]["spreads"][0]["affected"], json!([lower, panel, glass]), "without the text, {}: {}", text["id"], r["flattening"]);
+    assert!(!r["warnings"].to_string().contains("converted to outlines"), "{}", r["warnings"]);
+    let pdf = base64_decode(r["base64"].as_str().unwrap());
+    assert!(String::from_utf8_lossy(&pdf).contains("/FontFile"), "the text is still text");
+}
+
 /// COL-T07-S16: the preview reports what the export does, in both blend spaces.
 #[test]
 fn the_preview_reports_what_the_export_does() {
