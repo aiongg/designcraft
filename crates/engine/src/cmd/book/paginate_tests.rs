@@ -138,6 +138,8 @@ fn outside_folder_warns_before_a_layout_only_write() {
     std::sync::Arc::make_mut(&mut chapter.spreads[0]).pages[0].side = PageSide::Left;
     std::fs::write(&paths[0], designcraft_format::save(&chapter).unwrap()).unwrap();
 
+    // The next book replaces this one, which has a chapter it hasn't saved.
+    s.execute("book.save", &json!({})).unwrap();
     let inside = dir.path().join("inside");
     std::fs::create_dir(&inside).unwrap();
     s.execute("book.new", &json!({"path": inside.join("book.dcbook").to_string_lossy()})).unwrap();

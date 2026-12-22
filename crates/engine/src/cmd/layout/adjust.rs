@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use designcraft_doc::{Document, Guide, Item, ItemId, Orientation, PageId, PageSide, SpreadRef, StoryId};
+use designcraft_doc::{AutoSize, Document, Guide, Item, ItemId, Orientation, PageId, PageSide, SpreadRef, StoryId};
 use designcraft_geom::{Affine, Rect, Vec2};
 
 use super::{Result, bad};
@@ -25,10 +25,10 @@ mod tests;
 pub(crate) use options::{AdjustMode, AdjustOptions, Adjusted, FontBasis};
 pub(super) use options::{adjust_mode, adjust_options, adjustment_command, parse_bool_param, with_report};
 
-use lines::{AxisMap, AxisRule, Line, LineKind, Near, PageAxis, SAME};
+use lines::{AxisMap, AxisRule, Line, LineKind, Near, PageAxis, SAME, on_page_edge};
 use place::{Held, Placement, clear_of, keeps_proportions, transform_item, visible_extent};
 
-/// Position and size changes smaller than this, in points, are not reported.
+/// Position and size changes smaller than this, in points, are not reported; see [`noticeable`].
 const NOTICEABLE: f64 = 1e-4;
 
 /// One page's place and lines, in spread coordinates.
@@ -328,13 +328,27 @@ fn count_changes(d: &Document, placed_from: &HashMap<ItemId, (PageId, Rect)>, pa
         let Some((page, from)) = placed_from.get(&it.id) else { continue };
         let Some(page) = pages.get(page) else { continue };
         let to = it.bounds();
+        let least = noticeable(it);
         let moved = (to.origin() - page.new.bounds.origin()) - (from.origin() - page.old.bounds.origin());
-        if (to.width() - from.width()).abs().max((to.height() - from.height()).abs()) > NOTICEABLE {
+        if (to.width() - from.width()).abs().max((to.height() - from.height()).abs()) > least {
             report.resized += 1;
-        } else if moved.x.abs().max(moved.y.abs()) > NOTICEABLE {
+        } else if moved.x.abs().max(moved.y.abs()) > least {
             report.moved += 1;
         }
     }
+}
+
+/// How much an object's size or place must change to count, in points. Auto-size leaves a frame that
+/// is nearly as large as its text, so a frame set again can come out that much off its old size.
+fn noticeable(it: &Item) -> f64 {
+    let mut stack = vec![it];
+    while let Some(it) = stack.pop() {
+        if it.text_frame().is_some_and(|t| t.options.auto_size != AutoSize::Off) {
+            return crate::autosize::EPS;
+        }
+        stack.extend(it.children().iter().map(Arc::as_ref));
+    }
+    NOTICEABLE
 }
 
 fn locked_members(it: &Item, held: &Held) -> usize {
@@ -352,9 +366,11 @@ fn locked_members(it: &Item, held: &Held) -> usize {
 
 /// The page an upright edge at `x` of an object of `page` goes by. An edge over another page of the
 /// spread keeps to that page's lines, so a picture across both pages goes on filling them, as long
-/// as the pages stay together.
+/// as the pages stay together. An edge on an edge of its own page is not over the next page, though
+/// a rounded page size can put it there by a hair.
 fn page_under<'a>(x: f64, page: &'a PageChange<'a>, neighbours: &[&PageBox], pages: &'a Pages<'a>) -> &'a PageChange<'a> {
-    if x >= page.old.bleed.x0 - SAME && x <= page.old.bleed.x1 + SAME {
+    let (own, bleed) = (page.old.bounds, page.old.bleed);
+    if on_page_edge(x, own.x0) || on_page_edge(x, own.x1) || (x >= bleed.x0 - SAME && x <= bleed.x1 + SAME) {
         return page;
     }
     // The nearest one, so that a bleed past the neighbour's outer edge counts as its own.
