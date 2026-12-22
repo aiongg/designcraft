@@ -6457,6 +6457,63 @@ mod swatch_drop_tests {
         assert_eq!(undo_len(&h), undo, "no undo step");
     }
 
+    /// A box with nothing to drag shows the not-allowed cursor once a press on it moves as a drag, also over an object
+    /// that takes colours, and until the release. Under the pointer and through a click the cursor stays, and the click
+    /// brings the box to the front.
+    #[test]
+    fn a_box_with_nothing_to_drag_shows_the_not_allowed_cursor_during_a_drag_only() {
+        use crate::widgets::fill_stroke::GradientFillBox;
+        use craft_ui_widgets::contract::{Props as _, Show as _};
+        let refused = |h: &Harness<'_, DesignApp>| h.output().platform_output.cursor_icon == egui::CursorIcon::NotAllowed;
+        let release = |h: &mut Harness<'_, DesignApp>, pos: Pos2| {
+            event(h, Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            steps(h, 2);
+        };
+        let (mut app, target) = app();
+        let ids = [(320, CYAN), (440, "[Black]")].map(|(x, swatch)| {
+            let id = app.run("frame.create", json!({"rect": [x, 72, x + 100, 172], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+            app.run("object.fill", json!({"ids": [id], "swatch": swatch})).unwrap();
+            id
+        });
+        app.run("selection.set", json!({"ids": ids})).unwrap();
+        app.ui.stroke_front = true;
+        let mut h = harness(app);
+        let object = on_screen(&h, item(&h, target).bounds().center());
+
+        // The corner of the Fill box that the Stroke box in front leaves free.
+        let fill = h.get_by_label("Fill").rect();
+        let fill = fill.min + fill.size() * 0.15;
+        event(&mut h, Event::PointerMoved(fill));
+        steps(&mut h, 2);
+        assert!(!refused(&h), "under the pointer");
+        press_and_move(&mut h, fill, fill + vec2(2.0, 0.0));
+        assert!(!refused(&h), "during a click");
+        release(&mut h, fill + vec2(2.0, 0.0));
+        assert!(!h.state().ui.stroke_front, "the click brings the box to the front");
+
+        press_and_move(&mut h, fill, object);
+        assert!(refused(&h), "the mixed Fill box over an object");
+        release(&mut h, object);
+        assert!(!refused(&h), "after the release");
+
+        let stroke = h.get_by_label("Stroke").rect();
+        press_and_move(&mut h, stroke.max - stroke.size() * 0.15, object);
+        assert!(!refused(&h), "the Stroke box, whose paint is the same on both, over an object");
+        release(&mut h, object);
+
+        // The fill in front is no gradient, so the Gradient Fill box has none to drag.
+        let (app, _) = self::app();
+        let mut h = window(app, |ui, app| {
+            GradientFillBox::of(app).id_salt("box").show(ui);
+        });
+        let at = h.get_by_label("Gradient Fill").rect().center();
+        press_and_move(&mut h, at, at + vec2(2.0, 0.0));
+        assert!(!refused(&h), "during a click of the Gradient Fill box");
+        event(&mut h, Event::PointerMoved(at + vec2(60.0, 0.0)));
+        steps(&mut h, 1);
+        assert!(refused(&h), "the Gradient Fill box");
+    }
+
     /// Let go over an object anchored in text, the swatch colours that object and not the frame that holds the text
     /// (#4238).
     #[test]
