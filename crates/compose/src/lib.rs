@@ -1463,6 +1463,11 @@ pub struct FrameSpec {
     pub right_page: bool,
     /// The page and its margins in the frame's inner space (custom anchored objects).
     pub page_rect: Option<(Rect, Rect)>,
+    /// How far down its inner space the frame's text shows, when that isn't the frame's to decide:
+    /// a table cell's text is set in a far taller frame and cut at the cell's depth. Keep In Frame
+    /// makes no room that would take a line below it ([`keep_rule_baseline`]). Infinite for a frame
+    /// of the document; negative infinity for text that gets no such room at all.
+    pub text_limit: f64,
 }
 
 impl FrameSpec {
@@ -1805,6 +1810,7 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
             left_page,
             right_page,
             page_rect,
+            text_limit: f64::INFINITY,
         });
     }
     out
@@ -2086,16 +2092,24 @@ fn frame_top(f: &FrameSpec) -> f64 {
     f.area.y0 - if f.vertical { 0.0 } else { f.opts.inset[0] }
 }
 
+/// Whether a paragraph's first line, where it opens a column, moves down to make room for its Rule
+/// Above (Keep In Frame). At composition revision 1, and where the First Baseline Offset (`first`)
+/// is Fixed, the rule moves instead.
+fn makes_rule_room(doc: &Document, first: FirstBaseline, pp: &ParaProps) -> bool {
+    pp.rule_above.on && pp.rule_above.keep_in_frame && doc.composition_revision() >= 2 && first != FirstBaseline::Fixed
+}
+
 /// The highest baseline that leaves room in frame `f` for the Rule Above of a paragraph whose first
-/// line opens a column, when Keep In Frame is on. `None` when nothing has to make room: at
-/// composition revision 1, and where the First Baseline Offset is Fixed, the rule moves instead. So
-/// it does in a column too short for both ([`LineFit::NoRuleRoom`]).
+/// line opens a column ([`makes_rule_room`]). The room is never made where it would hide that line:
+/// the line stays, and the rule comes down over it. This function rules out a line below the
+/// frame's [`FrameSpec::text_limit`], [`LineFit::NoRuleRoom`] one that no longer fits its column,
+/// and `table::compose_cell` and `table::place_table` one that a cell or a table would cut.
 fn keep_rule_baseline(doc: &Document, f: &FrameSpec, pp: &ParaProps, line_no: usize, cur: &Cursor) -> Option<f64> {
     let r = &pp.rule_above;
     let opens = line_no == 0 && cur.last_baseline.is_none();
-    (opens && r.on && r.keep_in_frame && doc.composition_revision() >= 2 && f.opts.first_baseline != FirstBaseline::Fixed)
+    (opens && makes_rule_room(doc, f.opts.first_baseline, pp))
         .then(|| frame_top(f) + r.offset + r.weight)
-        .filter(|b| b.is_finite())
+        .filter(|b| b.is_finite() && *b <= f.text_limit + 0.01)
 }
 
 fn forced_break_start(forced: bool, has_more_lines: bool, break_char: Option<char>) -> Option<StartParagraph> {
@@ -3166,8 +3180,9 @@ fn fit_line(input: LineFitInput<'_>) -> LineFit {
     // baseline is on its top.
     let fits_above = |bottom: f64| f.area.height() > 0.0 && baseline + fit_descent <= bottom - reserve + 0.01;
     let fits = fits_above(col.y1) && !capped;
-    // A rule never sends its text on: in a column too short for both, the text stays and the rule
-    // comes down over it. A bottom a balancing trial shortens is the trial's to give up.
+    // A rule never sends its paragraph's first line on: in a column too short for both, the line
+    // stays and the rule comes down over it. The lines after it move down with it, so the column may
+    // hold fewer of them. A bottom a balancing trial shortens is the trial's to give up.
     if !fits && rule_room.is_some_and(|bottom| !fits_above(bottom)) {
         return LineFit::NoRuleRoom;
     }
@@ -9497,6 +9512,7 @@ mod column_allocation_safety_tests {
             right_page: false,
             page_rect: None,
             outline: None,
+            text_limit: f64::INFINITY,
         }
     }
     fn check(kind: designcraft_doc::ColumnsKind) {

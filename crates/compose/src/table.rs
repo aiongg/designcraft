@@ -493,8 +493,29 @@ fn same_page(a: &FrameSpec, b: &FrameSpec) -> bool {
 /// Compose a cell story at width `w` (content space, top-left at the origin). `host` is the frame
 /// the table is set in: the cell takes its page side, and its page numbers, section markers and
 /// text variables show the host's page as the host's own text does (a story composed for a page,
-/// a parent item, still shows the page in `opts`).
-fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, host: &FrameSpec) -> CellLayout {
+/// a parent item, still shows the page in `opts`). `depth` is how deep the cell can get: its first
+/// line makes room for a Rule Above (Keep In Frame) only where it still shows with that room.
+fn compose_cell(doc: &Document, cell: &Cell, (w, depth): (f64, f64), opts: &ComposeOptions, host: &FrameSpec) -> CellLayout {
+    let lay = set_cell_text(doc, cell, (w, depth), opts, host);
+    // The composer knows the line's baseline; what `clip_overset` cuts by, its ink and its
+    // paragraph's box, is known only here.
+    let cut = depth > f64::NEG_INFINITY && lay.line_heights.first().is_some_and(|h| *h > depth + 0.01);
+    if cut && asks_for_rule_room(doc, cell, 0) { set_cell_text(doc, cell, (w, f64::NEG_INFINITY), opts, host) } else { lay }
+}
+
+/// Whether text in `cell`, or in a table in it, may move down to make room for a Rule Above
+/// ([`crate::makes_rule_room`]).
+fn asks_for_rule_room(doc: &Document, cell: &Cell, depth: usize) -> bool {
+    let story = &cell.text;
+    let asks = |p| crate::makes_rule_room(doc, cell.first_baseline, &doc.styles.resolve_para(p).0);
+    cell.graphic.is_none()
+        && doc.composition_revision() >= 2
+        && (story.paras.iter().any(asks)
+            || (depth < 32 && story.tables.values().flat_map(|t| &t.cells).any(|c| asks_for_rule_room(doc, c, depth + 1))))
+}
+
+/// [`compose_cell`] with room for a Rule Above wherever its line's baseline stays within `depth`.
+fn set_cell_text(doc: &Document, cell: &Cell, (w, depth): (f64, f64), opts: &ComposeOptions, host: &FrameSpec) -> CellLayout {
     // The host's page reaches the cell's markers and variables through the options, not the
     // measuring frame: a frame with a page would let a Next Odd or Even Page start move the cell's
     // text on past its only frame.
@@ -522,6 +543,7 @@ fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, host
         left_page: host.left_page,
         right_page: host.right_page,
         page_rect: None,
+        text_limit: depth,
     };
     let mut cs = crate::compose(doc, &cell.text, std::slice::from_ref(&spec), opts);
     // The measuring frame is deliberately tall. Recompose at the actual content height so
@@ -769,10 +791,44 @@ fn row_groups(table: &Table, owners: &[(usize, usize)]) -> Vec<usize> {
     group_end
 }
 
+/// The most row `row` can be as tall as.
+fn row_cap(row: &designcraft_doc::Row) -> f64 {
+    match row.mode {
+        RowHeightMode::Exactly => row.height.max(0.0),
+        RowHeightMode::AtLeast => row_max(row),
+    }
+}
+
+/// The length and the depth of the text box of the cell at (`r`, `c`), whose content box is `w`
+/// wide, over rows as tall as `row_h` says: its width and height, or for text turned a quarter (90
+/// or 270) its height and width.
+fn text_box(table: &Table, (r, c): (usize, usize), w: f64, row_h: &dyn Fn(usize) -> f64) -> (f64, f64) {
+    let cell = &table.cells[r * table.ncols() + c];
+    let end = (r + cell.row_span.max(1) as usize).min(table.nrows());
+    let h = (r..end).map(row_h).sum::<f64>() - cell.insets[0] - cell.insets[2];
+    if runs_across_rows(cell) { (h, w) } else { (w, h) }
+}
+
+/// The rows of an overset table that have no place, from row `r` on: all of them when nothing is
+/// placed, else the rest of the body, or the footer after a body placed whole.
+fn rows_left(nothing_placed: bool, r: usize, body_end: usize, nr: usize) -> std::ops::Range<usize> {
+    if nothing_placed {
+        0..nr
+    } else if r < body_end {
+        r..body_end
+    } else {
+        body_end..nr
+    }
+}
+
 /// Lay out `table` (anchored at byte `anchor` of paragraph `pi`) from the cursor. Returns false
 /// when it doesn't fit the remaining frames (overset). `first_row_met` is the (frame, column) a
 /// Keep with Next chain was sent on to with the first body row: that row's start option is met
 /// there, below the chain.
+///
+/// Rows that end up hidden with the room their cells make for a Rule Above (Keep In Frame) give it
+/// up, and the table is laid out once more: rows no frame has room for, and every row of a table in
+/// a cell too shallow for it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_table(
     doc: &Document,
@@ -789,8 +845,78 @@ pub(crate) fn place_table(
     list_starts: &[Option<Arc<designcraft_doc::numbering::ListCounters>>],
     first_row_met: Option<(usize, usize)>,
 ) -> bool {
+    let mut lay = |room: &[bool], cur: &mut Cursor, out: &mut ComposedStory| {
+        lay_table(doc, table, anchor, pi, pp, frames, cols, cur, out, notes, opts, list_starts, first_row_met, room)
+    };
+    let limit = |cur: &Cursor| frames.get(cur.fi).map_or(f64::INFINITY, |f| f.text_limit);
+    let mut room = vec![limit(cur) > f64::NEG_INFINITY; table.nrows()];
+    let asks: Vec<bool> = table
+        .cells
+        .chunks(table.ncols().max(1))
+        .zip(&room)
+        .map(|(row, room)| *room && row.iter().any(|cell| asks_for_rule_room(doc, cell, 0)))
+        .collect();
+    let before = asks.contains(&true).then(|| BeforeTable::take(out, cur));
+    let placed = lay(&room, cur, out);
+    let hidden = match &placed {
+        Ok(bottom) if *bottom > limit(cur) + 0.01 => 0..table.nrows(),
+        Ok(_) => 0..0,
+        Err(rows) => rows.clone(),
+    };
+    let Some(before) = before.filter(|_| asks.get(hidden.clone()).is_some_and(|rows| rows.contains(&true))) else {
+        return placed.is_ok();
+    };
+    before.restore(out, cur);
+    if let Some(rows) = room.get_mut(hidden) {
+        rows.fill(false);
+    }
+    lay(&room, cur, out).is_ok()
+}
+
+/// The cursor and the end of the text before a table, to lay the table out again from there.
+struct BeforeTable {
+    cur: Cursor,
+    lines: usize,
+    tables: usize,
+}
+
+impl BeforeTable {
+    fn take(out: &ComposedStory, cur: &Cursor) -> BeforeTable {
+        let (lines, tables) = out.frames.get(cur.fi).map_or((0, 0), |f| (f.lines.len(), f.tables.len()));
+        BeforeTable { cur: cur.clone(), lines, tables }
+    }
+
+    fn restore(self, out: &mut ComposedStory, cur: &mut Cursor) {
+        for (i, f) in out.frames.iter_mut().enumerate().skip(self.cur.fi) {
+            let (lines, tables) = if i == self.cur.fi { (self.lines, self.tables) } else { (0, 0) };
+            f.lines.truncate(lines);
+            f.tables.truncate(tables);
+        }
+        *cur = self.cur;
+    }
+}
+
+/// [`place_table`] with room for a Rule Above in the cells of the rows that `room` names. Returns
+/// the bottom of the table, or the rows left without a place when it is overset.
+#[allow(clippy::too_many_arguments)]
+fn lay_table(
+    doc: &Document,
+    table: &Table,
+    anchor: usize,
+    pi: usize,
+    pp: &ParaProps,
+    frames: &[FrameSpec],
+    cols: &[Vec<Rect>],
+    cur: &mut Cursor,
+    out: &mut ComposedStory,
+    notes: &mut crate::notes::Notes,
+    opts: &ComposeOptions,
+    list_starts: &[Option<Arc<designcraft_doc::numbering::ListCounters>>],
+    first_row_met: Option<(usize, usize)>,
+    room: &[bool],
+) -> Result<f64, std::ops::Range<usize>> {
     if cur.fi >= frames.len() || table.nrows() == 0 || table.ncols() == 0 || !skip_path_frames(cur, frames) {
-        return false;
+        return Err(0..0);
     }
     let col_rect = |cur: &Cursor| cur.clip(cols[cur.fi][cur.col.min(cols[cur.fi].len() - 1)]);
     let mut col = col_rect(cur);
@@ -827,15 +953,13 @@ pub(crate) fn place_table(
         let insets = if cell.graphic.is_some() { cell.graphic_box_insets() } else { cell.insets };
         colx[c + cs] - colx[c] - insets[1] - insets[3]
     };
-    // The length of a cell's lines: its content box's width, or for text turned a quarter (90 or
-    // 270) its height across the rows it spans, each row as tall as `row_h` says.
-    let cell_len = |r: usize, c: usize, row_h: &dyn Fn(usize) -> f64| -> f64 {
-        let cell = &table.cells[r * nc + c];
-        if !runs_across_rows(cell) {
-            return cell_w(r, c);
-        }
-        let end = (r + cell.row_span.max(1) as usize).min(nr);
-        (r..end).map(row_h).sum::<f64>() - cell.insets[0] - cell.insets[2]
+    // Compose the cell at `i` for the page side of `host`, over rows as tall as `row_h` says.
+    let set_cell = |i: usize, host: &FrameSpec, row_h: &dyn Fn(usize) -> f64| -> CellLayout {
+        let (r, c) = (i / nc, i % nc);
+        let (len, depth) = text_box(table, (r, c), cell_w(r, c), row_h);
+        // (No `if` here: `lay_table` is at its complexity limit.)
+        let depth = Some(depth).filter(|_| room[r]).unwrap_or(f64::NEG_INFINITY);
+        compose_cell(doc, &table.cells[i], (len, depth), &cell_opts_of(i), host)
     };
     // Compose every owner cell, for the page side of the frame it is set in.
     let compose_all = |host: &FrameSpec, row_h: &dyn Fn(usize) -> f64| -> Vec<Option<CellLayout>> {
@@ -846,7 +970,7 @@ pub(crate) fn place_table(
                     layouts.push(None);
                     continue;
                 }
-                layouts.push(Some(compose_cell(doc, &table.cells[r * nc + c], cell_len(r, c, row_h), &cell_opts_of(r * nc + c), host)));
+                layouts.push(Some(set_cell(r * nc + c, host, row_h)));
             }
         }
         layouts
@@ -854,10 +978,7 @@ pub(crate) fn place_table(
     let mut host = &frames[cur.fi];
     // Turned text is measured along rows as tall as they may grow. Its row need is its longest
     // line when every row it spans is At Least; in a fixed row it needs nothing.
-    let tallest = |i: usize| match table.rows[i].mode {
-        RowHeightMode::Exactly => table.rows[i].height.max(0.0),
-        RowHeightMode::AtLeast => row_max(&table.rows[i]),
-    };
+    let tallest = |i: usize| row_cap(&table.rows[i]);
     let mut layouts = compose_all(host, &tallest);
     measure_turned(doc, table, &mut layouts);
     // A fragment set on another page than the host's (the table moved on, or broke across a page)
@@ -897,7 +1018,7 @@ pub(crate) fn place_table(
     let final_h = |i: usize| heights[i];
     let turned: Vec<usize> = (0..nr * nc).filter(|&i| layouts[i].is_some() && runs_across_rows(&table.cells[i])).collect();
     for i in turned {
-        layouts[i] = Some(compose_cell(doc, &table.cells[i], cell_len(i / nc, i % nc, &final_h), &cell_opts_of(i), host));
+        layouts[i] = Some(set_cell(i, host, &final_h));
     }
     let group_end = row_groups(table, &owners);
     let header = table.header_rows();
@@ -965,8 +1086,7 @@ pub(crate) fn place_table(
         let mut out = HashMap::new();
         for &(r, _, _) in rows {
             for c in (0..nc).filter(|&c| paged[r * nc + c]) {
-                out.entry(r * nc + c)
-                    .or_insert_with(|| compose_cell(doc, &table.cells[r * nc + c], cell_len(r, c, &final_h), &cell_opts_of(r * nc + c), frame));
+                out.entry(r * nc + c).or_insert_with(|| set_cell(r * nc + c, frame, &final_h));
             }
         }
         out
@@ -987,7 +1107,7 @@ pub(crate) fn place_table(
     // The footer rows of a fragment that ends before body row `next` (else the column's own
     // prediction, `here`). The next fragment holds at least row `next`'s group, below the header
     // rows where they repeat there, and above the last footer rows when the group ends the body.
-    // (No `if` or `match` here: `place_table` is at its complexity limit.)
+    // (No `if` or `match` here: `lay_table` is at its complexity limit.)
     let need = |next: usize| {
         let end = group_end[next].min(body_end);
         (sum(0, header), sum(next, end) + closing(end, body_end, last_footer_h))
@@ -1091,11 +1211,11 @@ pub(crate) fn place_table(
         if !land(cur, started.filter(|&s| s == r).map(|_| starts[r]), frames, doc) {
             // Overset: the last footer rows shown are the ones to edit.
             unrepeat_at(out, last_footer, body_end..nr);
-            return false;
+            return Err(rows_left(first_frag, r, body_end, nr));
         }
         col = col_rect(cur);
         // A row its start option moved aligns in the column it moved to, as a table kept whole
-        // does (no `if`: `place_table` is at its complexity limit).
+        // does (no `if`: `lay_table` is at its complexity limit).
         (x_off, pinned_to_start) = (started == Some(r)).then_some(col).map_or((x_off, pinned_to_start), offset_in);
         reserve = column_reserve(notes, cur, col);
         y = col.y0;
@@ -1136,7 +1256,7 @@ pub(crate) fn place_table(
     cur.last_descent = 0.0;
     cur.after_table = true;
     cur.pending = o.space_after;
-    true
+    Ok(y)
 }
 
 /// Type on a path sets one line along the path, so a table never goes there: the cursor moves on
@@ -2182,7 +2302,7 @@ mod height_tests {
         let layer = doc.default_layer();
         let (_, sid) = doc.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 0.0, 200.0, 200.0), layer, "", ParaFormat::default()).unwrap();
         let host = crate::frame_specs(&doc, sid).remove(0);
-        compose_cell(&doc, cell, width, &ComposeOptions::default(), &host)
+        compose_cell(&doc, cell, (width, f64::INFINITY), &ComposeOptions::default(), &host)
     }
 
     fn compose_table(table: Table, height: f64) -> ComposedStory {
@@ -2491,7 +2611,7 @@ mod height_tests {
         let layer = doc.default_layer();
         let (_, sid) = doc.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 0.0, 200.0, 200.0), layer, "", ParaFormat::default()).unwrap();
         let host = crate::frame_specs(&doc, sid).remove(0);
-        let layout = compose_cell(&doc, &cell, 92.0, &ComposeOptions::default(), &host);
+        let layout = compose_cell(&doc, &cell, (92.0, f64::INFINITY), &ComposeOptions::default(), &host);
         let ft = &layout.text.frames[0];
         assert!(!ft.notes.is_empty() && ft.decos.iter().any(|d| d.paras.is_none()), "the cell has a note and its separator");
         let line = &ft.lines[0];

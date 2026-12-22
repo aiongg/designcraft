@@ -2,7 +2,7 @@
 //! of a rule.
 
 use super::*;
-use designcraft_doc::{CharAttrs, CharFormat, Leading, Rule, StrokeType};
+use designcraft_doc::{Cell, CharAttrs, CharFormat, Leading, Row, RowHeightMode, Rule, StrokeType, Table};
 
 /// The first frame of `text` set with `para` in a document of `revision`, after `edit`.
 fn set(revision: u32, text: &str, para: ParaAttrs, edit: impl FnOnce(&mut Document, StoryId, ItemId)) -> FrameText {
@@ -132,6 +132,96 @@ fn a_rule_that_leaves_no_room_does_not_send_the_text_on() {
         assert_eq!((&on.0, on.1), (&off.0, off.1), "grid {grid}");
         assert!(on.2.iter().zip(&off.2).all(|(on, off)| on > off), "the rules come down instead: {:?}, off {:?}", on.2, off.2);
     }
+}
+
+/// A paragraph with a Rule Above that starts `offset` above its first baseline.
+fn ruled(offset: f64, keep: bool) -> ParaFormat {
+    let rule = Rule { on: true, weight: 3.0, offset, keep_in_frame: keep, ..Default::default() };
+    ParaFormat { para: ParaAttrs { rule_above: Some(rule), ..Default::default() }, ..Default::default() }
+}
+
+/// A one-cell table.
+fn cell_table(id: u64, width: f64, row: Row, cell: Cell) -> Table {
+    let mut table = Table::new(id, 1, 1, 0, 0, width);
+    table.rows[0] = row;
+    table.cells[0] = cell;
+    table
+}
+
+/// Every cell in `ft`, tables in cells included: whether it is overset, its height, the baselines
+/// it shows, and the top of its rule.
+fn cells(ft: &FrameText) -> Vec<(bool, f64, Vec<f64>, Option<f64>)> {
+    ft.tables
+        .iter()
+        .flat_map(|t| &t.cells)
+        .flat_map(|c| {
+            let text = &c.text.frames[0];
+            let rule = rects(text, DecoRole::RuleAbove).first().map(|r| r.y0);
+            std::iter::once((c.overset, c.rect.height(), text.lines.iter().map(|l| l.baseline).collect(), rule)).chain(cells(text))
+        })
+        .collect()
+}
+
+/// Keep In Frame never empties a table cell: where the cell, a cell around it or the frame has no
+/// room for the rule and the text, the text shows where it does without Keep In Frame, and the rule
+/// comes down into the cell. A row that can grow makes the room.
+#[test]
+fn keep_in_frame_leaves_the_text_of_a_cell_in_sight() {
+    let exactly = |height: f64| Row { mode: RowHeightMode::Exactly, height, ..Default::default() };
+    let compose = |revision: u32, table: Table, frame_height: f64| {
+        let (mut d, sid, fid) = doc_with("", Rect::new(0.0, 0.0, 300.0, frame_height), ParaAttrs::default());
+        d.settings.composition_revision = revision;
+        d.story_mut(sid).unwrap().insert_table(0, table);
+        cells(compose_story(&d, sid, &ComposeOptions::default()).frame(fid).unwrap())
+    };
+    let cell = |keep: bool| Cell::with_text("Cell", ruled(40.0, keep));
+    let limited = |name: &str, keep: bool| match name {
+        "exactly 24 pt" => (cell_table(1, 100.0, exactly(24.0), cell(keep)), 400.0),
+        "at most 30 pt" => (cell_table(1, 100.0, Row { max_height: 30.0, ..Default::default() }, cell(keep)), 400.0),
+        "turned, in a narrow column" => (cell_table(1, 30.0, Row::default(), Cell { rotation: 90.0, ..cell(keep) }), 400.0),
+        "in a table in a cell" => {
+            let mut outer = Cell::default();
+            outer.text.insert_table(0, cell_table(2, 80.0, Row::default(), cell(keep)));
+            (cell_table(1, 100.0, exactly(48.0), outer), 400.0)
+        }
+        _ => (cell_table(1, 100.0, Row::default(), cell(keep)), 40.0),
+    };
+    for name in ["exactly 24 pt", "at most 30 pt", "turned, in a narrow column", "in a table in a cell", "in a short frame"] {
+        for revision in [1, 2] {
+            let [off, on] = [false, true].map(|keep| {
+                let (table, frame_height) = limited(name, keep);
+                compose(revision, table, frame_height)
+            });
+            assert!(!on.is_empty() && on.iter().all(|c| !c.0 && !c.2.is_empty()), "{name}, revision {revision}: {on:?}");
+            for (off, on) in off.iter().zip(&on) {
+                assert_eq!((off.1, &off.2), (on.1, &on.2), "{name}, revision {revision}: the text stays");
+            }
+            let top = on.last().unwrap().3.unwrap();
+            assert!(top > -1e-6, "{name}, revision {revision}: the rule is in the cell: {top}");
+        }
+    }
+    let [old, new] = [1, 2].map(|revision| compose(revision, cell_table(1, 100.0, Row::default(), cell(true)), 400.0).remove(0));
+    assert!(new.1 > old.1 && new.2[0] > old.2[0] && !new.0, "a growing row makes room: {old:?}, then {new:?}");
+}
+
+/// A rule above a footnote doesn't make the footnote taller, which could send the line that refers
+/// to it out of the frame.
+#[test]
+fn keep_in_frame_takes_no_room_for_a_footnote_from_the_text() {
+    let compose = |keep: bool| {
+        let (mut d, sid, fid) = doc_with("Body", Rect::new(0.0, 0.0, 300.0, 50.0), ParaAttrs::default());
+        d.settings.composition_revision = 2;
+        d.story_mut(sid).unwrap().insert_note(4, "Note", ruled(40.0, keep)).unwrap();
+        let cs = compose_story(&d, sid, &ComposeOptions::default());
+        let ft = cs.frame(fid).unwrap();
+        let notes: Vec<(f64, f64)> = ft.notes.iter().map(|n| (n.origin.y, n.text.frames[0].lines[0].baseline)).collect();
+        let rule = ft.notes.first().map(|n| rects(&n.text.frames[0], DecoRole::RuleAbove)[0].y0);
+        ((cs.overset_at, ft.lines.len(), notes), rule)
+    };
+    let (off, on) = (compose(false), compose(true));
+    assert_eq!((on.0.0, on.0.1, on.0.2.len()), (None, 1, 1), "the line and its footnote show");
+    assert_eq!(on.0, off.0);
+    assert!(on.1 > Some(-1e-6) && on.1 > off.1, "the rule comes down into the footnote: {:?}", on.1);
 }
 
 /// Overprint Stroke and Overprint Gap each reach their own part of a dashed rule.
