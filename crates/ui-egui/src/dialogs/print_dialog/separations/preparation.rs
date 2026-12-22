@@ -37,6 +37,9 @@ const CHECKED: &str = "_jobChecked";
 /// object with the `status` to show and say.
 const SAY: &str = "_jobSay";
 
+/// The heading over the notes about placed files, which Job Check's line names.
+const PLACED_GROUP: &str = "Placed Graphics";
+
 const CHECK: &str = "checkJob";
 const CONVERT: &str = "convertRgb";
 /// Before the ruling, in lines per inch, that the action gives every ink.
@@ -130,13 +133,20 @@ pub(super) fn has_placed(d: &Dialog) -> bool {
     })
 }
 
-/// "2 warnings".
+/// "3 warnings, 1 of them under Placed Graphics": how many there are, and which part of them stands in
+/// [`placed_notes`]' group, out of sight from Job Check.
 fn warnings(lang: &str, d: &Dialog) -> String {
-    match notes(d).iter().filter(|note| note["severity"] == "warning").count() {
-        0 => tr(lang, "no warnings").to_owned(),
-        1 => tr(lang, "1 warning").to_owned(),
-        n => tr(lang, "{n} warnings").replace("{n}", &n.to_string()),
-    }
+    let count = |notes: &[Value]| notes.iter().filter(|note| note["severity"] == "warning").count();
+    let (all, placed) = (count(notes(d)), count(listed(d, PLACED_NOTES)));
+    let text = match (all, placed) {
+        (0, _) => tr(lang, "no warnings"),
+        (1, 0) => tr(lang, "1 warning"),
+        (1, _) => tr(lang, "1 warning, under {group}"),
+        (_, 0) => tr(lang, "{n} warnings"),
+        _ if placed == all => tr(lang, "{n} warnings, all under {group}"),
+        _ => tr(lang, "{n} warnings, {placed} of them under {group}"),
+    };
+    text.replace("{n}", &all.to_string()).replace("{placed}", &placed.to_string()).replace("{group}", tr(lang, PLACED_GROUP))
 }
 
 /// The colors a press of Convert RGB to CMYK changes, with its `scope`: the swatches, then the colors
@@ -147,7 +157,8 @@ fn convertible(notes: &[Value]) -> Option<(u64, &'static str)> {
     count("swatches").map(|n| (n, "swatches")).or_else(|| count("unnamed").map(|n| (n, "all")))
 }
 
-/// The Job Check group: what the check found of the whole job, and its notes that need no file.
+/// The Job Check group: what the check found of the whole job, and its notes that need no file. The first
+/// line grows when the placed files have been read, so it has to fit on one line beside its button.
 pub(super) fn job_check(lang: &str, d: &Dialog) -> Vec<Param> {
     let found = tr(lang, "Before you separate: {warnings}").replace("{warnings}", &warnings(lang, d));
     let mut rows = vec![
@@ -171,7 +182,7 @@ pub(in crate::dialogs::print_dialog) fn placed_notes(lang: &str, d: &Dialog) -> 
     if mode(d) != "separations" || !(reading || !notes.is_empty()) {
         return Vec::new();
     }
-    let mut rows = vec![Param::group(tr(lang, "Placed Graphics").to_owned())];
+    let mut rows = vec![Param::group(tr(lang, PLACED_GROUP).to_owned())];
     rows.extend(notes.iter().enumerate().map(|(at, note)| Param::content_line(format!("placedNote{at}"), note_line(lang, note))));
     if reading {
         rows.push(Param::content_line("jobReading", tr(lang, "Reading the placed graphics…").to_owned()));
@@ -443,11 +454,13 @@ mod tests {
         }
         assert_eq!(found(&h), 2, "a note for each kind of file");
         kit::steps(&mut h, 3);
+        assert_eq!(super::warnings("en", kit::draft(&h)), "2 warnings, 1 of them under Placed Graphics");
         let after = kit::rect_of(&h, "Negative").unwrap();
         // As it was while they were being read.
         h.state_mut().placed_files = Default::default();
         kit::steps(&mut h, 3);
         assert!(kit::draft(&h).b(super::READING) && found(&h) == 0);
+        assert_eq!(super::warnings("en", kit::draft(&h)), "1 warning");
         assert_eq!(kit::rect_of(&h, "Negative").unwrap(), after);
     }
 
