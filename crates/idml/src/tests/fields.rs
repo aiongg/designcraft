@@ -1,6 +1,8 @@
-//! What becomes of each field of the model in an IDML file. The patterns name every field, so one
-//! that is new doesn't compile here until it has its place: written by the exporter, or named by
-//! `unwritten` or `unwritten_kinds`; and compared by `round_trip_diff`, or not.
+//! What becomes in an IDML file of each field of the document, its settings, pages, spreads, items
+//! and stories, and of each text attribute. The patterns name every field, so one that is new
+//! doesn't compile here until it has its place: written by the exporter, or named by `unwritten`,
+//! `unwritten_kinds` or a warning of the writer; and compared by `round_trip_diff`, or not. Other
+//! structs (tables, cells, styles, effects, swatches) are not covered.
 
 use designcraft_doc::{CharAttrs, DocSettings, Document, Item, Page, ParaAttrs, Spread, Story};
 
@@ -126,12 +128,12 @@ const _: fn(&Item) = |v| {
         isolate: _,
         knockout: _,
         // Written but for the part named here, which the losses name.
-        effects: _, // Global Light
-        wrap: _,    // the alpha threshold
+        effects: _,        // Global Light
+        export_options: _, // all but whether it is decoration
+        wrap: _,           // the alpha threshold
         // Not written; the losses name them.
         label: _,
         liquid: _,
-        export_options: _,
         form_field: _,
         live_caption: _,
         media: _,
@@ -159,13 +161,13 @@ const _: fn(&Page) = |v| {
         columns: _,
         parent: _,
         // Written and read back; the comparison says nothing about them.
-        local_margins: _,
         overridden: _,
         guides: _,
         liquid: _,
         view_rotation: _,
         // Written but for the part named here, which the losses name.
         show_parent_items: _, // one hidden page of a spread
+        local_margins: _,     // read as such only where they differ from the parent page's
         // Not written; the losses name them.
         transition: _,
         // Nothing to lose.
@@ -264,7 +266,6 @@ const _: fn(&CharAttrs) = |v| {
         strikethrough_offset: _,
         strikethrough_color: _,
         strikethrough_tint: _,
-        glyph_form: _,
         ligatures: _,
         no_break: _,
         tate_chu_yoko: _,
@@ -281,13 +282,11 @@ const _: fn(&CharAttrs) = |v| {
         kenten_kind: _,
         kenten_font: _,
         kenten_font_style: _,
-        kenten_size: _,
         kenten_x_scale: _,
         kenten_y_scale: _,
         kenten_distance: _,
         kenten_position: _,
         kenten_alignment: _,
-        kenten_character_set: _,
         kenten_fill: _,
         kenten_fill_tint: _,
         kenten_stroke: _,
@@ -331,10 +330,15 @@ const _: fn(&CharAttrs) = |v| {
         diacritic_position: _,
         diacritic_x_offset: _,
         diacritic_y_offset: _,
-        positional_form: _,
         language: _,
-        otf_features: _,
         change: _,
+        // Written but for the part named here, which the losses name.
+        otf_features: _, // features without an attribute
+        // Written but for the part named here, which nothing names.
+        glyph_form: _,           // none over a style that has one comes back as the style's
+        positional_form: _,      // none over a style that has one comes back as the style's
+        kenten_size: _,          // none over a style that has one comes back as the style's
+        kenten_character_set: _, // none over a style that has one comes back as the style's
         // Not written; the losses name them.
         ruby_adjust_leading: _,
         xml_tag: _,
@@ -362,7 +366,6 @@ const _: fn(&ParaAttrs) = |v| {
         same_para_style_spacing: _,
         drop_cap_lines: _,
         drop_cap_chars: _,
-        drop_cap_style: _,
         drop_cap_align_left: _,
         drop_cap_scale_descenders: _,
         nested_styles: _,
@@ -393,8 +396,6 @@ const _: fn(&ParaAttrs) = |v| {
         auto_leading: _,
         single_word_justify: _,
         kashidas: _,
-        arabic_justification: _,
-        paragraph_kashida_width: _,
         keep_with_next: _,
         keep_with_previous: _,
         keep_lines_together: _,
@@ -408,9 +409,6 @@ const _: fn(&ParaAttrs) = |v| {
         tabs: _,
         balance_ragged: _,
         ignore_optical_margin: _,
-        kinsoku: _,
-        mojikumi: _,
-        kinsoku_type: _,
         kinsoku_hang: _,
         bunri_kinshi: _,
         rensuuji: _,
@@ -419,7 +417,6 @@ const _: fn(&ParaAttrs) = |v| {
         auto_tcy_include_roman: _,
         rotate_roman: _,
         roman_word_break: _,
-        grid_reference: _,
         grid_gyoudori: _,
         paragraph_gyoudori: _,
         shading_on: _,
@@ -461,12 +458,20 @@ const _: fn(&ParaAttrs) = |v| {
         restart_numbers: _,
         restart_after_level: _,
         bullet_font: _,
-        bullet_font_style: _,
+        // Written but for the part named here, which nothing names.
+        drop_cap_style: _,          // none over a style that has one comes back as the style's
+        bullet_font_style: _,       // none over a style that has one comes back as the style's
+        kinsoku: _,                 // none over a style that has one comes back as the style's
+        mojikumi: _,                // none over a style that has one comes back as the style's
+        kinsoku_type: _,            // none over a style that has one comes back as the style's
+        arabic_justification: _,    // none over a style that has one comes back as the style's
+        paragraph_kashida_width: _, // none over a style that has one comes back as the style's
         // Written but for the part named here, which the losses name.
-        rule_above: _,   // own dashes
-        rule_below: _,   // own dashes
-        number_style: _, // Symbols
-        border_type: _,  // own dashes
+        grid_reference: _, // one without `grid_align`
+        rule_above: _,     // own dashes
+        rule_below: _,     // own dashes
+        number_style: _,   // Symbols
+        border_type: _,    // own dashes
         // Not written; the losses name them.
         korean_char_breaks: _,
         list_hang: _,

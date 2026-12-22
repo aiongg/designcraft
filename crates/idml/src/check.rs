@@ -202,7 +202,7 @@ pub(crate) fn is_reference(element: &str, attr: &str) -> bool {
 
 /// The ids in the value of an `AppliedConditions`. They are separated by a space, and a condition's
 /// id is its name, which can hold spaces too: the list is split before each word that starts an id.
-/// A name that itself holds such a word can't be told from two ids.
+/// A name that holds such a word unescaped can't be told from two ids ([`condition_list`]).
 pub(crate) fn condition_ids(value: &str) -> impl Iterator<Item = &str> {
     let starts = value.match_indices(CONDITION).map(|(at, _)| at).filter(move |&at| at > 0 && value[..at].ends_with(char::is_whitespace));
     let ends = starts.clone().chain([value.len()]);
@@ -211,6 +211,27 @@ pub(crate) fn condition_ids(value: &str) -> impl Iterator<Item = &str> {
         // The separator is no part of the id before it; further spaces are.
         if end == value.len() { id } else { id.strip_suffix(char::is_whitespace).unwrap_or(id) }
     })
+}
+
+/// The value of an `AppliedConditions` for the conditions `names`. An id with a word in it that would
+/// start another id is escaped once more, which keeps it whole for [`condition_ids`].
+pub(crate) fn condition_list<'n>(names: impl Iterator<Item = &'n String>) -> String {
+    let ids = names.map(|name| {
+        let id = format!("{CONDITION}{}", craft_idml::value::escape_id(name));
+        if condition_ids(&id).count() == 1 {
+            return id;
+        }
+        let mut out = String::new();
+        for c in id.chars() {
+            if c == '%' || c.is_whitespace() {
+                c.encode_utf8(&mut [0; 4]).bytes().for_each(|byte| out.push_str(&format!("%{byte:02x}")));
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    });
+    ids.collect::<Vec<_>>().join(" ")
 }
 
 /// What `known` has for `id`, one of [`condition_ids`]: as it is written, without the spaces around
@@ -387,6 +408,8 @@ struct Scan {
     chains: Chains,
     /// The parts the designmap includes, percent-decoded, and whether one was listed twice.
     listed: BTreeMap<String, usize>,
+    /// The designmap was read to its end, and every part it includes is in `listed`.
+    all_listed: bool,
     /// The first DOM version, and whether another one has been reported.
     version: Option<(String, bool)>,
     /// The ids are not all known, so a reference that finds none proves nothing.
@@ -443,7 +466,11 @@ impl Scan {
                     }
                 }
                 Ok(None) if !rooted => return self.unreadable(part, "it holds no XML element".into()),
-                Ok(None) => return,
+                Ok(None) => {
+                    // An include there was no room for has made the scan incomplete.
+                    self.all_listed |= part == 0 && !self.incomplete;
+                    return;
+                }
                 Err(e) => return self.unreadable(part, e.to_string()),
             }
         }
@@ -623,6 +650,10 @@ impl Scan {
         let missing: Vec<String> = self.listed.keys().filter(|n| !held.contains(*n)).cloned().collect();
         for name in missing {
             self.found.add(ProblemKind::MissingPart, &name, "", "", "the part is listed in designmap.xml but missing from the package".into());
+        }
+        // What a designmap that breaks off would have listed after that isn't known.
+        if !self.all_listed {
+            return;
         }
         for (part, name) in self.parts.clone().iter().enumerate().skip(1) {
             if !self.in_container(part) && !self.listed.contains_key(&percent_decode(name)) {

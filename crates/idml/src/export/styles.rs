@@ -211,7 +211,7 @@ impl<'a> Ex<'a> {
             weight: Some(s.weight),
             color: Some(self.sw(&s.color)),
             tint: Some(color_percent(s.tint)),
-            kind: Some(names::stroke_type_out(&s.kind)),
+            kind: Some(self.stroke_type(&s.kind, true)),
             ..craft_idml::model::StrokeValues::default()
         };
         if s.gap_color != designcraft_color::swatch::NONE || s.gap_tint != 1.0 {
@@ -232,7 +232,7 @@ impl<'a> Ex<'a> {
             out.tint = Some(color_percent(value));
         }
         if let Some(value) = &attrs.kind {
-            out.kind = Some(names::stroke_type_out(value));
+            out.kind = Some(self.stroke_type(value, true));
         }
         if let Some(value) = &attrs.gap_color {
             out.gap_color = Some(self.sw(value));
@@ -462,7 +462,7 @@ impl<'a> Ex<'a> {
         el.set(&format!("{k}Offset"), num(r.offset));
         el.set(&format!("{k}LeftIndent"), num(r.left_indent));
         el.set(&format!("{k}RightIndent"), num(r.right_indent));
-        el.set(&format!("{k}Type"), names::stroke_type_out(&r.kind));
+        el.set(&format!("{k}Type"), self.stroke_type(&r.kind, r.on));
         // A gap in Text Color is a string property, as the rule's own colour is.
         if r.gap_color == designcraft_doc::TEXT_COLOR {
             props.push(p(&format!("{k}GapColor"), "string", designcraft_doc::TEXT_COLOR));
@@ -484,7 +484,7 @@ impl<'a> Ex<'a> {
         el.set("StrokeColor", self.sw(&s.swatch));
         el.set("StrokeWeight", num(if s.is_none() { 0.0 } else { s.weight }));
         el.set("StrokeTint", tint_value(s.tint));
-        el.set("StrokeType", names::stroke_type_out(&s.kind));
+        el.set("StrokeType", self.stroke_type(&s.kind, !s.is_none()));
         el.set("StrokeAlignment", names::stroke_align_out(s.align));
         el.set("EndCap", names::cap_out(s.cap));
         el.set("EndJoin", names::join_out(s.join));

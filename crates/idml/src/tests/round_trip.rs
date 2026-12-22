@@ -637,7 +637,6 @@ fn each_kind_of_change_is_found() {
 /// What the writer leaves out is named, wherever in the document it is, and only then.
 #[test]
 fn what_is_left_out_is_named() {
-    use designcraft_doc::StrokeType;
     let named = |change: &dyn Fn(&mut Document)| {
         let mut d = small_doc();
         change(&mut d);
@@ -651,13 +650,15 @@ fn what_is_left_out_is_named() {
     };
     assert!(named(&|_| ()).is_empty());
     assert!(named(&|d| in_cell(d, |_| ())).is_empty());
-    let cases: [(&dyn Fn(&mut Document), &str); 9] = [
+    let cases: [(&dyn Fn(&mut Document), &str); 11] = [
         (&|d| in_cell(d, |s| s.paras[0].para.korean_char_breaks = Some(true)), "Korean"),
         (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].chars.ruby_adjust_leading = Some(true), "Ruby Adjusts Leading"),
         (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].shortcut = "Ctrl+1".into(), "shortcuts"),
         (&|d| d.settings.track_changes = true, "Track Changes"),
         (&|d| d.settings.margin_color = [1, 2, 3], "colours of guides"),
-        (&|d| first_item(d).stroke = designcraft_doc::Stroke { kind: StrokeType::Dashed { pattern: vec![7.0, 1.0] }, ..black() }, "dashes"),
+        (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].chars.otf_features = Some(vec!["swsh".into(), "ss01".into()]), "OpenType"),
+        (&|d| in_cell(d, |s| s.paras[0].para.grid_reference = Some(Default::default())), "grid reference"),
+        (&|d| d.swatches.push(Swatch { hidden: true, ..Swatch::color("C=1 M=2 Y=3 K=4", Color::BLACK) }), "colours without a name"),
         (&|d| first_item(d).export_options.align = "left".into(), "Object Export Options"),
         (&|d| first_item(d).hidden_until_triggered = true, "Hidden Until Triggered"),
         (&|d| d.endnote_options.prefix = "(".into(), "Endnote Options"),
@@ -666,10 +667,93 @@ fn what_is_left_out_is_named() {
         let names = named(change);
         assert!(names.len() == 1 && names[0].contains(what), "{what}: {names:?}");
     }
-    let plain = |d: &mut Document| {
-        first_item(d).stroke = designcraft_doc::Stroke { kind: StrokeType::ThickThin, ..black() };
+    // What IDML has attributes for is no loss.
+    let known = |d: &mut Document| {
+        let list = ["dlig", "-calt", "tnum", "lnum", "ss03"].map(str::to_owned).to_vec();
+        std::sync::Arc::make_mut(&mut d.styles).paragraph[0].chars.otf_features = Some(list);
     };
-    assert!(named(&plain).is_empty(), "a built-in stroke type comes back");
+    assert!(named(&known).is_empty(), "{:?}", named(&known));
+}
+
+/// Dashes of a stroke's own are named by the export and found by the comparison wherever a stroke
+/// can be; a built-in type and a stroke that isn't there are not.
+#[test]
+fn own_dashes_are_named_wherever_a_stroke_can_be() {
+    use designcraft_doc::StrokeType;
+    fn with_table(d: &mut Document, change: impl FnOnce(&mut Table)) {
+        let mut table = Table::new(900, 1, 1, 0, 0, 100.0);
+        change(&mut table);
+        let story = *d.stories.keys().next().unwrap();
+        d.story_mut(story).unwrap().insert_table(0, table);
+    }
+    fn styles(d: &mut Document) -> &mut designcraft_doc::Styles {
+        std::sync::Arc::make_mut(&mut d.styles)
+    }
+    let line = |kind: StrokeType| designcraft_doc::CellStroke { kind, ..Default::default() };
+    let rule = |on, kind| designcraft_doc::Rule { on, kind, ..Default::default() };
+    let places: [(&str, &dyn Fn(&mut Document, StrokeType)); 9] = [
+        ("item", &|d, kind| first_item(d).stroke = designcraft_doc::Stroke { kind, ..black() }),
+        ("rule", &|d, kind| {
+            let story = *d.stories.keys().next().unwrap();
+            d.story_mut(story).unwrap().paras[0].para.rule_above = Some(rule(true, kind));
+        }),
+        ("table border", &|d, kind| with_table(d, |t| t.options.border = line(kind))),
+        ("alternating strokes", &|d, kind| {
+            with_table(d, |t| {
+                let strokes = designcraft_doc::AltStrokes { first: 1, next: 1, next_stroke: line(kind), ..Default::default() };
+                t.options.column_strokes = Some(strokes);
+            });
+        }),
+        ("cell", &|d, kind| {
+            with_table(d, |t| {
+                let cell = t.cell_mut(0, 0).unwrap();
+                (cell.strokes[1], cell.stroke_defined[1]) = (line(kind), true);
+            });
+        }),
+        ("cell diagonal", &|d, kind| {
+            with_table(d, |t| {
+                let diagonal = &mut t.cell_mut(0, 0).unwrap().diagonal;
+                (diagonal.lines, diagonal.stroke) = (designcraft_doc::DiagonalLines::Crossed, line(kind));
+            });
+        }),
+        ("object style", &|d, kind| styles(d).object[0].stroke = Some(designcraft_doc::Stroke { kind, ..black() })),
+        ("cell style", &|d, kind| {
+            styles(d).cell.push(designcraft_doc::CellStyle { name: "Lined".into(), stroke: Some(line(kind)), ..Default::default() });
+        }),
+        ("table style", &|d, kind| {
+            styles(d).table.push(designcraft_doc::TableStyle { name: "Lined".into(), border: Some(line(kind)), ..Default::default() });
+        }),
+    ];
+    let exported = |change: &dyn Fn(&mut Document)| {
+        let mut d = small_doc();
+        change(&mut d);
+        let (bytes, warnings) = crate::export_idml_report(&d, &ExportOptions::default());
+        let named = warnings.iter().any(|w| w.contains("dashes and stripes"));
+        let found = round_trip_diff(&d, &import_idml(&bytes).unwrap()).iter().any(|f| f.property.ends_with("stroke type"));
+        (named, found)
+    };
+    for (what, set) in places {
+        assert_eq!(exported(&|d| set(d, StrokeType::Dashed { pattern: vec![7.0, 1.0] })), (true, true), "{what}");
+        assert_eq!(exported(&|d| set(d, StrokeType::ThickThin)), (false, false), "{what}, built-in");
+    }
+    let off = |d: &mut Document| {
+        let story = *d.stories.keys().next().unwrap();
+        d.story_mut(story).unwrap().paras[0].para.rule_above = Some(rule(false, StrokeType::Dashed { pattern: vec![7.0, 1.0] }));
+    };
+    assert_eq!(exported(&off), (false, false), "a rule that is off");
+}
+
+/// Emphasis marks that are off stay off when the text keeps a mark of its own.
+#[test]
+fn emphasis_marks_that_are_off_stay_off() {
+    for on in [true, false] {
+        let mut d = small_doc();
+        let story = *d.stories.keys().next().unwrap();
+        d.story_mut(story).unwrap().format_chars(0..3, |f| (f.over.kenten, f.over.kenten_character) = (Some(on), Some("*".into())));
+        let back = import_idml(&export_idml(&d)).unwrap();
+        let text = back.stories.values().find(|s| s.text == d.story(story).unwrap().text).unwrap();
+        assert_eq!(text.char_format_at(0).over.kenten, Some(on));
+    }
 }
 
 fn black() -> designcraft_doc::Stroke {
@@ -742,7 +826,7 @@ fn chapter_numbering_comes_back() {
 /// from those that escape an id once more; text that loses one is a difference.
 #[test]
 fn conditions_come_back_whatever_their_names() {
-    let names = ["Print only", "EU", "Two  spaces ", "50% off: A/B"];
+    let names = ["Print only", "EU", "Two  spaces ", "A Condition/B", "50% off: A/B"];
     let mut d = small_doc();
     for name in names {
         d.conditions.push(designcraft_doc::Condition { name: name.into(), color: [0; 3], visible: false });

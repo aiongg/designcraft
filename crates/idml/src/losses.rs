@@ -5,11 +5,11 @@ use designcraft_doc::{
     index,
 };
 
-use crate::names;
-
 /// What else of `d` than [`unwritten`](crate::unwritten) the writer leaves out, by the name the
 /// interface gives it. These don't stop an export: they are settings for other output or for work
-/// in the document, or show little on the page. `tests::fields` lists what becomes of every field.
+/// in the document, or show little on the page. The writer itself warns of what it finds as it
+/// writes, such as strokes with dashes of their own. `tests::fields` lists what becomes of the fields
+/// of the document, its settings, pages, items, stories and text attributes.
 pub fn unwritten_kinds(d: &Document) -> Vec<&'static str> {
     let mut found = document_kinds(d);
     found.extend(settings_kinds(&d.settings));
@@ -35,6 +35,11 @@ fn document_kinds(d: &Document) -> Kinds {
         hidden > 0 && hidden < s.pages.len()
     };
     let pages = || d.spreads.iter().flat_map(|s| &s.pages);
+    // An import takes margins as the page's own only where they differ from the parent page's.
+    let like_parent = |p: &designcraft_doc::Page| {
+        let parent = d.parents.iter().find(|s| Some(s.id) == p.parent);
+        p.local_margins && parent.is_some_and(|s| s.pages.iter().any(|q| q.margins == p.margins && q.columns == p.columns))
+    };
     let anchored = |source: &designcraft_doc::HyperlinkSource| match source {
         designcraft_doc::HyperlinkSource::Item { id } => d.item(*id).is_none() && d.anchored_item(*id).is_some(),
         designcraft_doc::HyperlinkSource::Text { .. } => false,
@@ -61,6 +66,8 @@ fn document_kinds(d: &Document) -> Kinds {
         (d.spreads.iter().any(|s| s.hidden), "hidden spreads (they are written as shown)"),
         (d.spreads.iter().any(|s| hidden_on_one(s)), "parent items hidden on one page of a spread (they are hidden on all of it)"),
         (pages().any(|p| p.transition.is_some()), "page transitions"),
+        (pages().any(like_parent), "margins of a page's own that equal its parent page's (they follow the parent page)"),
+        (d.swatches.iter().any(|s| s.hidden), "colours without a name (they become swatches)"),
     ]
 }
 
@@ -107,12 +114,6 @@ fn object_style_loses(s: &ObjectStyle) -> bool {
     fill || stroke || effects || s.text_frame.as_ref().is_some_and(|t| t.baseline_grid.is_some())
 }
 
-/// Would a stroke of this kind come back as another one? Dashes and stripes have a form only as a
-/// stroke style with a name.
-pub(crate) fn kind_changes(kind: &StrokeType) -> bool {
-    names::stroke_type_in(&names::stroke_type_out(kind)) != *kind
-}
-
 /// The formatting of styles and of every text, in table cells and notes too, and the settings of
 /// cells.
 fn text_kinds(d: &Document) -> Kinds {
@@ -132,12 +133,22 @@ fn text_kinds(d: &Document) -> Kinds {
         (lost.optical_margin, "Optical Margin Alignment set on paragraphs"),
         (lost.hang, "which list indents the Bulleted List and Numbered List buttons set (the indents are kept)"),
         (lost.symbol_numbers, "lists numbered with symbols (they become 1, 2, 3)"),
-        (lost.captions, "links of captions to their images"),
-        (lost.strokes, "dashes and stripes that are no stroke style"),
+        (lost.captions, "links of captions to their images and tables"),
+        (lost.features, "OpenType features IDML has no setting for"),
+        (lost.grid, "a grid reference without Align to Grid"),
         (lost.unlinked, "table cells unlinked from their style"),
         (lost.spacing_limit, "Paragraph Spacing Limit of table cells"),
         (lost.see, "the places of See and See also references in the index"),
     ]
+}
+
+/// Does the list hold a feature that no IDML attribute gives back?
+fn loses_features(list: &[String]) -> bool {
+    use designcraft_doc::otf;
+    let mut back = Vec::new();
+    otf::set_figures(&mut back, otf::figures(list));
+    otf::set_stylistic_sets(&mut back, otf::stylistic_sets(list));
+    list.iter().any(|tag| !back.contains(tag) && !otf::TOGGLES.iter().any(|(toggle, ..)| *toggle == tag.trim_start_matches('-')))
 }
 
 #[derive(Default)]
@@ -149,7 +160,8 @@ struct TextLosses {
     hang: bool,
     symbol_numbers: bool,
     captions: bool,
-    strokes: bool,
+    features: bool,
+    grid: bool,
     unlinked: bool,
     spacing_limit: bool,
     see: bool,
@@ -158,6 +170,7 @@ struct TextLosses {
 impl TextLosses {
     fn chars(&mut self, a: &CharAttrs) {
         self.ruby_leading |= a.ruby_adjust_leading == Some(true);
+        self.features |= a.otf_features.as_deref().is_some_and(loses_features);
         self.tags |= a.xml_tag.as_ref().is_some_and(|tag| !tag.is_empty());
     }
 
@@ -166,8 +179,7 @@ impl TextLosses {
         self.optical_margin |= a.optical_margin == Some(true);
         self.hang |= a.list_hang == Some(true);
         self.symbol_numbers |= a.number_style == Some(designcraft_doc::NumberStyle::Symbols);
-        let rules = [&a.rule_above, &a.rule_below].into_iter().flatten().filter(|r| r.on).map(|r| &r.kind);
-        self.strokes |= rules.chain(&a.border_type).any(kind_changes);
+        self.grid |= a.grid_reference.is_some() && a.grid_align.is_none();
     }
 
     fn story(&mut self, s: &Story) {
@@ -180,7 +192,6 @@ impl TextLosses {
         self.captions |= s.objects.iter().any(|o| o.caption_id.is_some());
         self.see |= s.index_refs.iter().any(|r| matches!(r.range, index::IndexRange::See(_) | index::IndexRange::SeeAlso(_)));
         for cell in s.tables.values().flat_map(|t| &t.cells) {
-            self.strokes |= cell.strokes.iter().any(|stroke| kind_changes(&stroke.kind));
             self.unlinked |= cell.unlinked;
             self.spacing_limit |= cell.paragraph_spacing_limit != 0.0;
         }
@@ -209,7 +220,6 @@ fn item_kinds(d: &Document) -> Kinds {
         (item(|it| it.live_caption.is_some()), "live captions (their text is kept)"),
         (item(|it| it.flex.is_some()), "Flex Layout"),
         (item(|it| it.graphic_type && matches!(it.content, Content::Unassigned)), "empty graphic frames (they become unassigned frames)"),
-        (item(|it| !it.stroke.is_none() && kind_changes(&it.stroke.kind)), "dashes and stripes that are no stroke style"),
         (items.iter().any(|it| global_light(&it.effects)), "Global Light (effects keep the angle they have)"),
         (story(|s| s.frame_grid.is_some()), "frame grids"),
         (story(|s| s.link.is_some() || s.file_link.is_some()), "links of stories to their source"),

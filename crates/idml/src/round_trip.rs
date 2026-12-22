@@ -194,7 +194,24 @@ impl<'d> Diff<'d> {
                 self.same(&format!("condition {}", c.name), "visibility", shows(c.visible), shows(found.visible));
             }
         }
+        self.own_dashes("document", &style_strokes(&a.styles), &style_strokes(&b.styles));
         self.sections();
+    }
+
+    /// Compares the types of strokes that have dashes or stripes of their own, which IDML has no
+    /// place for. Both lists have the strokes by their name.
+    fn own_dashes(&mut self, at: &str, a: &[(String, &StrokeType)], b: &[(String, &StrokeType)]) {
+        let own = |kind: &StrokeType| {
+            let mut lost = false;
+            let _ = crate::names::stroke_type_out(kind, || lost = true);
+            lost
+        };
+        for (name, before) in a.iter().filter(|(_, kind)| own(kind)) {
+            let after = b.iter().find(|(other, _)| other == name).map(|(_, kind)| *kind);
+            if after != Some(*before) {
+                self.push(at, &format!("{name} stroke type"), stroke_type(before), after.map(stroke_type).unwrap_or_default());
+            }
+        }
     }
 
     /// Hyperlinks by name; those of one name by where they lead, in any order.
@@ -527,6 +544,7 @@ impl<'d> Diff<'d> {
             self.near(at, property, a, b, NEAR);
         }
         self.same(at, "list", list(a), list(b));
+        self.own_dashes(at, &paragraph_strokes(a), &paragraph_strokes(b));
     }
 
     /// Compares the formatting of two paragraphs of the same text, each property where it first
@@ -560,6 +578,7 @@ impl<'d> Diff<'d> {
         if a.rows.len() != b.rows.len() || a.columns.len() != b.columns.len() {
             return;
         }
+        self.own_dashes(at, &table_strokes(&a.options), &table_strokes(&b.options));
         let columns = a.columns.len().max(1);
         let mut covered = vec![false; a.cells.len()];
         for (i, (ca, cb)) in a.cells.iter().zip(&b.cells).enumerate() {
@@ -582,6 +601,7 @@ impl<'d> Diff<'d> {
             if !is_none(&ca.fill) && ca.fill == cb.fill {
                 self.near(&at, "fill tint", ca.fill_tint.into(), cb.fill_tint.into(), NEAR_SHARE);
             }
+            self.own_dashes(&at, &cell_strokes(ca), &cell_strokes(cb));
             self.work.push_back(Work::Stories { path: at, a: &ca.text, b: &cb.text });
         }
     }
@@ -738,6 +758,59 @@ fn list(p: &ParaProps) -> String {
             format!("{:?} numbers {}{start}{of}", p.number_style, text(&p.number_expression))
         }
     }
+}
+
+const EDGES: [&str; 4] = ["top", "left", "bottom", "right"];
+
+/// The strokes a paragraph shows, by name.
+fn paragraph_strokes(p: &ParaProps) -> Vec<(String, &StrokeType)> {
+    let all = [
+        (p.rule_above.on, "rule above", &p.rule_above.kind),
+        (p.rule_below.on, "rule below", &p.rule_below.kind),
+        (p.border_on, "border", &p.border_type),
+    ];
+    all.into_iter().filter(|(on, ..)| *on).map(|(_, name, kind)| (name.to_string(), kind)).collect()
+}
+
+fn cell_strokes(cell: &designcraft_doc::Cell) -> Vec<(String, &StrokeType)> {
+    let diagonal = (cell.diagonal.lines != designcraft_doc::DiagonalLines::None).then_some(("diagonal line", &cell.diagonal.stroke));
+    let edges = EDGES.into_iter().zip(&cell.strokes);
+    edges.chain(diagonal).map(|(name, stroke)| (name.to_string(), &stroke.kind)).collect()
+}
+
+fn table_strokes(t: &designcraft_doc::TableOptions) -> Vec<(String, &StrokeType)> {
+    let mut out = vec![("border".to_string(), &t.border.kind)];
+    out.extend(EDGES.into_iter().zip(&t.borders).filter_map(|(edge, stroke)| Some((format!("{edge} border"), &stroke.as_ref()?.kind))));
+    for (what, strokes) in [("row", &t.row_strokes), ("column", &t.column_strokes)] {
+        if let Some(strokes) = strokes {
+            out.push((format!("first {what}"), &strokes.first_stroke.kind));
+            out.push((format!("next {what}"), &strokes.next_stroke.kind));
+        }
+    }
+    out
+}
+
+/// The strokes object, cell and table styles set, by name. Those of paragraph styles show on the
+/// paragraphs that have them.
+fn style_strokes(s: &Styles) -> Vec<(String, &StrokeType)> {
+    let mut out: Vec<(String, &StrokeType)> =
+        s.object.iter().filter_map(|o| Some((format!("object style {}", o.name), &o.stroke.as_ref()?.kind))).collect();
+    for c in &s.cell {
+        out.extend(c.stroke.iter().map(|stroke| (format!("cell style {}", c.name), &stroke.kind)));
+        let edges = EDGES.into_iter().zip(&c.strokes);
+        out.extend(edges.filter_map(|(edge, stroke)| Some((format!("cell style {} {edge}", c.name), stroke.kind.as_ref()?))));
+    }
+    for t in &s.table {
+        out.extend(t.border.iter().map(|stroke| (format!("table style {}", t.name), &stroke.kind)));
+        let edges = EDGES.into_iter().zip(&t.borders);
+        out.extend(edges.filter_map(|(edge, stroke)| Some((format!("table style {} {edge}", t.name), stroke.kind.as_ref()?))));
+        for (what, strokes) in [("row", &t.row_strokes), ("column", &t.column_strokes)] {
+            for (which, stroke) in [("first", &strokes.first_stroke), ("next", &strokes.next_stroke)] {
+                out.extend(stroke.kind.iter().map(|kind| (format!("table style {} {which} {what}", t.name), kind)));
+            }
+        }
+    }
+    out
 }
 
 fn stroke_type(kind: &StrokeType) -> String {

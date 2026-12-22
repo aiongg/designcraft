@@ -77,7 +77,7 @@ impl<'a> Ex<'a> {
         self.cjk_settings_chars(el, props, a);
         // AppliedConditions exists only on ranges, not on style elements (#4080).
         if !on_style && let Some(list) = &a.conditions {
-            el.set("AppliedConditions", list.iter().map(|c| format!("Condition/{}", escape_id(c))).collect::<Vec<_>>().join(" "));
+            el.set("AppliedConditions", crate::check::condition_list(list.iter()));
         }
         if let Some(v) = &a.language {
             el.set("AppliedLanguage", format!("$ID/{v}"));
@@ -193,6 +193,8 @@ impl<'a> Ex<'a> {
         }
         if let Some(c) = &a.kenten_character
             && !c.is_empty()
+            // Off keeps its mark, which must not turn it on.
+            && a.kenten != Some(false)
         {
             el.set("KentenKind", "Custom");
             el.set("KentenCustomCharacter", c);
@@ -485,7 +487,7 @@ impl<'a> Ex<'a> {
             border_tint: a.border_tint.map(color_percent),
             border_weights: a.border_weights,
             border_offsets: a.border_offsets,
-            border_type: a.border_type.as_ref().map(names::stroke_type_out),
+            border_type: a.border_type.as_ref().map(|kind| self.stroke_type(kind, a.border_on != Some(false))),
             border_cap: a.border_cap.map(|cap| names::cap_out(cap).to_string()),
             border_join: a.border_join.map(|join| names::join_out(join).to_string()),
             border_corners: corners(a.border_corners),
