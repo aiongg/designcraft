@@ -1067,3 +1067,105 @@ fn off_by_the_command_equals_off_by_the_setting() {
         }
     }
 }
+
+/// Pages 2, 3 and 4 in one spread, each 600 x 800 pt, bleed 9 pt.
+fn three_pages(margins: f64) -> Session {
+    let mut s = open(json!({"pages": 5, "facingPages": true, "width": 600, "height": 800, "margins": margins}));
+    s.execute("layout.pages.toSpread", &json!({"page": 4, "spread": 1})).unwrap();
+    s.execute("layout.documentSetup", &json!({"bleed": 9})).unwrap();
+    assert_eq!(edges_of(&s), [(0.0, 600.0), (600.0, 1200.0), (1200.0, 1800.0)]);
+    s
+}
+
+fn edges_of(s: &Session) -> Vec<(f64, f64)> {
+    s.doc().unwrap().doc.spreads[1].pages.iter().map(|p| (p.x, p.x + p.width)).collect()
+}
+
+/// Ruling 3 of review round 1. The bleed on the left puts the centre on the first page.
+#[test]
+fn a_picture_over_two_of_three_pages_grows_with_the_second() {
+    let mut s = three_pages(36.0);
+    let id = frame_on(&mut s, 1, [-9.0, 0.0, 1200.0, 800.0]);
+    s.execute("layout.pageSize", &json!({"pages": [3], "width": 700, "adjustLayout": true})).unwrap();
+    let pages = edges_of(&s);
+    near(pages[1].1 - pages[1].0, 700.0);
+    near_rect(bounds(&s, id), Rect::new(pages[0].0 - 9.0, 0.0, pages[1].1, 800.0));
+}
+
+/// Departure 2: an edge over another page follows that page's lines, not those of the page after it.
+#[test]
+fn a_picture_over_two_of_three_pages_stays_on_their_edges() {
+    let mut s = three_pages(0.0);
+    // The left page is wider, so an object from edge to edge is centred on it.
+    s.execute("layout.pageSize", &json!({"pages": [2], "width": 800, "adjustLayout": false})).unwrap();
+    let pages = edges_of(&s);
+    let id = frame_on(&mut s, 1, [pages[0].0, 0.0, pages[1].1, 800.0]);
+    let was = bounds(&s, id);
+    s.execute("layout.marginsAndColumns", &json!({"margins": 36, "adjustLayout": true})).unwrap();
+    near_rect(bounds(&s, id), was);
+}
+
+#[test]
+fn a_page_an_object_only_touches_doesnt_move_it() {
+    let mut s = three_pages(0.0);
+    let id = frame_on(&mut s, 1, [-9.0, 0.0, 1200.0, 800.0]);
+    let was = bounds(&s, id);
+    // Page 4 only.
+    let r = s.execute("layout.marginsAndColumns", &json!({"pages": [3], "margins": 36, "adjustLayout": true})).unwrap();
+    near_rect(bounds(&s, id), was);
+    assert_eq!((&r["adjusted"]["pages"], &r["adjusted"]["resized"]), (&json!(1), &json!(0)), "{r}");
+}
+
+/// The tolerance of 0.01 pt at an edge of a page that isn't the object's own.
+#[test]
+fn a_hair_over_the_page_before_doesnt_count() {
+    let mut s = three_pages(0.0);
+    // Over pages 3 and 4 and the bleed on the right, so it belongs to page 4.
+    let id = frame_on(&mut s, 1, [600.0 - 0.0004, 0.0, 1809.0, 800.0]);
+    let was = bounds(&s, id);
+    // Page 2 only, which the object doesn't lie over.
+    s.execute("layout.marginsAndColumns", &json!({"pages": [1], "margins": 36, "adjustLayout": true})).unwrap();
+    near_rect(bounds(&s, id), was);
+}
+
+/// The third of four pages has the centre and doesn't change, and neither do the outer ones.
+#[test]
+fn a_picture_over_four_pages_grows_with_one_between_its_edges() {
+    let mut s = open(json!({"pages": 5, "facingPages": true, "width": 600, "height": 800, "margins": 36}));
+    s.execute("layout.pages.toSpread", &json!({"page": 4, "spread": 1})).unwrap();
+    s.execute("layout.pages.toSpread", &json!({"page": 5, "spread": 1})).unwrap();
+    assert_eq!(edges_of(&s).last(), Some(&(1800.0, 2400.0)));
+    let id = frame_on(&mut s, 1, [0.0, 0.0, 2400.0, 800.0]);
+    // Page 3 is the second of the four.
+    s.execute("layout.pageSize", &json!({"pages": [3], "width": 700, "adjustLayout": true})).unwrap();
+    let pages = edges_of(&s);
+    near(pages[3].1 - pages[0].0, 2500.0);
+    near_rect(bounds(&s, id), Rect::new(pages[0].0, 0.0, pages[3].1, 800.0));
+}
+
+/// Rule 10 prefers a ruler guide to a margin at the same place, on both sides of the spine.
+#[test]
+fn objects_on_both_sides_of_a_spread_guide_on_the_spine_stay_with_it() {
+    let mut s = open(json!({"pages": 3, "facingPages": true, "width": 600, "height": 800, "margins": 0}));
+    s.execute("guide.add", &json!({"spread": 1, "orientation": "vertical", "position": 600, "spreadGuide": true})).unwrap();
+    let [left, right] = [[300.0, 100.0, 600.0, 200.0], [600.0, 100.0, 900.0, 200.0]].map(|r| frame_on(&mut s, 1, r));
+    s.execute("layout.marginsAndColumns", &json!({"margins": 36, "adjustLayout": true})).unwrap();
+    near(bounds(&s, left).x1, 600.0);
+    near(bounds(&s, right).x0, 600.0);
+}
+
+/// Page sizes are rounded: up to 0.01 pt beside a page edge is on it, more is not.
+#[test]
+fn an_edge_counts_as_on_the_page_edge_up_to_a_hundredth_of_a_point() {
+    for (off, on) in [(0.008, true), (-0.008, true), (0.012, false), (-0.012, false)] {
+        let mut s = open(json!({"pages": 1, "facingPages": false, "width": 600, "height": 800, "margins": 0}));
+        guide(&mut s, "horizontal", 800.0 + off);
+        let id = frame(&mut s, [off, 0.0, 600.0, 800.0]);
+        s.execute("layout.adjustment", &json!({"ignoreGuideAlignments": true})).unwrap();
+        s.execute("layout.marginsAndColumns", &json!({"margins": 36, "adjustLayout": true})).unwrap();
+        // On the edge it goes on filling the page; beside it, it keeps to the margin that was there.
+        near(bounds(&s, id).x0, if on { off } else { 36.0 + off });
+        let went = guides(&s)[0] - (800.0 + off);
+        assert_eq!(went.abs() < 1e-6, on || off > 0.0, "{off}: the guide went by {went}");
+    }
+}
