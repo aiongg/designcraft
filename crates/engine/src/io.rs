@@ -211,45 +211,6 @@ impl Staged {
         };
         write().map(|file| Staged::File(path.to_path_buf(), file)).map_err(|e| format!("{}: {e}", path.display()))
     }
-
-    /// Keeps the file [`Staged::put`] would replace, under a second name in its folder. The writer
-    /// renames over a file and never writes into it, so a second name keeps the old contents.
-    fn replaces(&self) -> Result<Replaced, String> {
-        let Staged::File(path, _) = self else { return Ok(Replaced::Folder) };
-        check_replaceable(path)?;
-        let target = write_target(path)?;
-        if !target.existed {
-            return Ok(Replaced::Nothing(target.path));
-        }
-        let folder = target.path.parent().unwrap_or(Path::new("."));
-        tempfile::Builder::new()
-            .prefix(".designcraft-export-")
-            .make_in(folder, |kept| match std::fs::hard_link(&target.path, kept) {
-                // The name is taken: another one is tried.
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
-                // Not every file system has second names.
-                Err(_) => std::fs::copy(&target.path, kept).map(drop),
-                Ok(()) => Ok(()),
-            })
-            .map(|kept| Replaced::File(target.path.clone(), kept.into_temp_path()))
-            .map_err(|e| format!("{}: {e}", path.display()))
-    }
-
-    /// Puts it in place, replacing a file that is there. A new file is renamed; one that is replaced
-    /// is written anew, so it keeps its permissions and a link to it stays one.
-    pub(crate) fn put(self) -> Result<(), String> {
-        let (path, result) = match self {
-            Staged::Folder(path) => {
-                let made = std::fs::create_dir_all(&path);
-                (path, made)
-            }
-            Staged::File(path, file) => {
-                let put = place_new(&path, file).or_else(|file| replace_with(&path, file));
-                (path, put)
-            }
-        };
-        result.map_err(|e| format!("{}: {e}", path.display()))
-    }
 }
 
 /// Renames `staged` to `path`, where nothing may be. Gives it back when that can't be done.
@@ -288,90 +249,203 @@ pub(crate) fn check_replaceable(path: impl AsRef<Path>) -> Result<(), String> {
     }
 }
 
-/// Puts all of `files` in place, or none of them: the files they replace are kept until the last
-/// one is in place, and put back when one fails. When an old file can't be put back, the error says
-/// where it is. `folder` and the folders among `files` are made first if they aren't there; an
-/// empty `folder` stands for none.
+/// Which files that are there an export may replace.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn put_all(folder: &Path, files: Vec<Staged>) -> Result<(), String> {
-    let folders = files.iter().filter_map(|file| if let Staged::Folder(path) = file { Some(path.as_path()) } else { None });
-    let folders: Vec<&Path> = std::iter::once(folder).filter(|f| !f.as_os_str().is_empty()).chain(folders).collect();
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Replace<'a> {
+    /// Whatever is there.
+    Any,
+    /// These, which the user or the script agreed to; they are told by the file they lead to.
+    Only(&'a [PathBuf]),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Replace<'_> {
+    pub(crate) fn agreed(self) -> Agreed {
+        match self {
+            Replace::Any => Agreed(None),
+            Replace::Only(files) => Agreed(Some(files.iter().filter_map(|file| write_target(file).ok()).collect())),
+        }
+    }
+}
+
+/// The files of a [`Replace`], found.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Agreed(Option<Vec<WriteTarget>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Agreed {
+    pub(crate) fn covers(&self, target: &WriteTarget) -> bool {
+        let Some(files) = &self.0 else { return true };
+        files.iter().any(|file| file.path == target.path) || files.iter().any(|file| same_existing_write_file(file, target))
+    }
+}
+
+/// Puts all of `files` in place, or none of them. A file that is there is replaced only when
+/// `replace` covers it, whenever it came there; the old one is kept until the last file is in
+/// place, and put back when one fails. When it can't be put back, the error says where it is.
+/// `folder` and the folders among `files` are made first if they aren't there, and removed again on
+/// a failure; an empty `folder` stands for none.
+///
+/// A process that is killed in between leaves hidden `.designcraft-export-*` files: old ones that
+/// were kept, and new ones that were not in place yet.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn put_all(folder: &Path, files: Vec<Staged>, replace: Replace) -> Result<(), String> {
+    put_all_with(folder, files, replace, &|path, staged| replace_with(path, staged))
+}
+
+/// [`put_all`] with the writer that replaces the file at a path with a staged one.
+#[cfg(not(target_arch = "wasm32"))]
+fn put_all_with(folder: &Path, files: Vec<Staged>, replace: Replace, write: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
+    let mut folders = Vec::new();
+    let mut staged = Vec::with_capacity(files.len());
+    if !folder.as_os_str().is_empty() {
+        folders.push(folder.to_path_buf());
+    }
+    for file in files {
+        match file {
+            Staged::Folder(path) => folders.push(path),
+            Staged::File(path, file) => staged.push((path, file)),
+        }
+    }
     let missing = |f: &&Path| !f.as_os_str().is_empty() && !f.exists();
     let mut made: Vec<PathBuf> = folders.iter().flat_map(|folder| folder.ancestors().take_while(missing)).map(Path::to_path_buf).collect();
     // The inner ones first.
     made.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
-    let undo_folders = || {
+    let make = |folder: &PathBuf| {
+        // Not `create_dir_all`: a job on this thread would keep the folder aside again.
+        crate::file_access::check_write(folder)?;
+        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))
+    };
+    let result = folders.iter().try_for_each(make).and_then(|()| put_files(staged, &replace.agreed(), write));
+    if result.is_err() {
         for folder in &made {
             // One that something else was put in stays.
             let _ = std::fs::remove_dir(folder);
         }
-    };
-    for folder in folders {
-        // Not `create_dir_all`: a job on this thread would keep the folder aside again.
-        let make = || {
-            crate::file_access::check_write(folder).and_then(|()| std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display())))
-        };
-        make().inspect_err(|_| undo_folders())?;
     }
-    let mut replaced = Vec::with_capacity(files.len());
-    for file in &files {
-        match file.replaces() {
-            Ok(old) => replaced.push(old),
-            Err(e) => {
-                undo_folders();
-                return Err(e);
-            }
-        }
-    }
-    let mut failure = None;
-    let mut done = Vec::with_capacity(files.len());
-    for (file, old) in files.into_iter().zip(replaced) {
-        match file.put() {
-            Ok(()) => done.push(old),
-            Err(e) => {
-                failure = Some(e);
-                break;
-            }
-        }
-    }
-    let Some(mut failure) = failure else { return Ok(()) };
-    for old in done.into_iter().rev() {
-        if let Err(e) = old.put_back() {
-            failure = format!("{failure}; {e}");
-        }
-    }
-    undo_folders();
-    Err(failure)
+    result
 }
 
-/// What [`Staged::put`] replaces, kept so it can be put back.
+#[cfg(not(target_arch = "wasm32"))]
+fn put_files(files: Vec<(PathBuf, tempfile::TempPath)>, agreed: &Agreed, write: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
+    // All of them before the first is touched.
+    let mut targets = std::collections::HashSet::new();
+    for (path, _) in &files {
+        check_replaceable(path)?;
+        let target = write_target(path)?;
+        if target.existed && !agreed.covers(&target) {
+            return Err(not_agreed(path));
+        }
+        if !targets.insert(target.path) {
+            return Err(format!("{}: two of the files would be written to it", path.display()));
+        }
+    }
+    let mut started = Vec::with_capacity(files.len());
+    for (path, file) in files {
+        if let Err(mut failure) = put_file(&path, file, agreed, write, &mut started) {
+            for old in started.into_iter().rev() {
+                if let Err(e) = Replaced::put_back(old) {
+                    failure = format!("{failure}; {e}");
+                }
+            }
+            return Err(failure);
+        }
+    }
+    Ok(())
+}
+
+/// Puts one file in place. What it replaces goes into `started` before it is written, as a write can
+/// fail after the new file is in place; what someone else put there never does.
+#[cfg(not(target_arch = "wasm32"))]
+fn put_file(
+    path: &Path,
+    staged: tempfile::TempPath,
+    agreed: &Agreed,
+    write: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    started: &mut Vec<Replaced>,
+) -> Result<(), String> {
+    let mut staged = staged;
+    let mut target = write_target(path)?;
+    if !target.existed {
+        match place_new(path, staged) {
+            Ok(()) => {
+                started.push(Replaced::Nothing(target.path));
+                return Ok(());
+            }
+            Err(back) => staged = back,
+        }
+        // Something came there since, or this file system can't rename without replacing.
+        target = write_target(path)?;
+    }
+    if !target.existed {
+        started.push(Replaced::Nothing(target.path));
+    } else if agreed.covers(&target) {
+        check_replaceable(path)?;
+        started.push(Replaced::keep(target.path)?);
+    } else {
+        return Err(not_agreed(path));
+    }
+    write(path, &staged).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn not_agreed(path: &Path) -> String {
+    format!("{}: a file of this name is there, and nobody agreed to replace it; no file was written", path.display())
+}
+
+/// What a file put in place replaced, so it can be put back.
 #[cfg(not(target_arch = "wasm32"))]
 enum Replaced {
-    /// There is no file at this path yet.
+    /// There was no file at this path.
     Nothing(PathBuf),
-    /// The file at this path, and a second name or a copy of it.
+    /// The file at this path, and a second name or a copy of the old one.
     File(PathBuf, tempfile::TempPath),
-    /// A folder, which [`put_all`] makes itself.
-    Folder,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Replaced {
+    /// Keeps the file at `path` (links resolved) under a second name in its folder. The writer
+    /// renames over a file and never writes into it, so a second name keeps the old contents.
+    fn keep(path: PathBuf) -> Result<Replaced, String> {
+        let kept = tempfile::Builder::new().prefix(".designcraft-export-").make_in(path.parent().unwrap_or(Path::new(".")), |kept| {
+            match std::fs::hard_link(&path, kept) {
+                // The name is taken: another one is tried.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+                // Not every file system has second names.
+                Err(_) => std::fs::copy(&path, kept).map(drop).inspect_err(|_| {
+                    let _ = std::fs::remove_file(kept);
+                }),
+                Ok(()) => Ok(()),
+            }
+        });
+        match kept {
+            Ok(kept) => Ok(Replaced::File(path, kept.into_temp_path())),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
     fn put_back(self) -> Result<(), String> {
         match self {
-            Replaced::Folder => Ok(()),
+            // The write may have failed before there was a file.
             Replaced::Nothing(path) => match std::fs::remove_file(&path) {
-                // Two of the files had this path.
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{} could not be removed again: {e}", path.display())),
                 _ => Ok(()),
             },
-            Replaced::File(path, old) => old.persist(&path).map_err(|e| {
-                let why = e.error.to_string();
-                match e.path.keep() {
-                    Ok(kept) => format!("{} was replaced, and its old contents are in {}: {why}", path.display(), kept.display()),
-                    Err(_) => format!("{} was replaced: {why}", path.display()),
-                }
-            }),
+            Replaced::File(path, old) => {
+                let second_name = old.to_path_buf();
+                old.persist(&path).map_err(|e| {
+                    let why = e.error.to_string();
+                    match e.path.keep() {
+                        Ok(kept) => format!("{} was replaced, and its old contents are in {}: {why}", path.display(), kept.display()),
+                        Err(_) => format!("{} was replaced: {why}", path.display()),
+                    }
+                })?;
+                // When the old file is still in place, both names are of one file: renaming one to
+                // the other then does nothing on Unix and leaves both.
+                let _ = std::fs::remove_file(second_name);
+                Ok(())
+            }
         }
     }
 }
@@ -662,23 +736,93 @@ mod put_tests {
         std::fs::write(dir.path().join("a"), b"old a").unwrap();
         std::fs::write(dir.path().join("c"), b"old c").unwrap();
         let before = state(dir.path());
-        put_all(dir.path(), staged(dir.path(), "c")).unwrap_err();
+        put_all(dir.path(), staged(dir.path(), "c"), Replace::Any).unwrap_err();
         assert_eq!(state(dir.path()), before);
-        put_all(&dir.path().join("made/deep"), staged(&dir.path().join("made/deep"), "b")).unwrap_err();
+        put_all(&dir.path().join("made/deep"), staged(&dir.path().join("made/deep"), "b"), Replace::Any).unwrap_err();
         assert_eq!(state(dir.path()), before);
         let with_folder = |broken: &str| {
             let folder = dir.path().join("made/deep");
             let files = staged(&folder, broken);
             std::iter::once(Staged::Folder(folder)).chain(files).collect()
         };
-        put_all(Path::new(""), with_folder("b")).unwrap_err();
+        put_all(Path::new(""), with_folder("b"), Replace::Any).unwrap_err();
         assert_eq!(state(dir.path()), before);
-        put_all(Path::new(""), with_folder("")).unwrap();
+        put_all(Path::new(""), with_folder(""), Replace::Any).unwrap();
         assert_eq!(state(&dir.path().join("made/deep")).len(), 3);
         std::fs::remove_dir_all(dir.path().join("made")).unwrap();
 
-        put_all(dir.path(), staged(dir.path(), "")).unwrap();
+        put_all(dir.path(), staged(dir.path(), ""), Replace::Any).unwrap();
         assert!(state(dir.path()).len() == 3 && state(dir.path()).iter().all(|(_, bytes)| bytes == b"new"), "nothing kept is left");
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    /// A write that fails is undone whether the new file was in place by then or not, and nothing
+    /// kept is left either way.
+    #[test]
+    fn a_write_that_fails_late_is_undone_too() {
+        for late in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (first, second) = (dir.path().join("a"), dir.path().join("b"));
+            std::fs::write(&first, b"old a").unwrap();
+            std::fs::write(&second, b"old b").unwrap();
+            let files = [&first, &second].map(|path| Staged::file(path, b"new").unwrap());
+            let write = |path: &Path, staged: &Path| {
+                let fails = path.ends_with("b");
+                if late || !fails {
+                    replace_with(path, staged)?;
+                }
+                if fails { Err(std::io::Error::other("the folder can't be flushed")) } else { Ok(()) }
+            };
+            let e = put_all_with(dir.path(), files.into(), Replace::Any, &write).unwrap_err();
+            assert!(e.contains("can't be flushed"), "{e}");
+            assert_eq!((std::fs::read(&first).unwrap(), std::fs::read(&second).unwrap()), (b"old a".to_vec(), b"old b".to_vec()), "late: {late}");
+            assert_eq!(names(dir.path()), ["a", "b"], "late: {late}");
+        }
+    }
+
+    /// Only files that were agreed to are replaced, by whatever path they were named; one that came
+    /// there since stops the export and stays, also when it comes between two files.
+    #[test]
+    fn a_file_nobody_agreed_to_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let staged = |names: &[&str]| names.iter().map(|name| Staged::file(&path(name), b"new").unwrap()).collect::<Vec<_>>();
+        std::fs::write(path("a"), b"old").unwrap();
+        std::fs::write(path("b"), b"theirs").unwrap();
+        std::fs::create_dir(path("sub")).unwrap();
+        let agreed = [dir.path().join("sub/../a")];
+        put_all(dir.path(), staged(&["a", "b"]), Replace::Only(&agreed)).unwrap_err();
+        assert_eq!((std::fs::read(path("a")).unwrap(), std::fs::read(path("b")).unwrap()), (b"old".to_vec(), b"theirs".to_vec()));
+        put_all(dir.path(), staged(&["a"]), Replace::Only(&agreed)).unwrap();
+        assert_eq!(std::fs::read(path("a")).unwrap(), b"new");
+
+        // While `a` is written, someone else makes `c`.
+        std::fs::write(path("a"), b"old").unwrap();
+        let write = |to: &Path, staged: &Path| {
+            std::fs::write(path("c"), b"theirs")?;
+            replace_with(to, staged)
+        };
+        put_all_with(dir.path(), staged(&["a", "c"]), Replace::Only(&agreed), &write).unwrap_err();
+        assert_eq!((std::fs::read(path("a")).unwrap(), std::fs::read(path("c")).unwrap()), (b"old".to_vec(), b"theirs".to_vec()));
+        assert_eq!(names(dir.path()), ["a", "b", "c", "sub"]);
+    }
+
+    /// A link and the file it leads to are one target.
+    #[cfg(unix)]
+    #[test]
+    fn two_names_of_one_file_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("b"), b"old").unwrap();
+        std::os::unix::fs::symlink("b", dir.path().join("a")).unwrap();
+        let files = ["a", "b"].map(|name| Staged::file(&dir.path().join(name), b"new").unwrap());
+        let e = put_all(dir.path(), files.into(), Replace::Any).unwrap_err();
+        assert!(e.contains("two of the files"), "{e}");
+        assert_eq!(std::fs::read(dir.path().join("b")).unwrap(), b"old");
     }
 }
 
