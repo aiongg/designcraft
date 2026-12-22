@@ -262,7 +262,7 @@ fn para_swatches(p: &ParaAttrs) -> impl Iterator<Item = &String> {
 }
 
 /// The stroke style of the document a stroke type names, if it names one.
-fn named_stroke(kind: &StrokeType) -> Option<&String> {
+pub(crate) fn named_stroke(kind: &StrokeType) -> Option<&String> {
     match kind {
         StrokeType::Style { name } => Some(name),
         _ => None,
@@ -270,7 +270,7 @@ fn named_stroke(kind: &StrokeType) -> Option<&String> {
 }
 
 /// The stroke styles a paragraph's rules and border are drawn with.
-fn para_stroke_styles(p: &ParaAttrs) -> impl Iterator<Item = &String> {
+pub(crate) fn para_stroke_styles(p: &ParaAttrs) -> impl Iterator<Item = &String> {
     p.rule_above.iter().chain(&p.rule_below).map(|r| &r.kind).chain(&p.border_type).filter_map(named_stroke)
 }
 
@@ -279,14 +279,14 @@ fn edge_stroke_style(e: &CellStrokeAttrs) -> Option<&String> {
 }
 
 /// The stroke styles a cell style's edges are drawn with.
-fn cell_stroke_styles(c: &CellStyle) -> Vec<&String> {
+pub(crate) fn cell_stroke_styles(c: &CellStyle) -> Vec<&String> {
     let mut out: Vec<&String> = c.stroke.iter().filter_map(|s| named_stroke(&s.kind)).collect();
     out.extend(c.strokes.iter().filter_map(edge_stroke_style));
     out
 }
 
 /// The stroke styles a table style's border and alternating strokes are drawn with.
-fn table_stroke_styles(t: &TableStyle) -> Vec<&String> {
+pub(crate) fn table_stroke_styles(t: &TableStyle) -> Vec<&String> {
     let mut out: Vec<&String> = t.border.iter().filter_map(|s| named_stroke(&s.kind)).collect();
     out.extend(t.borders.iter().filter_map(edge_stroke_style));
     for s in [&t.row_strokes, &t.column_strokes] {
@@ -378,7 +378,7 @@ fn loadable(styles: &Styles, kind: StyleKind) -> Vec<&str> {
 
 /// For the style of `kind` named `name` in `theirs`: whether `mine` defines that name the same way (`None`: `mine`
 /// has no style of the name), and the styles it names. `None` when `theirs` has no such style that can load.
-fn compare(mine: &Styles, theirs: &Styles, kind: StyleKind, name: &str) -> Option<(Option<bool>, Vec<(StyleKind, String)>)> {
+pub(crate) fn compare(mine: &Styles, theirs: &Styles, kind: StyleKind, name: &str) -> Option<(Option<bool>, Vec<(StyleKind, String)>)> {
     if name == no_style(kind) {
         return None;
     }

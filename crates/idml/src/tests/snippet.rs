@@ -4,7 +4,7 @@ use designcraft_doc::{Content, Item, ItemId, StoryId};
 use designcraft_geom::{Affine, Point};
 
 fn read(bytes: &[u8]) -> std::result::Result<SnippetItems, String> {
-    items_from_snippet(bytes, &|_, _, _| None)
+    items_from_snippet(bytes, &|_| None, &|_, _, _| None, &|_, _| {})
 }
 
 /// Two facing pages with a rectangle on a layer of its own, a group and a text frame in a style of the document.
@@ -57,7 +57,7 @@ fn a_snippet_keeps_the_objects_where_they_were_with_what_they_use() {
     let (file, warnings) = snippet_from_items(&d, &ExportOptions::default()).unwrap();
     assert_eq!(warnings, Vec::<String>::new());
     let back = read(&file).unwrap();
-    let r = &back.document;
+    let r = &back.imported.document;
     assert!(back.layered && !back.from_origin);
     assert_near(&positions(r, (0.0, 0.0)), &positions(&d, (0.0, 0.0)));
     let names = |d: &Document| -> Vec<(String, String)> {
@@ -73,7 +73,7 @@ fn a_snippet_keeps_the_objects_where_they_were_with_what_they_use() {
     let plain = String::from_utf8(file).unwrap().replace("designcraft.snippetOrigin", "other");
     let plain = read(plain.as_bytes()).unwrap();
     assert!(plain.from_origin);
-    assert_near(&positions(&plain.document, spread_origin(&d.spreads[0], true)), &positions(&d, (0.0, 0.0)));
+    assert_near(&positions(&plain.imported.document, spread_origin(&d.spreads[0], true)), &positions(&d, (0.0, 0.0)));
 }
 
 #[test]
@@ -81,13 +81,13 @@ fn a_snippet_without_spread_layers_or_a_usable_origin_is_read() {
     let file = |body: &str| format!("<?aid SnippetType=\"PageItem\"?><Document>{body}</Document>").into_bytes();
     let label = |value: &str| format!(r#"<Properties><Label><KeyValuePair Key="designcraft.snippetOrigin" Value="{value}"/></Label></Properties>"#);
     let empty = read(&file("")).unwrap();
-    assert!(empty.document.spreads[0].items.is_empty() && !empty.layered);
+    assert!(empty.imported.document.spreads[0].items.is_empty() && !empty.layered);
     let oval = r#"<Spread Self="s"><Oval Self="o" ItemTransform="1 0 0 1 5 5"/></Spread>"#;
     for value in ["", "1", "NaN 1", "1 inf", "1e300 0", "1 2 3"] {
         assert!(read(&file(&format!("{}{oval}", label(value)))).unwrap().from_origin, "{value:?}");
     }
     let two = read(&file(&format!("{}{oval}{oval}", label("10 20")))).unwrap();
     assert!(!two.from_origin);
-    let at: Vec<Point> = two.document.spreads[0].items.iter().map(|it| it.xf * Point::ZERO).collect();
+    let at: Vec<Point> = two.imported.document.spreads[0].items.iter().map(|it| it.xf * Point::ZERO).collect();
     assert_eq!(at, [Point::new(15.0, 25.0); 2], "the objects of every spread, moved once");
 }

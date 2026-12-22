@@ -147,8 +147,13 @@ pub fn import_idml_linked(
 }
 
 /// The document read from a snippet file: its resources, stories and spreads, and no package around them.
-pub(crate) fn import_snippet(read: craft_idml::Document, glyph_char: GlyphChar<'_>) -> Result<Imported> {
-    import_model(package::model(read), &|_| None, &HashMap::new(), glyph_char, &|_, _| {})
+pub(crate) fn import_snippet(
+    read: craft_idml::Document,
+    read_link: &dyn Fn(&str) -> Option<Vec<u8>>,
+    glyph_char: GlyphChar<'_>,
+    link_asset: &dyn Fn(&str, &mut Asset),
+) -> Result<Imported> {
+    import_model(package::model(read), read_link, &HashMap::new(), glyph_char, link_asset)
 }
 
 fn import_model(

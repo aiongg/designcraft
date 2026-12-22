@@ -19,6 +19,7 @@ mod place_captions;
 mod place_incoming;
 mod place_layout;
 mod place_pages;
+mod place_snippet;
 mod registry;
 mod save;
 mod snippets;

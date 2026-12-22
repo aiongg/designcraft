@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use craft_idml::model::ItemKind;
 use craft_xml::{El, Node};
-use designcraft_doc::Document;
+use designcraft_doc::{Asset, Document};
 use designcraft_geom::Affine;
 
 use crate::export::snippet_root;
 use crate::import::import_snippet;
 use crate::names::SNIPPET_ORIGIN_LABEL;
-use crate::{ExportOptions, GlyphChar, IdmlError};
+use crate::{ExportOptions, GlyphChar, IdmlError, Imported};
 
 mod container;
 
@@ -32,15 +32,14 @@ const MAX_ORIGIN: f64 = 1e6;
 /// What a snippet file holds.
 #[derive(Debug)]
 pub struct SnippetItems {
-    /// The objects on the only spread, which has no pages, with the stories, styles, swatches and layers they use.
-    pub document: Document,
+    /// The document has the objects on its only spread, which has no pages, with the stories, styles, swatches and layers
+    /// of the file.
+    pub imported: Imported,
     /// The file doesn't say where the spread its objects come from begins. They are placed from the origin IDML measures
     /// from: the spread they go to has it at [`crate::spread_origin`].
     pub from_origin: bool,
-    /// The file has layers. Without any, the one layer of `document` means nothing.
+    /// The file has layers. Without any, the one layer of the document means nothing.
     pub layered: bool,
-    /// What could not be read, a line for each problem.
-    pub warnings: Vec<String>,
 }
 
 /// The snippet file of the objects on the first spread of `doc`, with everything else `doc` has: its stories, styles,
@@ -48,15 +47,22 @@ pub struct SnippetItems {
 /// file doesn't keep. The error says in English why there is no file.
 pub fn snippet_from_items(doc: &Document, opts: &ExportOptions) -> Result<(Vec<u8>, Vec<String>), String> {
     let opts = ExportOptions { embed_images: true, ..opts.clone() };
-    let (root, warnings) = snippet_root(doc, &opts);
+    let (root, mut warnings) = snippet_root(doc, &opts);
     check_contents(root.elements(), MAX_SNIPPET_ITEMS, MAX_SNIPPET_IMAGE_BYTES)?;
+    warnings.extend(pictures_without_data(&root));
     let bytes = snippet_xml(&root).map_err(reason)?;
     Ok((bytes, warnings))
 }
 
-/// The objects of the snippet file `bytes`. Nothing but `bytes` is read: a picture the file only links to has no data.
-/// `glyph_char` is [`crate::import_idml_report_with_fonts`]'s. The error says in English what is wrong with the file.
-pub fn items_from_snippet(bytes: &[u8], glyph_char: GlyphChar<'_>) -> Result<SnippetItems, String> {
+/// The objects of the snippet file `bytes`. `read_link` and `link_asset` are asked for the pictures the file only links to
+/// ([`crate::import_idml_linked`]), and `glyph_char` is [`crate::import_idml_report_with_fonts`]'s. The error says in
+/// English what is wrong with the file.
+pub fn items_from_snippet(
+    bytes: &[u8],
+    read_link: &dyn Fn(&str) -> Option<Vec<u8>>,
+    glyph_char: GlyphChar<'_>,
+    link_asset: &dyn Fn(&str, &mut Asset),
+) -> Result<SnippetItems, String> {
     let mut snippet = read_snippet(bytes).map_err(reason)?;
     check_contents(snippet.top(), MAX_SNIPPET_ITEMS, MAX_SNIPPET_IMAGE_BYTES)?;
     let origin = origin_label(&snippet.root);
@@ -69,10 +75,11 @@ pub fn items_from_snippet(bytes: &[u8], glyph_char: GlyphChar<'_>) -> Result<Sni
     if !top.iter().any(|e| e.local() == "Spread") {
         top.push(El::new("Spread"));
     }
-    let imported = import_snippet(craft_idml::Document { root, top, warnings, metadata: None }, glyph_char).map_err(|e| match e {
+    let read = craft_idml::Document { root, top, warnings, metadata: None };
+    let mut imported = import_snippet(read, read_link, glyph_char, link_asset).map_err(|e| match e {
         IdmlError::NotIdml(msg) | IdmlError::Invalid(msg) | IdmlError::Part { msg, .. } => msg,
     })?;
-    let mut document = imported.document;
+    let document = &mut imported.document;
     // Spreads with pages come in measured from their top left, as in a package.
     let shift = origin.filter(|_| !with_pages).map(|(x, y)| Affine::translate((x, y)));
     let others = document.spreads.split_off(document.spreads.len().min(1));
@@ -87,7 +94,7 @@ pub fn items_from_snippet(bytes: &[u8], glyph_char: GlyphChar<'_>) -> Result<Sni
             }
         }
     }
-    Ok(SnippetItems { document, from_origin: origin.is_none() && !with_pages, layered, warnings: imported.warnings })
+    Ok(SnippetItems { imported, from_origin: origin.is_none() && !with_pages, layered })
 }
 
 /// [`SNIPPET_ORIGIN_LABEL`]'s point, when the document `root` has one that can be used.
@@ -114,6 +121,24 @@ fn check_contents<'a>(top: impl Iterator<Item = &'a El>, items: usize, image: us
         stack.extend(el.elements());
     }
     Ok(())
+}
+
+/// A warning for each picture of the snippet `root` that has no data: its file couldn't be read.
+fn pictures_without_data(root: &El) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let mut stack: Vec<&El> = root.elements().filter(|e| matches!(e.local(), "Spread" | "Story")).collect();
+    while let Some(el) = stack.pop() {
+        let picture = matches!(el.local(), "Image" | "PDF" | "EPS");
+        if picture && el.child("Properties").and_then(|p| p.child("Contents")).is_none() {
+            let link = el.child("Link").and_then(|link| link.attr("LinkResourceURI")).unwrap_or_default();
+            let warning = format!("a picture could not be read, so the snippet has only the link to it: {link}");
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
+        stack.extend(el.elements());
+    }
+    warnings
 }
 
 /// How many bytes the Base64 text of `contents` holds, give or take its padding.

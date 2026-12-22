@@ -63,6 +63,7 @@ mod xml;
 #[cfg(test)]
 mod tests;
 
+pub use craft_idml::icml::is_icml;
 pub use craft_idml::is_idml;
 pub use craft_idml::value::{base64_decode, base64_encode};
 pub use export::{ExportOptions, export_idml, export_idml_report, export_idml_with, spread_origin};
