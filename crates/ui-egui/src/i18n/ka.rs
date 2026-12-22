@@ -2048,7 +2048,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Resize Page", "გვერდის ზომის შეცვლა"),
     ("Liquid Page Rule:", "გვერდის მოქნილი წესი:"),
     ("Show Parent Page Overlay", "საბაზო გვერდის გადაფარვის ჩვენება"),
-    ("Controlled by Parent", "იმართება საბაზო გვერდიდან"),
+    ("Based on Parent", "იმართება საბაზო გვერდიდან"),
     ("US Business Card", "სავიზიტო ბარათი (აშშ)"),
     ("Object is pinned relative to the page edge. Click to release.", "ობიექტი მიმაგრებულია გვერდის კიდესთან. დაწკაპეთ გასათავისუფლებლად."),
     ("Click to pin the object relative to the page edge.", "დაწკაპეთ ობიექტის გვერდის კიდესთან მისამაგრებლად."),

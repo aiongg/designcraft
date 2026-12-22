@@ -4,6 +4,7 @@
 use craft_ui_widgets::contract::Entry;
 use designcraft_doc::page_range::{PageNumbering, format_page_range};
 use designcraft_doc::{Document, LiquidRule, ParentInfo, SpreadId, SpreadRef};
+use designcraft_tools::liquid_rule_label as label;
 use serde_json::{Value, json};
 
 use crate::DesignApp;
@@ -18,18 +19,6 @@ pub(crate) const LIQUID_RULES: [LiquidRule; 6] = [
     LiquidRule::ObjectBased,
     LiquidRule::ControlledByParent,
 ];
-
-/// A page rule's name in pickers and menus.
-pub(crate) fn label(rule: LiquidRule) -> &'static str {
-    match rule {
-        LiquidRule::Off => "Off",
-        LiquidRule::Scale => "Scale",
-        LiquidRule::ReCenter => "Re-center",
-        LiquidRule::GuideBased => "Guide-based",
-        LiquidRule::ObjectBased => "Object-based",
-        LiquidRule::ControlledByParent => "Based on Parent",
-    }
-}
 
 /// The rule stored on page `pi` of spread `sr`, and for Based on Parent the one it comes down to.
 pub(crate) fn shown(lang: &str, d: &Document, sr: SpreadRef, pi: usize) -> String {

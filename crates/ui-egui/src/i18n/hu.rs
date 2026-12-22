@@ -305,7 +305,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Contextual Alternates", "Környezetfüggő változatok"),
     ("Contextual Task Bar", "Környezetfüggő feladatsáv"),
     ("Control", "Vezérlő"),
-    ("Controlled by Parent", "A mesteroldal határozza meg"),
+    ("Based on Parent", "A mesteroldal határozza meg"),
     ("Convert Cell Type", "Cellatípus átalakítása"),
     ("Convert Cell to Graphic Cell", "Cella átalakítása grafikus cellává"),
     ("Convert Cell to Graphic Cell…", "Cella átalakítása grafikus cellává…"),

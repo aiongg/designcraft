@@ -64,7 +64,7 @@ IDML preserves stored page liquid rules and distinguishes liquid guides from ord
 guides on document and parent pages. Guide positions, orientation, Fit to Page, lock state and
 layer survive interchange; literal XML and round-trip tests are in
 `crates/idml/src/tests/liquid_guides.rs`. Object liquid pins and resize constraints remain unmapped
-(#872); this is not full liquid-layout interchange support.
+(#872) and the export report counts the objects that have them; this is not full liquid-layout interchange support.
 
 ## Output
 

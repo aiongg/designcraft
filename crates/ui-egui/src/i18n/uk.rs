@@ -1650,7 +1650,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Resize Page", "Змінити розмір сторінки"),
     ("Liquid Page Rule:", "Правило гнучкої сторінки:"),
     ("Show Parent Page Overlay", "Показати накладення батьківської сторінки"),
-    ("Controlled by Parent", "Керується батьківською сторінкою"),
+    ("Based on Parent", "Керується батьківською сторінкою"),
     ("US Business Card", "Візитна картка (США)"),
     ("Object is pinned relative to the page edge. Click to release.", "Об’єкт закріплено відносно краю сторінки. Клацніть, щоб звільнити."),
     ("Click to pin the object relative to the page edge.", "Клацніть, щоб закріпити об’єкт відносно краю сторінки."),

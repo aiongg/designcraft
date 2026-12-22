@@ -526,30 +526,23 @@ fn page_handles(r: designcraft_geom::Rect) -> impl Iterator<Item = (usize, Point
     (0..9).filter(|i| *i != 4).map(move |i| (i, Point::new(r.x0 + r.width() * (i % 3) as f64 / 2.0, r.y0 + r.height() * (i / 3) as f64 / 2.0)))
 }
 
-/// The liquid page rule as the Page tool tags a page.
-pub fn rule_label(rule: designcraft_doc::LiquidRule) -> &'static str {
+/// A liquid page rule's name: the Page tool's tag on a page, and the pickers and menus of the window.
+pub fn liquid_rule_label(rule: designcraft_doc::LiquidRule) -> &'static str {
     use designcraft_doc::LiquidRule as R;
     match rule {
         R::Off => "Off",
         R::Scale => "Scale",
         R::ReCenter => "Re-center",
-        R::ObjectBased => "Object-Based",
-        R::GuideBased => "Guide-Based",
-        R::ControlledByParent => "Controlled by Parent",
+        R::ObjectBased => "Object-based",
+        R::GuideBased => "Guide-based",
+        R::ControlledByParent => "Based on Parent",
     }
 }
 
 /// Whether page `abs` follows the object-based rule (its own, or its parent page's).
 fn object_based(doc: &designcraft_doc::Document, abs: usize) -> bool {
-    use designcraft_doc::LiquidRule as R;
-    let Some((si, pi)) = doc.page_loc(abs) else { return false };
-    match doc.spreads[si].pages[pi].liquid {
-        R::ObjectBased => true,
-        R::ControlledByParent => {
-            doc.parent_page_for(abs).and_then(|(ppi, ppg)| doc.parents.get(ppi)?.pages.get(ppg).map(|p| p.liquid == R::ObjectBased)).unwrap_or(false)
-        }
-        _ => false,
-    }
+    let rule = doc.page_loc(abs).map(|(si, pi)| doc.effective_page_rule(designcraft_doc::SpreadRef::Doc(si), pi));
+    rule == Some(designcraft_doc::LiquidRule::ObjectBased)
 }
 
 impl PageTool {
@@ -713,7 +706,7 @@ impl Tool for PageTool {
         let Some((sr, pi)) = cx.layout.selected_page(cx.doc, cx.selection) else { return vec![] };
         let Some(r) = cx.layout.spread_page_rect(cx.doc, sr, pi) else { return vec![] };
         let Some(pg) = cx.doc.spread(sr).and_then(|sp| sp.pages.get(pi)) else { return vec![] };
-        let mut v = vec![Overlay::PageHandles(r), Overlay::Tag { p: Point::new(r.x0, r.y0 - cx.tol(6.0)), text: rule_label(pg.liquid).into() }];
+        let mut v = vec![Overlay::PageHandles(r), Overlay::Tag { p: Point::new(r.x0, r.y0 - cx.tol(6.0)), text: liquid_rule_label(pg.liquid).into() }];
         if let Some((_, l, object, page)) = Self::liquid_target(cx) {
             v.push(Overlay::LiquidPins {
                 object,

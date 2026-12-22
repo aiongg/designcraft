@@ -804,7 +804,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Resize Page", "Ändra sidstorlek"),
     ("Liquid Page Rule:", "Regel för flytande sida:"),
     ("Show Parent Page Overlay", "Visa mallsidesöverlägg"),
-    ("Controlled by Parent", "Styrs av mallsida"),
+    ("Based on Parent", "Styrs av mallsida"),
     ("US Business Card", "Amerikanskt visitkort"),
     ("Object is pinned relative to the page edge. Click to release.", "Objektet är fäst relativt sidkanten. Klicka för att släppa."),
     ("Click to pin the object relative to the page edge.", "Klicka för att fästa objektet relativt sidkanten."),
