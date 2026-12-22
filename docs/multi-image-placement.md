@@ -80,4 +80,23 @@ Each source can instead supply `base64` and `name`, including on the web. `appen
 - **Crop** takes the names of `pdfCrop`. A PDF shows its crop box by default, and an `.ai` file what is drawn on the artboard. A page without the trim, bleed or art box chosen shows its crop box, and `warnings` says so.
 - **Layers** are shown and hidden by name; the ones not named show as the file saves them. Every picture made from the loaded file gets the choice, apart from one in a table cell, which shows the file's own layers. `object.graphicLayers` lists the layers of a placed graphic and `object.layerOptions {layers}` changes them.
 - **A clipping path** that can't be made (an empty channel, a damaged path) leaves the picture without one, with the reason in `warnings`.
-- An option that a file's format doesn't have is refused, and nothing is placed. A DesignCraft or IDML document takes only `pages`, with one number.
+- An option that a file's format doesn't have is refused, and nothing is placed. A DesignCraft, IDML or INDD document takes only `pages`.
+
+### Pages of other documents
+
+A page of a DesignCraft, IDML or INDD document is placed as the group of the objects on it, at the page's own size. A page with one object places that object.
+
+```json
+{"command":"file.place","params":{"path":"/files/brochure.indd","loadCursor":true,"import":{"pages":"1, 3-4"}}}
+{"command":"place.load","params":{"files":[{"path":"/files/brochure.idml","import":{"pages":"all"}},{"path":"/images/one.png"}]}}
+{"command":"file.place","params":{"path":"/files/flyer.designcraft","layoutPage":2,"x":36,"y":36}}
+```
+
+- With `loadCursor`, the first page or each page listed waits in the place cursor, which shows the document's name and a sheet of the page's proportions. Loading changes nothing in the document. The pages stay as they were read, also when the file changes. Without `loadCursor`, one page is placed at once.
+- A click puts the page's top left at that point. A drag scales the group to fit, with its strokes and text. Each placement is one undo step.
+- A page goes over a frame, not into it. Table cells, grids and contact sheets refuse it, and it gets no caption.
+- An object belongs to the page its centre is over. Objects of the parent page, hidden objects, objects on hidden layers and objects wholly on the pasteboard are not placed. The rest goes on the active layer. Objects that were locked on the page are unlocked.
+- Text threaded through other pages brings the part that the page shows. A table that continues from an earlier page comes whole.
+- Swatches, styles and conditions the document lacks come along. Where a name is taken, the document's own definition applies. Pictures link to the source's files.
+- Button actions on objects that were not placed are left out and counted in `droppedActions`.
+- A page without objects is refused alone and skipped among others, with its number in `skipped`. A document can't be placed into itself.

@@ -433,6 +433,11 @@ also takes the default graphic frame style, and so does a video or sound file th
 places into a new frame. An image placed into an existing frame keeps
 that frame's own formatting.
 
+`file.place` with a DesignCraft, IDML or INDD document places one page of it (`layoutPage`, or
+`import: {"pages": 2}`) as a group of its objects. With `loadCursor: true` it takes several pages,
+which `place.drop` then places one by one (see
+[multi-image-placement.md](multi-image-placement.md#pages-of-other-documents)).
+
 Or with the Type tool, the way a user would:
 
 ```text
