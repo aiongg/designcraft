@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use designcraft_doc::{Document, SpreadRef};
 
-use super::parents::parent_ref;
+use super::parents::parents_param;
 use super::registry::apply_parent_pages;
 use super::{Result, Session, SpreadId, Value, bad, json};
 
@@ -60,17 +60,14 @@ pub(super) fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"deleted": ids.len(), "unapplied": unapplied}))
 }
 
-/// The spreads `layout.pages.parentItems` was given: those holding `pages`, or a parent's own.
+/// The spreads `layout.pages.parentItems` was given: those holding `pages`, or the parents' own.
 fn shown_params(id: &str, d: &Document, p: &Value) -> Result<Vec<SpreadRef>> {
-    let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
-    match (given("pages"), given("parent")) {
-        (true, true) => Err(bad(id, "give `pages` or `parent`, not both")),
-        (false, false) => Err(bad(id, "give `pages` or `parent`")),
-        (false, true) => {
-            let parent = parent_ref(id, d, p.get("parent"))?.flatten().and_then(|sp| d.parent_index(sp));
-            Ok(vec![SpreadRef::Parent(parent.ok_or_else(|| bad(id, "`parent` names a parent"))?)])
-        }
-        (true, false) => {
+    let pages = p.get("pages").is_some_and(|v| !v.is_null());
+    match parents_param(id, d, p)? {
+        Some(_) if pages => Err(bad(id, "give `pages` or `parent`, not both")),
+        Some(parents) => Ok(parents.into_iter().filter_map(|parent| d.parent_index(parent)).map(SpreadRef::Parent).collect()),
+        None if !pages => Err(bad(id, "give `pages` or `parent`")),
+        None => {
             let pages = apply_parent_pages(id, d.page_count(), p)?;
             if pages.is_empty() {
                 return Err(bad(id, "`pages` names no page"));

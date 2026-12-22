@@ -128,36 +128,34 @@ pub(super) fn select_unused(app: &mut DesignApp) {
 }
 
 fn show_items(app: &mut DesignApp, doc: &Document, target: &LabelTarget, show: bool) {
-    let params = match target {
-        LabelTarget::Pages(pages) => json!({"pages": pages, "show": show}),
-        LabelTarget::Parent(id) => json!({"parent": id.0, "show": show}),
-    };
+    let mut params = target.params();
+    params["show"] = json!(show);
     let Ok(result) = app.run("layout.pages.parentItems", params) else { return };
     let changed = number(&result, "changed");
     if changed == 0 {
         return;
     }
     let text = match (target, show) {
-        (LabelTarget::Parent(id), show) => {
+        (LabelTarget::Parents(ids), show) if ids.len() == 1 => {
             let text = if show { "Parent items shown on {parent}." } else { "Parent items hidden on {parent}." };
-            crate::i18n::tr(&app.ui.language, text).replace("{parent}", &label(doc, Some(*id)))
+            crate::i18n::tr(&app.ui.language, text).replace("{parent}", &label(doc, ids.first().copied()))
         }
+        (LabelTarget::Parents(_), true) => counted(app, changed, "Parent items shown on 1 parent.", "Parent items shown on {n} parents."),
+        (LabelTarget::Parents(_), false) => counted(app, changed, "Parent items hidden on 1 parent.", "Parent items hidden on {n} parents."),
         (_, true) => counted(app, changed, "Parent items shown on 1 spread.", "Parent items shown on {n} spreads."),
         (_, false) => counted(app, changed, "Parent items hidden on 1 spread.", "Parent items hidden on {n} spreads."),
     };
     app.status_announced(text);
 }
 
-/// What Hide Parent Items acts on outside the menu of one page or parent: the pages picked in the panel, else the one
-/// selected parent, else page `current`.
-pub(super) fn items_target(app: &DesignApp, doc: &Document, current: usize) -> LabelTarget {
+/// What Color Label and Hide Parent Items act on outside the menu of one page or parent: the pages picked in the panel,
+/// else the selected parents, else page `current`.
+pub(super) fn panel_target(app: &DesignApp, doc: &Document, current: usize) -> LabelTarget {
     if let Some(pages) = super::explicit_selection(app, doc).filter(|pages| !pages.is_empty()) {
         return LabelTarget::Pages(pages);
     }
-    match selected_parents(app).as_slice() {
-        [id] => LabelTarget::Parent(*id),
-        _ => LabelTarget::Pages(vec![current]),
-    }
+    let parents = selected_parents(app);
+    if parents.is_empty() { LabelTarget::Pages(vec![current]) } else { LabelTarget::Parents(parents) }
 }
 
 /// Whether Hide Parent Items has something to act on (a page with a parent, a parent with a base), and whether it
@@ -170,9 +168,10 @@ pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (bool, bool) 
                 |test: fn(&designcraft_doc::Page) -> bool| spreads.iter().filter_map(|si| doc.spreads.get(*si)).any(|sp| sp.pages.iter().any(test));
             (held(|page| page.parent.is_some()), held(|page| page.show_parent_items))
         }
-        LabelTarget::Parent(id) => {
-            let Some(sp) = doc.parent_index(*id).and_then(|i| doc.parents.get(i)) else { return (false, true) };
-            (sp.parent.as_ref().is_some_and(|info| info.based_on.is_some()), sp.pages.iter().any(|page| page.show_parent_items))
+        LabelTarget::Parents(ids) => {
+            let parents = || ids.iter().filter_map(|id| doc.parent_index(*id)).filter_map(|i| doc.parents.get(i));
+            let based = parents().any(|sp| sp.parent.as_ref().is_some_and(|info| info.based_on.is_some()));
+            (based, parents().any(|sp| sp.pages.iter().any(|page| page.show_parent_items)))
         }
     }
 }
@@ -271,7 +270,7 @@ pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
         "layout.parents.fromSpread" => ParentAct::FromPages(pages()),
         "layout.parents.selectUnused" => ParentAct::SelectUnused,
         "layout.pages.parentItems" => {
-            let target = items_target(app, &doc, crate::canvas::current_page(app).unwrap_or(0));
+            let target = panel_target(app, &doc, crate::canvas::current_page(app).unwrap_or(0));
             let (_, shows) = items_state(&doc, &target);
             ParentAct::Items { target, show: !shows }
         }

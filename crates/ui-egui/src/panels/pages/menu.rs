@@ -4,18 +4,29 @@ use designcraft_doc::SpreadId;
 use serde_json::json;
 
 use super::names::NamedList;
-use super::parent_acts::{ParentAct, items_state, items_target};
-use super::selection::{selected_parents, target_parent};
+use super::parent_acts::{ParentAct, items_state, panel_target};
+use super::selection::selected_parents;
 use super::spread_rows::{SpreadAct, spread_rows};
 use super::{layout_index, open_create_alternate, open_layout_options, open_panel_options};
 use crate::DesignApp;
 
-/// What Color Label acts on.
+/// What Color Label and Hide Parent Items act on.
 #[derive(Clone)]
 pub(super) enum LabelTarget {
     /// 0-based pages.
     Pages(Vec<usize>),
-    Parent(SpreadId),
+    /// At least one.
+    Parents(Vec<SpreadId>),
+}
+
+impl LabelTarget {
+    /// The parameter that names it in both commands.
+    pub(super) fn params(&self) -> serde_json::Value {
+        match self {
+            LabelTarget::Pages(pages) => json!({"pages": pages}),
+            LabelTarget::Parents(ids) => json!({"parents": ids.iter().map(|id| id.0).collect::<Vec<_>>()}),
+        }
+    }
 }
 
 /// What an entry of a Pages panel menu does.
@@ -114,10 +125,8 @@ impl Act {
             }
             Act::Spread(act) => act.run(app, doc),
             Act::ColorLabel { target, color } => {
-                let params = match target {
-                    LabelTarget::Pages(pages) => json!({"pages": pages, "color": color}),
-                    LabelTarget::Parent(id) => json!({"parent": id.0, "color": color}),
-                };
+                let mut params = target.params();
+                params["color"] = json!(color);
                 let _ = app.run("layout.pages.colorLabel", params);
             }
             Act::PageNumbering(mode) => {
@@ -269,7 +278,8 @@ fn items_entry(lang: &str, doc: &designcraft_doc::Document, target: LabelTarget)
     let (enabled, shows) = items_state(doc, &target);
     let reason = match &target {
         LabelTarget::Pages(_) => "None of these pages has a parent.",
-        LabelTarget::Parent(_) => "This parent is not based on another one.",
+        LabelTarget::Parents(ids) if ids.len() > 1 => "None of these parents is based on another one.",
+        LabelTarget::Parents(_) => "This parent is not based on another one.",
     };
     MenuEntry::Item {
         label: crate::i18n::tr(lang, if shows { "Hide Parent Items" } else { "Show Parent Items" }).to_owned(),
@@ -288,9 +298,9 @@ pub(super) fn parent_menu_entries(app: &DesignApp, doc: &designcraft_doc::Docume
     let on = if selected.contains(&id) { selected } else { vec![id] };
     let mut entries = parent_entries(lang, doc, &on, false);
     entries.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));
-    entries.push(items_entry(lang, doc, LabelTarget::Parent(id)));
+    entries.push(items_entry(lang, doc, LabelTarget::Parents(on.clone())));
     entries.push(MenuEntry::Sep);
-    entries.push(page_attributes(lang, doc, LabelTarget::Parent(id)));
+    entries.push(page_attributes(lang, doc, LabelTarget::Parents(on)));
     entries.extend(select_by_name_entries(lang, NamedList::Parents));
     entries
 }
@@ -310,9 +320,9 @@ fn page_attributes(lang: &str, doc: &designcraft_doc::Document, target: LabelTar
             let pages: Vec<&designcraft_doc::Page> = pages.iter().filter_map(|abs| doc.page(*abs)).collect();
             (pages.iter().map(|p| p.color_label.as_ref().map_or("parent", |l| l.name())).collect(), pages.iter().any(|p| p.parent.is_some()))
         }
-        LabelTarget::Parent(id) => {
-            let info = doc.parent_index(*id).and_then(|i| doc.parents.get(i)).and_then(|p| p.parent.as_ref());
-            (vec![info.and_then(|i| i.color_label.as_ref()).map_or("none", |l| l.name())], false)
+        LabelTarget::Parents(ids) => {
+            let infos = ids.iter().filter_map(|id| doc.parent_index(*id)).filter_map(|i| doc.parents.get(i)).filter_map(|p| p.parent.as_ref());
+            (infos.map(|i| i.color_label.as_ref().map_or("none", |l| l.name())).collect(), false)
         }
     };
     let shared = own.first().filter(|first| own.iter().all(|l| l == *first)).copied();
@@ -376,18 +386,14 @@ pub(super) fn page_entries(
         entries.push(MenuEntry::item(tr("Delete Spread"), Act::DeletePages(spread_pages)).enabled(allow_delete));
     }
     entries.push(MenuEntry::Sep);
-    // Only the panel menu with no page selected gives these: a parent selected or shown then takes the label.
-    let label_target = match target_parent(app, doc) {
-        Some(id) if apply_parent_pages.is_some() => LabelTarget::Parent(id),
-        _ => LabelTarget::Pages(target_pages.clone()),
-    };
-    let items_on = if apply_parent_pages.is_some() { items_target(app, doc, abs) } else { LabelTarget::Pages(target_pages.clone()) };
+    // Only the panel menu with no page selected gives `apply_parent_pages`: the selected parents then take the label.
+    let target = if apply_parent_pages.is_some() { panel_target(app, doc, abs) } else { LabelTarget::Pages(target_pages.clone()) };
     let apply_parent_pages = apply_parent_pages.unwrap_or_else(|| target_pages.clone());
     entries.push(MenuEntry::item(tr("Apply Parent to Pages…"), Act::ApplyParent(apply_parent_pages)));
     let mut parents = parent_entries(lang, doc, &selected_parents(app), true);
     parents.push(MenuEntry::item(tr("Save As Parent"), Act::Parent(ParentAct::FromPages(target_pages.clone()))));
     parents.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));
-    parents.push(items_entry(lang, doc, items_on));
+    parents.push(items_entry(lang, doc, target.clone()));
     parents.push(MenuEntry::Sep);
     parents.extend(
         [
@@ -401,7 +407,7 @@ pub(super) fn page_entries(
     entries.push(MenuEntry::Sep);
     entries.extend(layout_entries(lang, layouts.len(), layout_index(layouts, abs)));
     entries.push(MenuEntry::item(tr("Numbering & Section Options…"), Act::Section(abs)));
-    entries.push(page_attributes(lang, doc, label_target));
+    entries.push(page_attributes(lang, doc, target));
     entries.push(MenuEntry::Sep);
     entries.extend(spread_rows(app, doc, &target_spreads, (abs, si)));
     entries.push(MenuEntry::Sep);
@@ -430,9 +436,9 @@ pub(super) fn parents_of(entries: &[MenuEntry]) -> Vec<SpreadId> {
         .flat_map(|entry| match entry {
             MenuEntry::Sub { items, .. } => parents_of(items),
             MenuEntry::Item { act, .. } | MenuEntry::Choice { act, .. } => match act {
-                Act::Parent(ParentAct::Options(id) | ParentAct::Items { target: LabelTarget::Parent(id), .. })
-                | Act::ColorLabel { target: LabelTarget::Parent(id), .. } => vec![*id],
-                Act::Parent(ParentAct::Duplicate(ids) | ParentAct::Delete(ids)) => ids.clone(),
+                Act::Parent(ParentAct::Options(id)) => vec![*id],
+                Act::Parent(ParentAct::Duplicate(ids) | ParentAct::Delete(ids) | ParentAct::Items { target: LabelTarget::Parents(ids), .. })
+                | Act::ColorLabel { target: LabelTarget::Parents(ids), .. } => ids.clone(),
                 _ => Vec::new(),
             },
             MenuEntry::Sep => Vec::new(),

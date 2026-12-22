@@ -1,13 +1,13 @@
 //! New parents made from what the document has: from document spreads, and copies of parents.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use designcraft_doc::{Document, ItemId, Spread, SpreadRef};
 use designcraft_geom::Vec2;
 
-use super::parents::{parent_label_taken, parent_ref};
+use super::parents::{parent_label_taken, parents_param};
 use super::registry::apply_parent_pages;
-use super::{Result, Session, SpreadId, Value, bad, json};
+use super::{Result, Session, Value, bad, json};
 use crate::cmd::object::duplicate_from;
 
 fn item_ids(sp: Option<&std::sync::Arc<Spread>>) -> Vec<ItemId> {
@@ -60,36 +60,10 @@ pub(super) fn from_spread(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// The parents `layout.parents.duplicate` was given, each once, in the order given.
-fn duplicate_params(id: &str, d: &Document, p: &Value) -> Result<Vec<SpreadId>> {
-    let one = |v: &Value| parent_ref(id, d, Some(v))?.flatten().ok_or_else(|| bad(id, "`parent` names the parent to duplicate"));
-    let given = |k: &str| p.get(k).filter(|v| !v.is_null());
-    match (given("parent"), given("parents")) {
-        (Some(_), Some(_)) => Err(bad(id, "give `parent` or `parents`, not both")),
-        (None, None) => Err(bad(id, "`parent` names the parent to duplicate")),
-        (Some(v), None) => Ok(vec![one(v)?]),
-        (None, Some(v)) => {
-            let list = v.as_array().ok_or_else(|| bad(id, "`parents` is a list of parents"))?;
-            if list.is_empty() {
-                return Err(bad(id, "`parents` names no parent"));
-            }
-            let mut seen = HashSet::new();
-            let mut out = Vec::new();
-            for v in list {
-                let parent = one(v)?;
-                if seen.insert(parent) {
-                    out.push(parent);
-                }
-            }
-            Ok(out)
-        }
-    }
-}
-
 /// `layout.parents.duplicate`: copies with the next free prefixes, their pages and items.
 pub(super) fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "layout.parents.duplicate";
-    let originals = duplicate_params(ID, &s.doc()?.doc, p)?;
+    let originals = parents_param(ID, &s.doc()?.doc, p)?.ok_or_else(|| bad(ID, "`parent` names the parent to duplicate"))?;
     s.edit(|d, _| {
         let src = d.clone();
         let mut made = Vec::with_capacity(originals.len());
