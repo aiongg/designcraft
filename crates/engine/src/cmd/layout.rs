@@ -11,6 +11,8 @@ mod layers;
 mod margins;
 mod other_document;
 mod pages;
+mod parent_make;
+mod parent_use;
 mod parents;
 mod registry;
 mod sections;

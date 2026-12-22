@@ -409,6 +409,13 @@ mod framework_path {
         click_at(h, at, PointerButton::Secondary);
     }
 
+    /// Opens the Parent Pages submenu of the menu of `on`; the parents' list has the same name.
+    fn parent_pages_menu(h: &mut Installed, on: &str) {
+        right_click(h, on);
+        let at = h.get_by_role_and_label(egui::accesskit::Role::MenuItem, "Parent Pages").rect().center();
+        click_at(h, at, PointerButton::Primary);
+    }
+
     fn double_click(h: &mut Installed, label: &str) {
         let at = pos_of(h, label);
         event(h, Event::PointerMoved(at), Modifiers::NONE);
@@ -464,7 +471,7 @@ mod framework_path {
             let added = app.run("layout.parents.new", json!({"prefix": "A", "name": "Other"})).unwrap()["id"].as_u64().unwrap();
             let mut h = open(app, vec2(280.0, 520.0));
             right_click(&mut h, "A-Other");
-            click(&mut h, "Delete Parent");
+            click(&mut h, "Delete Parent Spread");
             let doc = document(&h);
             assert_eq!(doc.parents.len(), 1, "vertical: {vertical}");
             assert_eq!(doc.parents[0].id, original);
@@ -533,10 +540,11 @@ mod framework_path {
     fn the_page_menu_follows_indesigns_order() {
         let mut h = open(app_with(2, false), vec2(320.0, 700.0));
         right_click(&mut h, "Page 1");
-        let ys: Vec<f32> = ["Insert Pages…", "Move Pages…", "Duplicate Spread", "Duplicate Spread at End of Document", "Delete Page", "New Parent…"]
-            .iter()
-            .map(|label| h.get_by_label(label).rect().center().y)
-            .collect();
+        let ys: Vec<f32> =
+            ["Insert Pages…", "Move Pages…", "Duplicate Spread", "Duplicate Spread at End of Document", "Delete Page", "Apply Parent to Pages…"]
+                .iter()
+                .map(|label| h.get_by_label(label).rect().center().y)
+                .collect();
         assert!(ys.windows(2).all(|w| w[0] < w[1]), "{ys:?}");
         click(&mut h, "Duplicate Spread at End of Document");
         assert_eq!(document(&h).page_count(), 3);
@@ -565,22 +573,23 @@ mod framework_path {
         assert_eq!(clock.doc, first);
     }
 
-    /// The page menu names the selected parent in its parent commands, or lists the parents as submenus when none is selected.
+    /// The page menu's Parent Pages submenu names the selected parent in its commands, or lists the parents as submenus
+    /// when none is selected.
     #[test]
     fn the_panel_menu_names_the_selected_parent_or_lists_the_parents() {
-        let mut h = open(app_with(2, false), vec2(320.0, 700.0));
-        right_click(&mut h, "Page 1");
+        let mut h = open(app_with(2, false), vec2(320.0, 900.0));
+        parent_pages_menu(&mut h, "Page 1");
         assert!(h.query_by_label("Parent Options").is_some(), "no parent selected: a submenu of the parents");
         let mut app = app_with(2, false);
         let first = app.session.doc().unwrap().doc.parents[0].id;
         select_parent(&mut app, Some(first));
-        let mut h = open(app, vec2(320.0, 700.0));
-        right_click(&mut h, "Page 1");
-        assert!(h.query_by_label("Delete Parent “A-Parent”").is_some());
+        let mut h = open(app, vec2(320.0, 900.0));
+        parent_pages_menu(&mut h, "Page 1");
+        assert!(h.query_by_label("Delete Parent Spread “A-Parent”").is_some());
         click(&mut h, "Duplicate Parent Spread “A-Parent”");
         assert_eq!(document(&h).parents.len(), 2);
         // Duplicating selected the copy, so the menu now names it.
-        right_click(&mut h, "Page 1");
+        parent_pages_menu(&mut h, "Page 1");
         assert!(h.query_by_label("Parent Options “B-Parent”…").is_some());
         click(&mut h, "Parent Options “B-Parent”…");
         assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.id == "parentOptions" && d.s("prefix") == "B"));
@@ -1202,14 +1211,15 @@ mod framework_path {
         drag(&mut h, from, to, Modifiers::NONE);
         assert_eq!(parents(&h), [Some(a_id), Some(a_id), Some(a_id), Some(a_id), Some(b_id)]);
 
-        // Plain click on B-Parent without dragging clears the page selection, selects B-Parent, and disables Trash.
+        // Plain click on B-Parent without dragging clears the page selection and selects B-Parent, which Trash then deletes.
         click(&mut h, "Page 2");
         click_mods(&mut h, "Page 4", Modifiers::SHIFT);
         assert!(selected(&h, "Page 2") && selected(&h, "Page 3") && selected(&h, "Page 4"));
         click(&mut h, "B-Parent");
         assert!(!selected(&h, "Page 2") && !selected(&h, "Page 3") && !selected(&h, "Page 4"));
         assert!(selected(&h, "B-Parent"));
-        assert!(h.get_by_label("Delete selected pages").accesskit_node().is_disabled());
+        assert!(h.query_by_label("Delete selected pages").is_none());
+        assert!(!h.get_by_label("Delete selected parents").accesskit_node().is_disabled());
     }
 
     /// Dropping non-adjacent selected spreads onto Create duplicates their original pages once (10 pages, not 11) in
@@ -1247,7 +1257,7 @@ mod framework_path {
             assert!(selected(&h, "A-Parent"));
             assert_eq!(explicit_selection(h.state(), &document(&h)), Some(Vec::new()));
             assert_eq!(selected_pages(h.state(), &document(&h), 0, false), Vec::<usize>::new());
-            assert!(h.get_by_label("Delete selected pages").accesskit_node().is_disabled());
+            assert!(h.query_by_label("Delete selected pages").is_none(), "the trash is for the parent");
 
             click(&mut h, "Page 1");
             click_mods(&mut h, "Page 3", Modifiers::SHIFT);

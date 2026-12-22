@@ -365,7 +365,7 @@ impl Document {
             id,
             pages: spread_pages,
             items: crate::ItemList::new(),
-            parent: Some(ParentInfo { prefix: prefix.into(), name: name.into(), based_on: None, color_label: None }),
+            parent: Some(ParentInfo { prefix: prefix.into(), name: name.into(), based_on: None, color_label: None, origin: None }),
             allow_shuffle: true,
             hidden: false,
         };
@@ -486,6 +486,8 @@ impl Document {
         }
         if let Some(info) = sp.parent.as_mut() {
             info.prefix = prefix.into();
+            // The original stays the copy a later load from its source finds.
+            info.origin = None;
         }
         let new = sp.id;
         self.parents.push(Arc::new(sp));

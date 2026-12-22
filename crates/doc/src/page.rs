@@ -385,6 +385,20 @@ pub struct ParentInfo {
     /// The colour label the parent gives every page based on it that has none of its own.
     #[serde(default, deserialize_with = "crate::page_label::read", skip_serializing_if = "Option::is_none")]
     pub color_label: Option<crate::PageLabel>,
+    /// The parent of another document this one was copied or loaded from: a later load or move of the same parent
+    /// finds this copy by it, whatever its prefix here. Absent on a parent made in this document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ParentOrigin>,
+}
+
+/// Where a copied or loaded parent came from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParentOrigin {
+    /// The other document's file name, without folders; its title when it was never saved.
+    pub source: String,
+    /// The parent's label there (`A-Parent`).
+    pub label: String,
 }
 
 impl ParentInfo {
@@ -777,7 +791,7 @@ mod tests {
         let mut sp = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
         sp.relayout();
         assert!(sp.pages[0].x < sp.pages[1].x && sp.pages[1].x < sp.pages[2].x);
-        sp.parent = Some(ParentInfo { prefix: "A".into(), name: "Parent".into(), based_on: None, color_label: None });
+        sp.parent = Some(ParentInfo { prefix: "A".into(), name: "Parent".into(), based_on: None, color_label: None, origin: None });
         sp.relayout();
         assert!(sp.pages[0].x > sp.pages[1].x && sp.pages[1].x > sp.pages[2].x, "a parent spread is bound right to left");
     }

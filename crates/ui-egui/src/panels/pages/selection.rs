@@ -1,6 +1,7 @@
-//! Which pages and which parent the Pages panel has selected.
+//! Which pages and which parents the Pages panel has selected.
 
-use designcraft_doc::{SpreadId, SpreadRef};
+use craft_behavior::{Selection, SelectionChange, SelectionModel as _};
+use designcraft_doc::SpreadId;
 
 use crate::DesignApp;
 
@@ -22,6 +23,7 @@ pub(crate) fn reconcile_selection(app: &mut DesignApp) {
         app.ui.pages_selection = None;
         return;
     };
+    app.ui.lists.parents.of((st.uid, st.identity_epoch)).settle(|id| st.doc.parent_index(*id).is_some());
     let Some(sel) = app.ui.pages_selection.as_mut() else {
         return;
     };
@@ -254,10 +256,36 @@ pub(in crate::panels) fn select_spread_pages(
     app.ui.pages_selection = Some(crate::state::PagesSelection { uid, identity_epoch, removal_seq, checked_revision, pages, anchor });
 }
 
-/// The parent selected in the parents list, when it belongs to the active document.
+/// The parent the canvas shows while parents are edited.
+fn edited_parent(app: &DesignApp) -> Option<SpreadId> {
+    let st = app.session.active().filter(|st| st.editing_parents)?;
+    let i = crate::canvas::current_parent(app)?;
+    st.doc.parents.get(i).map(|parent| parent.id)
+}
+
+/// The selected parents, in pick order with their lead and anchor: the ones picked in the list, else, while parents
+/// are edited, the one the canvas shows. The list shows exactly these as selected, and the commands act on them.
+pub(in crate::panels) fn parent_selection(app: &DesignApp) -> Selection<SpreadId> {
+    let Some(st) = app.session.active() else { return Selection::default() };
+    let (key, store) = ((st.uid, st.identity_epoch), &app.ui.lists.parents);
+    let items: Vec<SpreadId> = store.keys_of(Some(key)).iter().copied().filter(|id| st.doc.parent_index(*id).is_some()).collect();
+    let Some(last) = items.last().copied() else { return edited_parent(app).map_or_else(Selection::default, Selection::single) };
+    let picked = store.selection_of(key);
+    let end = |end: Option<SpreadId>| end.filter(|id| items.contains(id)).unwrap_or(last);
+    let (lead, anchor) = (end(picked.and_then(|picked| picked.lead)), end(picked.and_then(|picked| picked.anchor)));
+    Selection::new(items, Some(lead), Some(anchor))
+}
+
+/// The ids of [`parent_selection`].
+pub(crate) fn selected_parents(app: &DesignApp) -> Vec<SpreadId> {
+    parent_selection(app).items
+}
+
+/// The parent picked last in the parents list, when it belongs to the active document.
+#[cfg(test)]
 pub(crate) fn selected_parent(app: &DesignApp) -> Option<SpreadId> {
-    let uid = app.session.active()?.uid;
-    app.ui.pages_selected_parent.filter(|(u, _)| *u == uid).map(|(_, id)| id)
+    let st = app.session.active()?;
+    app.ui.lists.parents.selection_of((st.uid, st.identity_epoch))?.lead
 }
 
 /// Clear all explicitly selected document pages (recording an empty selection so actions do not fall back to `cur`).
@@ -270,35 +298,59 @@ pub(in crate::panels) fn clear_page_selection(app: &mut DesignApp) {
     }
 }
 
+/// Makes `picked` the selected parents of the active document. Picking any clears the page selection.
+pub(in crate::panels) fn pick_parents(app: &mut DesignApp, picked: Selection<SpreadId>) {
+    let Some(key) = app.session.active().map(|st| (st.uid, st.identity_epoch)) else { return };
+    let any = !picked.items.is_empty();
+    let store = app.ui.lists.parents.of(key);
+    *store.bound() = picked;
+    store.settle(|_| true);
+    if any {
+        clear_page_selection(app);
+    }
+}
+
 /// Select parent `id` (None: none) of the active document in the parents list, clearing page selection when picking a named parent.
 pub(crate) fn select_parent(app: &mut DesignApp, id: Option<SpreadId>) {
-    if let Some(uid) = app.session.active().map(|st| st.uid) {
-        app.ui.pages_selected_parent = id.map(|id| (uid, id));
-        if id.is_some() {
-            clear_page_selection(app);
-        }
-    } else {
-        app.ui.pages_selected_parent = None;
+    pick_parents(app, id.map_or_else(Selection::default, Selection::single));
+}
+
+/// Selects the parents `ids`, as a panel command does; the last is the lead.
+pub(crate) fn select_parents(app: &mut DesignApp, ids: Vec<SpreadId>) {
+    let (lead, anchor) = (ids.last().copied(), ids.first().copied());
+    pick_parents(app, Selection::new(ids, lead, anchor));
+}
+
+/// What a click on parent `id` with these modifiers selects, of the parents `rows` in list order: the parent alone,
+/// with Shift the range from the anchor, with Cmd the selection with it toggled, with both the range added.
+pub(super) fn clicked_parents(was: &Selection<SpreadId>, rows: &[SpreadId], id: SpreadId, (shift, cmd): (bool, bool)) -> Selection<SpreadId> {
+    if !shift {
+        let mut picked = if cmd { was.clone() } else { Selection::default() };
+        picked.apply(if cmd { SelectionChange::Toggle(id) } else { SelectionChange::Set(vec![id]) });
+        return picked;
     }
+    let anchor = was.anchor.filter(|id| rows.contains(id)).unwrap_or(id);
+    let at = |id: SpreadId| rows.iter().position(|row| *row == id);
+    let (Some(from), Some(to)) = (at(anchor), at(id)) else { return was.clone() };
+    let mut range: Vec<SpreadId> = rows.iter().copied().skip(from.min(to)).take(from.abs_diff(to).saturating_add(1)).collect();
+    if from > to {
+        range.reverse();
+    }
+    let mut items = if cmd { was.items.clone() } else { Vec::new() };
+    items.retain(|id| !range.contains(id));
+    items.extend(range);
+    Selection::new(items, Some(id), Some(anchor))
 }
 
 /// The canvas turned to a parent (it was opened, stepped to or pressed), which takes over from the
-/// one selected in the list.
+/// ones selected in the list.
 pub(crate) fn canvas_took_parent(app: &mut DesignApp) {
-    app.ui.pages_selected_parent = None;
+    if let Some(key) = app.session.active().map(|st| (st.uid, st.identity_epoch)) {
+        app.ui.lists.parents.of(key).clear();
+    }
 }
 
-/// The parent the panel menu's parent commands act on, whose row is selected: the one selected in
-/// the list, or the one the canvas shows while parents are edited.
+/// The parent the commands on a single parent act on: the lead of the selected ones.
 pub(crate) fn target_parent(app: &DesignApp, doc: &designcraft_doc::Document) -> Option<SpreadId> {
-    if let Some(id) = selected_parent(app).filter(|id| doc.parent_index(*id).is_some()) {
-        return Some(id);
-    }
-    let st = app.session.active().filter(|st| st.editing_parents)?;
-    let layout = st.canvas_layout_for(true);
-    let i = crate::canvas::current_slot(app, &layout).and_then(|i| layout.slots.get(i)).and_then(|s| match s.spread {
-        SpreadRef::Parent(i) => Some(i),
-        SpreadRef::Doc(_) => None,
-    })?;
-    doc.parents.get(i).map(|p| p.id)
+    parent_selection(app).lead.filter(|id| doc.parent_index(*id).is_some())
 }

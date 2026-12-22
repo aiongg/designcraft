@@ -2,7 +2,7 @@
 //! (`ui.dialog.set {field, value}`) and confirm them (`ui.dialog.confirm`) like a user would.
 
 use designcraft_doc::SpreadRef;
-use designcraft_doc::page_range::{PageNumbering, format_page_range};
+use designcraft_doc::page_range::{PageNumbering, format_page_range, resolve_page_range};
 use designcraft_geom::{Unit, format_measure, units::parse_measure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -422,6 +422,19 @@ pub(crate) fn apply_parent_pages_text(d: &Dialog) -> String {
     }
 }
 
+/// The 0-based pages the text of To Pages names, as Go to Page reads page names. Empty text and empty parts name none,
+/// which is refused.
+fn apply_parent_pages(app: &DesignApp, text: &str) -> Result<Vec<usize>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("empty page range (use \"all\" or a range like \"1-5, 8\")".into());
+    }
+    let doc = &app.session.active().ok_or("no document open")?.doc;
+    let named = resolve_page_range(Some(doc), text, doc.page_count(), typed_page_numbering(app)).map_err(|e| e.to_string())?;
+    let gap = !text.eq_ignore_ascii_case("all") && text.split([',', ';']).any(|part| matches!(part.trim(), "" | "-"));
+    if gap || named.is_empty() { Err(format!("bad page range `{text}`")) } else { Ok(named) }
+}
+
 fn apply_parent_confirm_parent(d: &Dialog) -> Value {
     let key = apply_parent_selected(d);
     if key.is_empty() {
@@ -573,8 +586,8 @@ fn page_numbering_param(app: &DesignApp) -> Value {
     })
 }
 
-/// Apply Parent to Pages…, prefilled with the 0-based page indices `pages` (shown 1-based in To Pages) and the selected
-/// parent, or else the first page's.
+/// Apply Parent to Pages…, prefilled with the 0-based page indices `pages` (named in To Pages as the Pages panel names
+/// them) and the selected parent, or else the first page's.
 pub(crate) fn open_apply_parent(app: &mut DesignApp, pages: &[usize]) {
     let Some(st) = app.session.active() else { return };
     let last = st.doc.page_count().saturating_sub(1);
@@ -587,7 +600,7 @@ pub(crate) fn open_apply_parent(app: &mut DesignApp, pages: &[usize]) {
             None => st.doc.parents.first().map(|p| p.id),
         })
         .map_or_else(String::new, |id| id.0.to_string());
-    let mut d = Dialog::new("applyParent", json!({"parent": parent, "pages": format_page_range(&st.doc, &pages, PageNumbering::Absolute)}));
+    let mut d = Dialog::new("applyParent", json!({"parent": parent, "pages": format_page_range(&st.doc, &pages, typed_page_numbering(app))}));
     d.document = Some((st.uid, st.identity_epoch));
     app.ui.dialog = Some(d);
 }
@@ -5518,8 +5531,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 Err("Apply Parent to Pages: the document the dialog opened on is no longer active".into())
             } else {
                 let parent = apply_parent_confirm_parent(&d);
-                let pages = Value::String(apply_parent_pages_text(&d));
-                app.run("layout.pages.applyParent", json!({"pages": pages, "parent": parent}))
+                apply_parent_pages(app, &apply_parent_pages_text(&d))
+                    .and_then(|pages| app.run("layout.pages.applyParent", json!({"pages": pages, "parent": parent})))
             };
             if let Err(e) = &r {
                 // An invalid range or switched/reverted document keeps the dialog open with what was typed and why.

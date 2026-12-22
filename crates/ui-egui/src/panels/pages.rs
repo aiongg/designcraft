@@ -1,5 +1,6 @@
 //! Pages panel: parents at the top, document spreads with live thumbnails below.
 
+use craft_behavior::Selection;
 use designcraft_doc::SpreadId;
 #[cfg(test)]
 use designcraft_doc::{Document, PageId};
@@ -9,11 +10,12 @@ use serde_json::json;
 use self::menu::{Act, MenuEntry, empty_entries, layout_entries, page_entries, parent_menu_entries, select_by_name_entries};
 pub(crate) use self::names::NamedList;
 use self::names::{ByName, Naming};
+pub(crate) use self::parent_acts::activate as activate_parent_command;
 #[cfg(test)]
 pub(crate) use self::selection::selected_parent;
 pub(crate) use self::selection::{canvas_took_parent, explicit_selection, reconcile_selection, select_parent, target_parent};
 pub(super) use self::selection::{
-    clear_page_selection, select_page_range, select_single_page, select_spread_pages, selected_pages, toggle_page_selection,
+    clear_page_selection, parent_selection, select_page_range, select_single_page, select_spread_pages, selected_pages, toggle_page_selection,
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use self::thumbs::{MAX_IN_FLIGHT, begin, ended};
@@ -153,8 +155,9 @@ impl Default for PanelOptions {
 enum PageDrag {
     /// Document pages (sorted, deduplicated 0-based absolute indices).
     Pages(Vec<usize>),
-    /// A parent (`None` = [None]) and the page indices that were selected when the drag started.
-    Parent { parent: Option<SpreadId>, pages: Vec<usize> },
+    /// A parent (`None` = [None]), with the parents dragged with it (it and, when it is selected, the other selected
+    /// ones, in list order) and the page indices that were selected when the drag started.
+    Parent { parent: Option<SpreadId>, all: Vec<SpreadId>, pages: Vec<usize> },
 }
 
 /// The footer: page count and buttons, always at the panel's bottom.
@@ -253,9 +256,9 @@ impl ParentRow {
         }
     }
 
-    /// Whether the row's parent is the one the panel's commands act on.
+    /// Whether the row's parent is one of those the panel's commands act on.
     fn chosen(&self, p: &Plan) -> bool {
-        self.parent.is_some_and(|(_, id)| p.chosen_parent == Some(id))
+        self.parent.is_some_and(|(_, id)| p.parents.items.contains(&id))
     }
 
     fn none(aspect: f32) -> ParentRow {
@@ -292,8 +295,8 @@ struct Plan {
     selected_pages: Vec<usize>,
     /// The parent (index in `doc.parents`) targeted while parents are edited.
     cur_parent: Option<usize>,
-    /// The parent whose row is selected: the one the panel menu acts on ([`target_parent`]).
-    chosen_parent: Option<SpreadId>,
+    /// The parents whose rows are selected: the ones the panel's commands act on.
+    parents: Selection<SpreadId>,
     tallest: f64,
     /// A page thumbnail's height.
     th: f32,
@@ -389,7 +392,7 @@ impl Plan {
             cur_spread,
             selected_pages,
             cur_parent,
-            chosen_parent: target_parent(app, doc),
+            parents: parent_selection(app),
             tallest,
             th,
             thumbnails,
@@ -577,6 +580,7 @@ mod label_bar;
 mod menu;
 mod moved;
 mod names;
+mod parent_acts;
 mod selection;
 mod spread_drop;
 mod spread_rows;

@@ -559,7 +559,7 @@ fn parent_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
     None
 }
 
-/// Apply Parent to Pages: which parent (including [None]) and which 1-based absolute page range.
+/// Apply Parent to Pages: which parent (including [None]) and which pages, by the names the panel shows.
 fn apply_parent(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let active_id = app.session.active().map(|st| (st.uid, st.identity_epoch));
     let editable = d.document.is_some() && active_id == d.document;
@@ -569,7 +569,7 @@ fn apply_parent(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
         tr(app, "Apply Parent:"),
         tr(app, "To Pages:"),
         tr(app, "1-5, 8"),
-        tr(app, "Absolute page positions (not section labels), e.g. 1-5, 8 or all"),
+        tr(app, "Page names as the Pages panel shows them, e.g. 1-5, 8 or all; +3 is the third page"),
     );
     let mut parents = vec![(String::new(), tr(app, "[None]"))];
     if let Some(st) = bound {
@@ -1478,7 +1478,7 @@ mod tests {
         assert!(h.query_by_role_and_label(Role::Dialog, "Apply Parent to Pages").is_some());
         assert!(h.query_by_role_and_label(Role::ComboBox, "Apply Parent:").is_some());
         assert!(h.query_by_role_and_label(Role::TextInput, "To Pages:").is_some());
-        assert!(shows(&h, "Absolute page positions (not section labels), e.g. 1-5, 8 or all"));
+        assert!(shows(&h, "Page names as the Pages panel shows them, e.g. 1-5, 8 or all; +3 is the third page"));
 
         pick(&mut h, "Apply Parent:", "B-Parent");
         type_into(&mut h, Role::TextInput, "To Pages:", "1-3, 5");
@@ -1487,7 +1487,7 @@ mod tests {
         click(&mut h, Role::Button, "OK");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(parents(&h), [Some(b), Some(b), Some(b), Some(a), Some(b)]);
-        assert_eq!(journal(&h, "layout.pages.applyParent"), vec![json!({"pages": "1-3, 5", "parent": b.0})]);
+        assert_eq!(journal(&h, "layout.pages.applyParent"), vec![json!({"pages": [0, 1, 2, 4], "parent": b.0})]);
 
         h.state_mut().run("edit.undo", json!({})).unwrap();
         assert_eq!(parents(&h), [Some(a); 5], "one undo step restores all pages");

@@ -171,9 +171,9 @@ dialog, which `ui.dialog.set` / `ui.dialog.confirm` fill in and close like a use
 
 ## Parent pages
 
-In the Pages panel, right-click a parent row and choose **Delete Parent**. The equivalent
-command is `layout.parents.delete {id}`, using the parent spread's numeric ID. It deletes that
-parent's shared artwork and clears its assignments from document pages and other parents.
+In the Pages panel, right-click a parent row and choose **Delete Parent Spread**. The equivalent
+command is `layout.parents.delete {id}`, using the parent spread's numeric ID, or `{ids}` for
+several in one step. It deletes the parent's shared artwork and clears its assignments from document pages and other parents.
 Local override copies remain as ordinary editable objects; document pages and their own content
 remain. Undo restores the parent and its relationships in one step. Deleting the last parent
 returns the canvas to document pages. Parent navigation is a separate operation.
