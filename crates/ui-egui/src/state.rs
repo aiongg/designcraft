@@ -342,6 +342,9 @@ pub struct PdfExportSettings {
     /// falling back to the default flattener preset, while older builds still read `flatten = ""` cleanly).
     #[serde(default)]
     pub flatten_chosen: bool,
+    /// Transparency Flattener › Ignore Spread Overrides: `flatten` applies to every spread, also
+    /// those with a flattening of their own.
+    pub ignore_spread_overrides: bool,
     pub spreads: bool,
     /// How a viewer opens the file: `view` (`fitPage`, `fitWidth`, `actual`), `page_layout` (`single`, `continuous`,
     /// `twoUp`, …; both empty = the viewer's default) and full screen.
@@ -408,6 +411,7 @@ impl Default for PdfExportSettings {
             font_subset_percent: "100".into(),
             flatten: "".into(),
             flatten_chosen: false,
+            ignore_spread_overrides: false,
             spreads: false,
             view: String::new(),
             page_layout: String::new(),
@@ -472,23 +476,48 @@ pub enum FlattenerHighlight {
     None,
     /// Every object that involves transparency.
     Transparent,
-    /// The objects export draws into the flattener's images.
+    /// Every object flattening changes.
     Affected,
-    /// The areas export rasterises.
+    /// The areas that become pictures.
     Rasterized,
+    /// Those that do because cutting them into vector pieces takes too many or fails.
+    ComplexRegions,
+    /// Affected placed graphics.
+    Graphics,
+    OutlinedStrokes,
+    OutlinedText,
+    /// Objects whose text or strokes are drawn into pictures.
+    RasterFill,
+    /// Affected placed EPS files.
+    Eps,
 }
 
 impl FlattenerHighlight {
     /// Each highlight with its parameter value and English name.
-    pub const ALL: [(Self, &'static str, &'static str); 4] = [
-        (Self::None, "none", "None"),
+    pub const ALL: [(Self, &'static str, &'static str); 10] = [
+        (Self::None, "none", "None (Color Preview)"),
         (Self::Transparent, "transparent", "Transparent Objects"),
-        (Self::Affected, "affected", "Affected Objects"),
-        (Self::Rasterized, "rasterized", "Rasterized Areas"),
+        (Self::Affected, "affected", "All Affected Objects"),
+        (Self::Rasterized, "rasterized", "All Rasterized Regions"),
+        (Self::ComplexRegions, "complexRegions", "Rasterized Complex Regions"),
+        (Self::Graphics, "graphics", "Affected Graphics"),
+        (Self::OutlinedStrokes, "outlinedStrokes", "Outlined Strokes"),
+        (Self::OutlinedText, "outlinedText", "Outlined Text"),
+        (Self::RasterFill, "rasterFill", "Raster-Fill Text and Strokes"),
+        (Self::Eps, "eps", "Affected Linked EPS"),
     ];
 
     pub fn key(self) -> &'static str {
         Self::ALL.iter().find(|h| h.0 == self).map_or("none", |h| h.1)
+    }
+
+    pub fn label(self) -> &'static str {
+        Self::ALL.iter().find(|h| h.0 == self).map_or("", |h| h.2)
+    }
+
+    /// Whether it marks areas that become pictures, not objects.
+    pub fn is_regions(self) -> bool {
+        matches!(self, Self::Rasterized | Self::ComplexRegions)
     }
 
     pub fn parse(key: &str) -> Option<Self> {
@@ -604,10 +633,13 @@ pub struct UiState {
     /// Flattener Preview (View menu and Window › Output): what the canvas highlights.
     #[serde(skip)]
     pub flattener_highlight: FlattenerHighlight,
-    /// Flattener Preview: the flattener preset the highlight follows ("high", "medium" or "low");
-    /// empty, the one PDF export uses, else Medium Resolution.
-    #[serde(skip)]
+    /// Flattener Preview: the flattener preset the highlight follows, by name or built-in id, or
+    /// "[None]" for none; empty, the one PDF export uses.
     pub flattener_preset: String,
+    /// Flattener Preview: work the highlight out again by itself after a change.
+    pub flattener_auto_refresh: bool,
+    /// Flattener Preview: flatten every spread with the preset, whatever its own flattening.
+    pub flattener_ignore_overrides: bool,
     /// Tab / Shift+Tab: 1 = every panel hidden, 2 = all but the Tools panel (0 = shown).
     /// Session-only so panels never stay hidden across restarts.
     #[serde(skip)]
@@ -971,6 +1003,8 @@ impl Default for UiState {
             tag_markers: false,
             flattener_highlight: FlattenerHighlight::None,
             flattener_preset: String::new(),
+            flattener_auto_refresh: true,
+            flattener_ignore_overrides: false,
             hidden_panels: 0,
             skip_delete_pages_warning: false,
             pages_parents_height: None,

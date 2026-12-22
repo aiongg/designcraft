@@ -15,7 +15,7 @@ mod images;
 pub(crate) mod jobs;
 pub use images::{image_export_size, image_files};
 mod include;
-pub use jobs::{ExportErrorKind, JobInfo, JobProgress, JobState, hints as export_hints};
+pub use jobs::{ExportErrorKind, JobInfo, JobProgress, JobState, JobWatch, hints as export_hints};
 mod names;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use names::files_in;
@@ -29,6 +29,7 @@ mod presets;
 mod registry;
 mod settings;
 
+pub(crate) use flatten::{drawn_as_effects_image, effects_reach};
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
 pub use formats::booklet_spread_is_landscape;
@@ -39,7 +40,7 @@ pub(crate) use pdf::pdf_export;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use pdf::{all_hidden, document_options, page_counts};
 pub(crate) use pdf::{check_pdf_options, pages_param, pdf_report, with_their_spreads};
-pub(crate) use pdf::{flatten_settings, options, print_pdf};
+pub(crate) use pdf::{flatten_settings, options, pdf_to_analyze, print_pdf};
 pub(crate) use pdf_job::page_limit;
 pub use pdf_job::{export_pdf_files, oversized_pages};
 pub(crate) use pdf_options::refuse_file_export_only;
@@ -49,7 +50,7 @@ pub use presets::{
     unusable_settings as unusable_pdf_settings,
 };
 pub use registry::specs;
-pub(crate) use settings::{PresetUse, Stored, book_page_numbering, book_params, effective_params, effective_params_with};
+pub(crate) use settings::{PresetUse, Stored, book_page_numbering, book_params, effective_params, effective_params_with, ignore_spread_overrides};
 pub use settings::{Unknown, from_params};
 
 #[cfg(test)]

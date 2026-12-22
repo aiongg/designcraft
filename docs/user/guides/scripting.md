@@ -50,6 +50,7 @@ designcraft-cli script setup.dcs --save book.designcraft --export book.pdf
 1. The script runs without opening the DesignCraft window.
 2. When every command has worked, `--save` saves the document and `--export` exports it (PDF, PNG, JPG, IDML, EPUB or PPTX, from the file name). You can give `--export` more than once. PNG and JPG export the first page only.
 3. If a command fails, the script stops there and nothing is saved. The output gives the reason (`error`) and which command failed (`failedIndex`). `failedIndex` counts commands from 0, and comments and blank lines don't count.
+4. A script can export in the background (`"background": true`). It waits for these exports at the end, and stops with an error if one of them fails.
 
 To change a document you already have, open it first with `--in`:
 

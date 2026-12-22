@@ -35,7 +35,7 @@ pub(in crate::dialogs) const PDF_IMAGE_CLASSES: [(&str, &str); 3] =
     [("color", "Color Images"), ("gray", "Grayscale Images"), ("mono", "Monochrome Images")];
 
 /// The settings with a row of this app's own that a preset fills: the field, the section of its row and its label.
-pub(super) const HOST_KEYS: [(&str, &str, &str); 36] = [
+pub(super) const HOST_KEYS: [(&str, &str, &str); 37] = [
     ("standard", "general", "Standard"),
     ("compatibility", "general", "Compatibility"),
     ("spreads", "general", "Spreads"),
@@ -72,13 +72,14 @@ pub(super) const HOST_KEYS: [(&str, &str, &str); 36] = [
     ("destination", "output", "Destination"),
     ("profiles", "output", "Profile Inclusion Policy"),
     ("flatten", "advanced", "Transparency Flattener"),
+    ("ignoreSpreadOverrides", "advanced", "Ignore Spread Overrides"),
 ];
 
 /// What belongs to one export: no preset sets it.
 const JOB_KEYS: [&str; 6] = ["preset", "separateFiles", "fileSuffix", "viewAfter", "askStandard", "useDocName"];
 
 /// The options a preset can have and the dialog has no row for.
-const NO_ROW: [&str; 4] = ["bookmarksPanel", "compressImages", "ignoreSpreadOverrides", "media"];
+const NO_ROW: [&str; 3] = ["bookmarksPanel", "compressImages", "media"];
 
 /// The field that carries the [`NO_ROW`] options of the preset the dialog was filled from.
 pub(super) const EXTRAS: &str = "presetExtras";
@@ -119,6 +120,7 @@ pub(in crate::dialogs) fn defaults() -> Value {
         "registry": "",
         "fontSubsetPercent": "100",
         "flatten": "",
+        "ignoreSpreadOverrides": false,
         "spreads": false,
         "separateFiles": false,
         "fileSuffix": "pageNumber",
@@ -551,7 +553,7 @@ pub(super) fn asked_params(d: &Dialog) -> Value {
 }
 
 /// The on/off options of `file.exportPdf` whose key and field have one name, each with its default.
-const FLAGS: [(&str, bool); 9] = [
+const FLAGS: [(&str, bool); 10] = [
     ("fullScreen", false),
     ("thumbnails", false),
     ("fastWebView", false),
@@ -561,6 +563,7 @@ const FLAGS: [(&str, bool); 9] = [
     ("guides", false),
     ("includeNonPrinting", false),
     ("includeHiddenSpreads", false),
+    ("ignoreSpreadOverrides", false),
 ];
 
 /// Takes the option at the dotted `key` out of `params`, and the object it was in when it was its last.

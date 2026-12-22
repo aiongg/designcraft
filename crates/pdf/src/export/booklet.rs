@@ -230,5 +230,5 @@ fn export_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions) ->
     let mut warnings = ex.warnings;
     bytes = crate::default_cmyk::attach(bytes, cmyk_icc.as_deref(), &cms, Standard::None, &mut warnings)?;
     warnings.dedup();
-    Ok(ExportReport { bytes, pages: pairs.len(), warnings, standard_issues: Vec::new() })
+    Ok(ExportReport { bytes, pages: pairs.len(), warnings, standard_issues: Vec::new(), flattened: Vec::new() })
 }

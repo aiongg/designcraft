@@ -97,9 +97,13 @@ A PDF page can't be larger than 200 × 200 in, with its bleed and marks. **Gener
 
 ### Flatten transparency
 
-In **Advanced**, **Transparency Flattener** chooses how transparent artwork becomes opaque in the PDF. **None** keeps transparency live. The built-in presets are **[Low Resolution]**, **[Medium Resolution]** and **[High Resolution]**; your own presets are listed after them. **Custom…** sets the options for this export only. **Print** has the same list under **Output**.
+In **Advanced**, **Transparency Flattener** chooses how transparent artwork becomes opaque in the PDF. **None** keeps transparency live, except in PDF 1.3, PDF/X-1a and PDF/X-3 files, which have no transparency and are flattened at high resolution. The built-in presets are **[Low Resolution]**, **[Medium Resolution]** and **[High Resolution]**; your own presets are listed after them. **Custom…** sets the options for this export only. **Print** has the same list under **Output**.
 
 To make a preset, choose **Edit > Transparency Flattener Presets…** and click **New…**. A new preset starts from the one selected in the list. **Set as Default** makes a preset the one that Export PDF and Print start with; Export PDF keeps the flattener you last exported with.
+
+A spread can differ from the rest of the document. In the Pages panel, right-click one of its pages and choose **Spread Flattening**: **None (Ignore Transparency)** exports its objects as if they were opaque, and **Custom…** gives it flattener settings of its own. To use the preset for every spread again without changing them, turn on **Ignore Spread Overrides** when you export or print.
+
+To see what flattening will change before you export, open **Window > Output > Flattener Preview** and pick a **Highlight**.
 
 ## Other exports
 

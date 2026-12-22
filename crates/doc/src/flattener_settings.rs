@@ -70,3 +70,33 @@ impl FlattenerSettings {
         }
     }
 }
+
+/// How one spread is flattened when it doesn't follow the output's preset
+/// ([`Spread::flatten`](crate::Spread::flatten)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum SpreadFlatten {
+    /// Its objects are output without their transparency.
+    None,
+    /// It is flattened with settings of its own.
+    Custom { settings: FlattenerSettings },
+}
+
+impl SpreadFlatten {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Custom { .. } => "custom",
+        }
+    }
+
+    /// Reads a stored value. One this build doesn't know, or with settings out of range, reads as
+    /// no override, so the document still opens.
+    pub(crate) fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        let stored = serde_json::Value::deserialize(d)?;
+        Ok(serde_json::from_value::<Self>(stored).ok().filter(|f| match f {
+            Self::None => true,
+            Self::Custom { settings } => settings.check().is_ok(),
+        }))
+    }
+}

@@ -45,9 +45,6 @@ pub enum ProblemKind {
     EscapedId,
     /// A reference that names no element of the package.
     DanglingReference,
-    /// An override on a page that names no item as its copy. A deleted override is written `n`; an
-    /// id that is missing is common in files of other applications.
-    OverrideWithoutCopy,
     /// Styles based on each other, or text frames threaded in a ring.
     Cycle,
     /// Text with a character XML does not allow.
@@ -69,7 +66,6 @@ impl ProblemKind {
             ProblemKind::DuplicateId => "duplicate id",
             ProblemKind::EscapedId => "escaped id",
             ProblemKind::DanglingReference => "dangling reference",
-            ProblemKind::OverrideWithoutCopy => "override without copy",
             ProblemKind::Cycle => "cycle",
             ProblemKind::IllegalCharacter => "illegal character",
             ProblemKind::BadValue => "bad value",
@@ -191,16 +187,10 @@ const REFERENCE_ENDINGS: &[&str] = &["FillColor", "StrokeColor", "GapColor", "St
 const REFERENCES_ON: &[(&str, &str)] = &[("Hyperlink", "Source"), ("Hyperlink", "Destination"), ("TOCStyleEntry", "PageNumberStyle")];
 
 /// Attributes that hold several ids, separated by spaces.
-const REFERENCE_LISTS: &[&str] = &[OVERRIDES, "StoryList"];
-
-/// Pairs of ids: an item of the parent page, and the item that overrides it here.
-const OVERRIDES: &str = "OverrideList";
+const REFERENCE_LISTS: &[&str] = &["OverrideList", "StoryList"];
 
 /// Condition ids are names, which can hold spaces, so their list is split before each of these.
 const CONDITION: &str = "Condition/";
-
-/// What a [`Reference`] calls the copy in an override pair.
-const OVERRIDE_COPY: &str = "OverrideList (copy)";
 
 /// The attribute with a list of condition ids.
 const CONDITIONS: &str = "AppliedConditions";
@@ -417,10 +407,8 @@ impl Scan {
         }
         for (key, value) in &attrs {
             if REFERENCE_LISTS.contains(&key.as_str()) {
-                // The second of each pair is the copy, in a list that has pairs.
-                let pairs = key == OVERRIDES && value.split_whitespace().count() % 2 == 0;
-                for (i, one) in value.split_whitespace().enumerate() {
-                    self.refer(part, &name, &id, if pairs && i % 2 == 1 { OVERRIDE_COPY } else { key }, one);
+                for one in value.split_whitespace() {
+                    self.refer(part, &name, &id, key, one);
                 }
             } else if key == CONDITIONS {
                 self.conditions(part, &name, &id, value);
@@ -572,9 +560,7 @@ impl Scan {
             if r.attr == CONDITIONS && self.ids.contains_key(&percent_decode(&value)) {
                 continue;
             }
-            let (kind, why) = if r.attr == OVERRIDE_COPY {
-                (ProblemKind::OverrideWithoutCopy, "names no element of the package")
-            } else if decoded.contains(&percent_decode(&value)) {
+            let (kind, why) = if decoded.contains(&percent_decode(&value)) {
                 (ProblemKind::EscapedId, "is written with other escapes than the id it means")
             } else {
                 (ProblemKind::DanglingReference, "names no element of the package")

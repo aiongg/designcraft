@@ -39,7 +39,7 @@ use super::presets as dialog_presets;
 use super::{FLATTEN_NOTE, ID, KEEP, MERGE_LIFTED, MERGE_NOTE};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
-use crate::dialogs::export_forms::marks_and_bleeds_group;
+use crate::dialogs::export_forms::{has_spread_overrides, marks_and_bleeds_group};
 use crate::dialogs::find_forms::picker;
 use crate::flattener_choice;
 use crate::i18n::tr;
@@ -268,6 +268,8 @@ struct Facts {
     transparency: bool,
     /// The dialog edits a preset: nothing that belongs to one export shows.
     editor: bool,
+    /// A spread has a flattening of its own. A book's documents aren't looked into, so it may.
+    overrides: bool,
     /// The system can open a file.
     viewer: bool,
 }
@@ -290,6 +292,8 @@ impl Facts {
             locked: if merges { Some(tr(&lang, MERGE_NOTE).to_owned()) } else { range.and_then(Result::err) },
             editor: super::is_editor(d),
             transparency: book || super::is_editor(d) || flattener_choice::pages_have_transparency(app, ctx, &d.s("pages"), numbering),
+            // A preset may be used on a document that has some.
+            overrides: book || super::is_editor(d) || has_spread_overrides(app),
             viewer: app.services.open_path.is_some() && !super::is_editor(d),
         }
     }
@@ -790,10 +794,11 @@ impl Host<'_> {
     }
 
     fn advanced(&mut self, ui: &mut Ui) {
-        // No spread has settings of its own to ignore.
-        let reason = self.tr("No spread has its own flattener settings.");
-        self.flag(ui, "ignoreSpreadOverrides", "Ignore Spread Overrides", Some(&reason));
-        note(ui, &reason);
+        let reason = (!self.facts.overrides).then(|| self.tr("No spread has a flattening override."));
+        self.flag(ui, "ignoreSpreadOverrides", "Ignore Spread Overrides", reason.as_deref());
+        if let Some(reason) = reason {
+            note(ui, &reason);
+        }
     }
 }
 

@@ -132,6 +132,8 @@ pub struct JobInfo {
     pub error: Option<String>,
     /// The page (1-based position in the export) it failed on, when known.
     pub failed_page: Option<usize>,
+    /// That page as the document names it (`iv`, `6–7`), when the writer said so.
+    pub failed_page_name: Option<String>,
     /// The image or font at fault, when known.
     pub failed_item: Option<String>,
     pub hints: Vec<&'static str>,
@@ -195,7 +197,10 @@ impl Shared {
             End::Failed { error, failure } => {
                 let spec = super::command::by_id(info.format);
                 info.state = JobState::Failed;
-                info.failed_page = (failure.kind != ExportErrorKind::Write).then_some(failure.page).flatten();
+                if let Some((number, name)) = failure.page.filter(|_| failure.kind != ExportErrorKind::Write) {
+                    info.failed_page = Some(number);
+                    info.failed_page_name = Some(name).filter(|n| !n.is_empty());
+                }
                 info.hints = hints(failure.kind, spec.is_some_and(|f| f.is_pdf()), spec.is_some_and(|f| f.paged));
                 info.failed_item = failure.item;
                 info.error = Some(error);
@@ -213,7 +218,7 @@ enum End {
 
 struct Failure {
     kind: ExportErrorKind,
-    page: Option<usize>,
+    page: Option<(usize, String)>,
     item: Option<String>,
 }
 
@@ -303,8 +308,9 @@ struct Current {
     shared: Arc<Shared>,
     #[cfg(not(target_arch = "wasm32"))]
     files: Arc<Mutex<Files>>,
-    /// The last page given to [`step`].
-    page: Option<usize>,
+    /// The page the export is at, with its name. `None` before the first and after the last: what fails there is no
+    /// page's fault.
+    page: Option<(usize, String)>,
     blame: Option<(ExportErrorKind, Option<String>)>,
     #[cfg(not(target_arch = "wasm32"))]
     staged: Vec<crate::io::Staged>,
@@ -321,10 +327,17 @@ fn with_current<T>(f: impl FnOnce(&mut Current) -> T) -> Option<T> {
 /// Reports `step` and returns an error when the export has been cancelled: pass it on with `?`.
 /// Outside a job it does nothing.
 pub(crate) fn step(step: Step) -> Result<()> {
+    step_named(step, "")
+}
+
+/// [`step`] for a page the document names `name`: an export of some pages counts them from 1, which is not what the user
+/// calls them.
+pub(crate) fn step_named(step: Step, name: &str) -> Result<()> {
     let going = with_current(|c| {
-        if let Step::Page { number, .. } = step {
-            c.page = Some(number);
-        }
+        c.page = match step {
+            Step::Page { number, .. } => Some((number, name.to_owned())),
+            Step::Preparing | Step::Finishing => None,
+        };
         c.shared.clone()
     })
     .is_none_or(|shared| {
@@ -347,11 +360,12 @@ pub(crate) fn cancelled() -> bool {
 
 /// [`step`] for the PDF writer's progress callback; the writer asks [`cancelled`] itself.
 pub(crate) fn pdf_progress(p: designcraft_pdf::ExportProgress) {
-    let _ = step(match p.phase {
+    let at = match p.phase {
         "pages" if p.done < p.total => Step::Page { number: p.done + 1, of: p.total },
         "pages" | "finishing" => Step::Finishing,
         _ => Step::Preparing,
-    });
+    };
+    let _ = step_named(at, &p.page);
 }
 
 /// Notes why the export is about to fail, for the message the user gets: call it just before
@@ -528,7 +542,7 @@ fn end_job(shared: &Shared, files: &Mutex<Files>, end: End) {
 fn failed(error: String) -> End {
     let failure = with_current(|c| {
         let (kind, item) = c.blame.take().unwrap_or((ExportErrorKind::Other, None));
-        Failure { kind, item, page: c.page }
+        Failure { kind, item, page: c.page.take() }
     });
     End::Failed { error, failure: failure.unwrap_or(Failure { kind: ExportErrorKind::Other, page: None, item: None }) }
 }
@@ -669,6 +683,7 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
         warnings: Vec::new(),
         error: None,
         failed_page: None,
+        failed_page_name: None,
         failed_item: None,
         hints: Vec::new(),
         started_at: None,
@@ -702,7 +717,21 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
     Ok(json!({"job": id}))
 }
 
+/// One job, seen for as long as this is held, also after it was dismissed from the session.
+#[derive(Clone)]
+pub struct JobWatch(Arc<Shared>);
+
+impl JobWatch {
+    pub fn info(&self) -> JobInfo {
+        self.0.lock().clone()
+    }
+}
+
 impl Session {
+    pub fn watch_export(&self, id: u64) -> Option<JobWatch> {
+        self.export_jobs.find(id).cloned().map(JobWatch)
+    }
+
     /// Every background export the session remembers, oldest first.
     pub fn export_jobs(&self) -> Vec<JobInfo> {
         self.export_jobs.list.iter().map(|s| s.lock().clone()).collect()

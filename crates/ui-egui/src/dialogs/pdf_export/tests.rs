@@ -94,7 +94,7 @@ fn every_option() -> Dialog {
         },
         "spreads": true, "bleed": false, "tagged": false,
         "marks": {"crop": true, "bleed": false, "pageInfo": true, "weight": 0.5, "offset": 9.0},
-        "flatten": "medium",
+        "flatten": "medium", "ignoreSpreadOverrides": true,
         "view": "fitWidth", "pageLayout": "twoUp", "exportLayers": "visible", "fullScreen": true, "thumbnails": true, "fastWebView": true,
         "createLayers": true, "bookmarks": false, "hyperlinks": false, "guides": true, "includeNonPrinting": true, "includeHiddenSpreads": true,
         "fontSubsetPercent": 35.0,
@@ -483,6 +483,35 @@ fn a_version_without_encryption_removes_the_password_aloud() {
     assert_eq!(kit::draft(&h).s("compatibility"), "1.5");
     assert!(!model::protected(kit::draft(&h)));
     assert!(said.iter().any(|text| text.contains("Passwords were removed")), "{said:?}");
+}
+
+/// Ignore Spread Overrides is offered where a spread has a flattening of its own, and is sent and remembered as ticked.
+/// Elsewhere it is greyed, and what was remembered stays.
+#[test]
+fn spread_overrides_are_ignored_only_where_there_are_any() {
+    const IGNORE: &str = "Ignore Spread Overrides";
+    let (_dir, mut app, _) = app_with_folder();
+    app.ui.pdf_export.ignore_spread_overrides = true;
+    open_pdf_export(&mut app);
+    set(&mut app, "section", json!("advanced"));
+    let mut h = kit::harness(app);
+    assert!(kit::disabled(&h, CHECK, IGNORE, 0));
+    kit::click(&mut h, BUTTON, "Export", 0);
+    finish(h.state_mut());
+    let mut app = h.into_state();
+    assert!(app.ui.pdf_export.ignore_spread_overrides, "the stored value is kept");
+
+    app.ui.pdf_export.ignore_spread_overrides = false;
+    app.run("layout.spreadFlattening", json!({"spreads": [0], "mode": "none"})).unwrap();
+    open_pdf_export(&mut app);
+    set(&mut app, "section", json!("advanced"));
+    let mut h = kit::harness(app);
+    kit::click(&mut h, CHECK, IGNORE, 0);
+    assert!(model::modified(kit::draft(&h)), "it is a setting of the preset");
+    assert_eq!(pdf_export_params(kit::draft(&h))["ignoreSpreadOverrides"], true);
+    kit::click(&mut h, BUTTON, "Export", 0);
+    finish(h.state_mut());
+    assert!(h.state().ui.pdf_export.ignore_spread_overrides);
 }
 
 /// The Ink Manager opens over the dialog and gives it back.
@@ -907,7 +936,7 @@ fn a_saved_preset_is_the_same_file_from_the_dialog_as_by_name() {
         json!({"marks": true, "bleed": true}),
         json!({"marks": {"crop": true}, "standard": "x4", "compatibility": "1.5"}),
         json!({"compression": {"color": {"downsample": "bicubic", "ppi": 150}, "compressText": false}}),
-        json!({"flatten": 150, "tagged": true}),
+        json!({"flatten": 150, "tagged": true, "ignoreSpreadOverrides": true}),
         json!({"flatten": true, "output": {"conversion": "preserveNumbers", "profiles": "destination"}}),
         json!({"media": true, "bookmarksPanel": true, "pageLayout": "twoUp", "bookmarks": false}),
     ]
