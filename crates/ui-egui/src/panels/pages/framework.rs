@@ -1028,13 +1028,10 @@ fn spreads(
     let mut last_edge = None;
     let (width, gap) = (ui.available_width(), ui.spacing().item_spacing.y);
     let flow = flow(doc, range.clone(), (scale, p.th * 0.25), width, gap, p.opts.pages_vertical);
-    if flow.cells.is_empty() {
-        return None;
-    }
     let (_, area) = ui.allocate_space(vec2(width, flow.height));
     for cell in flow.cells {
         let (si, first) = (cell.si, cell.first);
-        let Some(sp) = doc.spreads.get(si) else { continue };
+        let sp = &doc.spreads[si];
         let shown = cell.rect.translate(area.min.to_vec2());
         // The spread's drops land anywhere in `row`.
         let row = cell.zone.translate(area.min.to_vec2());
@@ -1072,9 +1069,7 @@ fn spreads(
                 section_marker(app, ui, p, abs, pos2(at.center().x, shown.min.y + 4.0));
             }
         }
-        // Side by side, a label keeps to its own cell.
-        let (label_x, room) = if p.opts.pages_vertical { (spine_at, f32::INFINITY) } else { (shown.center().x, shown.width() - 4.0) };
-        spread_badge(app, ui, doc, p, (si, first), pos2(label_x, top + row_h + 11.0), room);
+        spread_badge(app, ui, doc, p, (si, first), pos2(area.min.x + cell.label_x, top + row_h + 11.0), cell.label_room);
         if !slots.is_empty() {
             slots.sort_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x));
             let rtl_spread = match (slots.first(), slots.last()) {

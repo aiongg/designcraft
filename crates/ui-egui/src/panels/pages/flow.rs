@@ -27,6 +27,9 @@ pub(super) struct Cell {
     /// The x of its spine, and the height of its tallest thumbnail.
     pub spine: f32,
     pub thumbs_h: f32,
+    /// The middle of its label, and how wide the label may be: side by side, it keeps to its cell.
+    pub label_x: f32,
+    pub label_room: f32,
 }
 
 pub(super) struct Flow {
@@ -65,7 +68,8 @@ pub(super) fn flow(doc: &Document, range: Range<usize>, (scale, least_h): (f32, 
         let h = HEAD_H + thumbs_h + LABEL_H;
         let rect = Rect::from_min_size(pos2(x, y), vec2(w, h));
         let spine = if vertical { width / 2.0 } else { x + (w - shown_w) / 2.0 + (sp.spine_x() - bounds.x0) as f32 * scale };
-        cells.push(Cell { si, first, rect, zone: rect, spine, thumbs_h });
+        let (label_x, label_room) = if vertical { (spine, f32::INFINITY) } else { (rect.center().x, w - 4.0) };
+        cells.push(Cell { si, first, rect, zone: rect, spine, thumbs_h, label_x, label_room });
         first += sp.pages.len();
         x += w;
         row_h = row_h.max(h);
