@@ -799,6 +799,11 @@ fn row_cap(row: &designcraft_doc::Row) -> f64 {
     }
 }
 
+/// The depth a cell's text can count on when it makes room for a kept rule: none in a row that gave the room up.
+fn depth_for_rules(depth: f64, room: bool) -> f64 {
+    if room { depth } else { f64::NEG_INFINITY }
+}
+
 /// The length and the depth of the text box of the cell at (`r`, `c`), whose content box is `w`
 /// wide, over rows as tall as `row_h` says: its width and height, or for text turned a quarter (90
 /// or 270) its height and width.
@@ -957,8 +962,7 @@ fn lay_table(
     let set_cell = |i: usize, host: &FrameSpec, row_h: &dyn Fn(usize) -> f64| -> CellLayout {
         let (r, c) = (i / nc, i % nc);
         let (len, depth) = text_box(table, (r, c), cell_w(r, c), row_h);
-        // (No `if` here: `lay_table` is at its complexity limit.)
-        let depth = Some(depth).filter(|_| room[r]).unwrap_or(f64::NEG_INFINITY);
+        let depth = depth_for_rules(depth, room[r]);
         compose_cell(doc, &table.cells[i], (len, depth), &cell_opts_of(i), host)
     };
     // Compose every owner cell, for the page side of the frame it is set in.

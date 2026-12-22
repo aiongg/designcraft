@@ -403,7 +403,7 @@ mod tests {
         app.run("place.load", json!({"files": [{"base64": text, "name": "a.txt"}, {"base64": text, "name": "b.txt"}]})).unwrap();
         let ctx = egui::Context::default();
         app.egui_ctx = Some(ctx.clone());
-        let mut press = |app: &mut crate::DesignApp, key: Option<Key>, modifiers: Modifiers| {
+        let press = |app: &mut crate::DesignApp, key: Option<Key>, modifiers: Modifiers| {
             let event = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),

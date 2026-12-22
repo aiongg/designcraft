@@ -3519,12 +3519,8 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
         let est_jump = cur.jump(f, base_leading, est_asc, est_tops);
         let floor = base_chars.size * 1.5;
         // The pass's lines keep the minimum from its first beside the drop cap (see `position_line`).
-        let est_rest = if f.outline.is_none() || beside_cap.is_some_and(|dc| line_no < dc.lines && col_first_line == 0) {
-            floor
-        } else {
-            let ind = pp.left_indent + pp.right_indent + if line_no == 0 { pp.first_line_indent } else { 0.0 };
-            rest_width(&glyphs[g0..], ind, floor)
-        };
+        let at_cap = beside_cap.is_some_and(|dc| line_no < dc.lines && col_first_line == 0);
+        let est_rest = if f.outline.is_none() || at_cap { floor } else { rest_width(&glyphs[g0..], indents_width(pp, line_no), floor) };
         let slots = estimate_slots(f, col, est_first, est_jump, base_leading, base_chars.size, est_band, &glyphs[g0..], est_rest, rtl, &carry);
         let breaks = choose_paragraph_breaks(BreakInput {
             text: &story.text,
@@ -6725,6 +6721,11 @@ fn free_slots(f: &FrameSpec, col: Rect, y0: f64, y1: f64, desc: f64, size: f64, 
         free.reverse();
     }
     free
+}
+
+/// The indents that narrow line `line_no` of a paragraph, together.
+fn indents_width(pp: &ParaProps, line_no: usize) -> f64 {
+    pp.left_indent + pp.right_indent + if line_no == 0 { pp.first_line_indent } else { 0.0 }
 }
 
 /// How wide a segment of a shaped frame's outline must be for the rest of a paragraph, `glyphs`
