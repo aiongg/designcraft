@@ -1,5 +1,5 @@
-use designcraft_doc::{AssetId, Content, Fill, Fitting, Graphic, Item, ItemId, StoryId};
-use designcraft_geom::{Affine, PathData, Point, Rect, SubPath, shapes};
+use designcraft_doc::{AssetId, Content, Fill, Fitting, Graphic, Item, ItemId, LayerId, StoryId};
+use designcraft_geom::{Affine, PathData, Point, Rect, SubPath, Vec2, shapes};
 use serde_json::{Value, json};
 
 use super::place::{overlaps, visible_extent};
@@ -1240,5 +1240,73 @@ fn a_page_rule_beside_an_objects_page_counts_the_same_on_either_side() {
         s.execute("layout.pageSize", &json!({"pages": [resized], "width": 700})).unwrap();
         let is = bounds(&s, id);
         assert!((is.x0 - was.x0).abs() < 1e-6 && (is.x1 - was.x1).abs() < 1e-6, "page {resized} resized: {was:?} became {is:?}");
+    }
+}
+
+/// The spread and the left edge of the document's page `index`.
+fn page_place(s: &Session, index: usize) -> (usize, f64) {
+    let d = &s.doc().unwrap().doc;
+    (d.page_loc(index).unwrap().0, d.page(index).unwrap().x)
+}
+
+/// Rule 21 on the page, on the pasteboard and in a gap, whether the pages change size, places or
+/// spreads, and whether the object is locked too.
+#[test]
+fn a_hidden_object_goes_exactly_as_far_as_its_page() {
+    // Each with its page, on a spread of 600 pt pages at 0 and 660.
+    let objects = [
+        (1, [-60.0, 100.0, -5.0, 160.0]),
+        (1, [100.0, -70.0, 200.0, -10.0]),
+        (1, [100.0, 100.0, 200.0, 200.0]),
+        (1, [605.0, 300.0, 622.0, 360.0]),
+        (2, [638.0, 300.0, 655.0, 360.0]),
+        (2, [700.0, 100.0, 800.0, 200.0]),
+        (2, [1265.0, 100.0, 1300.0, 160.0]),
+    ];
+    let changes = [
+        ("layout.documentSetup", json!({"binding": "rightToLeft", "width": 450, "adjustLayout": true})),
+        ("layout.documentSetup", json!({"binding": "rightToLeft", "width": 900, "adjustLayout": true})),
+        ("layout.documentSetup", json!({"facingPages": false, "width": 450, "adjustLayout": true})),
+        ("layout.documentSetup", json!({"width": 900, "adjustLayout": true})),
+        ("layout.adjust", json!({"width": 450})),
+        ("layout.pageSize", json!({"pages": [2], "width": 450, "adjustLayout": true})),
+        ("layout.pageSize", json!({"pages": [2, 3], "width": 750, "adjustLayout": true})),
+    ];
+    for case in 0..8 {
+        let (by_layer, locked, ignore_locks) = (case & 1 != 0, case & 2 != 0, case & 4 != 0);
+        let mut s = spread_of_two(json!(36));
+        s.edit(|d, _| {
+            std::sync::Arc::make_mut(&mut d.spreads[1]).pages[1].move_to(660.0);
+            Ok(())
+        })
+        .unwrap();
+        let ids = objects.map(|(_, rect)| frame_on(&mut s, 1, rect));
+        let layer = LayerId(s.execute("layer.new", &json!({"name": "Notes"})).unwrap()["id"].as_u64().unwrap());
+        for id in ids {
+            change(&mut s, id, |it| {
+                it.locked = locked;
+                if by_layer { it.layer = layer } else { it.hidden = true }
+            });
+        }
+        s.execute("layer.set", &json!({"id": layer.0, "visible": false})).unwrap();
+        s.execute("layout.adjustment", &json!({"ignoreLocks": ignore_locks})).unwrap();
+        for (cmd, params) in &changes {
+            let was = objects.map(|(page, _)| page_place(&s, page).1);
+            let from = ids.map(|id| bounds(&s, id));
+            s.execute(cmd, params).unwrap();
+            assert_ne!(page_place(&s, 2).1, 660.0, "{cmd} {params} leaves the page where it was");
+            for (k, id) in ids.into_iter().enumerate() {
+                let (spread, x) = page_place(&s, objects[k].0);
+                let on = s.doc().unwrap().doc.spreads.iter().position(|sp| sp.items.iter().any(|it| it.id == id));
+                let (want, got) = (from[k] + Vec2::new(x - was[k], 0.0), bounds(&s, id));
+                assert!(
+                    on == Some(spread)
+                        && (got.x0 - want.x0).abs() + (got.x1 - want.x1).abs() + (got.y0 - want.y0).abs() + (got.y1 - want.y1).abs() < 1e-6,
+                    "{cmd} {params}, by layer {by_layer}, locked {locked}, locks ignored {ignore_locks}: object {k} went from {:?} to {got:?} on spread {on:?}, its page took it to {want:?} on {spread}",
+                    from[k]
+                );
+            }
+            undo(&mut s);
+        }
     }
 }

@@ -190,7 +190,8 @@ impl LayoutSnapshot {
         !self.ruled.contains(&page) && self.pages.iter().any(|p| p.id == page)
     }
 
-    /// Whether `id` is on the pasteboard beside a page this adjusts, where a resize leaves it.
+    /// Whether `id` is on the pasteboard beside a page this adjusts. A resize leaves it where it is;
+    /// [`adjust_layout`] then takes a hidden one along with its page.
     pub fn leaves_on_pasteboard(&self, id: ItemId) -> bool {
         self.items.get(&id).is_some_and(|p| p.pasteboard && !self.ruled.contains(&p.page))
     }
@@ -259,8 +260,18 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
         let Some(sp) = d.spread(r) else { continue };
         let mut moves = Vec::new();
         for (i, it) in sp.items.iter().enumerate() {
-            let Some(placed) = before.items.get(&it.id).filter(|p| !p.pasteboard) else { continue };
+            let Some(placed) = before.items.get(&it.id) else { continue };
             let Some(page) = pages.get(&placed.page) else { continue };
+            let carried = it.xf.translation() - placed.at;
+            let follow = Affine::translate(page.shift() - carried);
+            if placed.pasteboard {
+                // A hidden one goes with its page like any hidden object; `clear_pasteboard` sees to
+                // the others.
+                if page.adjusted && held.hides(it) {
+                    moves.push((i, follow, follow));
+                }
+                continue;
+            }
             if opts.adjust_font_size {
                 let scale = if page.adjusted { opts.font_basis.scale(page.old, page.new) } else { 1.0 };
                 super::margins::collect_story_frames(it, &held, scale, &mut frames);
@@ -268,8 +279,6 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             if !page.adjusted {
                 continue;
             }
-            let carried = it.xf.translation() - placed.at;
-            let follow = Affine::translate(page.shift() - carried);
             let from = it.bounds() - carried;
             let neighbours = spreads.get(&page.old.spread).map(Vec::as_slice).unwrap_or_default();
             let edges = [(from.x0, Side::Low), (from.x1, Side::High)].map(|(x, side)| page_under(x, side, page, neighbours, &pages));
@@ -456,7 +465,7 @@ fn near<'a>(page: &'a PageChange<'_>, guides: &'a GuideLines) -> (Near<'a>, Near
 }
 
 /// Move the pasteboard objects a page or its bleed has reached off it, by the shortest way. A
-/// locked one goes too; a hidden one stays.
+/// locked one goes too; a hidden one is left where its page took it.
 fn clear_pasteboard(d: &mut Document, before: &LayoutSnapshot, pages: &Pages<'_>, held: &Held, report: &mut Adjusted) {
     let mut areas: HashMap<SpreadRef, (bool, Vec<Rect>)> = HashMap::new();
     for p in margin_boxes(d) {
