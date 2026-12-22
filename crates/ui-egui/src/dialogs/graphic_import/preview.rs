@@ -166,6 +166,11 @@ impl Preview {
         }
     }
 
+    /// The file it shows.
+    pub(super) fn source(&self) -> Option<&Source> {
+        self.source.as_ref()
+    }
+
     /// Asks for `request` unless it was asked for last.
     fn ask(&mut self, ctx: &egui::Context, request: Request) {
         if self.asked.as_ref() == Some(&request) {

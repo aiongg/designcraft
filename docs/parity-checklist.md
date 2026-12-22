@@ -48,7 +48,7 @@ bound.
 
 Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print).
 
-**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 0 yes, 2 no (window 2, os 0, engine-gap 0), 3 partial, 275 unknown.** The rows name no command ids yet, so none can be `yes`. A row may add a fifth `Headless` cell, `no (<reach>)` or `partial (<reach>)` with a reach of `window`, `os` or `engine-gap`; a row without one is `unknown`.
+**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 0 yes, 2 no (window 2, os 0, engine-gap 0), 5 partial, 273 unknown.** The rows name no command ids yet, so none can be `yes`. A row may add a fifth `Headless` cell, `no (<reach>)` or `partial (<reach>)` with a reach of `window`, `os` or `engine-gap`; a row without one is `unknown`.
 
 ## Rows
 
@@ -186,14 +186,14 @@ Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print)
 | Placing & links | Place into frame / by click or drag | P0 | D |
 | Placing & links | Raster formats | P0 | D |
 | Placing & links | Vector/page formats (PDF/AI/SVG/EPS place) | P0 | P |
-| Placing & links | Placing INDD/IDML pages | P2 | P |
+| Placing & links | Placing INDD/IDML pages | P2 | P | partial (window) |
 | Placing & links | Text import (TXT/DOCX/RTF) | P0 | D |
 | Placing & links | Links panel | P0 | D | partial (window) |
 | Placing & links | Effective/actual PPI | P0 | D |
 | Placing & links | Relink to folder / extension | P1 | D |
 | Placing & links | Copy Links To / Package | P1 | D |
 | Placing & links | Captions | P2 | D |
-| Placing & links | Image import options | P1 | D |
+| Placing & links | Image import options | P1 | D | partial (window) |
 | Placing & links | Linked text/stories | P2 | D |
 | Placing & links | Display performance | P0 | D |
 | Placing & links | Video/audio | P2 | P |
