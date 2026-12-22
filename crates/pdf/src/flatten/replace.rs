@@ -198,6 +198,25 @@ fn shows_layers(doc: &Document, page: &Dict) -> bool {
     page.get(b"Resources").is_some_and(|r| any_dict(doc, r, &mut |d| matches!(d.name(b"Type"), Some(b"OCG" | b"OCMD"))))
 }
 
+/// The names of the layers the contents of page `page` (from 0) use.
+pub(super) fn layer_names(doc: &Document, page: usize) -> Result<Vec<String>, String> {
+    let page = *pages(doc)?.get(page).ok_or("the page is missing")?;
+    let page = doc.dict(&Object::Ref(page)).ok_or("the page couldn't be read")?;
+    let mut names = Vec::new();
+    if let Some(resources) = page.get(b"Resources") {
+        any_dict(doc, resources, &mut |d| {
+            if d.name(b"Type") == Some(b"OCG") {
+                names.extend(d.get(b"Name").and_then(|n| match &*doc.resolve(n) {
+                    Object::String(name) => Some(name.to_text()),
+                    _ => None,
+                }));
+            }
+            false
+        });
+    }
+    Ok(names)
+}
+
 /// Removes what the structure tree says about the contents of `pages`, which are gone: marked
 /// content references and the pages' entries in the parent tree. References to annotations stay,
 /// and so do the elements, with their alternate text.

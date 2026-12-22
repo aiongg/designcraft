@@ -292,12 +292,22 @@ pub(crate) fn flatten_pages(
         warnings.push(format!("transparency flattened: the text and graphics of page(s) {} are no longer tagged", names(&replaced.untagged)));
     }
     if !replaced.layered.is_empty() {
-        warnings.push(format!(
-            "transparency flattened: page(s) {} show their layers as they are when the file opens, and no longer switch with them",
-            names(&replaced.layered)
-        ));
+        warnings.push(layers_warning(&names(&replaced.layered), true));
     }
     Ok((replaced.bytes, done))
+}
+
+/// The warning that flattening took what `pages` show, or with `whole` false only their flattened
+/// areas, off the file's layers.
+pub fn layers_warning(pages: &str, whole: bool) -> String {
+    let areas = if whole { "" } else { "the flattened areas of " };
+    format!("transparency flattened: {areas}page(s) {pages} show their layers as they are when the file opens, and no longer switch with them")
+}
+
+/// The names of the layers the contents of page `page` (from 0) of `pdf` are on; none for a page
+/// that can't be read.
+pub fn page_layers(pdf: Vec<u8>, page: usize) -> Vec<String> {
+    replace::open(pdf).and_then(|doc| replace::layer_names(&doc, page)).unwrap_or_default()
 }
 
 /// PDF/X-1a's flattening of every page of `pdf`: page `i` with `settings[i]`, else at `opts`'

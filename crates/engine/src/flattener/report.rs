@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use designcraft_color::SwatchValue;
 use designcraft_compose::Cache;
-use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, SpreadRef, Story};
+use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, LayerId, SpreadRef, Story};
 use designcraft_geom::{Rect, Vec2};
 use designcraft_pdf::{PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
 use serde_json::{Value, json};
@@ -517,6 +517,12 @@ pub(super) fn drawn(doc: &Document, si: usize) -> Vec<Drawn<'_>> {
     // `layers` lists the front one first; the sort keeps the order within a layer.
     all.sort_by_key(|s| std::cmp::Reverse(doc.layers.iter().position(|l| l.id == s.item.layer)));
     all
+}
+
+/// Whether spread `si` draws anything within `area` that isn't on `layer`, apart from the objects
+/// `above`.
+pub(crate) fn draws_off_layer(doc: &Document, si: usize, area: Rect, layer: LayerId, above: &[ItemId]) -> bool {
+    drawn(doc, si).iter().any(|s| s.item.layer != layer && !above.contains(&s.item.id) && s.rect.intersect(area).area() > 0.0)
 }
 
 /// Whether `f` holds for `it` or an object drawn inside it.

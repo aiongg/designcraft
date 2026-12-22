@@ -99,6 +99,11 @@ pub fn sheet_areas(doc: &Document, opts: &PdfOptions) -> Vec<(usize, Rect)> {
     sheets(doc, opts).map(|v| v.iter().map(|s| (s.spread, s.media)).collect()).unwrap_or_default()
 }
 
+/// What messages call each exported PDF page (in page order).
+pub fn sheet_labels(doc: &Document, opts: &PdfOptions) -> Vec<String> {
+    sheets(doc, opts).map(|v| v.into_iter().map(|s| s.label).collect()).unwrap_or_default()
+}
+
 fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
