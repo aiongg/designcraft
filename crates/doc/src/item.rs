@@ -157,6 +157,12 @@ pub struct Item {
     /// Unassigned clears it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub graphic_type: bool,
+    /// Linked content: the object this one copies, in this document or another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_link: Option<Box<crate::ContentLink>>,
+    /// File › Place of a page of a layout document: the file and page these objects came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placed_page: Option<Box<crate::PlacedPage>>,
 }
 
 fn identity() -> Affine {
@@ -216,6 +222,8 @@ impl Item {
             knockout: false,
             flex: None,
             graphic_type: false,
+            content_link: None,
+            placed_page: None,
         }
     }
 

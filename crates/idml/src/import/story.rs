@@ -114,6 +114,7 @@ impl<'r> Importer<'r> {
             objects: objects.into_iter().map(Arc::new).collect(),
             editorial: Vec::new(),
             link: None,
+            content_link: None,
             file_link: None,
         };
         st.fix_points();

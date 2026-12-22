@@ -195,6 +195,10 @@ pub struct Story {
     /// Place and Link: the parent story this one copies, and the parent's revision when copied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<(StoryId, u64)>,
+    /// Linked content: the story this one copies, in this document or another. For one in this
+    /// document [`Story::link`] says the same, for builds that know only that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_link: Option<Box<crate::ContentLink>>,
     /// File › Place with Create Links: the text file the story was placed from (Links panel).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_link: Option<TextFileLink>,
@@ -415,6 +419,7 @@ impl Story {
             objects: Vec::new(),
             editorial: Vec::new(),
             link: None,
+            content_link: None,
             file_link: None,
         }
     }

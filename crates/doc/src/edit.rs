@@ -434,7 +434,13 @@ impl Document {
         let stale_rev = self.story(to).map_or(0, |st| st.rev.wrapping_sub(1));
         for st in self.stories.values_mut() {
             if st.link.is_some_and(|(parent, _)| parent == from) {
-                Arc::make_mut(st).link = Some((to, stale_rev));
+                let st = Arc::make_mut(st);
+                st.link = Some((to, stale_rev));
+                // Content linked to it from this document follows in step, out of date as well.
+                if let Some(link) = st.content_link.as_mut().filter(|l| l.parent.doc.is_none()) {
+                    link.parent.object = crate::LinkedObject::Story(to);
+                    link.parent_stamp.clear();
+                }
             }
         }
         for link in &mut self.hyperlinks {
@@ -468,11 +474,11 @@ impl Document {
         let first = fs.and_then(|id| self.story(id));
         let second = ts.and_then(|id| self.story(id));
         let incompatible = if keep_to {
-            first.is_some_and(|st| st.link.is_some()) || second.is_some_and(|st| st.link.is_some_and(|(parent, _)| Some(parent) == fs))
+            first.is_some_and(crate::Story::is_linked) || second.is_some_and(|st| st.link.is_some_and(|(parent, _)| Some(parent) == fs))
         } else {
-            second.is_some_and(|st| st.link.is_some())
+            second.is_some_and(crate::Story::is_linked)
                 || first.is_some_and(|st| {
-                    st.link.is_some()
+                    st.is_linked()
                         && second.is_some_and(|incoming| !incoming.text.is_empty() || st.link.is_some_and(|(parent, _)| parent == incoming.id))
                 })
         };
