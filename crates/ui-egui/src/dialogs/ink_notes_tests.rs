@@ -41,12 +41,16 @@ const NOTE: &str = "1 object combines transparency with spot colors";
 fn export_pdf_notes_follow_the_settings_and_the_document() {
     let (mut app, id) = app("Brand Gold");
     crate::dialogs::open_pdf_export(&mut app);
-    let mut h = kit::harness_sized(app, egui::vec2(1000.0, 2400.0));
+    let set = |app: &mut DesignApp, key: &str, value: &str| {
+        app.ui.dialog.as_mut().unwrap().fields.insert(key.into(), json!(value));
+    };
+    set(&mut app, "section", "output");
+    let mut h = kit::harness(app);
     assert!(says(&h, NOTE));
     assert!(kit::disabled(&h, CHECK, SIMULATE, 0) && says(&h, "sRGB destination"), "ruled out, with the reason");
 
-    kit::pick(&mut h, "Color Conversion:", "Convert to Destination");
-    kit::pick(&mut h, "Destination:", SRGB);
+    set(h.state_mut(), "colorConversion", "destination");
+    set(h.state_mut(), "destination", SRGB);
     kit::steps(&mut h, 3);
     assert!(!says(&h, NOTE), "every spot is converted");
     kit::click(&mut h, CHECK, SIMULATE, 0);
@@ -54,7 +58,7 @@ fn export_pdf_notes_follow_the_settings_and_the_document() {
     assert!(says(&h, "Pages are written as pictures") && says(&h, "Brand Gold"), "it names the spots that print as process");
     let sent = |h: &Harness<'_, DesignApp>| crate::dialogs::pdf_export::model::pdf_export_params(kit::draft(h))["simulateOverprint"] == true;
     assert!(sent(&h));
-    kit::pick(&mut h, "Color Conversion:", "No Color Conversion");
+    set(h.state_mut(), "colorConversion", "none");
     kit::steps(&mut h, 3);
     assert!(kit::disabled(&h, CHECK, SIMULATE, 0) && !sent(&h) && says(&h, NOTE), "the spots are back");
 

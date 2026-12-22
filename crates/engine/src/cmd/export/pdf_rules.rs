@@ -1,9 +1,10 @@
 //! Which Export PDF options a standard, a PDF version or another option rules out: one table for
 //! what `file.exportPdf` refuses, what the dialog disables and what `file.pdfOptions` lists.
 
-use designcraft_pdf::{ColorConversion, Compatibility, ProfilePolicy, Standard};
+use designcraft_pdf::{ColorConversion, Compatibility, OutputSettings, ProfilePolicy, Standard};
 
 use super::pdf_options::{flag, text};
+use super::simulate_overprint::overprint_ruled_out;
 use super::{Result, Value, bad, json, str_param};
 
 /// The choices the rules depend on.
@@ -13,6 +14,13 @@ pub struct PdfState {
     pub version: Compatibility,
     pub conversion: ColorConversion,
     pub tagged: bool,
+    /// The output is in sRGB ([`srgb_output`]).
+    pub srgb: bool,
+}
+
+/// Whether `conversion` into `destination` writes every colour in sRGB.
+pub fn srgb_output(conversion: ColorConversion, destination: &str) -> bool {
+    designcraft_pdf::srgb_destination(&OutputSettings { conversion, destination: destination.trim().to_owned(), ..Default::default() })
 }
 
 /// An option, or one value of it, that a [`PdfState`] rules out.
@@ -40,7 +48,8 @@ pub(super) fn state(id: &str, p: &Value) -> Result<PdfState> {
         Some(c) => conversion_of(id, "output.conversion", c)?,
         None => ColorConversion::None,
     };
-    Ok(PdfState { standard, version, conversion, tagged: flag(id, p, "tagged", false)? })
+    let destination = p.get("output").and_then(|o| str_param(o, "destination")).unwrap_or_default();
+    Ok(PdfState { standard, version, conversion, tagged: flag(id, p, "tagged", false)?, srgb: srgb_output(conversion, destination) })
 }
 
 /// The `standard` of `p`.
@@ -126,12 +135,9 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
             rule(key, None, "Output intent applies to PDF/X files.".into(), None);
         }
     }
-    rule(
-        "simulateOverprint",
-        None,
-        "Simulate Overprint isn't available yet.".into(),
-        Some("`simulateOverprint` isn't available yet: leave it out or give false".into()),
-    );
+    if let Some(why) = overprint_ruled_out(s.standard, s.srgb) {
+        rule("simulateOverprint", None, why.reason.into(), Some(why.refusal.into()));
+    }
     out
 }
 
@@ -194,7 +200,8 @@ pub(super) fn options_value(p: &Value) -> Result<Value> {
         None => ColorConversion::None,
     };
     let tagged = flag(ID, p, "tagged", false)?;
-    let rules: Vec<Value> = unavailable(&PdfState { standard, version, conversion, tagged })
+    let srgb = srgb_output(conversion, text(ID, p, "destination")?.unwrap_or_default());
+    let rules: Vec<Value> = unavailable(&PdfState { standard, version, conversion, tagged, srgb })
         .into_iter()
         .map(|r| json!({"key": r.key, "value": r.value, "reason": r.reason, "refused": r.refusal.is_some()}))
         .collect();

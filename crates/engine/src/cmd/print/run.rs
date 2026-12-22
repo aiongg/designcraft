@@ -147,7 +147,7 @@ pub(super) fn print_within(
     let inks = separation.inks("file.print", &ink_doc)?;
     let destination = colors.plates_into(d);
     let budget = &RasterBudget::new(limit);
-    let maker = PlateMaker { doc: &ink_doc, settings: &separation, inks: &inks, destination, budget };
+    let maker = PlateMaker { doc: &ink_doc, settings: &separation, inks: &inks, destination, budget, stop: &|| false };
     let mut pictures = Pictures {
         doc: d,
         maker,

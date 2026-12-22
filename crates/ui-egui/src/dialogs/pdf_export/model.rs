@@ -11,7 +11,7 @@ use craft_pdf::settings::{
     Standard,
 };
 use designcraft_doc::{FlattenerSettings, OutputParams};
-use designcraft_engine::cmd::{PdfState, Unavailable, pdf_unavailable};
+use designcraft_engine::cmd::{PdfState, Unavailable, pdf_unavailable, srgb_output};
 use designcraft_engine::separations::Standard as EngineStandard;
 use serde_json::{Map, Value, json};
 
@@ -35,7 +35,7 @@ pub(in crate::dialogs) const PDF_IMAGE_CLASSES: [(&str, &str); 3] =
     [("color", "Color Images"), ("gray", "Grayscale Images"), ("mono", "Monochrome Images")];
 
 /// The settings with a row of this app's own that a preset fills: the field, the section of its row and its label.
-pub(super) const HOST_KEYS: [(&str, &str, &str); 37] = [
+pub(super) const HOST_KEYS: [(&str, &str, &str); 38] = [
     ("standard", "general", "Standard"),
     ("compatibility", "general", "Compatibility"),
     ("spreads", "general", "Spreads"),
@@ -70,6 +70,7 @@ pub(super) const HOST_KEYS: [(&str, &str, &str); 37] = [
     ("marksWeight", "marks", "Weight:"),
     ("marksOffset", "marks", "Offset:"),
     ("destination", "output", "Destination"),
+    ("simulateOverprint", "output", "Simulate Overprint"),
     ("profiles", "output", "Profile Inclusion Policy"),
     ("flatten", "advanced", "Transparency Flattener"),
     ("ignoreSpreadOverrides", "advanced", "Ignore Spread Overrides"),
@@ -113,6 +114,7 @@ pub(in crate::dialogs) fn defaults() -> Value {
         ("cropToFrames", json!(false)),
         ("colorConversion", json!("none")),
         ("destination", json!("")),
+        ("simulateOverprint", json!(false)),
         ("profiles", json!("")),
         ("outputIntent", json!("")),
         ("outputCondition", json!("")),
@@ -178,11 +180,13 @@ fn version(d: &Dialog) -> Compatibility {
 
 /// What the engine's rules depend on.
 fn state(d: &Dialog) -> PdfState {
+    let conversion = ColorConversion::from_id(&d.s("colorConversion")).unwrap_or_default();
     PdfState {
         standard: EngineStandard::parse(&d.s("standard")).unwrap_or_default(),
         version: version(d),
-        conversion: ColorConversion::from_id(&d.s("colorConversion")).unwrap_or_default(),
+        conversion,
         tagged: d.b("tagged"),
+        srgb: srgb_output(conversion, &d.s("destination")),
     }
 }
 
@@ -554,7 +558,7 @@ pub(super) fn asked_params(d: &Dialog) -> Value {
 }
 
 /// The on/off options of `file.exportPdf` whose key and field have one name, each with its default.
-const FLAGS: [(&str, bool); 10] = [
+const FLAGS: [(&str, bool); 11] = [
     ("fullScreen", false),
     ("thumbnails", false),
     ("fastWebView", false),
@@ -565,6 +569,7 @@ const FLAGS: [(&str, bool); 10] = [
     ("includeNonPrinting", false),
     ("includeHiddenSpreads", false),
     ("ignoreSpreadOverrides", false),
+    ("simulateOverprint", false),
 ];
 
 /// Takes the option at the dotted `key` out of `params`, and the object it was in when it was its last.

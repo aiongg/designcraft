@@ -41,6 +41,13 @@ impl PdfOptions {
     }
 }
 
+/// `pdf`, a PDF 1.7 file that uses nothing newer than `version`, such as one of page pictures, marked as that version in
+/// its header; `None` when its header isn't PDF 1.7.
+pub fn mark_version(pdf: &[u8], version: Compatibility) -> Option<Vec<u8>> {
+    let header = |id: &str| format!("%PDF-{id}").into_bytes();
+    crate::export::relabel_pdf_header(pdf, &header(Compatibility::Pdf17.id()), &header(version.id()))
+}
+
 /// `pdf`, a file without transparency written with the PDF 1.4 settings, marked as PDF 1.3 in its
 /// header and XMP metadata; `None` when its header isn't PDF 1.4.
 pub fn mark_pdf13(pdf: &[u8]) -> Option<Vec<u8>> {

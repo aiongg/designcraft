@@ -82,6 +82,8 @@ pub(crate) struct PlateMaker<'a> {
     pub(crate) destination: Option<(&'a str, bool)>,
     /// What the pages' compressed data counts towards.
     pub(crate) budget: &'a RasterBudget,
+    /// Asked before each band: whether to give up. The error then says only that the pages were stopped.
+    pub(crate) stop: &'a dyn Fn() -> bool,
 }
 
 impl PlateMaker<'_> {
@@ -100,7 +102,7 @@ impl PlateMaker<'_> {
             // order, before `finish`.
             let mut sunk = Ok(());
             craft_prepress::plates_in_bands(pdf, index, self.settings.dpi as f32, &options, |band| {
-                sunk = sink.band(&band);
+                sunk = if (self.stop)() { Err("stopped".to_owned()) } else { sink.band(&band) };
                 if sunk.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
             })
             .map_err(|e| format!("page {name} can't be separated: {e}"))?;

@@ -391,7 +391,7 @@ pub(super) fn finish(d: &Document, cache: &designcraft_compose::Cache, opts: &Pd
 }
 
 /// `d` with the layers hidden that start hidden in the PDF.
-fn as_opened<'a>(d: &'a Document, opts: &PdfOptions) -> Cow<'a, Document> {
+pub(super) fn as_opened<'a>(d: &'a Document, opts: &PdfOptions) -> Cow<'a, Document> {
     let hidden: Vec<_> = opts.layers.iter().flat_map(|groups| groups.iter()).filter(|g| !g.visible).map(|g| g.layer).collect();
     let mut out = Cow::Borrowed(d);
     if !hidden.is_empty() {

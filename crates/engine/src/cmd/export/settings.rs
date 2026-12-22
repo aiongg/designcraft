@@ -11,7 +11,7 @@ use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::{Document, OutputKind, OutputParams};
 use serde_json::{Map, Value};
 
-use super::pdf::{check_export_options, check_pdf_options, exported_part, without_nulls};
+use super::pdf::{PRINTS_OTHERWISE, check_export_options, check_pdf_options, exported_part, without_nulls};
 use super::presets::{DESCRIPTION, built_in_settings, find, not_available, preset_names, unknown_preset};
 use super::{EngineError, Result, Session, bad};
 use crate::cmd::book::unmergeable;
@@ -460,7 +460,7 @@ fn resolve(
 fn preset_settings(s: &Session, id: &str, kind: OutputKind, name: &str) -> Result<(PresetUse, Map<String, Value>)> {
     if kind == OutputKind::Print {
         let mut settings = built_in_settings(name).ok_or_else(|| bad(id, format!("unknown PDF preset `{name}` (one of {})", preset_names())))?;
-        settings.0.retain(|k, _| !super::pdf_options::NOT_PRINTED.contains(&k.as_str()));
+        settings.0.retain(|k, _| !super::pdf_options::NOT_PRINTED.contains(&k.as_str()) && !PRINTS_OTHERWISE.contains(&k.as_str()));
         return Ok((PresetUse { name: name.to_owned(), source: Source::BuiltIn, ignored: Vec::new(), unmerged: Vec::new() }, settings.0));
     }
     let (name, source, mut settings) = find(s, name).ok_or_else(|| bad(id, unknown_preset(s, name)))?;

@@ -24,13 +24,12 @@ pub(crate) use export::jobs as export_jobs;
 pub use export::jobs::{Step as ExportStep, gate as export_gate};
 pub use export::{
     DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, DEFAULT_PRESET as DEFAULT_PDF_PRESET, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE,
-    OverprintRuledOut, Unknown as UnknownOutputSetting, check_export_pdf, check_pdf_preset, find_pdf_preset,
-    from_params as output_settings_from_params, image_export_parts, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets,
-    print_stored_keys, simulate_overprint_ruled_out, unusable_pdf_settings,
+    Unknown as UnknownOutputSetting, check_export_pdf, check_pdf_preset, find_pdf_preset, from_params as output_settings_from_params,
+    image_export_parts, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets, print_stored_keys, unusable_pdf_settings,
 };
 pub use export::{ExportCheck, ExportCheckEnd};
 pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints, valid_file_name};
-pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable};
+pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable, srgb_output};
 pub(crate) use export::{drawn_as_effects_image, effects_reach, pdf_to_analyze, print_pdf};
 pub mod export_batch;
 pub mod eyedropper;

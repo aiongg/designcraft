@@ -101,7 +101,7 @@ pub use profiles::{ProfilePolicy, check_profiles};
 pub use scope::{ExportScope, LayerSet, PrintedGuides};
 pub use text_black::text_as_black;
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
-pub use version::mark_pdf13;
+pub use version::{mark_pdf13, mark_version};
 
 /// What keeps `pdf` from meeting `standard`, by this crate's checkers. None for PDF/A, which is written only when it is
 /// met, and without a standard.

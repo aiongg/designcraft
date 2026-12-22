@@ -28,7 +28,7 @@ use craft_ui_widgets::text::TextField;
 use designcraft_color::cms;
 use designcraft_doc::PdfExportOutput;
 use designcraft_doc::page_range::PageNumbering;
-use designcraft_engine::cmd::{DEFAULT_PDF_PRESET, PdfState, Unavailable, pdf_unavailable};
+use designcraft_engine::cmd::{DEFAULT_PDF_PRESET, PdfState, Unavailable, pdf_unavailable, srgb_output};
 use designcraft_engine::presets::{PresetKind, Source};
 use egui::Ui;
 use serde_json::{Value, json};
@@ -39,9 +39,9 @@ use super::model::{self, MERGE_OFF, PASSWORD_SWITCHES, PDF_IMAGE_CLASSES};
 use super::presets as dialog_presets;
 use super::{FLATTEN_NOTE, ID, KEEP, MERGE_LIFTED, MERGE_NOTE};
 use crate::DesignApp;
-use crate::dialogs::Dialog;
 use crate::dialogs::export_forms::{has_spread_overrides, marks_and_bleeds_group};
 use crate::dialogs::find_forms::picker;
+use crate::dialogs::{Dialog, ink_notes};
 use crate::flattener_choice;
 use crate::i18n::tr;
 
@@ -274,6 +274,10 @@ struct Facts {
     editor: bool,
     /// What the flattener chosen means for these pages.
     flattener_note: Option<String>,
+    /// What Simulate Overprint does while it is on.
+    simulated: [String; 2],
+    /// The note about transparency over spot colors, while Output shows; none for a book and in the preset editor.
+    spot_transparency: Option<String>,
     /// A spread has a flattening of its own. A book's documents aren't looked into, so it may.
     overrides: bool,
     /// The system can open a file.
@@ -306,6 +310,10 @@ impl Facts {
             locked: if merges { Some(tr(&lang, MERGE_NOTE).to_owned()) } else { range.and_then(Result::err) },
             editor: super::is_editor(d),
             flattener_note: (d.s("section") == "advanced").then(|| flattener_note(app, ctx, d, numbering)).flatten(),
+            simulated: ink_notes::simulate_notes(app, !book && !super::is_editor(d)),
+            spot_transparency: (d.s("section") == "output" && !book && !super::is_editor(d))
+                .then(|| ink_notes::spot_transparency_note(app, ctx, &super::job_params(app, d)))
+                .flatten(),
             // A preset may be used on a document that has some.
             overrides: book || super::is_editor(d) || has_spread_overrides(app),
             viewer: app.services.open_path.is_some() && !super::is_editor(d),
@@ -408,6 +416,7 @@ impl Host<'_> {
             version: settings.compatibility,
             conversion: settings.output.conversion,
             tagged: self.d.b("tagged"),
+            srgb: srgb_output(settings.output.conversion, &self.d.s("destination")),
         })
     }
 
@@ -598,8 +607,13 @@ impl Host<'_> {
     fn simulate_overprint(&mut self, ui: &mut Ui, settings: &PdfSettings) {
         let reason = self.ruled_out("simulateOverprint", settings);
         self.flag(ui, "simulateOverprint", "Simulate Overprint", reason.as_deref());
-        if let Some(reason) = reason {
-            note(ui, &reason);
+        match reason {
+            Some(reason) => note(ui, &reason),
+            None if self.d.b("simulateOverprint") => self.facts.simulated.iter().for_each(|text| note(ui, text)),
+            None => {}
+        }
+        if let Some(text) = &self.facts.spot_transparency {
+            note(ui, text);
         }
     }
 

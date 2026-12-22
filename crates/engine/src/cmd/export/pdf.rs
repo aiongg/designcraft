@@ -225,7 +225,7 @@ fn job_document<'a>(doc: &'a designcraft_doc::Document, id: &str, p: &Value) -> 
 
 /// Keys that `file.print` and `file.printBooklet` give a meaning of their own, not the one of
 /// `file.exportPdf`: which guides, how many pages on a sheet, and how a composite shows overprint.
-const PRINTS_OTHERWISE: [&str; 3] = ["guides", "thumbnails", "simulateOverprint"];
+pub(super) const PRINTS_OTHERWISE: [&str; 3] = ["guides", "thumbnails", "simulateOverprint"];
 
 /// Whether command `id` prints the PDF rather than writes it to a file.
 fn prints(id: &str) -> bool {
@@ -746,7 +746,7 @@ fn flattener_report(
 }
 
 /// The error of a cancelled export, once `should_cancel` says so.
-fn stop_if(should_cancel: &dyn Fn() -> bool) -> Result<()> {
+pub(super) fn stop_if(should_cancel: &dyn Fn() -> bool) -> Result<()> {
     if should_cancel() { Err(EngineError::Other(designcraft_pdf::PdfError::Cancelled.to_string())) } else { Ok(()) }
 }
 
@@ -914,21 +914,24 @@ fn write_report(
     let scoped = std::mem::take(&mut opts.scope).document(doc);
     let prepared = super::include::prepare(&scoped, &job.include, &mut opts);
     let doc: &designcraft_doc::Document = &prepared;
-    if pictures {
-        opts = for_plates(opts);
-    }
     let (cat, dest) = view_options(id, p)?;
     // Spreads can be output without their transparency or with flattener settings of their own.
     let ignore = super::settings::ignore_spread_overrides(id, p)?;
     let mut flattening = crate::flattener::job(doc, preset.map(|r| &r.settings), ignore);
     let exported = flattening.document(doc, cache)?;
-    let mut r = print_pdf_with(&exported, cache, &opts, &flattening.job, progress, should_cancel)?;
-    if pictures {
+    let mut r = if pictures {
+        // As the PDF opens: a picture can't show a layer later.
+        let opened = super::pdf_job::as_opened(&exported, &opts);
+        let plates = for_plates(opts.clone());
+        let mut r = print_pdf_with(&opened, cache, &plates, &flattening.job, progress, should_cancel)?;
         if !flattening.job.is_empty() {
             r.warnings.push(crate::cmd::print::color::FLATTENED_INKS.into());
         }
-        r = into_pictures(id, &exported, &opts, r)?;
-    }
+        progress(designcraft_pdf::ExportProgress::phase("rasterizing"));
+        into_pictures(id, &opened, &plates, opts.version(), r, should_cancel)?
+    } else {
+        print_pdf_with(&exported, cache, &opts, &flattening.job, progress, should_cancel)?
+    };
     let checked = r.bytes.len();
     let ignored = flattening.describe(&mut r.flattening);
     if ignored > 0 {

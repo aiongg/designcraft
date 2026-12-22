@@ -76,13 +76,13 @@ fn it_is_refused_where_the_pages_cannot_be_rgb_pictures() {
     let before = (s.doc().unwrap().doc.clone(), s.doc().unwrap().history.undo.len());
     let srgb = json!({"conversion": "destination", "destination": SRGB});
     for (key, value, why) in [
-        ("standard", json!("x1a"), "can't be combined with PDF/X-1a or PDF/X-4"),
-        ("standard", json!("x4"), "can't be combined with PDF/X-1a or PDF/X-4"),
+        ("standard", json!("x1a"), "can't be combined with a PDF/X standard"),
+        ("standard", json!("x4"), "can't be combined with a PDF/X standard"),
         ("standard", json!("a2b"), "can't be combined with PDF/A-2b"),
         ("output", json!({"conversion": "destination"}), "use an sRGB output destination"),
         ("output", json!({"conversion": "none", "destination": SRGB}), "use an sRGB output destination"),
         ("output", json!(null), "use an sRGB output destination"),
-        ("simulateOverprint", json!("yes"), "`simulateOverprint` must be a boolean"),
+        ("simulateOverprint", json!("yes"), "`simulateOverprint` must be true or false"),
     ] {
         let mut settings = json!({"output": srgb, "simulateOverprint": true});
         settings[key] = value;
@@ -94,4 +94,42 @@ fn it_is_refused_where_the_pages_cannot_be_rgb_pictures() {
     }
     assert!(!path.exists(), "nothing is written");
     assert!(before == (s.doc().unwrap().doc.clone(), s.doc().unwrap().history.undo.len()), "nothing changes");
+}
+
+/// The file has the version asked for, live transparency or not, and a password protects the pictures.
+#[test]
+fn the_pictures_come_in_the_version_asked_for_and_can_be_protected() {
+    let mut s = document();
+    let export = |s: &mut Session, more: Value| {
+        let mut p = json!({"output": {"conversion": "destination", "destination": SRGB}, "simulateOverprint": true});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let result = run(s, "file.exportPdf", p);
+        let bytes = base64_decode(result["base64"].as_str().unwrap());
+        (bytes, result)
+    };
+    for version in ["1.3", "1.4", "1.5", "1.6", "1.7"] {
+        let (bytes, _) = export(&mut s, json!({"compatibility": version}));
+        assert!(bytes.starts_with(format!("%PDF-{version}").as_bytes()), "{version}");
+        assert_eq!(designcraft_render::pdf_page_count(&bytes), Some(2), "{version}");
+    }
+    let (bytes, result) = export(&mut s, json!({"compatibility": "1.6", "security": {"openPassword": "open"}}));
+    assert_eq!(result["encrypted"], true, "{result}");
+    assert!(designcraft_render::PrintPages::open(&bytes).is_err(), "it doesn't open without the password");
+}
+
+/// A layer that starts hidden in the PDF isn't in the pictures, which can't show it later.
+#[test]
+fn a_layer_that_starts_hidden_is_not_in_the_pictures() {
+    let mut s = document();
+    let blank = (175.0, 115.0);
+    let p =
+        json!({"output": {"conversion": "destination", "destination": SRGB}, "simulateOverprint": true, "createLayers": true, "exportLayers": "all"});
+    let before = exported(&mut s, p.clone()).0.at(blank);
+    let id = run(&mut s, "layer.new", json!({"name": "Draft"}))["id"].clone();
+    run(&mut s, "layer.activate", json!({"id": id}));
+    let item = run(&mut s, "frame.create", json!({"rect": [171, 111, 180, 120]}))["id"].clone();
+    run(&mut s, "object.fill", json!({"swatch": "[Black]", "ids": [item]}));
+    assert!(exported(&mut s, p.clone()).0.at(blank) + 300 < before, "shown, it is there");
+    run(&mut s, "layer.set", json!({"id": id, "visible": false}));
+    assert_eq!(exported(&mut s, p).0.at(blank), before);
 }

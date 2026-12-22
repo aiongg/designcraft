@@ -67,7 +67,9 @@ fn the_catalogue_and_the_export_refuse_the_same() {
     }
     assert!(refused > 0);
     assert!(names(dir.path()).is_empty(), "a refused export writes nothing");
-    for allowed in [json!({"createLayers": true}), json!({"view": "fitPage"}), json!({"security": {"openPassword": "open"}})] {
+    let srgb = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
+    let simulated = json!({"simulateOverprint": true, "output": srgb});
+    for allowed in [simulated, json!({"createLayers": true}), json!({"view": "fitPage"}), json!({"security": {"openPassword": "open"}})] {
         assert!(s.execute("file.exportPdf", &allowed).is_ok(), "{allowed}");
     }
 }
@@ -661,8 +663,8 @@ fn a_package_whose_pdf_has_no_page_left_writes_nothing() {
     assert!(names(dir.path()).is_empty());
 }
 
-/// Simulate Overprint isn't there: every command that writes a PDF refuses it and writes nothing, takes `false`, and refuses
-/// a value of another type by its key. The Summary and Check Before Export say so too.
+/// Every command that writes a PDF refuses Simulate Overprint without an sRGB output and writes nothing, takes `false`, and
+/// refuses a value of another type by its key. The Summary and Check Before Export say so too.
 #[test]
 fn simulate_overprint_is_refused_wherever_a_pdf_is_written() {
     let dir = tempfile::tempdir().unwrap();
@@ -682,7 +684,7 @@ fn simulate_overprint_is_refused_wherever_a_pdf_is_written() {
             ("file.package", json!({"dir": package, "pdf": options})),
         ]
     };
-    for (value, says) in [(json!(true), "isn't available yet"), (json!("yes"), "true or false")] {
+    for (value, says) in [(json!(true), "sRGB"), (json!("yes"), "true or false")] {
         for (id, p) in calls(value) {
             let e = s.execute(id, &p).expect_err(id).to_string();
             assert!(e.contains("simulateOverprint") && e.contains(says), "{id} {p}: {e}");

@@ -17,7 +17,7 @@ Shortcuts on this page use Ctrl. On macOS, use Cmd instead of Ctrl.
    - **General**: the pages (**All**, or **Range** with page names such as `1-3, 5`), **Pages** or **Spreads**, separate files, how a viewer opens the file, layers, and what to include.
    - **Compression**: for color, grayscale and monochrome images, the resolution they are downsampled to and how they are compressed. **Crop Image Data to Frames** leaves out what a frame hides.
    - **Marks and Bleeds**: **Include document bleed**, **Crop Marks**, **Bleed Marks** and **Page Information**, as your printer asks.
-   - **Output**: color conversion, the destination profile, which profiles the file carries, and the output intent of a PDF/X file.
+   - **Output**: color conversion, the destination profile, which profiles the file carries, and the output intent of a PDF/X file. **Simulate Overprint** writes each page as a picture that shows overprinting inks mixed, for a proof on screen; it needs the sRGB destination and no standard.
    - **Advanced**: when a font is embedded with every glyph, and the transparency flattener.
    - **Security**: passwords, and what a reader may do.
    - **Summary**: what to check before you export (see [Check before you export](#check-before-you-export)), every setting that differs from the preset, and warnings. **Save Summary…** writes the settings to a text file.

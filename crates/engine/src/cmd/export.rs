@@ -52,7 +52,7 @@ pub(crate) use pdf::{flatten_settings, options, options_for, output_param, pdf_t
 pub(crate) use pdf_job::page_limit;
 pub use pdf_job::{export_pdf_files, oversized_pages};
 pub(crate) use pdf_options::{refuse_file_export_only, refuse_for_print};
-pub use pdf_rules::{PdfState, Unavailable, unavailable as pdf_unavailable};
+pub use pdf_rules::{PdfState, Unavailable, srgb_output, unavailable as pdf_unavailable};
 pub use presets::{
     DEFAULT_PRESET, check_preset as check_pdf_preset, find as find_pdf_preset, pdf_preset, pdf_preset_description, pdf_presets,
     unusable_settings as unusable_pdf_settings,
@@ -62,7 +62,6 @@ pub(crate) use settings::{
     PresetUse, Stored, book_page_numbering, book_params, effective_params, effective_params_with, ignore_spread_overrides, page_numbering,
 };
 pub use settings::{Unknown, from_params, print_stored_keys};
-pub use simulate_overprint::{OverprintRuledOut, simulate_overprint_ruled_out};
 
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]

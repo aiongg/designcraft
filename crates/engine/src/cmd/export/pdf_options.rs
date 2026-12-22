@@ -171,7 +171,8 @@ pub(super) fn apply(id: &str, p: &Value, opts: &mut PdfOptions) -> Result<()> {
     opts.crop_oversized = choice(id, p, "oversized", &[("refuse", false), ("crop", true)])?.unwrap_or(false);
     let version = opts.version();
     let conversion = opts.output.conversion;
-    pdf_rules::check(id, p, &PdfState { standard: opts.standard, version, conversion, tagged: opts.tagged })?;
+    let srgb = pdf_rules::srgb_output(conversion, &opts.output.destination);
+    pdf_rules::check(id, p, &PdfState { standard: opts.standard, version, conversion, tagged: opts.tagged, srgb })?;
     // The `permissions` alias asks for the same.
     if opts.tagged && !job.security.screen_reader {
         return Err(bad(id, "Screen reader access can't be turned off for a tagged PDF."));
