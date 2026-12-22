@@ -555,7 +555,9 @@ pub(crate) fn run(app: &mut DesignApp, run: Run) {
                 app.status_error("Relink", e);
             }
         }
-        Run::Update(target) => super::update_links(app, target),
+        Run::Update(target) => {
+            super::update_links(app, target);
+        }
         Run::GoTo(key) => navigate::go_to_link(app, key),
         Run::Unembed(assets) => {
             #[cfg(not(target_arch = "wasm32"))]
@@ -564,8 +566,8 @@ pub(crate) fn run(app: &mut DesignApp, run: Run) {
             let _ = assets;
         }
         Run::Unlink { key, ask: Some(name) } => {
-            let uid = app.session.active().map_or(0, |st| st.uid);
-            crate::dialogs::replace_dialog(app, relink_forms::unlink_question(uid, key, &name));
+            let question = relink_forms::unlink_question(app, key, &name);
+            crate::dialogs::replace_dialog(app, question);
         }
         Run::Unlink { key, ask: None } => {
             // Its error is already in the status line.

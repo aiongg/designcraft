@@ -155,3 +155,98 @@ fn metadata_is_grouped_from_every_block() {
     let long = value(&jpeg_with_xmp(&title(&"a".repeat(20_000))), "Description", "Title").unwrap();
     assert!(long.len() < 2_000, "{} bytes", long.len());
 }
+
+/// Everything read from `bytes`, with the promised limits checked.
+fn read_within_limits(bytes: &[u8], what: &str) -> Vec<MetadataGroup> {
+    let _ = (stored_colour_space(bytes), embedded_profile_description(bytes));
+    let groups = file_metadata(bytes);
+    let rows: usize = groups.iter().map(|g| g.rows.len()).sum();
+    assert!(rows <= MAX_ROWS, "{what}: {rows} rows");
+    for (field, value) in groups.iter().flat_map(|g| &g.rows) {
+        // The cut value ends in one more character, the ellipsis.
+        assert!(!value.is_empty() && value.chars().count() <= MAX_VALUE_CHARS + 1, "{what}: {field} has {} characters", value.chars().count());
+    }
+    groups
+}
+
+fn value(groups: &[MetadataGroup], group: &str, field: &str) -> Option<String> {
+    let group = groups.iter().find(|g| g.title == group)?;
+    group.rows.iter().find(|(name, _)| name == field).map(|(_, value)| value.clone())
+}
+
+fn title(text: &str) -> String {
+    format!(r#"<dc:title><rdf:Alt><rdf:li xml:lang="x-default">{text}</rdf:li></rdf:Alt></dc:title>"#)
+}
+
+/// An IPTC record of the application section.
+fn iptc(dataset: u8, text: &str) -> Vec<u8> {
+    let mut out = vec![0x1c, 2, dataset];
+    out.extend((text.len() as u16).to_be_bytes());
+    out.extend(text.as_bytes());
+    out
+}
+
+/// Every length and offset of a file overwritten in turn, and the file cut at every byte.
+#[test]
+fn every_damaged_length_field_is_survived_within_the_limits() {
+    let exif = craft_metadata::write_exif(&craft_metadata::Metadata { make: Some("Maker".into()), ..Default::default() });
+    let xmp = xmp_packet(&title("Harbour"));
+    let records = iptc(5, "Quay");
+    let files = [
+        ("jpeg", jpeg_with_xmp(&title("Harbour"))),
+        ("psd", psd(3, &[(1058, &exif), (1060, xmp.as_bytes()), (1028, &records)])),
+        ("tiff", tiff_with(&[(271, 2, b"Maker\0"), (700, 1, xmp.as_bytes()), (33723, 7, &records)])),
+    ];
+    for (name, file) in &files {
+        assert!(!read_within_limits(file, name).is_empty(), "{name}: the whole file has metadata");
+        for at in 0..file.len().min(400) {
+            let _ = read_within_limits(&file[..at], name);
+            for damage in [[0u8; 4], [0xFF; 4], [0x7F, 0xFF, 0xFF, 0xFF], [1, 0, 0, 0]] {
+                let mut broken = file.clone();
+                for (byte, new) in broken.iter_mut().skip(at).zip(damage) {
+                    *byte = new;
+                }
+                let _ = read_within_limits(&broken, name);
+            }
+        }
+    }
+}
+
+/// A small EXIF block whose tags all claim the same bytes would copy hundreds of megabytes; an XMP packet of thousands
+/// of properties would fill the dialog.
+#[test]
+fn overlapping_tags_and_thousands_of_properties_stay_within_the_limits() {
+    const TAGS: u16 = 3000;
+    const CLAIMED: u32 = 200_000;
+    let mut exif = b"II*\0\x08\0\0\0".to_vec();
+    exif.extend(TAGS.to_le_bytes());
+    let data_at = 8 + 2 + u32::from(TAGS) * 12 + 4;
+    for tag in 0..TAGS {
+        exif.extend((40_000 + tag).to_le_bytes());
+        exif.extend(2u16.to_le_bytes());
+        exif.extend(CLAIMED.to_le_bytes());
+        exif.extend(data_at.to_le_bytes());
+    }
+    exif.extend(0u32.to_le_bytes());
+    exif.extend(vec![b'a'; CLAIMED as usize]);
+    let _ = read_within_limits(&psd(3, &[(1058, &exif)]), "overlapping tags");
+
+    let many: String = (0..5000).map(|n| format!("<dc:p{n}>v{n}</dc:p{n}>")).collect();
+    let packet = xmp_packet(&(title("Harbour") + &many));
+    let groups = read_within_limits(&psd(3, &[(1060, packet.as_bytes())]), "properties");
+    assert_eq!(groups.iter().map(|g| g.rows.len()).sum::<usize>(), MAX_ROWS);
+    assert_eq!(value(&groups, "Description", "Title").as_deref(), Some("Harbour"), "what describes the picture comes first");
+}
+
+/// EXIF, then IPTC where EXIF says nothing, then XMP over both for what a person edits.
+#[test]
+fn exif_iptc_and_xmp_are_merged_in_their_order() {
+    let exif = craft_metadata::write_exif(&craft_metadata::Metadata { artist: Some("From EXIF".into()), ..Default::default() });
+    let records = [iptc(80, "From IPTC"), iptc(5, "IPTC title")].concat();
+    let groups = file_metadata(&psd(3, &[(1058, &exif), (1028, &records)]));
+    assert_eq!(value(&groups, "Description", "Creator").as_deref(), Some("From EXIF"));
+    assert_eq!(value(&groups, "Description", "Title").as_deref(), Some("IPTC title"));
+    let packet = xmp_packet(&title("XMP title"));
+    let groups = file_metadata(&psd(3, &[(1058, &exif), (1028, &records), (1060, packet.as_bytes())]));
+    assert_eq!(value(&groups, "Description", "Title").as_deref(), Some("XMP title"));
+}

@@ -33,7 +33,7 @@ use flex::flex_properties;
 pub(crate) use links::relink_to_folder;
 pub use links::{LinkKey, LinksViews, RowSize, info_panel, links_panel, preflight_panel, update_links};
 pub(crate) use links::{columns as links_columns, menu as links_menu, report as links_report};
-pub(crate) use links::{copy_info, edited_linked_stories, lead_link, relink_link, run_update_links, show_placement};
+pub(crate) use links::{copy_info, edited_linked_stories, lead_link, relink_link, run_update_links, show_placement, update_warnings};
 #[cfg(test)]
 pub(crate) use object::align_to_icon;
 use object::{align_row, appearance_section, guide_section, object_style_section, quick_actions_object, transform_section, wrap_section};

@@ -230,14 +230,15 @@ fn relink_from_folder(app: &mut DesignApp, from: Option<u64>, assets: Option<Vec
 /// Update Link from the Links panel or the menu, with the parameters of `links.update` (`{}` for all): asks
 /// first when a linked text story edited in the layout would lose those edits, as InDesign's
 /// Links panel does. The `links.update` command itself doesn't ask (as in InDesign scripting).
-pub fn update_links(app: &mut DesignApp, target: Value) {
+/// Returns the command's result; `None` when it asks, or failed.
+pub fn update_links(app: &mut DesignApp, target: Value) -> Option<Value> {
     let edited = edited_linked_stories(app, &target);
     if edited.is_empty() {
-        let _ = run_update_links(app, target);
-    } else {
-        let files = edited.join(", ");
-        crate::dialogs::replace_dialog(app, crate::dialogs::Dialog::new("updateLink", json!({"target": target, "files": files})));
+        return run_update_links(app, target).ok();
     }
+    let question = crate::dialogs::relink_forms::update_question(app, &target, &edited.join(", "));
+    crate::dialogs::replace_dialog(app, question);
+    None
 }
 
 /// The names of the linked text files `links.update target` would read again over edits made
@@ -267,11 +268,17 @@ pub(crate) fn edited_linked_stories(app: &mut DesignApp, target: &Value) -> Vec<
 /// warnings (a graphic left as it was, say) go to the status bar.
 pub(crate) fn run_update_links(app: &mut DesignApp, target: Value) -> Result<Value, String> {
     let r = app.run("links.update", target)?;
-    let warnings: Vec<&str> = r["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if !warnings.is_empty() {
-        app.status(warnings.join("; "));
+    if let Some(warnings) = update_warnings(&r) {
+        app.status_announced(warnings);
     }
     Ok(r)
+}
+
+/// The warnings of `r`, the result of a `links.update`, as one line; `None` without any. [`run_update_links`] shows them:
+/// a caller with something of its own to say afterwards keeps them in the status line.
+pub(crate) fn update_warnings(r: &Value) -> Option<String> {
+    let warnings: Vec<&str> = r["warnings"].as_array()?.iter().filter_map(Value::as_str).collect();
+    (!warnings.is_empty()).then(|| warnings.join("; "))
 }
 
 pub fn info_panel(app: &mut DesignApp, ui: &mut egui::Ui) {

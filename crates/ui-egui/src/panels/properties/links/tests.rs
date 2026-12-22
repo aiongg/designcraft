@@ -12,6 +12,8 @@ use egui_kittest::{
 };
 use std::sync::Arc;
 
+mod rows;
+
 const SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#4488cc"/></svg>"##;
 
 fn app() -> DesignApp {

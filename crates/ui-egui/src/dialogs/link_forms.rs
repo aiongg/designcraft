@@ -256,7 +256,9 @@ pub(crate) fn confirm_warning(app: &mut DesignApp, d: Dialog) -> Result<Value, S
     let uid = d.fields.get("uid").and_then(Value::as_u64);
     activate_checked(app, &d)?;
     match chosen.as_str() {
-        "update" => crate::panels::properties::update_links(app, json!({})),
+        "update" => {
+            crate::panels::properties::update_links(app, json!({}));
+        }
         "search" => {
             if let Some(uid) = uid {
                 app.search_near_document(uid);
@@ -308,8 +310,9 @@ pub(crate) fn confirm_output(app: &mut DesignApp, d: Dialog) -> Result<Value, St
     if chosen == "update"
         && let Err(e) = update_before_output(app, names(&d, "modified").len())
     {
-        // Nothing is output with links that weren't updated: back to the output dialog.
-        app.status(e.clone());
+        // Nothing is output before the user has seen what wasn't updated, or what the update changed: back to the output
+        // dialog.
+        app.status_announced(e.clone());
         app.ui.dialog = Some(held);
         return Err(e);
     }
@@ -325,7 +328,7 @@ pub(crate) fn confirm_output(app: &mut DesignApp, d: Dialog) -> Result<Value, St
 
 /// Update and Continue's update: every changed link, unless that would read a linked text file
 /// again over edits made in the layout (the Links panel's Update asks first). `Err` when it
-/// didn't run, or updated fewer than the `listed` changed links.
+/// didn't run, updated fewer than the `listed` changed links, or warned: the output would take the status line's place.
 fn update_before_output(app: &mut DesignApp, listed: usize) -> Result<(), String> {
     let edited = crate::panels::properties::edited_linked_stories(app, &json!({}));
     if !edited.is_empty() {
@@ -334,10 +337,15 @@ fn update_before_output(app: &mut DesignApp, listed: usize) -> Result<(), String
     }
     let r = crate::panels::properties::run_update_links(app, json!({}))?;
     let updated = r["updated"].as_u64().unwrap_or(0) as usize;
-    if updated < listed {
-        return Err(tr(app, "{n} of {m} changed links were updated; the Links panel shows the others")
+    let warnings = crate::panels::properties::update_warnings(&r);
+    let outcome = if updated < listed {
+        tr(app, "{n} of {m} changed links were updated; the Links panel shows the others")
             .replace("{n}", &updated.to_string())
-            .replace("{m}", &listed.to_string()));
-    }
-    Ok(())
+            .replace("{m}", &listed.to_string())
+    } else if warnings.is_some() {
+        tr(app, "The changed links were updated; nothing was output yet")
+    } else {
+        return Ok(());
+    };
+    Err(warnings.map_or_else(|| outcome.clone(), |warnings| format!("{outcome}. {warnings}")))
 }
