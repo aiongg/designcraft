@@ -148,6 +148,8 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
 
 ### 10. Printing (H, F)
 - **Missing:** PostScript, a printer-driver options UI, separations to device, print presets, or trapping (trap presets can be set up and assigned to pages, and are saved with the document, but change no output).
+  Opening an IDML or INDD file reads neither trap presets nor the pages' assignments, and gives no
+  warning. The window has no control for a book's synchronize options, trap presets among them.
 - **Have:** `file.print` exports selected pages/spreads with marks and bleed, then submits through
   craft-print: CUPS on macOS/Linux and the Windows PDF raster spooler. Physical printer fidelity
   remains a hardware check.
