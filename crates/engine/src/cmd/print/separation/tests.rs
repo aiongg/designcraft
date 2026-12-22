@@ -187,21 +187,19 @@ fn flip_and_negative_turn_plates_and_grey_pages_and_a_blank_page_prints_nothing(
     let corners = [(30.0, 20.0), (150.0, 20.0), (30.0, 100.0), (150.0, 100.0)];
     for mode in ["separations", "gray"] {
         for (at, flip) in ["none", "horizontal", "vertical", "both"].into_iter().enumerate() {
-            for negative in [false, true] {
+            let [positive, negative] = [false, true].map(|negative| {
                 let (pdf, result) = printed(&mut s, json!({"colorMode": mode, "plateResolution": 150, "flip": flip, "negative": negative}));
-                let seen = Seen::new(&pdf, 0);
-                for (corner, point) in corners.into_iter().enumerate() {
-                    let inked = corner == at;
-                    assert!(
-                        if inked != negative { seen.dark(point) } else { seen.paper(point) },
-                        "{mode} {flip} {negative}: {point:?} {:?}",
-                        seen.at(point)
-                    );
-                }
                 if mode == "separations" {
                     assert_eq!(result["pages"], 1, "only page 1's black plate has ink");
                     assert!(mentions(&result, "page 2 has no ink on any printing plate"), "{result}");
                 }
+                Seen::new(&pdf, 0)
+            });
+            for (corner, point) in corners.into_iter().enumerate() {
+                let (shown, turned) = (positive.at(point), negative.at(point));
+                assert!(if corner == at { positive.dark(point) } else { positive.paper(point) }, "{mode} {flip}: {point:?} {shown:?}");
+                // K alone is a dark grey on a grey page, so its negative isn't white.
+                assert!(shown.iter().zip(turned).all(|(v, n)| (255 - v).abs_diff(n) <= 1), "{mode} {flip}: {point:?} {shown:?} turns into {turned:?}");
             }
         }
     }
