@@ -155,8 +155,9 @@ pub(super) fn create(d: &mut Document, p: &Value, mix: &Value) -> Result<(Value,
     Ok((json!({"name": name}), renames))
 }
 
-/// The parts `swatch.options {mixedInk}` gives mixed ink `mix`.
-pub(super) fn edited(d: &Document, mix: &MixedInk, given: &Value) -> Result<MixedInk> {
+/// The parts `swatch.options {mixedInk}` gives mixed ink `mix`. With `to_process` it is only read for its
+/// colour, so it needs neither two inks nor a spot ink.
+pub(super) fn edited(d: &Document, mix: &MixedInk, given: &Value, to_process: bool) -> Result<MixedInk> {
     const ID: &str = "swatch.options";
     let given = parts(ID, given)?;
     if let Some(group) = mix.group.as_deref().and_then(|g| d.mixed_ink_group(g)) {
@@ -164,8 +165,10 @@ pub(super) fn edited(d: &Document, mix: &MixedInk, given: &Value) -> Result<Mixe
         return Ok(MixedInk { parts, group: mix.group.clone() });
     }
     let mixed = MixedInk::new(given);
-    mixed.check(&|n| d.is_spot_swatch(n)).map_err(|e| bad(ID, e.to_string()))?;
-    Ok(mixed)
+    match mixed.check(&|n| d.is_spot_swatch(n)) {
+        Err(MixFault::TooFew | MixFault::NoSpot) if to_process => Ok(mixed),
+        checked => checked.map(|()| mixed).map_err(|e| bad(ID, e.to_string())),
+    }
 }
 
 /// One warning when mixed inks of `d` hold a spot ink it has no swatch for, which draws and prints

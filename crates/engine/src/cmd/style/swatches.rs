@@ -359,7 +359,7 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
         }
         Some(mix) => {
             let mix = match inks {
-                Some(inks) => mixed_inks::edited(d, mix, inks)?,
+                Some(inks) => mixed_inks::edited(d, mix, inks, to_process)?,
                 None => mix.clone(),
             };
             if to_process {

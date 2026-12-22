@@ -233,7 +233,7 @@ fn delete(app: &mut DesignApp, params: Value) -> Result<Value, String> {
     }
     let converted = strings(done.get("converted"));
     if !converted.is_empty() {
-        let (one, many) = ("{names} became a process colour.", "{n} mixed inks became process colours: {names}.");
+        let (one, many) = ("{names} became a process color.", "{n} mixed inks became process colors: {names}.");
         let names = converted.iter().map(|name| crate::rtl::isolate(name)).collect::<Vec<_>>().join(", ");
         let text = crate::panels::swatches::counted(&app.ui.language, one, many, converted.len()).replace("{names}", &names);
         app.status_announced(text);
@@ -261,7 +261,7 @@ fn mixed_ink_lines(app: &DesignApp, d: &Dialog) -> Vec<String> {
     }
     let inks = strings(d.fields.get("heldInks")).iter().map(|ink| crate::rtl::isolate(ink)).collect::<Vec<_>>().join(", ");
     let count = crate::panels::swatches::counted(lang, "1 mixed ink uses {ink}.", "{n} mixed inks use {ink}.", held).replace("{ink}", &inks);
-    vec![count, tr(lang, "Mixed inks without a spot ink become process colours.").to_owned()]
+    vec![count, tr(lang, "Mixed inks without a spot ink become process colors.").to_owned()]
 }
 
 /// The dialog's description: all it says above its choices.

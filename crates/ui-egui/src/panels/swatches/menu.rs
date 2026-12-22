@@ -284,7 +284,7 @@ fn has_mixed_group(s: &PanelState) -> Option<Reason> {
 }
 
 fn needs_spot(s: &PanelState) -> Option<Reason> {
-    (!s.has_spot).then_some("Add a spot colour first")
+    (!s.has_spot).then_some("Add a spot color first")
 }
 
 fn can_tint(s: &PanelState) -> Option<Reason> {

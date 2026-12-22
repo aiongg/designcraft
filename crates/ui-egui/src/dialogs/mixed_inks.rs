@@ -140,9 +140,10 @@ fn in_group(d: &Dialog) -> bool {
     !d.s(GROUP).is_empty()
 }
 
-/// Why the draft's inks make no mixed ink. A group's rules hold for its swatches already.
+/// Why the draft's inks make no mixed ink. A group's rules hold for its swatches already, and a process colour can come of
+/// any inks.
 pub(super) fn refusal(d: &Dialog) -> Option<&'static str> {
-    if in_group(d) {
+    if in_group(d) || becomes_process(d) {
         return None;
     }
     let inks: Vec<InkPart> = listed(d);

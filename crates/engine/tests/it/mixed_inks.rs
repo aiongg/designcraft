@@ -223,6 +223,13 @@ fn a_group_is_deleted_or_converted_as_a_whole() {
     assert!(fills.iter().all(|n| doc(&s).swatch(n).unwrap().hidden) && doc(&s).mixed_ink_groups.is_empty());
     run(&mut s, "edit.undo", json!({}));
 
+    // What becomes a process colour needs no spot ink any more.
+    mix(&mut s, "Alone", json!([{"process": "cyan", "percent": 20}, {"ink": "Navy", "percent": 50}]));
+    let cyan = json!({"parts": [{"process": "cyan", "percent": 30}]});
+    refused(&mut s, "swatch.options", json!({"name": "Alone", "mixedInk": cyan}), "at least two inks");
+    let r = run(&mut s, "swatch.options", json!({"name": "Alone", "mixedInk": cyan, "toProcess": true}));
+    assert_eq!((r["spotPlatesLost"].clone(), inks(&mut s, "Alone")), (json!(["Navy"]), of(&[("c", 30.0)])));
+
     let r = run(&mut s, "swatch.options", json!({"name": "Tints Swatch 3", "toProcess": true}));
     assert_eq!(r["spotPlatesLost"], json!([]), "the group still prints Gold");
     assert_eq!(doc(&s).mixed_ink_children("Tints").len(), 19);
