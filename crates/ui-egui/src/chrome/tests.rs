@@ -927,9 +927,12 @@ fn a_narrow_window_scrolls_the_control_bar() {
     let window = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(w, 600.0));
     assert!(window.contains_rect(last) && bar.contains_rect(last), "{last:?} outside the bar {bar:?}");
     assert_eq!(test_window::panel_rect(&h, "control_bar").height(), bar.height(), "the bar keeps its height");
-    // A popup opened from a scrolled control opens at that control.
+    // A popup opened from a scrolled control opens at that control. At the bar's end the Fill chip is cut off on the
+    // left: scroll back a little to show it.
+    wheel(&mut h, last.center(), vec2(0.0, 60.0));
     let appearance = group(&h, "appearance");
     let fill = egui::Rect::from_min_size(appearance.min, vec2(30.0, crate::widgets::FIELD_H));
+    assert!(bar.shrink2(vec2(8.0, 0.0)).contains_rect(fill), "{fill:?} is in the scrolled part of the bar {bar:?}");
     let chip = pos2(fill.min.x + 9.0, fill.center().y);
     h.hover_at(chip);
     h.drag_at(chip);
