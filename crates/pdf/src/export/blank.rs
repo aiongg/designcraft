@@ -33,9 +33,7 @@ impl<'a> BlankCheck<'a> {
     /// without its bleed.
     pub fn is_blank(&mut self, spread: usize, clip: Rect, counted: &[Rect]) -> bool {
         let shown = within(counted, clip);
-        !spread_items(self.doc, spread)
-            .into_iter()
-            .any(|(xf, it, page)| self.paints(it, xf, page, clip, &shown, 0) || image_reaches(it, xf, &shown))
+        !spread_items(self.doc, spread).into_iter().any(|(xf, it, page)| self.paints(it, xf, page, clip, &shown, 0) || image_reaches(it, xf, &shown))
     }
 
     fn composed(&mut self, story: StoryId, page: Option<usize>) -> Arc<ComposedStory> {
