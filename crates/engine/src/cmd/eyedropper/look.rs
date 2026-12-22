@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 
 use designcraft_color::Color;
-use designcraft_doc::{Document, Effects, Fill, Item, ItemId, LayerId, Levels, NewObjectColors, Shape, Stroke, SwatchAdoption};
+use designcraft_doc::{Document, Effects, Fill, Item, ItemId, LayerId, Levels, NewObjectColors, Shape, Stroke, SwatchAdoption, Transparency};
 
 use super::Slot;
 use super::options::{Attr, Attrs};
+use crate::cmd::paint::Painted;
 
 /// An object's attributes, held on an item of their own that is never placed.
 #[derive(Clone, Debug)]
@@ -83,10 +84,11 @@ impl Look {
             if !takes {
                 continue;
             }
+            let Transparency { opacity, blend, effects } = from;
             if set(Attr::Transparency) {
-                (to.opacity, to.blend) = (from.opacity, from.blend);
+                (to.opacity, to.blend) = (*opacity, *blend);
             }
-            copy_effects(&from.effects, &mut to.effects, on);
+            copy_effects(effects, &mut to.effects, on);
         }
         // Only a group has these.
         if set(Attr::Isolation) && self.of_group && (dst.is_group() || dst.id == ItemId(0)) {
@@ -128,16 +130,19 @@ impl Look {
         Look { item, on, ..self.clone() }
     }
 
-    /// Give objects `ids` of `d` these attributes. Whether any of them changed.
-    pub(super) fn apply(&self, d: &mut Document, library: &Document, swatches: &mut SwatchAdoption, ids: &[ItemId]) -> bool {
+    /// Give `targets` in `d` these attributes. How many of them changed.
+    pub(super) fn apply(&self, d: &mut Document, library: &Document, swatches: &mut SwatchAdoption, targets: &[Painted]) -> usize {
         let look = self.adopted(d, library, swatches);
-        let mut changed = false;
-        for id in ids {
-            let Some(mut it) = d.item(*id).cloned() else { continue };
-            look.put(&mut it);
-            if let Some(old) = d.item_mut(*id).filter(|old| **old != it) {
-                *old = it;
-                changed = true;
+        let mut changed = 0;
+        for t in targets {
+            let Some(old) = t.item(d) else { continue };
+            let mut new = old.clone();
+            look.put(&mut new);
+            if new != *old
+                && let Some(it) = t.item_mut(d)
+            {
+                *it = new;
+                changed += 1;
             }
         }
         changed

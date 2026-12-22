@@ -137,14 +137,21 @@ fn hit_byte_extending(s: &Session, frame: ItemId, pt: Point) -> Option<(StoryId,
     hit_in(&fp, compose::hit)
 }
 
-/// The character under spread point `pt` in `frame` for the Eyedropper: its story (or cell story) and byte; at the end of a
-/// line, the one before it.
+/// The byte of the character that shows the format at byte `b` of `text`: the one there or, at the end of a paragraph, the
+/// one before it. An empty paragraph has only its return, and an empty last one nothing: `b` itself.
+pub(crate) fn char_shown_at(text: &str, b: usize) -> usize {
+    let b = floor_char_boundary(text, b);
+    let (before, after) = text.split_at(b);
+    let ends = after.is_empty() || after.starts_with('\n');
+    if ends && !before.is_empty() && !before.ends_with('\n') { floor_char_boundary(text, b - 1) } else { b }
+}
+
+/// The character under spread point `pt` in `frame` for the Eyedropper: its story (or cell story) and byte, as
+/// [`char_shown_at`] has it.
 pub(crate) fn char_under(s: &Session, frame: ItemId, pt: Point, cmd: &str) -> Result<(StoryId, usize, Option<CellAddr>)> {
     let (sid, b, cell) = hit_byte_with(s, frame, pt, compose::hit_char).ok_or_else(|| miss(s, frame, pt, cmd))?;
     let text = &s.doc()?.doc.text_story(sid, cell).ok_or(designcraft_doc::DocError::NoStory(sid))?.text;
-    let b = floor_char_boundary(text, b);
-    let at = if b >= text.len() || text[b..].starts_with('\n') { b.saturating_sub(1) } else { b };
-    Ok((sid, floor_char_boundary(text, at), cell))
+    Ok((sid, char_shown_at(text, b), cell))
 }
 
 /// The text a drag selects from a point in one text frame to a point in the same or another frame of its story. None when
