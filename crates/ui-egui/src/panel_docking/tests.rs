@@ -1646,13 +1646,18 @@ fn a_document_dropped_on_the_swatches_panel_is_imported_from() {
     let mut h = harness(app, vec2(1400.0, 900.0));
     let ctx = h.ctx.clone();
     h.state_mut().egui_ctx = Some(ctx);
-    let on_panel = tab_rect(&h, "swatches").left_bottom() + vec2(20.0, 80.0);
+    let black = |label: &str| crate::panels::swatches::names_swatch(label, "[Black]");
+    let mut rows = h.query_all_by(|node| node.role() == Role::TreeItem && node.label().is_some_and(|label| black(&label))).map(|node| node.rect());
+    let on_panel = rows.next().expect("the panel lists [Black]").center();
+    drop(rows);
+    let ctx = h.ctx.clone();
+    let place = format!("{on_panel:?} on {:?}, panel {:?}", ctx.layer_id_at(on_panel), crate::app::swatch_files::noted_panel(&ctx));
     let state = |h: &Harness<'static, DesignApp>| (h.state().ui.dialog.as_ref().map(|d| d.id.clone()), h.state().session.documents().len());
     let importing = Some(crate::dialogs::import_swatches::ID.to_owned());
     let text = path.to_string_lossy().to_string();
 
     h.state_mut().open_dropped_batch(vec![(text.clone(), Some(on_panel))]);
-    assert_eq!(state(&h), (importing.clone(), 1));
+    assert_eq!(state(&h), (importing.clone(), 1), "{place}");
 
     h.state_mut().ui.dialog = None;
     let mut file = craft_ui::runtime::drag::OsFile::default();

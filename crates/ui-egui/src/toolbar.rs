@@ -103,11 +103,11 @@ pub(crate) fn apply_gradient(app: &mut DesignApp) -> Result<Value, String> {
     if let Some(sw) = known {
         return crate::panels::apply_swatch(app, stroke, &sw, None);
     }
-    if crate::panels::colors_affect_text(app) {
-        return Err("no gradient to apply yet: make one in the Gradient panel".into());
-    }
     let mut params = crate::gradient_stop::gradient_json(&st.doc.default_gradient());
     params["target"] = json!(if stroke { "stroke" } else { "fill" });
+    if crate::panels::colors_affect_text(app) {
+        params["text"] = json!(true);
+    }
     let r = app.run("object.gradient", params)?;
     if let Some(sw) = r["swatch"].as_str() {
         app.ui.last_gradient = Some(sw.to_string());

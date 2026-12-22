@@ -9,7 +9,8 @@ use std::collections::{HashMap, HashSet};
 
 use designcraft_color::swatch::{StopRefusal, resolve_gradient, stop_color};
 use designcraft_color::{Gradient, GradientKind, GradientStop, SwatchValue};
-use designcraft_doc::{AnchoredSel, Fill, Item, ItemId, TableSel};
+use designcraft_doc::{AnchoredSel, Fill, Item, ItemId, TableSel, TextSel};
+use designcraft_engine::cmd::text::TextPaints;
 use serde_json::{Value, json};
 
 use crate::DesignApp;
@@ -87,10 +88,21 @@ struct TargetKey {
     content: bool,
     anchored: Option<AnchoredSel>,
     cells: Option<TableSel>,
+    /// The edit goes to text: the selection's, or that of the selected frames or cells.
+    text: Option<Option<TextSel>>,
     stroke: bool,
 }
 
-/// The fill or stroke the Gradient panel shows and edits: the first selected object's or cell's.
+/// What the text a gradient edit goes to lets the panel do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnText {
+    /// It is in table cells or a footnote, where a gradient has no place of its own.
+    pub in_cell: bool,
+    /// Characters are selected, not only a place to type.
+    pub characters: bool,
+}
+
+/// The fill or stroke the Gradient panel shows and edits: the first selected object's, cell's or character's.
 #[derive(Clone, Debug)]
 pub struct Target {
     key: TargetKey,
@@ -101,6 +113,8 @@ pub struct Target {
     pub one_gradient: bool,
     /// The gradients of everything edited are of one type, or there are none.
     pub one_kind: bool,
+    /// Set where it is the paint of text.
+    pub text: Option<OnText>,
 }
 
 /// Why there is nothing for the Gradient panel to edit.
@@ -161,8 +175,23 @@ impl Target {
             if let Some(g) = &mut gradient {
                 g.sort();
             }
-            Target { key: TargetKey { document, items, content, anchored, cells, stroke }, paint, gradient, one_gradient, one_kind }
+            Target {
+                key: TargetKey { document, items, content, anchored, cells, text: None, stroke },
+                paint,
+                gradient,
+                one_gradient,
+                one_kind,
+                text: None,
+            }
         };
+        if crate::panels::colors_affect_text(app) {
+            let TextPaints { first, swatches, in_cell, characters } = TextPaints::of(&app.session, stroke).ok_or(NoTarget::Nothing)?;
+            let swatches: Vec<&str> = swatches.iter().map(String::as_str).collect();
+            let mut on = target(first, &swatches, st.selection.items.clone(), None, st.selection.cells);
+            on.key.text = Some(st.selection.text);
+            on.text = Some(OnText { in_cell, characters });
+            return Ok(on);
+        }
         if crate::panels::colors_affect_cells(app) {
             if stroke {
                 return Err(NoTarget::CellStroke);
@@ -194,10 +223,12 @@ impl Target {
         self.key.stroke
     }
 
-    /// Runs `object.gradient` with `params` on every selected object, or the selected cells.
+    /// Runs `object.gradient` with `params` on every selected object, the selected cells or the text.
     pub fn edit(&self, app: &mut DesignApp, mut params: Value) -> Result<Value, String> {
         params["target"] = json!(if self.key.stroke { "stroke" } else { "fill" });
-        if self.key.cells.is_some() {
+        if self.text.is_some() {
+            params["text"] = json!(true);
+        } else if self.key.cells.is_some() {
             params["cells"] = json!(true);
         }
         app.run("object.gradient", params)
@@ -345,11 +376,10 @@ pub fn disarm(app: &mut DesignApp) {
     app.ui.gradient_stop.armed = false;
 }
 
-/// The armed stop's index and what it is a stop of. None while colour edits go to text, and once the gradient is not the
-/// one the stop was armed on.
+/// The armed stop's index and what it is a stop of. None once the gradient is not the one the stop was armed on.
 pub fn armed(app: &DesignApp) -> Option<(usize, Target)> {
     let selection = &app.ui.gradient_stop;
-    if !selection.armed || crate::panels::colors_affect_text(app) {
+    if !selection.armed {
         return None;
     }
     let target = Target::of(app).ok().filter(|t| selection.of.as_ref().is_some_and(|(key, _)| *key == t.key))?;
@@ -385,10 +415,6 @@ fn take(app: &mut DesignApp, name: &str) -> Result<Value, String> {
         Some(Err(_)) => return Err(say("A stop takes a colour swatch")),
         None => return Err(say(SELECT_GRADIENT)),
     };
-    // Colour edits go to the text, which has no stops of its own here.
-    if crate::panels::colors_affect_text(app) {
-        return Err(say(SELECT_GRADIENT));
-    }
     let target = Target::of(app).map_err(|why| say(why.text()))?;
     if target.gradient.is_none() {
         return Err(say(SELECT_GRADIENT));

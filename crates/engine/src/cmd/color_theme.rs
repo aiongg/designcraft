@@ -853,7 +853,7 @@ fn add_to_swatches(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn theme_swatch(name: String, color: Color, named: bool) -> Swatch {
     let value = SwatchValue::Color { color, color_type: ColorType::Process };
-    Swatch { name, value, locked: false, named, hidden: false, imported: false }
+    Swatch { name, value, locked: false, named, hidden: false, imported: false, mixed: None }
 }
 
 fn group_name<'a>(name: &'a str, id: &str) -> Result<&'a str> {

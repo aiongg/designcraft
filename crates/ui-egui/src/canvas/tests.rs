@@ -3176,6 +3176,7 @@ fn document_grid_is_drawn_where_points_snap_to_it() {
         snap: SnapView { snap_to_document_grid: true, zone_px: 20.0, ..SnapView::OFF },
         unit: Unit::Points,
         stroke_in_front: false,
+        affects_text: false,
         loaded: None,
         eyedropper: None,
         color_theme: None,

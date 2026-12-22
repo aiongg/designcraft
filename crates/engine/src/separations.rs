@@ -416,6 +416,37 @@ mod tests {
         assert!(tint(&sheet, "Silver", 350.0, 450.0) > 250);
     }
 
+    /// The plates carry a mixed ink's own percentages, no plate is named after it, and what they
+    /// composite to is the colour the canvas shows.
+    #[test]
+    fn a_mixed_ink_is_on_its_inks_plates_and_composites_to_its_colour_on_screen() {
+        let mut s = document();
+        s.execute("swatch.create", &json!({"name": "Navy", "spot": true, "color": {"c": 100, "m": 70, "y": 0, "k": 40}})).unwrap();
+        for (cyan, black, gold, navy) in [(20, 0, 50, 0), (0, 0, 30, 60), (70, 10, 100, 5), (5, 40, 0, 25)] {
+            let parts = json!([
+                {"process": "cyan", "percent": cyan},
+                {"process": "black", "percent": black},
+                {"ink": "Gold", "percent": gold},
+                {"ink": "Navy", "percent": navy},
+            ]);
+            let name =
+                s.execute("swatch.create", &json!({"name": "Mix", "mixedInk": {"parts": parts}})).unwrap()["name"].as_str().unwrap().to_string();
+            let id = s.execute("frame.create", &json!({"rect": [300, 400, 400, 500]})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": name, "ids": [id]})).unwrap();
+            let sheet = sheet(&s);
+            assert!(!sheet.inks().iter().any(|(n, _)| n.starts_with("Mix")), "{:?}", sheet.inks());
+            for (ink, percent) in [("Cyan", cyan), ("Magenta", 0), ("Yellow", 0), ("Black", black), ("Gold", gold), ("Navy", navy)] {
+                let printed = sheet.ink(ink).map_or(0, |_| tint(&sheet, ink, 350.0, 450.0));
+                assert!((f64::from(printed) / 2.55 - f64::from(percent)).abs() < 0.5, "{ink} {percent}% prints as {printed} of 255");
+            }
+            let img = sheet.image(&[], None);
+            let k = f64::from(sheet.plates.dpi) / 72.0;
+            let i = (((450.0 - sheet.area.y0) * k) as usize * sheet.plates.width as usize + ((350.0 - sheet.area.x0) * k) as usize) * 4;
+            let shown = s.doc().unwrap().doc.resolve_color(&name, 1.0).unwrap().to_rgba8(1.0);
+            assert!(shown.iter().zip(&img[i..i + 4]).all(|(a, b)| a.abs_diff(*b) <= 2), "on screen {shown:?}, as plates {:?}", &img[i..i + 4]);
+        }
+    }
+
     #[test]
     fn a_saved_document_with_ink_settings_loads_and_its_preview_applies_them() {
         let s = document();

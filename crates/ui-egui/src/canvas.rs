@@ -17,6 +17,7 @@ use crate::{DesignApp, ScreenMode, View, theme::Tokens};
 mod caret;
 mod column_guides;
 mod frames;
+mod gradient_status;
 mod guides;
 pub(crate) mod hidden_marks;
 mod ime;

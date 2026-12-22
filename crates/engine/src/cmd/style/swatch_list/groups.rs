@@ -141,7 +141,9 @@ fn rename(s: &mut Session, p: &Value) -> Result<Value> {
     let to = str_param(p, "to").ok_or_else(|| bad(ID, "give to, the new name"))?;
     let mut groups = s.doc()?.doc.color_groups.clone();
     let mut swatches = Vec::new();
-    let now = designcraft_doc::SwatchList { swatches: &mut swatches, groups: &mut groups }.rename_group(&name, to).map_err(|e| bad(ID, e))?;
+    let now = designcraft_doc::SwatchList { swatches: &mut swatches, groups: &mut groups, mixed_groups: &mut Vec::new() }
+        .rename_group(&name, to)
+        .map_err(|e| bad(ID, e))?;
     if now != name {
         s.edit(|d, _| {
             d.color_groups = groups;

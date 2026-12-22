@@ -39,11 +39,13 @@ pub struct ViewInfo {
     pub unit: Unit,
     /// The toolbox's Stroke box is in front (X): colour tools apply to strokes.
     pub stroke_in_front: bool,
+    /// Formatting Affects Text (J): colour tools apply to the text of selected text frames.
+    pub affects_text: bool,
 }
 
 impl ViewInfo {
     pub const fn at_zoom(zoom: f64) -> Self {
-        Self { zoom, snap: SnapView::FACTORY, unit: Unit::Points, stroke_in_front: false }
+        Self { zoom, snap: SnapView::FACTORY, unit: Unit::Points, stroke_in_front: false, affects_text: false }
     }
 }
 
@@ -90,9 +92,9 @@ impl Session {
             self.loaded = None;
             self.loaded_queue.clear();
         }
-        // Leaving a Type tool keeps the text frame selected; the Eyedropper and the Color Theme
-        // tool keep the text selection, which a click gives formatting or a colour.
-        if !matches!(self.tool.id(), "type" | "verticalType" | "eyedropper" | "colorTheme") {
+        // Leaving a Type tool keeps the text frame selected; the Eyedropper, the Color Theme and the
+        // Gradient Swatch tool keep the text selection, which their clicks and drags format or colour.
+        if !matches!(self.tool.id(), "type" | "verticalType" | "eyedropper" | "colorTheme" | "gradientSwatch") {
             self.text_selection_to_frame();
         }
     }
@@ -208,6 +210,7 @@ impl Session {
             snap: view.snap,
             unit: view.unit,
             stroke_in_front: view.stroke_in_front,
+            affects_text: view.affects_text,
             loaded: self.loaded.map(|l| l.size),
             eyedropper: self.eyedropper_load(),
             color_theme: self.color_theme_to_apply(),
@@ -413,6 +416,7 @@ impl Session {
                 Action::Dialog(id, params) => self.ui_requests.push(UiRequest::Dialog { id, params }),
                 Action::SwitchTool(id) => self.set_tool(&id),
                 Action::View(params) => self.ui_requests.push(UiRequest::View { params }),
+                Action::Refuse(why) => return Err(EngineError::Other(why.into())),
                 Action::Handled => {}
             }
         }
@@ -451,6 +455,7 @@ impl Session {
             selection: st.selection.clone(),
             pasteboard_bounds: st.pasteboard_bounds.clone(),
             preview: None,
+            result: Value::Null,
             revision: st.revision,
             id: crate::next_interaction(),
             tool,
@@ -474,7 +479,10 @@ impl Session {
             && let Some(i) = st.interaction.as_mut()
         {
             // A failed preview shows the snapshot, so it leaves nothing for Commit to journal.
-            i.preview = r.is_ok().then(|| (cmd.to_string(), params));
+            (i.preview, i.result) = match &r {
+                Ok(result) => (Some((cmd.to_string(), params)), result.clone()),
+                Err(_) => (None, Value::Null),
+            };
             // A Free Transform side-handle drag begins as a resize and is a shear while Cmd is
             // held: the undo step is named for what it commits.
             match (cmd, i.label.as_str()) {
@@ -519,6 +527,7 @@ impl Session {
             self.record_undo_entry(entry);
         }
         if let Some((c, p)) = it.preview {
+            self.committed_result = Some((c.clone(), it.result));
             self.journal.push((c, p));
         }
         // The interaction's last preview is the transform to repeat; the next one starts afresh.

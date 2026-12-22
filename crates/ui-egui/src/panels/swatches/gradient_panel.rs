@@ -52,7 +52,11 @@ enum Act {
     /// In degrees.
     Angle(f64),
     Reverse,
+    /// The gradient of the text spans the characters selected (`selection`) or their frame (`frame`).
+    Fit(&'static str),
 }
+
+const NO_CELL_TEXT: &str = "A gradient can't be positioned on text in table cells or footnotes.";
 
 impl Shown {
     fn of(app: &mut DesignApp) -> Option<Self> {
@@ -109,8 +113,8 @@ impl Shown {
     }
 }
 
-/// The Gradient panel. Its edits change the gradient of every selected object, or of the selected cells, and leave a
-/// swatch they name as it is. While the target has no gradient the ramp shows white to black, and using it gives the
+/// The Gradient panel. Its edits change the gradient of every selected object, of the selected cells or of the text, and leave
+/// a swatch they name as it is. While the target has no gradient the ramp shows white to black, and using it gives the
 /// target one.
 ///
 /// A value being typed or dragged reaches the stop it began on or ends without applying: the controls are salted with the
@@ -211,7 +215,7 @@ fn reverse(ui: &mut Ui, shown: &Shown) -> Option<Act> {
     row.inner.unwrap_or_default().then_some(Act::Reverse)
 }
 
-/// The panel menu: Show Options, and Add to Swatches for a gradient that isn't listed.
+/// The panel menu: Show Options, Add to Swatches for a gradient that isn't listed, and where a gradient lies on text.
 fn panel_menu(ui: &mut Ui, shown: &Shown, options: bool) -> Option<Act> {
     let name = shown.say("Gradient");
     let opener = IconButton::new(IconSpec::svg(crate::icons::id("menu")))
@@ -229,6 +233,20 @@ fn panel_menu(ui: &mut Ui, shown: &Shown, options: bool) -> Option<Act> {
         Divider::horizontal().show(ui);
         if MenuItem::new(shown.say("Add to Swatches")).id_salt("add-to-swatches").enabled(unnamed).show(ui).ran {
             ran = Some(Act::Add);
+        }
+        Divider::horizontal().show(ui);
+        let characters = shown.on_gradient().and_then(|t| t.text).filter(|on| on.characters);
+        for (label, fit, possible) in [
+            ("Fit Gradient to Selected Text", "selection", characters.is_some_and(|on| !on.in_cell)),
+            ("Fit Gradient to Frame", "frame", characters.is_some()),
+        ] {
+            let mut item = MenuItem::new(shown.say(label)).id_salt(fit).enabled(possible);
+            if !possible {
+                item = item.disabled_reason(shown.say(if characters.is_some() { NO_CELL_TEXT } else { "Select text that has a gradient." }));
+            }
+            if item.show(ui).ran {
+                ran = Some(Act::Fit(fit));
+            }
         }
         ran
     });
@@ -255,7 +273,7 @@ fn type_row(ui: &mut Ui, shown: &Shown) -> Option<Act> {
         let angled = NumberField::new(shown.name("Angle"), Bind::given(angle))
             .id_salt(("grad_angle", shown.gradient_id()))
             .unit_kind(UnitKind::Degrees)
-            .enabled(gradient.is_some() && shown.tracked.gradient().kind != GradientKind::Radial)
+            .enabled(gradient.is_some_and(|t| !t.text.is_some_and(|on| on.in_cell)) && shown.tracked.gradient().kind != GradientKind::Radial)
             .show(ui)
             .edit
             .events
@@ -326,6 +344,12 @@ fn run(app: &mut DesignApp, shown: &Shown, act: Act) {
         }
         (Act::Angle(angle), Ok(_)) => {
             edit(app, json!({ "angle": angle }), |g| g);
+        }
+        (Act::Fit(fit), Ok(target)) => {
+            let done = app.run("type.gradient", json!({ "fit": fit, "target": if target.is_stroke() { "stroke" } else { "fill" } }));
+            if let Err(why) = done {
+                app.status_announced(tr(&shown.lang, &why).to_owned());
+            }
         }
         (Act::Reverse, Ok(_)) => {
             if edit(app, json!({ "reverse": true }), Tracked::reversed) {

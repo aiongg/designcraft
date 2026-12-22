@@ -127,6 +127,8 @@ pub enum Action {
     SwitchTool(String),
     /// Ask the UI to pan/zoom: `{"pan":[dx,dy]}` (screen px) or `{"zoomAt":[x,y], "factor":f}` (canvas).
     View(Value),
+    /// The tool can't do what was asked: why, in words for the user (English; the UI translates it).
+    Refuse(&'static str),
     /// The tool used the event for its own state; the engine has nothing to do.
     Handled,
 }
@@ -236,6 +238,8 @@ pub struct ToolContext<'a> {
     pub unit: Unit,
     /// The toolbox's Stroke box is in front: sampled colours go to strokes (the Eyedropper).
     pub stroke_in_front: bool,
+    /// Formatting Affects Text (J): colour tools act on the text of selected text frames.
+    pub affects_text: bool,
     /// Natural size, in points, of the graphic loaded in the place cursor.
     pub loaded: Option<(f64, f64)>,
     /// What the Eyedropper is loaded with.

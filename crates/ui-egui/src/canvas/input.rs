@@ -527,6 +527,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         let up = e.kind == PointerKind::Up;
         let size_before = if up { selected_table_size(&app.session) } else { None };
         app.session.committed_table_gesture = None;
+        app.session.committed_result = None;
         let result = app.session.pointer(&e, vi);
         let committed = app.session.committed_table_gesture.take().filter(|_| up);
         let gesture = committed.or_else(|| if up { duplicated_tracks(size_before, selected_table_size(&app.session)) } else { None });
@@ -539,10 +540,13 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
                     let text = crate::i18n::tr(&app.ui.language, text).to_string();
                     app.status_announced(text);
                 }
-                // So is a click the Eyedropper or the Color Theme tool refuses.
-                None if matches!(app.session.tool_id(), "eyedropper" | crate::panels::color_theme::ID) => {
+                // So is a click the Eyedropper or the Color Theme tool refuses, and a drag a gradient tool does; a drag is
+                // refused again at every move, which is said once.
+                None if matches!(app.session.tool_id(), "eyedropper" | crate::panels::color_theme::ID | "gradientSwatch" | "gradientFeather") => {
                     let text = crate::i18n::tr(&app.ui.language, &err).to_string();
-                    app.status_announced(text);
+                    if e.kind != PointerKind::Drag || app.ui.status != text {
+                        app.status_announced(text);
+                    }
                 }
                 None => app.status(err),
             }
@@ -577,6 +581,8 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
             };
             let text = crate::i18n::tr(&app.ui.language, msg).replace("{n}", &n.to_string());
             craft_ui_widgets::contract::announce(ui.ctx(), text, craft_ui_widgets::contract::Politeness::Polite);
+        } else {
+            super::gradient_status::after_pointer(app, e.kind, vi);
         }
     }
     app.after_engine();
