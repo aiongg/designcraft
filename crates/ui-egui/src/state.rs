@@ -469,6 +469,10 @@ pub struct UiState {
     /// on the canvas.
     #[serde(skip)]
     pub(crate) status_announce: Option<String>,
+    /// "Effects level: Text", after the selection moved the Effects panel's current level: said aloud once, by the panel
+    /// or the Control bar in the pass that shows the level, or on the next frame, before [`Self::status_announce`].
+    #[serde(skip)]
+    pub(crate) effects_level_announce: Option<String>,
     /// Presentation's background, kept for the session only.
     #[serde(skip)]
     pub presentation_background: PresentationBackground,
@@ -808,13 +812,41 @@ pub struct UiState {
     #[serde(skip)]
     pub(crate) effects_clip: Option<crate::panels::properties::effects_menu::EffectsClip>,
     /// Whether the selection the current level last followed was a text selection and a content selection, so the
-    /// start of either is told from its continuation (`follow_effects_level`).
+    /// start of either is told from its continuation (`effects_levels_for`).
     #[serde(skip)]
     pub(crate) effects_level_seen: (bool, bool),
     /// The document (its `identity_epoch`) the Effects level state belongs to: another document, or the same one
     /// closed and reopened, starts again at Object.
     #[serde(skip)]
     pub(crate) effects_level_doc: Option<u64>,
+}
+
+/// The selection, as the Effects panel's levels follow it ([`UiState::effects_levels_for`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EffectsSelection {
+    /// The document, by its `identity_epoch`.
+    pub(crate) doc: Option<u64>,
+    /// Whether it is a text selection, with no object selected.
+    pub(crate) text: bool,
+    /// Whether it is a Direct-Selected graphic.
+    pub(crate) content: bool,
+    /// The objects: the selected ones, or the frames showing the selected text.
+    pub(crate) over: Vec<designcraft_doc::ItemId>,
+    /// The levels every one of them has, in the panel's order.
+    pub(crate) available: Vec<designcraft_doc::Level>,
+}
+
+/// The Effects panel's levels for one selection.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EffectsLevels {
+    /// The current level.
+    pub(crate) level: designcraft_doc::Level,
+    /// The selected levels, the current one among them.
+    pub(crate) levels: Vec<designcraft_doc::Level>,
+    /// The fixed end of a Shift range.
+    anchor: Option<designcraft_doc::Level>,
+    /// Whether the selection moved the current level.
+    moved: bool,
 }
 
 impl Default for UiState {
@@ -829,6 +861,7 @@ impl Default for UiState {
             presentation_history: None,
             table_announce_from: None,
             status_announce: None,
+            effects_level_announce: None,
             presentation_background: PresentationBackground::Black,
             frame_edges: true,
             rulers: true,
@@ -986,39 +1019,50 @@ impl UiState {
         }
     }
 
-    /// Moves the Effects panel's current level with the selection, whose levels are `available`: to Text when a text
-    /// selection starts (`text`), to Graphic when a content selection starts (`content`), and to Object (or the only
-    /// level there is) when the selection lacks the current one. A change leaves that level the only one selected;
-    /// otherwise the selected levels the selection lacks drop out. True when the level changed, for the panel to say so.
-    /// In another document than last time (`doc`, its `identity_epoch`) the state starts over at Object, unannounced.
-    pub(crate) fn follow_effects_level(&mut self, doc: Option<u64>, text: bool, content: bool, available: &[designcraft_doc::Level]) -> bool {
+    /// The Effects panel's levels for the selection `sel`: the ones kept, moved to Text when a text selection starts, to
+    /// Graphic when a content selection starts, and to Object (or the only level there is) when the selection lacks the
+    /// current one. A move leaves that level the only one selected, and so do other objects than the levels were picked
+    /// for; otherwise the selected levels the selection lacks drop out. In another document than last time they start
+    /// over at Object, which alone is no move.
+    ///
+    /// It changes nothing, so a menu can ask it which levels a command would act on;
+    /// [`Self::follow_effects_level`] keeps the answer.
+    pub(crate) fn effects_levels_for(&self, sel: &EffectsSelection) -> EffectsLevels {
         use designcraft_doc::Level;
-        if doc != self.effects_level_doc {
-            self.effects_level_doc = doc;
-            self.select_effects_level(Level::Object);
-            self.effects_level_seen = (false, false);
+        let same = sel.doc == self.effects_level_doc;
+        let start = if same { self.effects_level } else { Level::Object };
+        let (was_text, was_content) = if same { self.effects_level_seen } else { (false, false) };
+        let available = &sel.available;
+        let mut level = start;
+        if sel.text && !was_text && available.contains(&Level::Text) {
+            level = Level::Text;
+        } else if sel.content && !was_content && available.contains(&Level::Graphic) {
+            level = Level::Graphic;
         }
-        let before = self.effects_level;
-        let (was_text, was_content) = self.effects_level_seen;
-        self.effects_level_seen = (text, content);
-        if available.is_empty() {
-            return false;
+        if !available.contains(&level) {
+            level = if available.contains(&Level::Object) { Level::Object } else { available.first().copied().unwrap_or(level) };
         }
-        if text && !was_text && available.contains(&Level::Text) {
-            self.effects_level = Level::Text;
-        } else if content && !was_content && available.contains(&Level::Graphic) {
-            self.effects_level = Level::Graphic;
-        }
-        if !available.contains(&self.effects_level) {
-            self.effects_level = if available.contains(&Level::Object) { Level::Object } else { available[0] };
-        }
-        let changed = self.effects_level != before;
-        if changed || !self.effects_levels.contains(&self.effects_level) {
-            self.select_effects_level(self.effects_level);
+        let moved = level != start;
+        let picked = same && !moved && sel.over == self.effects_levels_over && self.effects_levels.contains(&level);
+        if picked {
+            let levels = self.effects_levels.iter().copied().filter(|l| available.contains(l)).collect();
+            EffectsLevels { level, levels, anchor: self.effects_levels_anchor, moved }
         } else {
-            self.effects_levels.retain(|l| available.contains(l));
+            EffectsLevels { level, levels: vec![level], anchor: Some(level), moved }
         }
-        changed
+    }
+
+    /// Keeps [`Self::effects_levels_for`] the selection `sel`. True when the selection moved the current level, for the
+    /// panel to say so.
+    pub(crate) fn follow_effects_level(&mut self, sel: &EffectsSelection) -> bool {
+        let EffectsLevels { level, levels, anchor, moved } = self.effects_levels_for(sel);
+        self.effects_level = level;
+        self.effects_levels = levels;
+        self.effects_levels_anchor = anchor;
+        self.effects_levels_over.clone_from(&sel.over);
+        self.effects_level_doc = sel.doc;
+        self.effects_level_seen = (sel.text, sel.content);
+        moved
     }
 
     /// Makes `level` the Effects panel's current level and its only selected one.
@@ -1151,7 +1195,7 @@ pub struct Perf {
 
 #[cfg(test)]
 mod tests {
-    use super::UiState;
+    use super::{EffectsSelection, UiState};
     use designcraft_doc::Level;
 
     /// The Effects level is session state of one open document: the same document keeps the chosen level, and
@@ -1159,12 +1203,16 @@ mod tests {
     #[test]
     fn the_effects_level_starts_at_object_in_another_document() {
         let mut ui = UiState::default();
-        let all = [Level::Object, Level::Stroke, Level::Fill, Level::Text];
-        ui.follow_effects_level(Some(1), false, false, &all);
+        let in_document = |doc| EffectsSelection {
+            doc: Some(doc),
+            available: vec![Level::Object, Level::Stroke, Level::Fill, Level::Text],
+            ..EffectsSelection::default()
+        };
+        ui.follow_effects_level(&in_document(1));
         ui.select_effects_level(Level::Fill);
-        assert!(!ui.follow_effects_level(Some(1), false, false, &all));
+        assert!(!ui.follow_effects_level(&in_document(1)));
         assert_eq!(ui.effects_level, Level::Fill, "the same document keeps the chosen level");
-        assert!(!ui.follow_effects_level(Some(2), false, false, &all), "the reset is not announced as a level change");
+        assert!(!ui.follow_effects_level(&in_document(2)), "the reset is not announced as a level change");
         assert_eq!(ui.effects_level, Level::Object);
         assert_eq!(ui.effects_levels, vec![Level::Object]);
     }

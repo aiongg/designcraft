@@ -110,6 +110,10 @@ impl DesignApp {
             let variant = crate::i18n::tr(lang, if mode == craft_theme::Mode::Dark { "Dark" } else { "Light" });
             announce(ctx, format!("{theme}: {name}, {variant}"), Politeness::Polite);
         }
+        // The level a command moved to before a panel showed it, then what the command did there.
+        if let Some(level) = self.ui.effects_level_announce.take() {
+            craft_ui::runtime::access::announce(ctx, level, craft_ui::runtime::access::Politeness::Polite);
+        }
         if let Some(message) = self.ui.status_announce.take() {
             craft_ui::runtime::access::announce(ctx, message, craft_ui::runtime::access::Politeness::Polite);
         }

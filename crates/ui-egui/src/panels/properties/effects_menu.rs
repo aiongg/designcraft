@@ -9,7 +9,8 @@ use egui::Ui;
 use serde_json::{Value, json};
 
 use crate::DesignApp;
-use crate::effects_dialog::{PAGES, applied_pages, level_label, levels_info, targets};
+use crate::effects_dialog::{PAGES, applied_pages, level_label, targets};
+use crate::state::{EffectsLevels, EffectsSelection};
 
 pub(crate) const SHOW_OPTIONS: &str = "effects.showOptions";
 pub(crate) const CLEAR: &str = "effects.clearEffects";
@@ -84,21 +85,15 @@ pub(crate) struct Scene {
 }
 
 impl Scene {
+    /// The scene for the selection, at the levels [`follow`] would leave: what a command is shown as able to do, it does.
     pub(crate) fn of(app: &DesignApp) -> Option<Scene> {
         let st = app.session.active()?;
-        let content = st.selection.content;
-        let targets = targets(app);
+        let sel = selection(app).filter(|sel| !sel.available.is_empty())?;
+        let EffectsLevels { level, levels: picked, .. } = app.ui.effects_levels_for(&sel);
+        let EffectsSelection { over: targets, available, .. } = sel;
         let items: Vec<&Item> = targets.iter().filter_map(|id| st.doc.item(*id)).collect();
         let first = *items.first()?;
-        let shared = |level: &Level| items.iter().all(|it| it.levels_available(content).contains(level));
-        let available: Vec<Level> = first.levels_available(content).iter().copied().filter(shared).collect();
-        let level = if available.contains(&app.ui.effects_level) { app.ui.effects_level } else { *available.first()? };
-        // Levels picked for other objects don't count.
-        let picked = if app.ui.effects_levels_over == targets { app.ui.effects_levels.as_slice() } else { &[] };
-        let mut levels: Vec<Level> = available.iter().copied().filter(|l| picked.contains(l)).collect();
-        if !levels.contains(&level) {
-            levels = vec![level];
-        }
+        let levels = available.iter().copied().filter(|l| picked.contains(l)).collect();
         // A Direct-Selected graphic has only its Graphic level here; Clear All then leaves its frame alone.
         let cleared = if available == [Level::Graphic] { available.clone() } else { Level::ALL.to_vec() };
         let shows = |it: &Item, l: Level| {
@@ -139,22 +134,28 @@ impl Scene {
     }
 }
 
-/// Brings the panel's current and selected levels in line with the selection, whose levels are `available`: with other
-/// objects selected than the levels were picked for, only the current level stays selected. Whether the selection changed
-/// the current level.
-pub(crate) fn follow(app: &mut DesignApp, available: &[Level]) -> bool {
-    let (doc, text, content) = app
-        .session
-        .active()
-        .map(|st| (Some(st.identity_epoch), st.selection.items.is_empty() && st.selection.text.is_some(), st.selection.content))
-        .unwrap_or_default();
-    let changed = app.ui.follow_effects_level(doc, text, content, available);
-    let over = targets(app);
-    if app.ui.effects_levels_over != over {
-        app.ui.select_effects_level(app.ui.effects_level);
-        app.ui.effects_levels_over = over;
+/// What the Effects levels follow: the objects the panel acts on and the levels they share. `None` without any.
+fn selection(app: &DesignApp) -> Option<EffectsSelection> {
+    let st = app.session.active()?;
+    let (sel, over) = (&st.selection, targets(app));
+    let mut items = over.iter().filter_map(|id| st.doc.item(*id));
+    let mut available = items.next()?.levels_available(sel.content).to_vec();
+    for it in items {
+        available.retain(|level| it.levels_available(sel.content).contains(level));
     }
-    changed
+    Some(EffectsSelection { doc: Some(st.identity_epoch), text: sel.items.is_empty() && sel.text.is_some(), content: sel.content, over, available })
+}
+
+/// Brings the panel's current and selected levels in line with the selection ([`crate::state::UiState::effects_levels_for`]).
+/// When that moves the current level, its name waits to be said aloud: a menu or a shortcut can act on it before the
+/// panel or the Control bar shows it.
+pub(crate) fn follow(app: &mut DesignApp) {
+    let Some(sel) = selection(app) else { return };
+    if app.ui.follow_effects_level(&sel) {
+        let group = app.session.active().and_then(|st| sel.over.iter().find_map(|id| st.doc.item(*id))).is_some_and(Item::is_group);
+        let said = tr(app, "Effects level: {level}").replace("{level}", &level_name(app, app.ui.effects_level, group));
+        app.ui.effects_level_announce = Some(said);
+    }
 }
 
 /// Refuses with `why`, on the status line and aloud.
@@ -163,48 +164,48 @@ fn refuse(app: &mut DesignApp, why: String) -> Result<Value, String> {
     Err(why)
 }
 
-/// Says `text` on the status line and aloud when the command that gave `result` changed something.
-fn say_changed(app: &mut DesignApp, result: &Value, text: String) {
-    if result["changed"].as_u64().is_some_and(|n| n > 0) {
-        app.status_announced(text);
-    }
+/// Runs the engine command `id` for a control of the panel, its dialogs or the Control bar's effects: a refusal is on the
+/// status line and said aloud.
+pub(crate) fn apply(app: &mut DesignApp, id: &str, params: Value) -> Result<Value, String> {
+    app.run(id, params).or_else(|why| refuse(app, why))
+}
+
+/// [`apply`] for a command that clears or carries effects: says `done`, or that nothing changed.
+fn apply_and_say(app: &mut DesignApp, id: &str, params: Value, done: String) -> Result<Value, String> {
+    let result = apply(app, id, params)?;
+    let changed = result["changed"].as_u64().is_some_and(|n| n > 0);
+    let text = if changed { done } else { tr(app, "Nothing changed") };
+    app.status_announced(text);
+    Ok(result)
 }
 
 /// Clears the effects of `levels` on the selected objects; each level keeps its opacity and blend mode.
-pub(super) fn clear(app: &mut DesignApp, group: bool, levels: &[Level]) -> Result<Value, String> {
-    let result = app.run("object.clearEffects", json!({"levels": levels.iter().map(|l| l.id()).collect::<Vec<_>>()}))?;
+pub(crate) fn clear(app: &mut DesignApp, group: bool, levels: &[Level]) -> Result<Value, String> {
     let names = levels.iter().map(|l| level_name(app, *l, group)).collect::<Vec<_>>().join(", ");
-    let text = tr(app, "Effects removed from {levels}").replace("{levels}", &names);
-    say_changed(app, &result, text);
-    Ok(result)
+    let done = tr(app, "Effects removed from {levels}").replace("{levels}", &names);
+    apply_and_say(app, "object.clearEffects", json!({"levels": levels.iter().map(|l| l.id()).collect::<Vec<_>>()}), done)
 }
 
 /// Clear All: every level loses its effects and becomes Normal 100 %; of a Direct-Selected graphic, its Graphic level.
-pub(super) fn clear_all(app: &mut DesignApp, available: &[Level]) -> Result<Value, String> {
+pub(crate) fn clear_all(app: &mut DesignApp, available: &[Level]) -> Result<Value, String> {
     let p = if available == [Level::Graphic] { json!({"level": "graphic", "opaque": true}) } else { json!({"opaque": true}) };
-    let result = app.run("object.clearEffects", p)?;
-    let text = tr(app, "Transparency cleared");
-    say_changed(app, &result, text);
-    Ok(result)
+    let done = tr(app, "Transparency cleared");
+    apply_and_say(app, "object.clearEffects", p, done)
 }
 
 /// Copies the effects of `source`'s level `from` to its level `to`, or moves them there.
 pub(super) fn transfer(app: &mut DesignApp, scene: &Scene, from: Level, to: Level, moves: bool) -> Result<Value, String> {
     let p = json!({"from": scene.source.0, "level": from.id(), "toLevel": to.id(), "move": moves});
-    let result = app.run("object.transferEffects", p)?;
-    let text = tr(app, if moves { "Effects moved to {target}" } else { "Effects copied to {target}" });
-    let text = text.replace("{target}", &level_name(app, to, scene.group));
-    say_changed(app, &result, text);
-    Ok(result)
+    let done = tr(app, if moves { "Effects moved to {target}" } else { "Effects copied to {target}" });
+    let done = done.replace("{target}", &level_name(app, to, scene.group));
+    apply_and_say(app, "object.transferEffects", p, done)
 }
 
 /// Copies the effects of `from`'s `level` to the same level of the objects `to`, saying they went to `target`.
 pub(crate) fn copy_to_objects(app: &mut DesignApp, from: ItemId, level: Level, to: &[ItemId], target: &str) -> Result<Value, String> {
     let to: Vec<u64> = to.iter().map(|id| id.0).collect();
-    let result = app.run("object.transferEffects", json!({"from": from.0, "level": level.id(), "to": to}))?;
-    let text = tr(app, "Effects copied to {target}").replace("{target}", target);
-    say_changed(app, &result, text);
-    Ok(result)
+    let done = tr(app, "Effects copied to {target}").replace("{target}", target);
+    apply_and_say(app, "object.transferEffects", json!({"from": from.0, "level": level.id(), "to": to}), done)
 }
 
 /// Why Paste Effects can't run.
@@ -249,7 +250,7 @@ fn can_paste(pasted: &Result<EffectsClip, NoPaste>) -> bool {
     pasted.as_ref().err().is_none_or(|no| no.gone)
 }
 
-/// Runs one of the panel's commands. A refusal is on the status line.
+/// Runs one of the panel's commands. A refusal is on the status line and said aloud.
 pub(crate) fn run(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value, String> {
     if id == SHOW_OPTIONS {
         let on = match p.get("on") {
@@ -259,9 +260,7 @@ pub(crate) fn run(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value, Str
         app.ui.effects_show_options = on;
         return Ok(json!({ "on": on }));
     }
-    if let Some(info) = levels_info(app) {
-        follow(app, &info.available);
-    }
+    follow(app);
     let Some(scene) = Scene::of(app) else {
         let why = tr(app, "Select an object.");
         return refuse(app, why);
