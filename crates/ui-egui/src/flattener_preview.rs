@@ -361,7 +361,7 @@ fn step(work: &mut Work, cache: &Cache) -> Option<Found> {
 /// Whether a thread works the spreads out: not in a browser, nor in tests, nor with
 /// `DESIGNCRAFT_SYNC_RENDER` set.
 #[cfg(not(target_arch = "wasm32"))]
-fn background() -> bool {
+pub(crate) fn background() -> bool {
     !cfg!(test) && std::env::var_os("DESIGNCRAFT_SYNC_RENDER").is_none()
 }
 

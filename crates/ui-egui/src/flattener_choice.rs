@@ -5,10 +5,12 @@
 //! Values are those of [`flattener::choices`]: a built-in's id, a user preset's name, or empty to keep
 //! transparency live.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use craft_ui_widgets::contract::{Politeness, Props as _, Show as _, Sizing, announce};
 use craft_ui_widgets::display::{Shade, Text};
+use designcraft_compose::Cache;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::presets::same_name;
 use designcraft_doc::{Document, FlattenerSettings};
@@ -110,13 +112,17 @@ pub(crate) fn follow_rename(app: &mut DesignApp, params: &Value, renamed: &Value
             kept.clone_from(&new);
         }
     }
-    let mut open = app.ui.dialog.as_mut();
+    rename_in_dialogs(app.ui.dialog.as_mut(), &old, &new);
+}
+
+/// The choice of the flattener preset `old` in the dialog `open` and in those under it becomes `new`.
+pub(crate) fn rename_in_dialogs(mut open: Option<&mut Dialog>, old: &str, new: &str) {
     while let Some(d) = open {
         let key = match d.id.as_str() {
             crate::flattener_preview_dialog::ID | crate::spread_flattener_dialog::ID => "preset",
             _ => "flatten",
         };
-        if d.fields.get(key).and_then(Value::as_str).is_some_and(follows) {
+        if d.fields.get(key).and_then(Value::as_str).is_some_and(|kept| same_name(kept.trim(), old)) {
             d.fields.insert(key.into(), json!(new));
         }
         open = d.under.as_deref_mut();
@@ -151,12 +157,22 @@ impl DesignApp {
 
 /// What to say under a flattener select, if anything. `standard` and `compatibility` are
 /// `file.exportPdf`'s (`x1a`; `1.3`), `chosen` the select's value, and `transparency` whether the
-/// pages to output have any ([`pages_have_transparency`]).
-pub(crate) fn note(lang: &str, standard: &str, compatibility: Option<&str>, chosen: &str, transparency: bool) -> Option<String> {
+/// pages to output have any ([`pages_have_transparency`]), `None` while that isn't known. It is asked
+/// only when the note depends on it, as finding out takes time.
+pub(crate) fn note(
+    lang: &str,
+    standard: &str,
+    compatibility: Option<&str>,
+    chosen: &str,
+    transparency: impl FnOnce() -> Option<bool>,
+) -> Option<String> {
     let always = standard == "x1a" || compatibility == Some("1.3");
-    let said = match (chosen.is_empty(), transparency) {
+    if chosen.is_empty() && !always {
+        return None;
+    }
+    let said = match (chosen.is_empty(), transparency()?) {
         (false, false) => "These pages have no transparency: the preset has no effect.",
-        (true, true) if always => "This setting always flattens transparency: [High Resolution] is used.",
+        (true, true) => "This setting always flattens transparency: [High Resolution] is used.",
         _ => return None,
     };
     Some(tr(lang, said).to_owned())
@@ -183,28 +199,104 @@ pub(crate) fn show_note(ui: &mut Ui, salt: &'static str, note: Option<String>) {
     }
 }
 
-/// The version of a document [`pages_have_transparency`] looked at.
+/// The version of a document a [`Search`] looks at.
 type Version = (u64, u64, u64);
+
+/// A look through pages of one version of a document for something to flatten. It decodes placed
+/// images and can write pages as PDF, so it doesn't hold up the window: a thread does it, or, where
+/// there are none (in a browser), each pass of the dialog looks at one page.
+#[derive(Clone)]
+struct Search {
+    of: Version,
+    pages: Arc<[usize]>,
+    /// Shared by the searches of one version, so that another page range decodes no image again.
+    /// Locked while a page is looked at.
+    known: Arc<Mutex<TransparentPages>>,
+    /// The next of `pages` to look at.
+    next: Arc<AtomicUsize>,
+    answer: Arc<OnceLock<bool>>,
+    /// Another search took this one's place.
+    stopped: Arc<AtomicBool>,
+    in_background: bool,
+}
+
+impl Search {
+    fn new(of: Version, pages: Vec<usize>, known: Arc<Mutex<TransparentPages>>) -> Self {
+        Self { of, pages: pages.into(), known, next: Arc::default(), answer: Arc::default(), stopped: Arc::default(), in_background: false }
+    }
+
+    /// Looks at the next page, or answers when none is left. A page that can't be looked at counts as
+    /// transparent.
+    fn step(&self, doc: &Document, cache: &Cache) {
+        let at = self.next.fetch_add(1, Ordering::Relaxed);
+        let found = self.pages.get(at).map(|page| {
+            let look = || self.known.lock().unwrap_or_else(PoisonError::into_inner).has_transparency(doc, cache, *page);
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or(true)
+        });
+        if found != Some(false) {
+            self.answer.get_or_init(|| found.is_some());
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run(&self, doc: &Document, cache: &Cache) {
+        while self.answer.get().is_none() && !self.stopped.load(Ordering::Relaxed) {
+            self.step(doc, cache);
+        }
+    }
+
+    /// Starts a thread on the search. False when it could not be started.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn spawn(&self, doc: &Arc<Document>, cache: &Arc<Cache>, ctx: &egui::Context) -> bool {
+        let (search, doc, cache, ctx) = (self.clone(), Arc::clone(doc), Arc::clone(cache), ctx.clone());
+        let run = move || {
+            // Compositions the window hasn't made stay here: it draws with its own.
+            search.run(&doc, &Cache::over(cache));
+            ctx.request_repaint();
+        };
+        std::thread::Builder::new().name("designcraft-flattener-note".into()).spawn(run).is_ok()
+    }
+}
 
 /// Whether the pages `pages` names (as the dialogs' page fields: a range, `all` or empty) of the
 /// active document have something to flatten, as the engine's flattener finds it
 /// ([`TransparentPages::has_transparency`]). True when that can't be told: no document, or a range
-/// the export would refuse. What was found is kept in `ctx` per version of the document, since
-/// dialogs ask every pass and looking decodes the placed images.
-pub(crate) fn pages_have_transparency(app: &DesignApp, ctx: &egui::Context, pages: &str, numbering: PageNumbering) -> bool {
-    let Some(st) = app.session.active() else { return true };
-    let doc: &Document = &st.doc;
-    let Ok(range) = resolve_page_range(Some(doc), pages, doc.page_count(), numbering) else { return true };
+/// the export would refuse. `None` while a [`Search`] is looking; its end repaints the window. The
+/// last search is kept in `ctx`, since dialogs ask every pass.
+pub(crate) fn pages_have_transparency(app: &DesignApp, ctx: &egui::Context, pages: &str, numbering: PageNumbering) -> Option<bool> {
+    let Some(st) = app.session.active() else { return Some(true) };
+    let (doc, cache) = (&st.doc, &app.session.cache);
+    let Ok(range) = resolve_page_range(Some(doc.as_ref()), pages, doc.page_count(), numbering) else { return Some(true) };
     let version: Version = (st.uid, st.identity_epoch, st.revision);
     let id = egui::Id::unique("flattener_pages_transparency");
-    let kept = ctx.data(|d| d.get_temp::<(Version, Arc<Mutex<TransparentPages>>)>(id)).filter(|(of, _)| *of == version);
-    let (_, found) = kept.unwrap_or_else(|| {
-        let new: (Version, Arc<Mutex<TransparentPages>>) = (version, Arc::default());
-        ctx.data_mut(|d| d.insert_temp(id, new.clone()));
-        new
-    });
-    let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-    range.into_iter().any(|page| found.has_transparency(doc, &app.session.cache, page))
+    let last = ctx.data(|d| d.get_temp::<Search>(id));
+    let search = match last {
+        Some(search) if search.of == version && search.pages[..] == range[..] => search,
+        last => {
+            if let Some(old) = &last {
+                old.stopped.store(true, Ordering::Relaxed);
+            }
+            let known = last.filter(|old| old.of == version).map(|old| old.known).unwrap_or_default();
+            let mut search = Search::new(version, range, known);
+            #[cfg(not(target_arch = "wasm32"))]
+            if crate::flattener_preview::background() {
+                search.in_background = search.spawn(doc, cache, ctx);
+            } else {
+                search.run(doc, cache);
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                search.in_background = false;
+            }
+            ctx.data_mut(|d| d.insert_temp(id, search.clone()));
+            search
+        }
+    };
+    if !search.in_background && search.answer.get().is_none() {
+        search.step(doc, cache);
+        ctx.request_repaint();
+    }
+    search.answer.get().copied()
 }
 
 #[cfg(test)]
@@ -231,8 +323,14 @@ mod tests {
         {
             for chosen in ["", "high", "Fine"] {
                 for transparency in [false, true] {
-                    let said = note("en", standard, compatibility, chosen, transparency);
+                    let mut asked = false;
+                    let said = note("en", standard, compatibility, chosen, || {
+                        asked = true;
+                        Some(transparency)
+                    });
                     let case = format!("{standard} {compatibility:?} {chosen:?} {transparency}");
+                    assert_eq!(asked, always || !chosen.is_empty(), "looks through the pages only for a note: {case}");
+                    assert_eq!(note("en", standard, compatibility, chosen, || None), None, "nothing is said before it is known: {case}");
                     assert_eq!(said.as_ref().is_some_and(|s| s.contains("no effect")), !chosen.is_empty() && !transparency, "{case}");
                     assert_eq!(said.as_ref().is_some_and(|s| s.contains("always")), always && chosen.is_empty() && transparency, "{case}");
                 }
@@ -328,10 +426,24 @@ mod tests {
                     let noted = super::pages_have_transparency(&app, &egui::Context::default(), "all", PageNumbering::Absolute);
                     let exported = app.run("file.exportPdf", json!({"flatten": "high"})).unwrap();
                     let flattened = exported["flattening"]["spreads"][0]["flattened"].as_bool().unwrap();
-                    assert_eq!((noted, flattened), (clear, clear), "{what}, {blend}, transparent: {clear}");
+                    assert_eq!((noted, flattened), (Some(clear), clear), "{what}, {blend}, transparent: {clear}");
                 }
             }
         }
+    }
+
+    /// Another page range and a changed document are looked at anew, though the dialog keeps what it found.
+    #[test]
+    fn the_answer_is_for_the_pages_and_the_document_as_they_are() {
+        let ctx = egui::Context::default();
+        let mut app = kit::app(3, false);
+        let id = black_frame(&mut app, 0.5);
+        let found = |app: &DesignApp, pages: &str| super::pages_have_transparency(app, &ctx, pages, PageNumbering::Absolute);
+        for (pages, expected) in [("2-3", false), ("all", true), ("2", false), ("1", true), ("9", true)] {
+            assert_eq!(found(&app, pages), Some(expected), "{pages}");
+        }
+        app.run("object.opacity", json!({"opacity": 1.0, "ids": [id]})).unwrap();
+        assert_eq!(found(&app, "1"), Some(false));
     }
 
     /// The global flattener of an older build's preferences becomes the default preset on the first
@@ -422,6 +534,24 @@ mod tests {
                 assert_eq!(app.ui.dialog.as_ref().unwrap().s("flatten"), expected, "{case}");
             }
         }
+    }
+
+    /// Preset Options opened from a preset manager that lies over Export PDF: a rename there reaches the
+    /// choice in Export PDF, which shows again later.
+    #[test]
+    fn a_rename_reaches_the_dialogs_under_preset_options() {
+        let mut app = kit::app(1, false);
+        app.run("preset.save", json!({"kind": "flattener", "name": "Client A", "settings": {}})).unwrap();
+        crate::dialogs::open_pdf_export(&mut app);
+        let mut export = app.ui.dialog.take().unwrap();
+        export.fields.insert("flatten".into(), json!("Client A"));
+        app.run("app.managePresets", json!({"kind": "flattener"})).unwrap();
+        app.ui.dialog.as_mut().unwrap().under = Some(Box::new(export));
+        app.run("app.flattenerPresetOptions", json!({"name": "Client A"})).unwrap();
+        app.ui.dialog.as_mut().unwrap().fields.insert("name".into(), json!("Client B"));
+        crate::dialogs::confirm(&mut app).unwrap();
+        let manager = app.ui.dialog.as_ref().unwrap();
+        assert_eq!(manager.under.as_ref().unwrap().s("flatten"), "Client B");
     }
 
     /// Settings made for one export: the select and the PDF preset say Custom, and the preset remembered

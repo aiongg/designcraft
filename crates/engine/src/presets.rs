@@ -580,6 +580,12 @@ fn user_exists<T: PresetKind>(folder: &PresetFolder<T>, name: &str) -> bool {
     !matches!(folder.export(name), Err(PresetFolderError::NotFound | PresetFolderError::BadName))
 }
 
+/// Whether `name` can mean a user preset. A file can be given a built-in's name by hand, but the name
+/// keeps meaning the built-in, unless the kind lets a user preset take its place.
+fn means_user<T: PresetKind>(name: &str) -> bool {
+    T::BUILTIN_OVERRIDE || builtin::<T>(name).is_none()
+}
+
 /// The stored spelling of user preset `name`.
 fn stored_name<T: PresetKind>(s: &Session, name: &str) -> String {
     let name = name.trim();
@@ -900,7 +906,7 @@ fn rename_user<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, new_name: 
     // craft-settings moves the file before it rewrites it, so a failed rename may have moved it.
     s.presets_changed();
     renamed.map_err(|e| bad(cmd, folder_error::<T>(&to, e)))?;
-    let default_failed = put_default(s, T::ID, Some(to.clone()), |d| d.is_some_and(|d| same_name(d, &from))).err();
+    let default_failed = put_default(s, T::ID, Some(to.clone()), |d| d.is_some_and(|d| means_user::<T>(d) && same_name(d, &from))).err();
     let mut failures: Vec<String> =
         default_failed.map(|e| format!("the default {} preset still names `{from}`: {e}", noun::<T>())).into_iter().collect();
     let moved = edit_kind_entries::<T>(&s.preset_place, &LEGACY_NAMES, |aliases| {
@@ -957,7 +963,7 @@ fn delete_user<T: PresetKind>(s: &mut Session, cmd: &str, names: &[String]) -> R
         }
         deleted.push(n.clone());
     }
-    let default_failed = put_default(s, T::ID, None, |d| d.is_some_and(|d| deleted.iter().any(|n| same_name(n, d))))
+    let default_failed = put_default(s, T::ID, None, |d| d.is_some_and(|d| means_user::<T>(d) && deleted.iter().any(|n| same_name(n, d))))
         .err()
         .map(|e| format!("the default {} preset still names a deleted one: {e}", noun::<T>()));
     let aliases_failed =
