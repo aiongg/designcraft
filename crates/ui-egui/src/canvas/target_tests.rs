@@ -98,8 +98,10 @@ fn go_to_page_opens_a_parent_and_the_page_steps_then_walk_the_parents() {
     app.run("layout.parents.new", json!({"prefix": "B", "name": "Chapter Opener"})).unwrap();
     go_to_page(app, 2);
     let before = *app.view().unwrap();
-    assert!(app.run("view.goToPage", json!({"page": "x"})).is_err());
-    assert_eq!((current_page(app), app.view().unwrap().origin), (Some(2), before.origin), "a refused name goes nowhere");
+    for page in [json!("x"), json!(0), json!(-1), json!(1.5), json!(5), json!(u64::MAX)] {
+        assert!(app.run("view.goToPage", json!({"page": page})).is_err(), "{page}");
+    }
+    assert_eq!((current_page(app), app.view().unwrap().origin), (Some(2), before.origin), "a refused page goes nowhere");
     let opened = app.run("view.goToPage", json!({"page": "b"})).unwrap();
     h.run_steps(2);
     let app = h.state_mut();
