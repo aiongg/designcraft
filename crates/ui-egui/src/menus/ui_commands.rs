@@ -625,6 +625,25 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         None,
         "{on?: bool (toggles without it)} → {on} — whether Relink… also relinks the other missing links found beside the new file, and Relink to Folder… relinks only missing links",
     ),
+    (
+        "links.copyInfo",
+        "Copy Info",
+        None,
+        "{form: full|platform|folder} → {copied, text}: the path of each row selected in the Links panel (links.pathText), one a line, goes to the clipboard; rows without a path are left out, and it is an error when no row has one",
+    ),
+    ("links.showInfo", "Link Information", None, "{on?: bool (toggles without it)} → {on} — the Link Information section of the Links panel"),
+    (
+        "links.fileInfo",
+        "File Information…",
+        None,
+        "{asset?: id (default: the graphic of the Links panel's lead row)} → {asset}: opens File Information, the metadata in the graphic's file, read-only; an error when the graphic has no data to read",
+    ),
+    (
+        "links.panelOptions",
+        "Links Panel Options…",
+        None,
+        "{rowSize?: small|regular|large, thumbName?: bool, thumbInfo?: bool, columns?: [ids of the columns shown, in order: name|status|page|layer|type|colorSpace|actualPpi|effectivePpi|size|modified]} → {rowSize, thumbName, thumbInfo, columns} — sets the row height, the thumbnails in the Name column and in Link Info, and the columns, all of them or none; `columns` must list name; without parameters it opens the dialog",
+    ),
     ("window.controlBar", "Control", Some("Cmd+Alt+6"), "{}"),
     (
         "window.controlBarMode",

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{DesignApp, ScreenMode, View, theme::Tokens};
 
+mod badge_click;
 mod caret;
 mod column_guides;
 mod frames;
@@ -38,8 +39,8 @@ use column_guides::{COLUMN_DRAG, ColumnDrag, column_guide_at, spread_x_across};
 #[cfg(test)]
 pub(crate) use frames::item_canvas_xf;
 #[cfg(test)]
-use frames::{LinkBadge, frame_x, link_badges, overset_frames, overset_marks, ported_frames, text_frames_in};
-use frames::{draw_frames, draw_link_badge, draw_selection, draw_text_wraps, link_statuses, slot_link_badges};
+use frames::{LinkBadge, frame_x, link_badges, link_statuses, overset_frames, overset_marks, ported_frames, text_frames_in};
+use frames::{draw_frames, draw_link_badge, draw_selection, draw_text_wraps};
 use guides::{GUIDE_DRAG, GUIDE_PRESS, GuideDrag, GuidePress, guide_readout, guide_spot, moving_guides, readout_at};
 #[cfg(test)]
 use guides::{guide_at, guide_drag_delta, guide_measure};
@@ -278,29 +279,20 @@ pub(crate) fn take_key_focus(app: &DesignApp, ctx: &egui::Context) {
     ctx.memory_mut(|memory| memory.request_focus(canvas));
 }
 
-/// View ▸ Show Link Badges: each placed graphic's link status in its corner.
-fn draw_link_badges(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, doc: &Document, layout: &CanvasLayout, xf: &Xf) {
-    if !app.ui.link_badge {
-        return;
+/// View ▸ Show Link Badges: each placed graphic's link status in its corner. Returns the badges drawn.
+fn draw_link_badges(
+    app: &mut DesignApp,
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    doc: &Document,
+    layout: &CanvasLayout,
+    xf: &Xf,
+) -> Vec<badge_click::Shown> {
+    let badges = badge_click::shown(app, ctx, painter.clip_rect(), doc, layout, xf);
+    for b in &badges {
+        draw_link_badge(&painter.with_clip_rect(b.clip), b.at, b.kind, b.color);
     }
-    let status = link_statuses(app, ctx, doc);
-    let clip = painter.clip_rect();
-    let mut badges = Vec::new();
-    for slot in &layout.slots {
-        let slot_clip = xf.rect(slot.pasteboard).intersect(clip);
-        if !slot_clip.is_positive() {
-            continue;
-        }
-        badges.clear();
-        slot_link_badges(doc, slot, xf, &status, &mut badges);
-        if badges.is_empty() {
-            continue;
-        }
-        let slot_painter = painter.with_clip_rect(slot_clip);
-        for &(c, badge, col) in &badges {
-            draw_link_badge(&slot_painter, c, badge, col);
-        }
-    }
+    badges
 }
 
 /// Lay out the canvas, scrollbars and rulers, presentation mode, fit/view state, input handling and painting.
@@ -433,6 +425,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     // position is stale: no hover feedback or tool cursor there.
     let elsewhere = pointer_elsewhere(app, ui.ctx());
     let hover = ui.ctx().pointer_hover_pos().filter(|p| screen.contains(*p) && !elsewhere).map(|p| xf.to_canvas(p));
+    let mut badges = Vec::new();
     if !preview {
         // Content grabbers: the selected frame's and the hovered one's (Selection tool).
         let vi = app.view_info();
@@ -441,7 +434,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
             painter.circle_stroke(c, 8.0, Stroke::new(1.5, Color32::from_white_alpha(170)));
             painter.circle_stroke(c, 4.0, Stroke::new(1.5, Color32::from_white_alpha(170)));
         }
-        draw_link_badges(app, ui.ctx(), &painter, &doc, &layout, &xf);
+        badges = draw_link_badges(app, ui.ctx(), &painter, &doc, &layout, &xf);
     }
     draw_tool_overlays(app, &painter, &xf, hover.is_some());
     ime_canvas_pass(app, ui.ctx(), &xf);
@@ -459,8 +452,10 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         crate::taskbar::show(app, &ui.ctx().clone(), r, screen);
     }
     start_bar(app, ui.ctx(), &doc, &layout, &xf, screen);
-    // Cursor.
-    if let Some(p) = resp.hover_pos().filter(|p| screen.contains(*p) && !elsewhere) {
+    // Cursor: a link badge's own, else the tool's.
+    if let Some(p) = resp.hover_pos().filter(|p| screen.contains(*p) && !elsewhere)
+        && !badge_click::hover(app, ui, &resp, &xf, &badges, p)
+    {
         let c = pointer_cursor(app, ui, &xf, p);
         let c = locked_rows::lock_cursor(app, &resp, &xf, p, c);
         let c = table_cursor::cursor(app, c);

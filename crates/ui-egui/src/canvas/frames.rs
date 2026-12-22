@@ -1,3 +1,4 @@
+use super::badge_click::{Marked, takes_clicks};
 use super::page_decor::dashed;
 use super::render::c32;
 use super::rulers::hair;
@@ -358,6 +359,7 @@ pub(super) fn link_statuses(app: &mut DesignApp, ctx: &egui::Context, doc: &Docu
             doc: std::sync::Arc::clone(&doc),
             cache: std::sync::Arc::clone(&app.session.cache),
             document: st.path.as_ref().map(std::path::PathBuf::from),
+            details: false,
         };
         let refresh = app.links_worker.rows(ctx, snapshot);
         if !refresh.verified.is_empty() {
@@ -385,16 +387,16 @@ pub(super) fn slot_link_badges(
     slot: &super::SpreadSlot,
     xf: &Xf,
     status: &std::collections::HashMap<u64, String>,
-    out: &mut Vec<(Pos2, LinkBadge, Color32)>,
+    out: &mut Vec<(Pos2, LinkBadge, Color32, Marked)>,
 ) {
     fn walk(
         doc: &Document,
         xf: &Xf,
-        pb: Rect,
+        (slot, pb): (designcraft_doc::SpreadRef, Rect),
         it: &Item,
         a: Affine,
         status: &std::collections::HashMap<u64, String>,
-        out: &mut Vec<(Pos2, LinkBadge, Color32)>,
+        out: &mut Vec<(Pos2, LinkBadge, Color32, Marked)>,
     ) {
         if it.hidden || doc.layer(it.layer).is_some_and(|l| !l.visible) {
             return;
@@ -402,7 +404,7 @@ pub(super) fn slot_link_badges(
         match &it.content {
             Content::Group { .. } => {
                 for c in it.shown_children() {
-                    walk(doc, xf, pb, c, a * it.xf, status, out);
+                    walk(doc, xf, (slot, pb), c, a * it.xf, status, out);
                 }
             }
             Content::Graphic(g) => {
@@ -426,13 +428,13 @@ pub(super) fn slot_link_badges(
                     Some("modified") => LinkBadge::Modified,
                     _ => LinkBadge::Linked,
                 };
-                out.push((at, badge, layer_color(doc, it)));
+                out.push((at, badge, layer_color(doc, it), Marked { asset: g.asset, item: it.id, slot, clickable: takes_clicks(len) }));
             }
             _ => {}
         }
     }
     let Some(sp) = doc.spread(slot.spread) else { return };
-    let pb = xf.rect(slot.pasteboard);
+    let place = (slot.spread, xf.rect(slot.pasteboard));
     // Parent items shown on the pages (not those a page overrides), as draw_frames finds them.
     for (pi, page) in sp.pages.iter().enumerate() {
         let overridden = doc.overridden_parent_items(slot.spread, pi);
@@ -444,26 +446,26 @@ pub(super) fn slot_link_badges(
                 if (parent.pages.len() > 1 && parent.page_at_x(it.bounds().center().x) != Some(ppg)) || overridden.contains(&it.id) {
                     continue;
                 }
-                walk(doc, xf, pb, it, slot.xf * Affine::translate((dx, 0.0)), status, out);
+                walk(doc, xf, place, it, slot.xf * Affine::translate((dx, 0.0)), status, out);
             }
         }
     }
     for it in &sp.items {
-        walk(doc, xf, pb, it, slot.xf, status, out);
+        walk(doc, xf, place, it, slot.xf, status, out);
     }
 }
 
 /// View › Extras › Show Link Badge: every frame showing a linked file carries a badge on its top
 /// edge, near the left corner, in its layer's colour, as InDesign marks placed files. A modified
 /// link shows a warning and a missing one a stop instead, as in the Links panel. Returns each
-/// badge's screen centre, kind and colour.
+/// badge's screen centre, kind, colour and placement.
 #[cfg(test)]
 pub(super) fn link_badges(
     doc: &Document,
     layout: &CanvasLayout,
     xf: &Xf,
     status: &std::collections::HashMap<u64, String>,
-) -> Vec<(Pos2, LinkBadge, Color32)> {
+) -> Vec<(Pos2, LinkBadge, Color32, Marked)> {
     let mut out = Vec::new();
     for slot in &layout.slots {
         slot_link_badges(doc, slot, xf, status, &mut out);

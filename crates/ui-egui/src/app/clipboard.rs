@@ -533,6 +533,29 @@ impl DesignApp {
         }
     }
 
+    /// Puts `text`, which is no copy from a document (a link's path), on the system clipboard, or on the control
+    /// clipboard for a request under control. Paste here takes it as text another application copied.
+    pub(crate) fn copy_plain_text(&mut self, text: String) -> Result<(), String> {
+        if self.in_control || self.control_input_frame.load(std::sync::atomic::Ordering::Relaxed) {
+            self.control_clipboard.set_from_elsewhere(super::control_clipboard::ForeignCopy { text: Some(text), ..Default::default() });
+            return Ok(());
+        }
+        if self.services.clipboard_write.is_none() {
+            return Err(crate::i18n::tr(&self.ui.language, "The clipboard isn't available").to_owned());
+        }
+        // An object copy whose formats are still being made isn't written over this text.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.copying = None;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.object_clip_text = None;
+        }
+        self.write_clipboard(ClipboardFormats { text: Some(text), ..Default::default() }, None);
+        Ok(())
+    }
+
     fn write_clipboard(&mut self, mut formats: ClipboardFormats, own: Option<OwnCopy>) {
         if !self.copies_pdf() {
             formats.pdf = None;

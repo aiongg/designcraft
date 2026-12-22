@@ -49,25 +49,99 @@ Status comes from the content hash. A file with the recorded size and modificati
 
 A Modified file's bytes are never adopted silently. The proxy stays on screen until you update or relink.
 
+## Links panel
+
+Window › Links lists the document's linked and embedded graphics, then its linked text files, one row each.
+
+- **Groups.** A graphic placed more than once is a group with a row per placement. The group shows the file name, the number of placements, the status, the page of the first placement and the lowest effective resolution. A placement's row shows its object name (set in the Layers panel; the file name without one), page, layer and resolution. A group opens with its triangle or the Right arrow, and by itself when one of its placements is selected on the canvas.
+- **Names.** Two rows with the same name add the folders that tell them apart. A row's tooltip has the file name and the path.
+- **Graphics in text** are listed like the others. Their Layer cell says which story they are anchored in, and their page reads "Overset" when the text has no room for them. A graphic on the pasteboard has "PB" for its page, one on a parent page the parent's name.
+- **Selection.** Shift and Cmd/Ctrl select several rows. The panel follows the canvas selection. A double click or Enter runs Go To Link.
+- The line under the list counts the links and how many are modified or missing.
+
+### Columns
+
+Name, Status, Page and Effective PPI show by default. Layer, Type, Color Space, Actual PPI, Size and Last Modified can be shown from the header's context menu or in Panel Options. Name always shows.
+
+A click on a header sorts, a second click reverses, a third returns to the document's order. Rows with no value for the column come last, and the placements of a group stay in page order. Drag a header to move its column and a header's edge to resize it, or press Cmd/Ctrl+Left or Right on a focused header to move it. Reset Columns in the header menu restores the default columns, order and widths. The columns are kept with the preferences, for every document; the sort is kept per document until it is closed.
+
+Actual PPI is the resolution the file records; Effective PPI is the image's pixels over its placed size, flagged below 150. Both are empty for vector graphics. Color Space and Actual PPI come from the graphic's bytes: a linked file is not read for them, so they stay empty until the graphic has been drawn or loaded.
+
+### Status icons
+
+| Status | Icon |
+|---|---|
+| Up to date | None |
+| Modified | Warning triangle |
+| Missing, or a path that is refused | Stop sign with a question mark; the tooltip of a refused path says why |
+| Embedded | Embedded page |
+| Auto-embedded and up to date | Embedded page, with the tooltip "Small image kept in the document; still linked to its file" |
+| Checking | Spinner |
+| Too large to check | Warning triangle with a clock |
+
+The words are in the icon's tooltip and in the row's accessible name.
+
+### Footer and menus
+
+The footer has the number of selected rows and buttons for Relink… (Relink to Folder… with several graphics selected), Go To Link and Update Link.
+
+The panel menu, in the header of the panel's group, has:
+
+- Relink…, Relink to Folder…, Relink File Extension…, Find Missing Links…
+- Update Link, Update All Links, Go To Link
+- Embed Link or Unembed Link, Unlink
+- Copy Info: Copy Full Path, Copy Platform-Style Path, Copy Folder Path. Several selected rows give one path per line. An embedded graphic has no path to copy.
+- Utilities › File Information…
+- Search for Missing Links in the Chosen Folder, Link Information, Panel Options…
+
+The context menu of a row has the same actions, without the last group, and Select by Name. In a group, Relink… and Unlink act on the selected placement; Update, Embed and Unembed act on the graphic everywhere it is placed.
+
+### Link Info and File Information
+
+Link Info, under the list, shows the details of the selected row: name, file, status, path, type, size and dates, then pixel size, color space, profile, actual and effective resolution and scale, and the page and crop of a placed PDF. A value the file doesn't have shows "—"; a missing file shows the values last known. Link Information in the panel menu hides the section.
+
+File Information shows the camera data, IPTC fields and XMP properties stored in the graphic's file. It is read-only.
+
+### Panel Options
+
+Panel Options… sets the row size (Small, Regular or Large), whether thumbnails show in the Name column and in Link Info, and which columns show. Reset puts the default options into the dialog; nothing changes until OK. OK keeps the order and widths of the columns. The options are kept with the preferences, for every document, and are not undo steps.
+
+### Badges on the canvas
+
+With link badges shown (View › Extras), a click on a frame's badge acts on its graphic: a modified link is updated, a missing one asks for the file to relink to, and an up-to-date one shows its row in the Links panel. Update Link and Relink… in the panel do the same from the keyboard.
+
+### Not supported
+
+- DesignCraft never writes metadata into a linked file.
+- The picture of a graphic cell has no row of its own: its page shows on the graphic's row, and Go To Link selects the frame showing the table. A graphic anchored in a cell's text or in a footnote is listed like any other anchored graphic.
+- A linked file's own links are not listed.
+
 ## Links panel commands
 
 | Command | Does |
 |---|---|
-| `links.update` | Reloads modified links from their files (every link when none is named). A new hash and proxy are recorded; the placement keeps its size and transform. Undoable. |
+| `links.update {asset? \| story? \| assets?, stories?}` | Reloads modified links from their files (every link when none is named). `assets` and `stories` are lists of ids, given alone or together: those of them that are modified are reloaded in one undo step. An id that names no graphic or no linked story, or a file that can't be read, fails and changes nothing. A new hash and proxy are recorded; the placement keeps its size and transform. Undoable. |
 | `links.relink {asset \| item \| story, path, findOthers?, preserveDimensions?}` | `asset` points every placement of a graphic at another file; `item` points only that placed graphic at it, and the graphic's other placements keep the old file. A placed PDF keeps its page. Each relinked placement takes the new file's size: a frame with auto-fit fits it again; otherwise, with Relink Preserves Image Dimensions on (Preferences › File Handling, or `preserveDimensions`), the new graphic fits the old graphic's box, centred and undistorted, and with it off it keeps the old scale, rotation and top-left corner and the frame crops it. Relinking to a flat raster (JPEG, PNG, GIF, WebP, BMP) clears the placements' layer options; a TIFF keeps them. With `findOthers`, when the relinked graphic was missing, the other missing graphics are relinked in the same undo step to files that hold their bytes where the relink's folder change moves them, or beside the new file; `others` counts those relinked and names those still missing. Fails if the file is missing, or if a placement of the graphic nests too deeply in the document to be reached. |
 | `links.relinkFolder {dir?, extension?, assets?, missingOnly?}` | Looks for missing links in a folder (all links with `missingOnly: false`), or for the same name with another extension (Relink File Extension). A link that already names the file found is left alone (Update reads it when it changed). Returns `relinked`, `notFound` (the graphics named in `assets`, or missing, that have no such file; with `extension`, every graphic looked at that has no renamed file; otherwise, with `missingOnly: false`, only the graphics known to be missing without a look at their stored path, which may lie outside the folder: never read, or found missing when the document was opened) and `failed` (found files that could not be loaded; the other graphics still relink). Sizes, layer options and failures are as for `links.relink`. |
 | `links.unlink {asset \| item \| story}` | The graphic stops following its file: the bytes the document has become embedded with no link record (a modified file's newer bytes are not read). A missing graphic keeps its preview (at most 1024 px) instead, with a warning; with no preview it fails. `item` unlinks only that placement. A story stops following its text file, as Embed does. Undoable. |
 | `links.findMissing {dirs?, found?}` | Looks for each missing graphic by its file name in folder trees (20 000 files each): by default the document's folder, then the folders of its OK links, at most 8; an unsaved document has none. A file counts when it has the recorded size and bytes (a graphic that recorded neither is found by name). Every hit is relinked in one undo step, "Find Missing Links", with the size and layer-option rules of `links.relink`. Returns `relinked`, `notFound`, `failed` and `truncated`; with nothing found the document is untouched. A folder outside the automation read roots is refused. `found` hands over a search already made (the app's search on open); each graphic must still be missing and each file readable. Not on the web. |
 | `links.summary` | Lists the missing graphics, the modified graphics and text files, and how many links are still being checked, by the statuses of `links.list`. A missing auto-embedded graphic is left out. |
-| `links.embed` | Copies the linked file into the document. Fails when the file is missing or modified: update or relink first. The link record is kept so Unembed can restore it. |
-| `links.unembed {asset, dir?}` | Links an embedded graphic to its original file when that file holds the same bytes. Otherwise it writes the bytes into `dir` (reusing a file there with the same bytes) and links that. Not available on the web. |
-| `links.goTo {asset \| item \| story}` | Selects the frames that show the graphic, the one placed graphic, or the linked text. |
+| `links.embed {asset \| story \| assets}` | Copies the linked file into the document. With `assets`, every listed one in one undo step, or none. Fails when the file is missing or modified: update or relink first. The link record is kept so Unembed can restore it. |
+| `links.unembed {asset \| assets, dir?}` | Links an embedded graphic to its original file when that file holds the same bytes. Otherwise it writes the bytes into `dir` (reusing a file there with the same bytes) and links that. With `assets`, every listed one in one undo step, or none: when one can't be written, the files written for the others are removed again. Not available on the web. |
+| `links.goTo {asset \| item \| story}` | Selects the frames that show the graphic, the one placed graphic, or the linked text. A graphic in text (one named by `item`, or an `asset` that is only in text) is selected as an anchored object and `frame` names the frame showing it; where it can't be selected (locked, in a footnote, in a frame that is itself anchored, the picture of a graphic cell), the frame on the page is. In overset text, and in an endnote, a frame of its story is selected and the result has `overset: true`. |
+| `links.info {asset \| item \| story}` | One link's row of `links.list` with its details. For `item`, `uses` holds that placement alone. |
+| `links.pathText {asset \| item \| story, form}` | The stored path as one line of text: `full` is absolute with `/` between folders on every system, `platform` is written as the system writes it, `folder` is the folder holding the file. The file needn't be there. A relative path is resolved against the document's folder, and stays relative while the document is unsaved. A path relative to the current folder of a drive (`C:q.png`) is resolved against the document's folder when the document is on that drive. Otherwise it is given as stored, with its own separators in every form, and so are a URL other than a file URL, a file URL of another computer and a volume path (`\\?\Volume{…}\q.png`). Fails for an embedded graphic, also one that keeps its link record. |
+| `links.metadata {asset \| item}` | The EXIF, IPTC and XMP metadata in a graphic's file, as titled groups of rows. The EXIF tags of a TIFF whose tag values take more than 16 MiB (one with that much in layers) are left out. Read only: DesignCraft doesn't write into linked files. |
 
-`links.list` reports each asset's `storage` (`linked` or `embedded`), `status` (`ok`, `checking`, `modified`, `missing`, `embedded`) and, for an auto-embedded graphic, `autoEmbedded: true`. Each of its `uses` has the placed graphic's `id`, which the `item` selector takes, except for a graphic anchored in text: give its `asset` instead. A use whose placement overrides the file's layer visibility also has `layers`, a list of `{name, visible}`.
+In all of these commands a null `asset`, `item`, `story`, `assets` or `stories` counts as not given.
+
+`links.list` reports each asset's `storage` (`linked` or `embedded`), `status` (`ok`, `checking`, `modified`, `missing`, `embedded`) and, for an auto-embedded graphic, `autoEmbedded: true`. Each of its `uses` has the placed graphic's `id`, which the `item` selector takes; `links.relink` and `links.unlink` don't take a graphic anchored in text: give its `asset` instead. A use also has the object's `name`, its `layer`, whether it is `anchored` (in a story's text, a table cell, a footnote or an endnote; the text of endnotes shows without its graphics, so one there has no page) and the first words of the story it is `anchoredIn`, its `scale` across and down (1 is 100 %) and its effective resolution, `ppi`, with `ppiY` when the one down the image differs. These are measured along the image, whatever its rotation. The picture of a graphic cell is a use without an `id` (null), with its `cell`: `{story, table, row, col}`. A use whose placement overrides the file's layer visibility also has `layers`, a list of `{name, visible}`.
+
+Each row also has the file's `type`, its size in `bytes` and the time it was last `modifiedAt`, as the document recorded them. With `details: true` it adds `createdAt` and, from the graphic's bytes, `colorSpace`, `profile` and `actualPpi` (the resolution the file records), null where the file has none. A linked file isn't read for these: until its bytes are in memory, because the graphic was drawn or loaded, they are left out.
 
 ## Finding missing links
 
-In the Links panel, Link Options › Find Missing Links… lists one row per missing graphic, with the page of its first placement. For the selected row:
+In the Links panel's menu, Find Missing Links… lists one row per missing graphic, with the page of its first placement. For the selected row:
 
 - **Search** looks for the graphic's file by name in the folder tree typed under "Search in:". A file found holds the graphic's bytes when the graphic recorded them, and becomes the candidate.
 - **Link** relinks the graphic to the candidate; **Locate…** relinks it to a file you pick, the picker starting where Default Relink Folder says. With Relink others on (the same setting as Search for Missing Links in the Chosen Folder), the other missing graphics found from that file relink with it. Each relink is one undo step, and every graphic it relinked leaves the list.

@@ -113,7 +113,7 @@ fn current_rows(app: &DesignApp) -> Option<Vec<Value>> {
         .name("designcraft-output-links".into())
         .spawn(move || {
             let mut checks = designcraft_engine::cmd::LinkListChecks::default();
-            let _ = tx.send(designcraft_engine::cmd::list_document_links(&doc, &cache, document.as_deref(), &mut checks, &stopped));
+            let _ = tx.send(designcraft_engine::cmd::list_document_links(&doc, &cache, document.as_deref(), &mut checks, &stopped, false));
         })
         .ok()?;
     let rows = rx.recv_timeout(OUTPUT_CHECK_WAIT).ok().flatten();

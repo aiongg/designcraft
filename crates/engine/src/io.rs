@@ -175,6 +175,15 @@ pub fn write_file(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), String> {
     written.map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Remove the file at `path`, inside the automation write root when there is one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn remove_file(path: impl AsRef<Path>) -> Result<(), String> {
+    let path = path.as_ref();
+    touch(path);
+    crate::file_access::check_write(path)?;
+    std::fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Atomically replace the file at `path` with the contents of `staged`, a private temporary file
 /// the engine made itself (so it is not checked), inside the automation write root when there is
 /// one.
@@ -270,6 +279,21 @@ pub fn is_dir(path: impl AsRef<Path>) -> bool {
 /// Is there anything at `path` that automation may read?
 pub fn exists(path: impl AsRef<Path>) -> bool {
     metadata(path).is_ok()
+}
+
+/// What is at `path` itself: a symbolic link is described, not followed, so one that leads nowhere
+/// is there too. `None` when nothing is. The folder holding it must be inside the automation read
+/// root when there is one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn entry(path: impl AsRef<Path>) -> Result<Option<Metadata>, String> {
+    let path = path.as_ref();
+    touch(path);
+    crate::file_access::check_read(path.parent().unwrap_or(path))?;
+    match std::fs::symlink_metadata(path) {
+        Ok(entry) => Ok(Some(entry)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 /// The entries of the folder at `path`, inside the automation read root when there is one.

@@ -62,6 +62,8 @@ pub struct Tokens {
     pub accent: Color32,
     pub accent_strong: Color32,
     pub row_selected: Color32,
+    /// Text and icons on `row_selected`.
+    pub on_row_selected: Color32,
     pub pasteboard: Color32,
     /// Line bounding each spread's own pasteboard, set apart from the pasteboard colour (darker, or
     /// lighter in High Contrast).
@@ -137,6 +139,7 @@ impl Tokens {
             accent: c(C::AccentIndicator),
             accent_strong: c(C::AccentFill),
             row_selected: c(C::StateSelected),
+            on_row_selected: c(C::TextOnSelected),
             pasteboard,
             pasteboard_border: if high { c(C::LineBorder) } else { pasteboard.lerp_to_gamma(Color32::BLACK, 0.35) },
             ruler: color(ruler),

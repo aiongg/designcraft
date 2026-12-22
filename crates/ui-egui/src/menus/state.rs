@@ -46,6 +46,14 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "links.relinkExtensionDialog" {
         return Some(!cfg!(target_arch = "wasm32") && app.services.open_async.is_none() && app.session.active().is_some());
     }
+    // Copy Info takes the rows selected in the Links panel; File Information takes a graphic's id, selected or not.
+    if id == "links.copyInfo" {
+        let doc = app.session.active().map(|st| (st.uid, st.identity_epoch));
+        return Some(!app.ui.lists.links.keys_of(doc).is_empty());
+    }
+    if id == "links.fileInfo" {
+        return Some(app.session.active().is_some());
+    }
     // The Control panel is drawn only over a document, and not in Presentation mode.
     if id == "window.controlBarFocus" {
         return Some(app.session.active().is_some() && app.ui.screen_mode != crate::ScreenMode::Presentation);
@@ -245,6 +253,7 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
             _ => return None,
         },
         "edit.dynamicSpelling" => app.ui.dynamic_spelling,
+        "links.showInfo" => app.ui.links_info_shown,
         "app.language" => app.ui.language == params.get("lang").and_then(Value::as_str).unwrap_or(""),
         "app.flattener" => app.ui.pdf_export.resolved_flatten(&app.ui.flattener) == params.get("preset").and_then(Value::as_str).unwrap_or(""),
         "window.taskBar" => app.ui.task_bar,
@@ -531,6 +540,15 @@ mod tests {
         app.run("file.new", json!({})).unwrap();
         assert_eq!(menu_enabled(&app, "links.findMissingDialog"), enabled(&app, "links.findMissingDialog"));
         assert!(!menu_enabled(&app, "links.findMissingDialog"), "no missing graphic");
+    }
+
+    /// File Information takes a graphic's id, so it runs with nothing selected in the Links panel.
+    #[test]
+    fn link_file_information_needs_only_a_document_and_copy_info_a_selected_link() {
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        assert!(!enabled(&app, "links.fileInfo"));
+        app.run("file.new", json!({})).unwrap();
+        assert!(enabled(&app, "links.fileInfo") && !enabled(&app, "links.copyInfo"));
     }
 
     #[test]
