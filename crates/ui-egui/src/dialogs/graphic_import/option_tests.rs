@@ -1,10 +1,10 @@
-//! The Image tab over files the tests write.
+//! The Image and Layers tabs over files the tests write.
 
 use super::super::confirm;
 use super::super::table_layout_kit as kit;
 use super::*;
 use designcraft_doc::{ClippingKind, Graphic, ImportOptions, PngBackground};
-use egui::accesskit::Role;
+use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::{Harness, kittest::NodeT, kittest::Queryable};
 
 const BUTTON: &[Role] = &[Role::Button];
@@ -101,6 +101,32 @@ fn tiff(marked: bool) -> Vec<u8> {
     out
 }
 
+/// A one-page PDF with `layers`, each its name and whether the file shows it.
+pub(crate) fn layered_pdf(layers: &[(&str, bool)]) -> Vec<u8> {
+    let refs = |on: Option<bool>| {
+        let kept = layers.iter().enumerate().filter(|(_, (_, shown))| on.is_none_or(|on| on == *shown));
+        kept.map(|(i, _)| format!("{} 0 R ", i + 5)).collect::<String>()
+    };
+    let names: String = (0..layers.len()).map(|i| format!("/l{i} {} 0 R", i + 5)).collect();
+    let content: String = (0..layers.len()).map(|i| format!("/OC /l{i} BDC 0 0 1 rg {} 0 10 50 re f EMC ", i * 10)).collect();
+    let mut objects = vec![
+        format!("<</Type/Catalog/Pages 2 0 R/OCProperties<</OCGs[{}]/D<</Order[{}]/OFF[{}]>>>>>>", refs(None), refs(None), refs(Some(false))),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<</Properties<<{names}>>>>/Contents 4 0 R>>"),
+        format!("<</Length {}>>\nstream\n{content}\nendstream", content.len()),
+    ];
+    objects.extend(layers.iter().map(|(name, _)| format!("<</Type/OCG/Name({name})>>")));
+    let mut out = "%PDF-1.7\n".to_string();
+    let mut table = format!("xref\n0 {}\n0000000000 65535 f\r\n", objects.len() + 1);
+    for (i, object) in objects.iter().enumerate() {
+        table.push_str(&format!("{:010} 00000 n\r\n", out.len()));
+        out.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
+    }
+    let at = out.len();
+    out.push_str(&format!("{table}trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{at}\n%%EOF\n", objects.len() + 1));
+    out.into_bytes()
+}
+
 /// Opens the import options of `bytes`, saved in `folder` as `name`, with the draft `fields`.
 fn ask(app: &mut DesignApp, folder: &tempfile::TempDir, name: &str, bytes: &[u8], mut fields: Value) {
     let path = folder.path().join(name);
@@ -184,4 +210,47 @@ fn a_gamma_out_of_range_turns_ok_off() {
     assert!(h.state().ui.dialog.is_none());
     let options = dropped(h.state_mut()).1;
     assert_eq!(options, ImportOptions { png_transparency: false, png_gamma: Some(1.5), ..ImportOptions::STORED });
+}
+
+/// Alt-click and Shift+Space show one layer alone and then the file's own layers again; layers of one name change
+/// together; only a choice that differs from the file is placed.
+#[test]
+fn a_layer_shows_alone_by_pointer_and_keyboard() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = kit::app(1, false);
+    let pdf = layered_pdf(&[("Text", true), ("Photo", true), ("Notes", false), ("Photo", true)]);
+    ask(&mut app, &folder, "a.pdf", &pdf, json!({"tab": "layers"}));
+    let mut h = kit::harness(app);
+    let shown = |h: &Harness<'_, DesignApp>| {
+        let rows = kit::draft(h).fields["layers"].as_array().unwrap().iter();
+        rows.map(|row| row["visible"].as_bool().unwrap()).collect::<Vec<_>>()
+    };
+    let import = |h: &Harness<'_, DesignApp>| import_param(kit::draft(h), &Facts::of(kit::draft(h)));
+    let file = [true, true, false, true];
+    assert_eq!(shown(&h), file);
+    kit::click_held(&mut h, CHECK, "Show layer Text", 0, Modifiers::ALT);
+    assert_eq!(shown(&h), [true, false, false, false]);
+    kit::click_held(&mut h, CHECK, "Show layer Text", 0, Modifiers::ALT);
+    assert_eq!(shown(&h), file);
+
+    kit::click(&mut h, CHECK, "Show layer Notes", 0);
+    assert_eq!(shown(&h), [true, true, true, true]);
+    h.get_by_role_and_label(Role::CheckBox, "Show layer Notes").focus();
+    kit::steps(&mut h, 3);
+    kit::key(&mut h, Key::Space, Modifiers::SHIFT);
+    assert_eq!(shown(&h), [false, false, true, false], "the focused layer alone");
+    kit::key(&mut h, Key::Space, Modifiers::SHIFT);
+    assert_eq!(shown(&h), file);
+    assert!(import(&h).get("layers").is_none(), "the file's own layers are no choice");
+
+    kit::click(&mut h, CHECK, "Show layer Photo", 1);
+    assert_eq!(shown(&h), [true, false, false, false], "both layers named Photo");
+    kit::pick(&mut h, "Update Link Options", "Use the File's Layer Visibility");
+    assert_eq!(import(&h)["updateLayers"], "file");
+    kit::click(&mut h, BUTTON, "OK", 0);
+    assert!(h.state().ui.dialog.is_none());
+    dropped(h.state_mut());
+    let item = h.state().session.doc().unwrap().doc.spreads[0].items.last().unwrap();
+    assert!(item.has_pdf_layer_override() && item.pdf_hidden_layers.contains(&"Photo".to_string()));
+    assert!(!item.pdf_hidden_layers.contains(&"Text".to_string()));
 }

@@ -115,6 +115,7 @@ pub(super) fn defaults(fields: &Map<String, Value>) -> Value {
     });
     if let Value::Object(defaults) = &mut defaults {
         image::add_defaults(info, defaults);
+        layers::add_defaults(info, defaults);
     }
     defaults
 }
@@ -393,7 +394,8 @@ pub(super) fn line(ui: &mut Ui, text: &str) {
 }
 
 /// The draft fields that hold the choices.
-const ANSWERS: [&str; 10] = ["page", "pageChoice", "range", "crop", "clip", "alpha", "pngTransparency", "pngBackground", "pngGammaOn", "pngGamma"];
+const ANSWERS: [&str; 11] =
+    ["page", "pageChoice", "range", "crop", "clip", "alpha", "pngTransparency", "pngBackground", "pngGammaOn", "pngGamma", "layers"];
 
 /// The tabs the file has something in: their ids and captions.
 fn tabs(d: &Dialog, facts: &Facts) -> Vec<(&'static str, &'static str)> {

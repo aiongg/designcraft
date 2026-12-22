@@ -1,0 +1,198 @@
+//! The list of a placed file's layers: a check box for each, set in by the groups it is in. Import Options and Object
+//! Layer Options show it.
+
+use crate::i18n::tr;
+use craft_keymap::{Chord, Key, Mods};
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::contract::{Bind, FieldLayout, LabelKind, Politeness, Props as _, ShowContainer as _, SideLabel, announce};
+use craft_ui_widgets::display::{Shade, Text};
+use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::runtime::keys;
+use craft_ui_widgets::style::Span;
+use egui::Ui;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+/// Hides the other layers from the keyboard, as Alt does with a click.
+const ALONE: Chord = Chord::new(Mods::SHIFT, Key::Space);
+/// The deepest a layer is set in.
+const MOST_INDENT: usize = 12;
+/// The most characters of a layer's name in the list; its tooltip and accessible name hold all of it.
+const MOST_SHOWN: usize = 60;
+
+/// A layer of the list.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Layer {
+    pub(super) name: String,
+    /// How many groups it is in. A group comes before what it holds.
+    pub(super) depth: usize,
+    /// Its own state: a layer in a hidden group keeps it.
+    pub(super) visible: bool,
+    /// Whether the file shows it.
+    pub(super) original: bool,
+}
+
+impl Layer {
+    /// A layer of a draft, `{name, depth?, visible?, original?}`; `default` is the older name of `original`.
+    pub(super) fn read(row: &Value) -> Self {
+        let visible = row["visible"].as_bool().unwrap_or(true);
+        Self {
+            name: row["name"].as_str().unwrap_or_default().to_owned(),
+            depth: row["depth"].as_u64().and_then(|depth| usize::try_from(depth).ok()).unwrap_or(0),
+            visible,
+            original: row["original"].as_bool().or_else(|| row["default"].as_bool()).unwrap_or(visible),
+        }
+    }
+
+    pub(super) fn draft(&self) -> Value {
+        json!({"name": self.name, "depth": self.depth, "visible": self.visible, "original": self.original})
+    }
+
+    /// What `layers` parameters say of it.
+    pub(super) fn change(&self) -> Value {
+        json!({"name": self.name, "visible": self.visible})
+    }
+}
+
+/// Shows or hides the layer at `at` and every other of its name: a placement keeps its choice by name.
+fn set(layers: &mut [Layer], at: usize, visible: bool) {
+    let Some(name) = layers.get(at).map(|layer| layer.name.clone()) else { return };
+    for layer in layers.iter_mut().filter(|layer| layer.name == name) {
+        layer.visible = visible;
+    }
+}
+
+/// Shows the layer at `at`, with the groups it is in, and hides the others; the layers inside it stay as they are. When
+/// the list is like that already, every layer goes back to what the file shows. Whether it hid the others.
+fn show_alone(layers: &mut [Layer], at: usize) -> bool {
+    let Some(own) = layers.get(at).cloned() else { return false };
+    let (mut shown, mut depth) = (HashSet::from([own.name.clone()]), own.depth);
+    for layer in layers.iter().take(at).rev() {
+        if layer.depth < depth {
+            depth = layer.depth;
+            shown.insert(layer.name.clone());
+        }
+    }
+    let inside: HashSet<String> =
+        layers.iter().skip(at.saturating_add(1)).take_while(|layer| layer.depth > own.depth).map(|layer| layer.name.clone()).collect();
+    let alone: Vec<bool> = layers.iter().map(|layer| shown.contains(&layer.name) || (layer.visible && inside.contains(&layer.name))).collect();
+    let already = layers.iter().zip(&alone).all(|(layer, alone)| layer.visible == *alone);
+    for (layer, alone) in layers.iter_mut().zip(alone) {
+        layer.visible = if already { layer.original } else { alone };
+    }
+    !already
+}
+
+/// For each layer, whether a group it is in is hidden.
+fn in_hidden_group(layers: &[Layer]) -> Vec<bool> {
+    let mut hidden: Option<usize> = None;
+    layers
+        .iter()
+        .map(|layer| {
+            hidden = hidden.filter(|depth| layer.depth > *depth);
+            let inside = hidden.is_some();
+            if !inside && !layer.visible {
+                hidden = Some(layer.depth);
+            }
+            inside
+        })
+        .collect()
+}
+
+/// What was done to a layer's check box.
+enum Press {
+    Set(bool),
+    Alone,
+}
+
+/// Shows `layers` and makes what is done to them. Whether it changed any.
+pub(super) fn show(ui: &mut Ui, lang: &str, layers: &mut [Layer]) -> bool {
+    let grouped = in_hidden_group(layers);
+    let mut presses = Vec::new();
+    Stack::new().id_salt("layer_list").show(ui, |ui, _| {
+        for (at, (layer, grouped)) in layers.iter().zip(&grouped).enumerate() {
+            if let Some(press) = eye(ui, lang, at, layer, *grouped) {
+                presses.push((at, press));
+            }
+        }
+    });
+    let before = layers.to_vec();
+    for (at, press) in presses {
+        match press {
+            Press::Set(visible) => set(layers, at, visible),
+            Press::Alone => {
+                let name = layers.get(at).map(|layer| layer.name.clone()).unwrap_or_default();
+                let said = if show_alone(layers, at) {
+                    tr(lang, "Only layer {name} shows").replace("{name}", &name)
+                } else {
+                    tr(lang, "The layers show as in the file").to_string()
+                };
+                announce(ui.ctx(), said, Politeness::Polite);
+            }
+        }
+    }
+    *layers != *before
+}
+
+/// The check box of `layer`, the one at `at`; `grouped`: a group it is in is hidden.
+fn eye(ui: &mut Ui, lang: &str, at: usize, layer: &Layer, grouped: bool) -> Option<Press> {
+    let name = tr(lang, "Show layer {name}").replace("{name}", &layer.name);
+    let mut shown: String = layer.name.chars().take(MOST_SHOWN).collect();
+    if shown.len() < layer.name.len() {
+        shown.push('\u{2026}');
+    }
+    let indent = u8::try_from(layer.depth.min(MOST_INDENT)).unwrap_or_default();
+    Row::new()
+        .id_salt(("layer_list_row", at))
+        .indent(indent)
+        .show(ui, |ui, cx| {
+            let eye = Checkbox::new(Bind::given(layer.visible));
+            let eye = if grouped { eye.description(tr(lang, "In a hidden group")) } else { eye };
+            let text = Span::new(shown.clone());
+            let text = Text::styled(vec![if layer.visible { text } else { text.strikethrough() }])
+                .shade(if layer.visible && !grouped { Shade::Normal } else { Shade::Muted });
+            let side = SideLabel::new().kind(LabelKind::Hidden).layout(FieldLayout::After);
+            let out = cx.labelled_with(ui, "eye", name.clone().into(), side, eye, text);
+            if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
+                return None;
+            }
+            // Space with Shift does not activate a check box: it reaches the focused one as a chord it claims.
+            keys::claim(ui.ctx(), out.response.id, ALONE);
+            if keys::take_claimed(ui.ctx(), out.response.id, ALONE) {
+                return Some(Press::Alone);
+            }
+            let visible = out.events.committed().copied()?;
+            Some(if out.activation_mods.alt { Press::Alone } else { Press::Set(visible) })
+        })
+        .inner
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Groups: showing one layer alone shows the groups it is in and leaves what is inside it; a hidden group dims what
+    /// it holds, however deep, and changes none of it.
+    #[test]
+    fn a_layer_alone_keeps_its_groups_and_what_it_holds() {
+        let layer = |name: &str, depth, visible| Layer { name: name.into(), depth, visible, original: visible };
+        let mut layers = vec![
+            layer("Page", 0, false),
+            layer("Notes", 1, true),
+            layer("Art", 1, true),
+            layer("Ink", 2, true),
+            layer("Wash", 2, false),
+            layer("Paper", 0, true),
+        ];
+        let visible = |layers: &[Layer]| layers.iter().filter(|layer| layer.visible).map(|layer| layer.name.clone()).collect::<Vec<_>>();
+        assert_eq!(in_hidden_group(&layers), [false, true, true, true, true, false]);
+        let file = visible(&layers);
+        assert!(show_alone(&mut layers, 2));
+        assert_eq!(visible(&layers), ["Page", "Art", "Ink"]);
+        assert!(show_alone(&mut layers, 1), "another layer alone");
+        assert_eq!(visible(&layers), ["Page", "Notes"]);
+        assert!(!show_alone(&mut layers, 1), "a second time restores the file");
+        assert_eq!(visible(&layers), file);
+    }
+}
