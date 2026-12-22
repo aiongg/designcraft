@@ -111,6 +111,40 @@ fn the_plan_is_what_the_booklet_writes() {
     assert_eq!(serde_json::to_value(&before).unwrap(), serde_json::to_value(&s.doc().unwrap().doc).unwrap(), "the document is untouched");
 }
 
+/// `visible` is what the PDF draws of each page. A sheet side pairs an odd page with an even one, so
+/// with only the odd or only the even pages black, the ink on it is one page's.
+#[test]
+fn the_plan_says_what_is_drawn_of_each_page() {
+    for parity in [0usize, 1] {
+        let mut s = document(8, json!({}));
+        for page in (1..=8).filter(|page| page % 2 == parity) {
+            ink(&mut s, page, 0.0, 200.0);
+        }
+        for params in [
+            json!({"creep": -20}),
+            json!({"creep": 20, "binding": "right"}),
+            json!({"creep": -20, "paper": [300, 300]}),
+            json!({"creep": -20, "paper": [300, 300], "scaleToFit": false}),
+            json!({"type": "perfectBound", "signatureSize": 8, "spaceBetween": 30, "creep": -30}),
+            json!({"type": "twoUp", "pages": "1-7", "spaceBetween": 7}),
+        ] {
+            let p = plan(&mut s, params.clone());
+            for (sp, ((w, _), runs)) in p["spreads"].as_array().unwrap().iter().zip(sheets(&mut s, params.clone())) {
+                let (cells, visible) = (sp["cells"].as_array().unwrap(), sp["visible"].as_array().unwrap());
+                assert!(cells.iter().zip(visible).all(|(cell, page)| cell.is_null() == page.is_null()), "{params}");
+                let black = cells.iter().zip(visible).find(|(cell, _)| cell.as_u64().is_some_and(|page| page as usize % 2 == parity));
+                let Some((_, page)) = black else {
+                    assert!(runs.is_empty(), "{params}: {runs:?}");
+                    continue;
+                };
+                let (x, width) = (page[0].as_f64().unwrap(), page[2].as_f64().unwrap());
+                assert_eq!(runs.len(), 1, "{params}: {runs:?}");
+                assert!(near(runs[0].0, x.max(0.0)) && near(runs[0].1, (x + width).min(w)), "{params}: {runs:?} {page}");
+            }
+        }
+    }
+}
+
 #[test]
 fn ranges_make_one_or_several_impositions() {
     let mut s = document(28, json!({}));

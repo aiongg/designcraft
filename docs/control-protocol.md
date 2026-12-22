@@ -107,7 +107,7 @@ Booklets: `file.printBooklet` writes or prints imposed pages: `type` (`saddleSti
 `signatureSize`, `spaceBetween`, `bleedBetween`, `creep`, `binding`, `printBlankPages`, `printBlankSpreads`, `autoMargins`,
 `margins`, `paper`, `orientation`, `scaleToFit`, `marks`, `bleed`, `output`, `sequence`, `reverseOrder`, and the job options
 of `file.print` with `print: true`. `file.bookletPlan` takes the same parameters except `path` and writes nothing: it returns
-the printer spreads (`cells` are page numbers, `rects` where they lie on the sheet, in points), each part's sheet, and
+the printer spreads (`cells` are page numbers, `rects` where they lie on the sheet and `visible` what is drawn of each, in points), each part's sheet, and
 `conflicts`; one of level `error` is why `file.printBooklet` would refuse.
 
 Headless window screenshots (locked screen, hidden window): `cargo run -p designcraft-ui-egui --example ui_shot -- script.jsonl`, where each line is one of the requests above, `{"shot": "/abs/out.png"}` or `{"steps": n}` (renders the whole UI offscreen with wgpu).

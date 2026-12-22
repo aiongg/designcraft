@@ -343,7 +343,8 @@ fn parts_json(plan: &BookletPlan, kind: BookletKind) -> Value {
 }
 
 fn plan_json(plan: &BookletPlan, kind: BookletKind) -> Value {
-    let rects = |rects: &[designcraft_geom::Rect]| rects.iter().map(|r| json!([r.x0, r.y0, r.width(), r.height()])).collect::<Vec<_>>();
+    let rect = |r: &designcraft_geom::Rect| json!([r.x0, r.y0, r.width(), r.height()]);
+    let rects = |rects: &[designcraft_geom::Rect]| rects.iter().map(rect).collect::<Vec<_>>();
     let spreads: Vec<Value> = plan
         .spreads
         .iter()
@@ -361,6 +362,7 @@ fn plan_json(plan: &BookletPlan, kind: BookletKind) -> Value {
                 "blank": sp.cells.iter().map(Option::is_none).collect::<Vec<_>>(),
                 "shift": sp.shifts.iter().map(|x| x * scale).collect::<Vec<_>>(),
                 "rects": rects(&sp.rects),
+                "visible": sp.visible.iter().map(|page| page.as_ref().map(rect)).collect::<Vec<_>>(),
                 "overflow": part.map(|part| rects(&part.overflow)).unwrap_or_default(),
             })
         })
