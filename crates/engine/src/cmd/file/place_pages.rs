@@ -13,7 +13,7 @@ use crate::{LoadedGraphic, Result, Session};
 const ID: &str = "place.drop";
 
 /// How many pages a click on Alt places of the graphic `asset` was made from: a PDF's (also a PDF compatible
-/// Illustrator file's artboards), 1 for any other file.
+/// .ai file's artboards), 1 for any other file.
 pub(super) fn page_count(asset: &Asset, bytes: &[u8]) -> u32 {
     if asset.mime != "application/pdf" {
         return 1;

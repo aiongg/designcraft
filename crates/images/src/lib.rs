@@ -35,7 +35,7 @@ const MAX_SVG_DEPTH: usize = 64;
 /// How far into a file the PDF reader (`craft-pdf`) looks for the `%PDF-` header.
 const PDF_HEADER_WINDOW: usize = 1024;
 
-/// A PDF, a PDF-compatible Illustrator file included. Bytes may come before the header, as mail
+/// A PDF, a PDF-compatible .ai file included. Bytes may come before the header, as mail
 /// and download tools add, unless they make the file another known format.
 pub fn is_pdf(bytes: &[u8]) -> bool {
     bytes.starts_with(b"%PDF") || (bytes.get(..PDF_HEADER_WINDOW).unwrap_or(bytes).windows(5).any(|w| w == b"%PDF-") && file_format(bytes).is_none())
@@ -58,7 +58,7 @@ pub fn file_format(bytes: &[u8]) -> Option<craft_file_formats::Format> {
 
 /// MIME type of a placed graphic.
 pub fn mime(bytes: &[u8]) -> &'static str {
-    // A PDF-compatible Illustrator file is a PDF: placing it uses the PDF crop choices.
+    // A PDF-compatible .ai file is a PDF: placing it uses the PDF crop choices.
     if is_pdf(bytes) {
         return "application/pdf";
     }
