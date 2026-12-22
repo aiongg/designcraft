@@ -509,7 +509,7 @@ mod tests {
         let mut h = open(app);
         assert!(shows(&h, "1 mixed ink uses Gold."));
         click(&mut h, Role::RadioButton, "Defined Swatch");
-        choose(&mut h, "Defined Swatch", "Cyan");
+        assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.s("replaceWith")).as_deref(), Some("Cyan"), "no other spot swatch is left");
         click(&mut h, Role::Button, "Delete");
         assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.s("status").contains("already uses")));
         assert!(doc(h.state()).swatch("Gold").is_some());
