@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use designcraft_color::{Color, Swatch};
 use designcraft_compose::Cache;
+use designcraft_doc::anchored::AnchorRelative;
 use designcraft_doc::{
-    AnchorPosition, AnchorRelative, AnchoredObject, Arrowhead, Cap, Content, Document, Fill, Item, ItemId, PageId, ParaFormat, PathType, Shape,
-    SpreadId, SpreadRef, Story, StoryId, Stroke, StrokeAlign, StrokeType, Table, build::NewDocument,
+    AnchorPosition, AnchoredObject, Arrowhead, Cap, Content, Document, Fill, Item, ItemId, PageId, ParaFormat, PathType, Shape, SpreadId, SpreadRef,
+    Story, StoryId, Stroke, StrokeAlign, StrokeType, Table, build::NewDocument,
 };
 use designcraft_geom::{Affine, PathData, Point, Rect, SubPath, shapes};
 use designcraft_pdf::{BlankCheck, BookletKind, BookletOptions, PdfOptions, export_pdf, plan_booklet, write_booklet};
@@ -178,7 +179,8 @@ fn corpus() -> (Document, Vec<(String, usize)>) {
             parent.pages.iter_mut().for_each(|page| page.id = PageId(doc.alloc()));
             let id = parent.id;
             doc.parents.push(Arc::new(parent));
-            put(&mut doc, SpreadRef::Parent(doc.parents.len() - 1), *rect);
+            let last = SpreadRef::Parent(doc.parents.len() - 1);
+            put(&mut doc, last, *rect);
             let spread = Arc::make_mut(&mut doc.spreads[names.len() + 1]);
             spread.pages.iter_mut().for_each(|page| page.parent = Some(id));
             names.push((format!("{kind} {place}, on the parent"), at));

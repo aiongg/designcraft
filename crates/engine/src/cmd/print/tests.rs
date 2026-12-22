@@ -653,13 +653,39 @@ fn holds(fills: &[Vec<f32>], of: &[f32], off: f32) -> bool {
     fills.iter().any(|fill| fill.iter().zip(of).all(|(a, b)| (a - b).abs() <= off))
 }
 
+/// The jobs of [`a_job_says_what_its_file_holds`]: the document's RGB and CMYK spaces, a CMYK profile that is not its own, and
+/// `standard`, `output`, `colorMode` and `asBitmap`.
+type SentCase = (&'static str, &'static str, &'static str, &'static str, Value, &'static str, bool);
+
+fn sent_combinations() -> Vec<SentCase> {
+    use designcraft_color::cms::{ADOBE_RGB, COATED_FOGRA39, GENERIC_CMYK, SRGB};
+    let into = |conversion: &str, destination: &str| json!({"conversion": conversion, "destination": destination});
+    // Every combination in a document of the default spaces; without pictures in one whose RGB and CMYK are others.
+    let mut combinations = Vec::new();
+    for (own_rgb, own_cmyk, other, modes, bitmaps) in [
+        (SRGB, COATED_FOGRA39, GENERIC_CMYK, &["unchanged", "gray", "rgb", "cmyk"][..], &[false, true][..]),
+        (ADOBE_RGB, GENERIC_CMYK, COATED_FOGRA39, &["unchanged", "rgb", "cmyk"][..], &[false][..]),
+    ] {
+        let outputs =
+            [Value::Null, into("destination", SRGB), into("preserveNumbers", SRGB), into("destination", other), into("preserveNumbers", other)];
+        for standard in ["none", "x4", "x1a", "a2b"] {
+            for output in &outputs {
+                for &mode in modes {
+                    combinations.extend(bitmaps.iter().map(|&bitmap| (own_rgb, own_cmyk, other, standard, output.clone(), mode, bitmap)));
+                }
+            }
+        }
+    }
+    combinations
+}
+
 /// What a job says about its colours is what the file it sends holds: for every standard, conversion, colour mode and Print as
 /// Bitmap, the fills and pictures of the sent PDF against [`super::color::SentColors`], and that against the job's result, the
 /// Summary's lines and warnings, and whether the printer may be left to determine the colours.
 #[test]
 fn a_job_says_what_its_file_holds() {
     use super::color::{DOUBLE_CONVERSION, PageColors, Pictures, print_sent_colors};
-    use designcraft_color::cms::{ADOBE_RGB, COATED_FOGRA39, Cms, ColorSettings, DocProfile, GENERIC_CMYK, Intent, SRGB};
+    use designcraft_color::cms::{COATED_FOGRA39, Cms, ColorSettings, DocProfile, Intent, SRGB};
     use designcraft_color::{Color, Swatch};
     let (rgb, ink) = ([0.9, 0.2, 0.1], [0.6, 0.3, 0.1, 0.05]);
     let mut s = Session::new();
@@ -678,23 +704,7 @@ fn a_job_says_what_its_file_holds() {
     let nearest = |fills: &[Vec<f32>], to: [f32; 4]| {
         fills.iter().map(|fill| fill.iter().zip(to).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)).fold(f32::INFINITY, f32::min)
     };
-    let into = |conversion: &str, destination: &str| json!({"conversion": conversion, "destination": destination});
-    // Every combination in a document of the default spaces; without pictures in one whose RGB and CMYK are others.
-    let mut combinations = Vec::new();
-    for (own_rgb, own_cmyk, other, modes, bitmaps) in [
-        (SRGB, COATED_FOGRA39, GENERIC_CMYK, &["unchanged", "gray", "rgb", "cmyk"][..], &[false, true][..]),
-        (ADOBE_RGB, GENERIC_CMYK, COATED_FOGRA39, &["unchanged", "rgb", "cmyk"][..], &[false][..]),
-    ] {
-        let outputs =
-            [Value::Null, into("destination", SRGB), into("preserveNumbers", SRGB), into("destination", other), into("preserveNumbers", other)];
-        for standard in ["none", "x4", "x1a", "a2b"] {
-            for output in &outputs {
-                for &mode in modes {
-                    combinations.extend(bitmaps.iter().map(|&bitmap| (own_rgb, own_cmyk, other, standard, output.clone(), mode, bitmap)));
-                }
-            }
-        }
-    }
+    let combinations = sent_combinations();
     let mut printed = 0;
     let mut spaces = (SRGB, COATED_FOGRA39);
     for (own_rgb, own_cmyk, other, standard, output, mode, bitmap) in combinations {
