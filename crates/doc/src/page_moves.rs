@@ -499,6 +499,83 @@ impl Document {
         Ok(Some(at))
     }
 
+    /// Where the pages `ids` are, in the order given; a page that isn't in the document is left out.
+    pub fn page_positions(&self, ids: &[PageId]) -> Vec<usize> {
+        let at: HashMap<PageId, usize> = self.page_ids().into_iter().enumerate().map(|(i, id)| (id, i)).collect();
+        ids.iter().filter_map(|id| at.get(id).copied()).collect()
+    }
+
+    /// Copies of this document's pages, each given as the page copied and the copy's id, grouped as
+    /// the pages share spreads here, for [`Self::group_copies`].
+    pub fn copy_groups(&self, copies: &[(usize, PageId)]) -> Vec<Vec<(PageId, PageSide)>> {
+        let sources: Vec<(usize, PageSide)> =
+            self.spreads.iter().enumerate().flat_map(|(si, sp)| sp.pages.iter().map(move |p| (si, p.side))).collect();
+        let mut groups: Vec<Vec<(PageId, PageSide)>> = Vec::new();
+        let mut last = None;
+        for (abs, id) in copies {
+            let Some(&(si, side)) = sources.get(*abs) else { continue };
+            if last != Some(si) {
+                groups.push(Vec::new());
+                last = Some(si);
+            }
+            if let Some(group) = groups.last_mut() {
+                group.push((*id, side));
+            }
+        }
+        groups
+    }
+
+    /// Give copied pages that got spreads of their own, because the pages here don't shuffle, the
+    /// spreads of the pages they copy: each group shares one, and each page takes the side it is
+    /// listed with. Pages that shuffle or went into a spread with others stay where they are.
+    pub fn group_copies(&mut self, groups: &[Vec<(PageId, PageSide)>]) {
+        let copies: HashMap<PageId, (usize, PageSide)> =
+            groups.iter().enumerate().flat_map(|(g, pages)| pages.iter().map(move |(id, side)| (*id, (g, *side)))).collect();
+        let alone = |sp: &Spread| match sp.pages.as_slice() {
+            [p] if !sp.allow_shuffle => copies.get(&p.id).copied(),
+            _ => None,
+        };
+        if !self.spreads.iter().any(|sp| alone(sp).is_some()) {
+            return;
+        }
+        let pair = self.pair_sides();
+        let mut lifted = Lifted::default();
+        let mut changed: HashSet<SpreadId> = HashSet::new();
+        let mut out: Vec<Arc<Spread>> = Vec::with_capacity(self.spreads.len());
+        // The group whose spread is the last of `out`.
+        let mut open = None;
+        for mut sp in std::mem::take(&mut self.spreads) {
+            let Some((group, side)) = alone(&sp) else {
+                open = None;
+                out.push(sp);
+                continue;
+            };
+            if self.settings.facing_pages
+                && side != PageSide::Single
+                && let Some(p) = Arc::make_mut(&mut sp).pages.first_mut()
+            {
+                set_side(p, side);
+            }
+            if open == Some(group)
+                && let Some(home) = out.last_mut().filter(|home| home.pages.len() < MAX_SPREAD_PAGES).map(Arc::make_mut)
+            {
+                let mut sp = Arc::unwrap_or_clone(sp);
+                if changed.insert(home.id) {
+                    lifted.take(home);
+                }
+                lifted.take(&mut sp);
+                home.pages.append(&mut sp.pages);
+                continue;
+            }
+            open = Some(group);
+            out.push(sp);
+        }
+        let mut open: Vec<&mut Spread> = out.iter_mut().filter(|sp| changed.contains(&sp.id)).map(Arc::make_mut).collect();
+        lifted.put(&mut open, pair);
+        self.spreads = out;
+        self.repaginate();
+    }
+
     /// Take page `abs` out of its island: it becomes a standalone page right after it, with its
     /// side, objects and guides and the spread's transition and view rotation. Returns its new
     /// index.

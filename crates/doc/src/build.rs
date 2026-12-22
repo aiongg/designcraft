@@ -13,7 +13,7 @@ use crate::page::{Columns, Guide, Margins, Orientation, Page, PageSide, ParentIn
 use crate::styles::Styles;
 use crate::{DataMerge, DocError, DocSettings, Document, Intent, LAYER_COLORS, Layer, ParaFormat, Result, SpreadRef};
 
-/// Maximum number of pages in a single parent spread (document spreads are not limited by it).
+/// Maximum number of pages in a spread, of the document or a parent.
 pub const MAX_SPREAD_PAGES: usize = 10;
 
 /// Assign `PageSide` to each page of a parent spread for `facing` and `rtl` binding.
@@ -769,7 +769,8 @@ impl Document {
     /// Between two pages of a spread they go into that spread (after it, when it doesn't shuffle
     /// and would pass [`MAX_SPREAD_PAGES`]). Between two spreads they get spreads of their own next
     /// to one that doesn't shuffle or is hidden, or when the document's pages don't shuffle;
-    /// otherwise they shuffle with the pages around them.
+    /// otherwise they shuffle with the pages around them. So they need not start right after
+    /// `after`: find them by the ids returned ([`Self::page_positions`]), which follow one another.
     pub fn insert_pages(&mut self, after: Option<usize>, count: usize, parent: Option<SpreadId>) -> Result<Vec<PageId>> {
         if count == 0 {
             return Ok(vec![]);

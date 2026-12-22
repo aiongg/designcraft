@@ -300,7 +300,6 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
     // Pass 1: insert every copied page before configuring or placing items so later insertions do not repaginate
     // earlier copies out of their resolved placements.
     let mut first_copy_id: Option<designcraft_doc::PageId> = None;
-    let mut single_after = None;
     let mut copied = Vec::with_capacity(sources.len());
     for sp in &sources {
         let after = if at_end {
@@ -316,13 +315,8 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
         if let Some(&id) = dst_ids.first() {
             first_copy_id.get_or_insert(id);
         }
-        // Pages that don't shuffle are inserted one to a spread: the copy keeps them together.
-        let home = dst_ids.first().and_then(|id| d.pages().find(|(_, _, pg)| pg.id == *id).map(|(abs, si, _)| (abs, si)));
-        if let Some((abs, si)) = home.filter(|_| !d.settings.shuffle_pages && dst_ids.len() > 1) {
-            let rest: Vec<usize> = (1..dst_ids.len()).map(|k| abs.saturating_add(k)).collect();
-            d.pages_to_spread(&rest, si, None)?;
-        }
-        single_after.get_or_insert(after);
+        // Pages that don't shuffle are inserted one to a spread: the copy is one spread.
+        d.group_copies(&[dst_ids.iter().copied().zip(sp.pages.iter().map(|pg| pg.side)).collect()]);
         copied.push((sp, dst_ids));
     }
     // Pass 2: settle every copied page's dimensions and spread layout first, then offset guides from final `pg.x`.
@@ -354,12 +348,11 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
         }
     }
     crate::cmd::object::duplicate_from_placed(d, &src_doc, &placed)?;
-    if let (Some(to), Some(sp), Some(after)) = (to, sources.first(), single_after) {
-        let first = after + 1;
-        let n = sp.pages.len();
-        let copy: Vec<usize> = (first..first + n).collect();
+    if let (Some(to), Some((_, dst_ids))) = (to, copied.first()) {
+        let copy = d.page_positions(dst_ids);
         // `to` counts pages without the copy.
-        d.move_pages(&copy, if to < first { to } else { to + n })?;
+        let gap = if copy.first().is_some_and(|first| to < *first) { to } else { to + copy.len() };
+        d.move_pages(&copy, gap)?;
         return Ok(json!({"page": to}));
     }
     let page = first_copy_id.and_then(|id| d.pages().find(|(_, _, pg)| pg.id == id).map(|(abs, _, _)| abs)).unwrap_or(0);

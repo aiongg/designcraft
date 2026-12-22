@@ -298,7 +298,9 @@ fn copy_layout(
     let name = unique_layout_name(d, name, None);
     let src = d.clone();
     let last_parent = d.page_loc(n.saturating_sub(1)).and_then(|(si, pi)| d.spreads.get(si).and_then(|sp| sp.pages.get(pi))).and_then(|p| p.parent);
-    d.insert_pages(n.checked_sub(1), count, last_parent)?;
+    let new = d.insert_pages(n.checked_sub(1), count, last_parent)?;
+    d.group_copies(&src.copy_groups(&(from.start..from.end).zip(new.iter().copied()).collect::<Vec<_>>()));
+    let n = d.page_positions(&new).first().copied().unwrap_or(n);
     // The new layout starts numbering at 1 and a spread of its own.
     d.sections.retain(|x| x.start != n);
     d.sections.push(designcraft_doc::Section {

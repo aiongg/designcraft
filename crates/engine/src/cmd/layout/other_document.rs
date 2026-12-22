@@ -182,12 +182,17 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
 
     // The pages, one by one in their order, with the size, margins and columns they had.
     let mut copies: Vec<(usize, PageId)> = Vec::with_capacity(pages.len());
-    for (k, &abs) in pages.iter().enumerate() {
+    for &abs in &pages {
         let parent = src.page(abs).and_then(|pg| pg.parent).and_then(|id| parents.get(&id).copied());
-        let after = at.saturating_add(k).checked_sub(1);
+        // After the copy before it, which can have gone past a spread that is full.
+        let after = match copies.last() {
+            Some((_, id)) => d.page_positions(&[*id]).first().copied(),
+            None => at.checked_sub(1),
+        };
         let id = d.insert_pages(after, 1, parent)?.first().copied().ok_or_else(|| bad(COPY, "inserting a page failed"))?;
         copies.push((abs, id));
     }
+    d.group_copies(&src.copy_groups(&copies));
     // A hidden spread that goes with all its pages stays hidden; single pages of one are shown.
     let whole = |abs: usize| {
         let Some((si, pi)) = src.page_loc(abs) else { return false };
