@@ -744,46 +744,60 @@ impl<'a> Check<'a> {
         pages.iter().any(|&a| pages.iter().any(|&b| before(&self.old, a, b) && before(&self.new, b, a)))
     }
 
-    /// Whether an object of `page` fills its spread, or the spread and the bleed beside it, across,
-    /// and where that is once the pages changed places.
-    fn fills_turned(&self, page: usize, at: (f64, f64)) -> Fills {
-        let si = self.old[page].spread;
-        if !self.turned(si) {
-            return Fills::No;
-        }
-        let outer = |g: &[Geo]| {
-            let mut pages = self.pages_of(si);
+    /// Whether an object of `page` fills a run of pages across, or the run and the bleed at an end of
+    /// the spread, and where that is once the run is no longer whole or in order: over the pages of
+    /// it that are on the spread of `page`, into the bleed only where no other page lies beyond.
+    fn fills_parted(&self, page: usize, at: (f64, f64)) -> Fills {
+        let across = |g: &[Geo], spread: usize| {
+            let mut pages: Vec<usize> = (0..g.len()).filter(|&i| g[i].spread == spread).collect();
             pages.sort_by(|&a, &b| g[a].x.total_cmp(&g[b].x));
-            let (first, last) = (&g[pages[0]], &g[pages[pages.len() - 1]]);
-            let end = last.x + last.axes[0].size;
-            ([first.x, first.bled().x0], [end, last.bled().x1])
+            pages
         };
-        let ((lo, hi), (lo_now, hi_now)) = (outer(&self.old), outer(&self.new));
-        // On the page edge first, then on the edge of the bleed.
-        let went = |x: f64, old: [f64; 2], new: [f64; 2]| -> Option<Option<f64>> {
-            for (old, new) in old.into_iter().zip(new) {
-                if on_page_edge(x - old)? {
-                    return Some(Some(new + (x - old)));
+        let (old, new) = (across(&self.old, self.old[page].spread), across(&self.new, self.new[page].spread));
+        let end = |g: &Geo| g.x + g.axes[0].size;
+        // The page edge first, then the edge of the bleed: each before and after.
+        let went = |x: f64, lines: [Option<(f64, f64)>; 2]| -> Option<Option<f64>> {
+            for (was, is) in lines.into_iter().flatten() {
+                if on_page_edge(x - was)? {
+                    return Some(Some(is + (x - was)));
                 }
             }
             Some(None)
         };
-        match (went(at.0, lo, lo_now), went(at.1, hi, hi_now)) {
-            (Some(Some(lo)), Some(Some(hi))) => Fills::At(lo, hi),
-            (Some(None), _) | (_, Some(None)) => Fills::No,
-            _ => Fills::Open,
+        let mut open = false;
+        for i in 0..old.len() {
+            for j in i..old.len() {
+                let run = &old[i..=j];
+                let kept: Vec<usize> = new.iter().copied().filter(|p| run.contains(p)).collect();
+                if !run.contains(&page) || kept == run {
+                    continue;
+                }
+                let (left, right) = (kept[0], kept[kept.len() - 1]);
+                let (first, last) = (&self.old[run[0]], &self.old[run[run.len() - 1]]);
+                let (l, r) = (&self.new[left], &self.new[right]);
+                let low_bleed = (first.bled().x0, if new.first() == Some(&left) { l.bled().x0 } else { l.x });
+                let high_bleed = (last.bled().x1, if new.last() == Some(&right) { r.bled().x1 } else { end(r) });
+                let low = [Some((first.x, l.x)), (i == 0).then_some(low_bleed)];
+                let high = [Some((end(last), end(r))), (j == old.len() - 1).then_some(high_bleed)];
+                match (went(at.0, low), went(at.1, high)) {
+                    (Some(Some(lo)), Some(Some(hi))) => return Fills::At(lo, hi),
+                    (Some(None), _) | (_, Some(None)) => {}
+                    _ => open = true,
+                }
+            }
         }
+        if open { Fills::Open } else { Fills::No }
     }
 
     /// Whether one of `pages` is the page of an object or one that an upright edge of it lies over:
     /// a change of any of them moves it. So does a page under it that changed and pushed them apart,
-    /// and a change of places of the pages it fills.
+    /// and so does a run of pages it fills that is split or put in another order.
     fn reached(&self, pages: &[bool], page: usize, from: Rect) -> Option<bool> {
         if pages[page] {
             return Some(true);
         }
         let mut open = false;
-        match self.fills_turned(page, (from.x0, from.x1)) {
+        match self.fills_parted(page, (from.x0, from.x1)) {
             Fills::At(..) => return Some(true),
             Fills::Open => return None,
             Fills::No => {}
@@ -1051,9 +1065,9 @@ impl<'a> Check<'a> {
         let sizes = extents.map(|e| e.1 - e.0);
         let zone = self.rules.snap_zone;
         let down = &self.tables[page][1];
-        let across = match self.fills_turned(page, extents[0]) {
+        let across = match self.fills_parted(page, extents[0]) {
             Fills::No => fills(extents[0], &self.page_edges(page, 0)),
-            turned => turned,
+            parted => parted,
         };
         let filled = [across, fills(extents[1], &self.page_edges(page, 1))];
         let edges = [(from.x0, Side::Lo), (from.x1, Side::Hi)].map(|(x, side)| self.edge_table(page, x, side));
