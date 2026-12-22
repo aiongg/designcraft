@@ -207,6 +207,7 @@ fn slug_area_widens_the_media_box_and_prints() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     // A job note in the slug, outside the bleed.
     add_box(&mut d, Rect::new(-19.0, 805.0, 100.0, 815.0), "Slug Ink");
@@ -3589,6 +3590,7 @@ fn text_black_changes_only_visible_text() {
             named: true,
             hidden: false,
             imported: false,
+            mixed: None,
         });
         for style in &mut d.styles_mut().paragraph {
             style.chars.fill = Some(swatch.into());

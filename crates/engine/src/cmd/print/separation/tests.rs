@@ -448,7 +448,7 @@ fn a_page_prints_the_plates_the_model_says_in_its_order() {
         let color = |k| designcraft_color::Color::cmyk(0.0, 0.2, 0.8, k);
         for (at, ink) in SPOTS.into_iter().take(2).enumerate() {
             let value = SwatchValue::Color { color: color(at as f32 / 4.0), color_type: ColorType::Spot };
-            doc.swatches.push(Swatch { name: ink.into(), value, locked: false, named: true, hidden: false, imported: false });
+            doc.swatches.push(Swatch { name: ink.into(), value, locked: false, named: true, hidden: false, imported: false, mixed: None });
         }
         doc.inks.all_to_process = all;
         match gold {
