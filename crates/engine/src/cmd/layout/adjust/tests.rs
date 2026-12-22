@@ -654,3 +654,27 @@ fn a_full_page_background_stays_full_page_when_margins_start_at_the_edge() {
     near(guides(&s)[0], 0.0);
     near(bounds(&s, side).x0, 36.0);
 }
+
+#[test]
+fn a_new_page_size_in_parent_options_adjusts_like_the_page_tool() {
+    let mut s = open(json!({"pages": 1, "facingPages": false, "width": 600, "height": 800, "margins": 36}));
+    let parent = json!({"kind": "parent", "index": 0});
+    let made = s.execute("frame.create", &json!({"spread": parent, "rect": [36, 36, 564, 100]})).unwrap();
+    let id = ItemId(made["id"].as_u64().unwrap());
+    let was = bounds(&s, id);
+    let run = |s: &mut Session, params: Value| {
+        let r = s.execute("layout.parents.options", &params).unwrap();
+        let out = (bounds(s, id), r.get("adjusted").is_some());
+        undo(s);
+        out
+    };
+    let wide = Rect::new(36.0, 36.0, 664.0, 100.0);
+    assert_eq!(run(&mut s, json!({"parent": "A", "width": 700})), (was, false));
+    let (asked, said) = run(&mut s, json!({"parent": "A", "width": 700, "adjustLayout": true}));
+    near_rect(asked, wide);
+    assert!(said);
+    s.execute("layout.adjustment", &json!({"enabled": true})).unwrap();
+    near_rect(run(&mut s, json!({"parent": "A", "width": 700})).0, wide);
+    assert_eq!(run(&mut s, json!({"parent": "A", "width": 700, "adjustLayout": false})), (was, false));
+    assert_eq!(run(&mut s, json!({"parent": "A", "name": "Other"})), (was, false));
+}
