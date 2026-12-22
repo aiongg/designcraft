@@ -15,6 +15,8 @@ use designcraft_trap::{EndStyle, ImagePlacement, JoinStyle, TrapArea, TrapInk, T
 
 const QUICK_CASES: u64 = 600;
 const FIRST_SEED: u64 = 1;
+/// One in so many seeds also gives a page of [`Case::figures`].
+const FIGURES_EVERY: u64 = 8;
 
 #[test]
 fn generated_pages_get_the_ink_and_counts_the_rules_give() {
@@ -25,6 +27,11 @@ fn generated_pages_get_the_ink_and_counts_the_rules_give() {
     for n in 0..cases {
         for (effect, count) in check(&Case::generate(first.wrapping_add(n))) {
             *seen.entry(effect).or_default() += count;
+        }
+        if n % FIGURES_EVERY == 0 {
+            for (effect, count) in check(&Case::figures(first.wrapping_add(n))) {
+                *seen.entry(effect).or_default() += count;
+            }
         }
     }
     if cases >= QUICK_CASES {
@@ -138,7 +145,8 @@ const REJUDGED: &str = "a fine line judged by another colour than its own, with 
 const REPICKED: &str = "a blended pixel in another colour than its nearest solid pixel by position";
 const NO_FAR_INK: &str = "own ink withheld where there is none of the far ink";
 const UNDER_FOIL: &str = "a trap left out because a side is covered";
-const EFFECTS: [&str; 17] = [
+const FINE_DARK: &str = "the half of a trap that a fine dark line doesn't give";
+const EFFECTS: [&str; 18] = [
     STRIP,
     CENTRED,
     KEEPAWAY,
@@ -156,6 +164,7 @@ const EFFECTS: [&str; 17] = [
     REPICKED,
     NO_FAR_INK,
     UNDER_FOIL,
+    FINE_DARK,
 ];
 
 const EPS: f64 = 1e-9;
@@ -333,6 +342,7 @@ struct Side<'a> {
     nd: f64,
     black: bool,
     opaque: bool,
+    fine: bool,
 }
 
 /// The effective colours of both sides, and what the rules make of them.
@@ -344,6 +354,8 @@ struct Pair<'a> {
     a_outranked: bool,
     /// The depths would be others by `a` and `b` themselves.
     rejudged: bool,
+    /// `into_a` would be more if `b` weren't a fine dark line.
+    spared: bool,
     keepaway: Option<Keepaway>,
     /// Inks that are never spread from one side to the other.
     unspread: Vec<usize>,
@@ -563,9 +575,9 @@ impl<'a> Rules<'a> {
         counts(ink) && ink.density >= self.set.black_density && tint >= self.black_tint
     }
 
-    fn side<'t>(&self, tints: &'t [i32], opaque: bool) -> Side<'t> {
+    fn side<'t>(&self, tints: &'t [i32], opaque: bool, fine: bool) -> Side<'t> {
         let black = tints.iter().enumerate().any(|(i, tint)| self.is_black_ink(i, *tint));
-        Side { tints, nd: self.density(tints), black, opaque }
+        Side { tints, nd: self.density(tints), black, opaque, fine }
     }
 
     fn covered_side(&self, q: Px, s: Px) -> bool {
@@ -579,7 +591,7 @@ impl<'a> Rules<'a> {
                 return false;
             }
             let [a, b] = [q, n].map(|p| self.effective_uncovered(&self.region[self.page.at(p)]));
-            let (a, b) = (self.side(&a, self.is_opaque(&a)), self.side(&b, self.is_opaque(&b)));
+            let (a, b) = (self.side(&a, self.is_opaque(&a), false), self.side(&b, self.is_opaque(&b), false));
             self.needed(&a, &b) && self.depths(&a, &b, self.placed_image(q, n)) != (0, 0)
         })
     }
@@ -590,13 +602,16 @@ impl<'a> Rules<'a> {
             return None;
         }
         let (a, b, image) = (self.colour(q), self.colour(s), self.placed_image(q, s));
-        let (own_a, own_b) = (self.side(a, self.is_opaque(a)), self.side(b, self.is_opaque(b)));
-        let judged = |p: Px, own: &[i32], other: &[i32]| if self.fine[self.page.at(p)] { without_share(own, other) } else { own.to_vec() };
-        let (tints_a, tints_b) = (judged(q, a, b), judged(s, b, a));
-        let (judged_a, judged_b) = (self.side(&tints_a, own_a.opaque), self.side(&tints_b, own_b.opaque));
+        let (fine_a, fine_b) = (self.fine[self.page.at(q)], self.fine[self.page.at(s)]);
+        let (own_a, own_b) = (self.side(a, self.is_opaque(a), fine_a), self.side(b, self.is_opaque(b), fine_b));
+        let tints_a = if fine_a { without_share(a, b) } else { a.to_vec() };
+        let tints_b = if fine_b { without_share(b, a) } else { b.to_vec() };
+        let (judged_a, judged_b) = (self.side(&tints_a, own_a.opaque, fine_a), self.side(&tints_b, own_b.opaque, fine_b));
         let needed = self.needed(&own_a, &own_b);
         let by_own = if needed { self.depths(&own_a, &own_b, image) } else { (0, 0) };
         let (into_a, into_b) = if needed && self.needed(&judged_a, &judged_b) { self.depths(&judged_a, &judged_b, image) } else { (0, 0) };
+        let coarse_b = self.side(&tints_b, own_b.opaque, false);
+        let spared = needed && self.needed(&judged_a, &judged_b) && self.depths(&judged_a, &coarse_b, image).0 > into_a;
         let keepaway = self.keepaway(&own_a, &own_b, (a, b));
         let by_judged = self.keepaway(&judged_a, &judged_b, (a, b));
         Some(Pair {
@@ -606,6 +621,7 @@ impl<'a> Rules<'a> {
             into_b,
             a_outranked: into_a > into_b || (into_a == into_b && into_a >= 1 && self.is_dark(&judged_a, &judged_b)),
             rejudged: (into_a, into_b) != by_own,
+            spared,
             unspread: keepaway.iter().chain(&by_judged).flat_map(|k| &k.limits).map(|(ink, _)| *ink).collect(),
             keepaway,
         })
@@ -643,7 +659,8 @@ impl<'a> Rules<'a> {
             (false, false) => {}
         }
         let a_is_dark = self.is_dark(a, b);
-        let (small, large) = (w / 2, w - w / 2);
+        let dark_is_fine = if a_is_dark { a.fine } else { b.fine };
+        let (small, large) = (if dark_is_fine { 0 } else { w / 2 }, w - w / 2);
         let centred = if a_is_dark { (large, small) } else { (small, large) };
         let all_into_a = |yes: bool| if yes { (w, 0) } else { (0, w) };
         if let Some(a_is_image) = a_is_image {
@@ -732,6 +749,9 @@ impl<'a> Rules<'a> {
         {
             if pair.rejudged {
                 out.effects.push(REJUDGED);
+            }
+            if pair.spared {
+                out.effects.push(FINE_DARK);
             }
             self.keep_away(q, s, &pair, &mut out);
             self.strip(q, s, &pair, mid, &mut out);
@@ -997,6 +1017,38 @@ impl Case {
         job.areas = areas(&mut rng, w, h, &set);
         job.one_bit_labels = [1, 2, 3].into_iter().filter(|_| rng.chance(30)).collect();
         Self { seed, job, planes, labels, rows: rows as usize }
+    }
+
+    /// Two colours, each once behind a block and a fine line of the other. The block's corners have the straight sides and
+    /// the room that corner shapes of the widest traps take, which random pages seldom give them.
+    fn figures(seed: u64) -> Self {
+        let mut rng = Rng(!seed);
+        let (half, h) = (rng.range(14, 18), rng.range(22, 26));
+        let mut inks = inks(&mut rng);
+        while inks.len() < 2 {
+            inks.push(TrapInk { density: rng.pick(&[0.16, 0.61, 1.7]), ink_type: TrapInkType::Normal, order: 0 });
+        }
+        for ink in &mut inks[..2] {
+            ink.ink_type = TrapInkType::Normal;
+        }
+        let mut set = settings(&mut rng, h);
+        (set.width, set.black_width) = (rng.range(2, 4) as u32, rng.range(2, 4) as u32);
+        set.join = rng.pick(&[JoinStyle::Miter, JoinStyle::Bevel]);
+        let pure = |only: usize| -> Colour { (0..inks.len()).map(|i| if i == only { 255 } else { 0 }).collect() };
+        let grounds = [pure(0), pure(1)];
+        let (x0, y0) = (rng.range(4, 6), rng.range(4, 6));
+        let block = Block { x0, y0, x1: x0 + rng.range(3, 5), y1: y0 + rng.range(3, 5) };
+        let line = rng.range(16, h - 5);
+        let lines = line..line + rng.range(1, 2);
+        let mut canvas = Canvas { w: 2 * half, h, colours: vec![grounds[0].clone(); (2 * half * h) as usize] };
+        canvas.paint_with(|x, y, _| {
+            let figure = block.holds(x % half, y) || lines.contains(&y);
+            Some(grounds[usize::from((x >= half) != figure)].clone())
+        });
+        let planes = (0..inks.len()).map(|ink| canvas.colours.iter().map(|c| c[ink]).collect()).collect();
+        let mut job = TrapJob::new(canvas.w as u32, h as u32, inks);
+        job.areas = vec![TrapArea { x0: 0, y0: 0, x1: canvas.w as u32, y1: h as u32, settings: Some(set) }];
+        Self { seed, job, planes, labels: None, rows: rng.range(1, h) as usize }
     }
 }
 

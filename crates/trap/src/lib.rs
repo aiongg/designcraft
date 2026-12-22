@@ -28,7 +28,8 @@
 //! - **Thin regions.** A pixel takes the trap of its nearest boundary only, and the middle pixel between two
 //!   boundaries takes none, so a trap covers at most half of a thin line. Lines one pixel thin get no trap. The
 //!   color of a line one or two pixels wide can hold some of its background, as no pixel of it need be fully covered.
-//!   Which side spreads is judged without that share, so fine dark lines don't spread.
+//!   Which side spreads is judged without that share, and a trap that straddles the edge leaves out the half such a line
+//!   would give when it is the darker side, so fine dark lines don't spread.
 //! - **Ink.** A trap adds the inks its color has more of, and takes none away.
 //!
 //! # Limits
