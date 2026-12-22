@@ -95,6 +95,14 @@ pub enum ScreenMode {
     Presentation,
 }
 
+/// Which guides the canvas draws ([`UiState::shown_guides`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShownGuides {
+    /// Ruler guides, margins and columns.
+    pub rulers: bool,
+    pub baseline_grid: bool,
+}
+
 /// The set of controls the Control panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlBarMode {
@@ -990,6 +998,13 @@ impl Default for UiState {
 }
 
 impl UiState {
+    /// The guides the canvas draws, which are also those Print Visible Guides prints: none outside the Normal screen mode,
+    /// and the baseline grid only along with the others.
+    pub(crate) fn shown_guides(&self) -> ShownGuides {
+        let rulers = self.guides && self.screen_mode == ScreenMode::Normal;
+        ShownGuides { rulers, baseline_grid: rulers && self.baseline_grid }
+    }
+
     /// Copies the live view switches into the snap engine's view.
     pub fn snap_view(&self) -> SnapView {
         SnapView {

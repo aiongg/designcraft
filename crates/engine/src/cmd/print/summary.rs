@@ -198,15 +198,22 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     // The range as typed: page names are positions by the time the job reads them.
     let typed = str_param(cx.given, "pages").map(str::trim).filter(|text| !text.is_empty() && layouts.is_none());
     let sheets = cx.sheets.len();
-    let count = if sheets == 1 { "1 page".to_owned() } else { format!("{sheets} pages") };
+    let count = match (sheets, cx.opts.spreads) {
+        (1, false) => "1 page".to_owned(),
+        (1, true) => "1 spread".to_owned(),
+        (_, false) => format!("{sheets} pages"),
+        (_, true) => format!("{sheets} spreads"),
+    };
+    // The label says pages, so a plain number is one of pages.
+    let number = if cx.opts.spreads { count.clone() } else { sheets.to_string() };
     let blank = match cx.jobs.skipped_blank.len() {
         0 => None,
         1 => Some("1 blank page skipped".to_owned()),
         n => Some(format!("{n} blank pages skipped")),
     };
     let pages = match (typed, blank) {
-        (None, None) => Line::new("pages", "Pages", sheets.to_string()),
-        (Some(text), None) => Line::named("pages", "Pages", format!("{sheets} ({text})")),
+        (None, None) => Line::new("pages", "Pages", number),
+        (Some(text), None) => Line::named("pages", "Pages", format!("{number} ({text})")),
         (None, Some(blank)) => Line::new("pages", "Pages", format!("{count} ({blank})")),
         (Some(text), Some(blank)) => Line::named("pages", "Pages", format!("{count} ({text}; {blank})")),
     };

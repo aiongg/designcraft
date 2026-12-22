@@ -354,7 +354,7 @@ pub(crate) fn print_seed(d: &mut Dialog, params: &Value) {
 fn job_params(app: &DesignApp, d: &Dialog) -> Value {
     let mut params = print_params(d);
     params["pageNumbering"] = page_numbering_param(app);
-    general::add_view_guides(app, d, &mut params);
+    general::settle_params(app, d, &mut params);
     params
 }
 

@@ -918,7 +918,7 @@ fn the_range_takes_every_page_of_one_size() {
     let mut app = sizes_app();
     crate::dialogs::open_print(&mut app);
     let mut h = kit::harness(app);
-    assert!(kit::shows(&h, "Print each page size as its own job"));
+    kit::click(&mut h, CHECK, "Print each page size as its own job", 0);
     kit::click(&mut h, RADIO, "Range:", 0);
     for (typed, selected) in [("1", "1-2, 5"), ("3", "3-4")] {
         kit::type_and_commit_named_like(&mut h, "Pages", 0, typed);
@@ -927,6 +927,13 @@ fn the_range_takes_every_page_of_one_size() {
     }
     assert!(says(&h, "2 pages") && says(&h, "Section page numbers"));
     assert!(!kit::shows(&h, "Print each page size as its own job"), "the range has one size");
+    // The job asks for it only while its check box is there.
+    let app = h.state_mut();
+    for (field, value, asked) in [("range", json!("range"), false), ("range", json!("all"), true), ("parentPages", json!(true), false)] {
+        set(app, field, value);
+        let params = super::job_params(app, app.ui.dialog.as_ref().unwrap());
+        assert_eq!(params["separateSizes"] == true, asked, "{field}: {params}");
+    }
 }
 
 /// A range the engine refuses is said under the field and keeps the dialog open on General without a job.
@@ -935,7 +942,7 @@ fn a_bad_range_prints_nothing() {
     let mut app = kit::app(6, false);
     crate::dialogs::open_print(&mut app);
     let mut jobs = Vec::new();
-    for (range, why) in [("Chap9", "Chap9"), ("5-2", "backwards"), ("1;3", "file.printBooklet")] {
+    for (range, why) in [("Chap9", "Chap9"), ("5-2", "backwards"), ("1;3", "file.printBooklet"), (",", "names no page")] {
         let d = app.ui.dialog.as_mut().unwrap();
         d.fields.insert("range".into(), json!("range"));
         d.fields.insert("pages".into(), json!(range));
@@ -972,15 +979,48 @@ fn current_page_and_parent_pages_replace_the_range() {
     let params = print_params(kit::draft(&h));
     assert_eq!((&params["parentPages"], &params["pages"]), (&json!(true), &Value::Null));
 
-    // The guides box stands for what the View menu shows when the job is made.
+    // The guides box stands for what the canvas shows when the job is made: the grid only along with the guides.
     kit::click(&mut h, CHECK, "Print Visible Guides and Baseline Grids", 0);
     let guides = |h: &egui_kittest::Harness<'_, DesignApp>| super::job_params(h.state(), kit::draft(h))["guides"].clone();
-    for (rulers, grid) in [(true, false), (false, true), (false, false)] {
+    for (rulers, grid) in [(true, false), (true, true), (false, true), (false, false)] {
         h.state_mut().ui.guides = rulers;
         h.state_mut().ui.baseline_grid = grid;
         kit::steps(&mut h, 2);
-        assert_eq!(guides(&h), json!({"rulers": rulers, "baselineGrid": grid}));
-        assert_eq!(says(&h, "in the View menu to print them"), !rulers && !grid);
+        assert_eq!(guides(&h), json!({"rulers": rulers, "baselineGrid": rulers && grid}));
+        assert_eq!(says(&h, "in the View menu to print them"), !rulers);
+    }
+    h.state_mut().ui.guides = true;
+    h.state_mut().ui.screen_mode = crate::ScreenMode::Preview;
+    kit::steps(&mut h, 2);
+    assert_eq!(guides(&h), json!({"rulers": false, "baselineGrid": false}));
+    assert!(says(&h, "in this screen mode"));
+}
+
+/// The stored choice of guides stays through Print and Save, whatever the canvas shows, until its check box changes.
+#[test]
+fn stored_guides_stay_until_their_box_changes() {
+    let mut app = kit::app(1, false);
+    let both = json!({"rulers": true, "baselineGrid": true});
+    app.run("document.outputSettings", json!({"kind": "print", "settings": {"guides": both}})).unwrap();
+    for (rulers, grid) in [(false, false), (false, true), (true, false)] {
+        app.ui.guides = rulers;
+        app.ui.baseline_grid = grid;
+        for print in [false, true] {
+            crate::dialogs::open_print(&mut app);
+            assert!(app.ui.dialog.as_ref().unwrap().b("guidesOn"));
+            if print {
+                finish(&mut app, Ok(sent(&json!({})))).unwrap()
+            } else {
+                save(&mut app).unwrap()
+            };
+            assert_eq!(stored(&mut app)["guides"], both, "guides {rulers}, grid {grid}, print {print}");
+        }
+    }
+    for (on, now) in [(false, Value::Null), (true, json!({"rulers": true, "baselineGrid": false}))] {
+        crate::dialogs::open_print(&mut app);
+        set(&mut app, "guidesOn", json!(on));
+        save(&mut app).unwrap();
+        assert_eq!(stored(&mut app)["guides"], now);
     }
 }
 

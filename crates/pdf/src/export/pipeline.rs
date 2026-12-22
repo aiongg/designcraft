@@ -701,7 +701,7 @@ fn export_with_form_fields(
         }
         let first = doc.first_page_of_spread(sh.spread);
         for page in &sh.pages {
-            ex.guides(&mut s, sh.spread, page.saturating_sub(first));
+            ex.guides(&mut s, sh.spread, page.saturating_sub(first), 1.0);
         }
         ex.marks(&mut s, sh, &title, created);
         // Every glyph the pages use is drawn by now.
