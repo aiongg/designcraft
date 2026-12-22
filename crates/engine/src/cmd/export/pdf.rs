@@ -539,8 +539,10 @@ pub(crate) fn pdf_report_with_progress(
     progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<designcraft_pdf::ExportReport> {
-    let (opts, _) = document_options(doc, p)?;
+    let (mut opts, _) = document_options(doc, p)?;
     let job = super::pdf_options::PdfJob::parse("file.exportPdf", p)?;
+    let prepared = super::include::prepare(doc, &job.include, &mut opts);
+    let doc: &designcraft_doc::Document = &prepared;
     let (cat, dest) = view_options("file.exportPdf", p)?;
     let mut r = print_pdf_with_progress(doc, cache, &opts, flatten_with, progress, should_cancel)?;
     let spreads = designcraft_pdf::sheet_spreads(doc, &opts);

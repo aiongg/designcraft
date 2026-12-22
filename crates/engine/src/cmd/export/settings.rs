@@ -34,6 +34,12 @@ pub const PDF_KEYS: &[&str] = &[
     "view",
     "thumbnails",
     "fastWebView",
+    "createLayers",
+    "exportLayers",
+    "bookmarks",
+    "hyperlinks",
+    "guides",
+    "includeNonPrinting",
     "includeHiddenSpreads",
 ];
 

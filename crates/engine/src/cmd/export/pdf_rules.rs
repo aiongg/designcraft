@@ -28,6 +28,11 @@ pub struct Unavailable {
     pub refusal: Option<String>,
 }
 
+/// PDF layers need PDF 1.5, and a standard that has them.
+fn layers_allowed(standard: Standard, version: Compatibility) -> bool {
+    version.has_layers() && standard != Standard::PdfX1a
+}
+
 /// The PDF versions that encrypt with AES; the RC4 of earlier ones isn't offered.
 pub(crate) fn passwords_allowed(version: Compatibility) -> bool {
     matches!(version, Compatibility::Pdf16 | Compatibility::Pdf17 | Compatibility::Pdf20)
@@ -41,6 +46,10 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
     let mut out = Vec::new();
     let mut rule = |key, value, reason: String, refusal: Option<String>| out.push(Unavailable { key, value, reason, refusal });
     let label = s.standard.label();
+    if !layers_allowed(s.standard, s.version) {
+        let reason = if s.version.has_layers() { format!("{label} files can't have PDF layers.") } else { "Layers need PDF 1.5 or later.".into() };
+        rule("createLayers", None, reason, Some("`createLayers` needs PDF 1.5 or later and no PDF/X-1a or PDF/X-3 standard".into()));
+    }
     if s.standard != Standard::None {
         rule(
             "security",
@@ -165,6 +174,7 @@ pub(super) fn options_value(p: &Value) -> Result<Value> {
         "standards": standards,
         "options": {
             "onStandardFailure": ["warn", "cancel", "ask"],
+            "exportLayers": super::include::ExportLayers::IDS.map(|l| l.0),
             "pageLayout": ["single", "continuous", "twoUp", "twoUpCover", "twoUpContinuous"],
             "view": ["fitPage", "fitWidth", "actual"],
             "oversized": ["refuse", "crop"],

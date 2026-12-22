@@ -1,8 +1,9 @@
-//! The keys of `file.exportPdf` for the job around the writer: separate files, page size, protection
-//! and the last pass over the file.
+//! The keys of `file.exportPdf` for the job around the writer: separate files, layers and what is
+//! included, page size, protection and the last pass over the file.
 
 use designcraft_pdf::{Changes, PdfOptions, Printing, SecuritySettings};
 
+use super::include::{ExportLayers, Include, ShownGuides};
 use super::pdf_rules::{self, PdfState};
 use super::{EngineError, Result, Value, bad};
 
@@ -30,6 +31,7 @@ pub(crate) struct PdfJob {
     pub separate: Option<String>,
     pub overwrite: bool,
     pub dry_run: bool,
+    pub include: Include,
     pub thumbnails: bool,
     pub fast_web_view: bool,
     pub security: SecuritySettings,
@@ -65,11 +67,19 @@ impl PdfJob {
             &[("warn", OnStandardFailure::Warn), ("cancel", OnStandardFailure::Cancel), ("ask", OnStandardFailure::Ask)],
         )?;
         let pattern = suffix_pattern(id, p)?;
+        let guides = guides(id, p)?;
         Ok(Self {
             on_failure: on_failure.unwrap_or_default(),
             separate: flag(id, p, "separateFiles", false)?.then_some(pattern),
             overwrite: flag(id, p, "overwrite", false)?,
             dry_run: flag(id, p, "dryRun", false)?,
+            include: Include {
+                export_layers: choice(id, p, "exportLayers", &ExportLayers::IDS)?.unwrap_or_default(),
+                create_layers: flag(id, p, "createLayers", false)?,
+                non_printing: flag(id, p, "includeNonPrinting", false)?,
+                guides: guides.is_some(),
+                shown: guides.unwrap_or_default(),
+            },
             thumbnails: flag(id, p, "thumbnails", false)?,
             fast_web_view: flag(id, p, "fastWebView", false)?,
             security: security(id, p)?,
@@ -94,6 +104,8 @@ impl PdfJob {
 /// colour conversion rule out. `opts` holds the standard, version, tagging and Output settings.
 pub(super) fn apply(id: &str, p: &Value, opts: &mut PdfOptions) -> Result<()> {
     let job = PdfJob::parse(id, p)?;
+    opts.bookmarks = flag(id, p, "bookmarks", true)?;
+    opts.hyperlinks = flag(id, p, "hyperlinks", true)?;
     flag(id, p, "includeHiddenSpreads", false)?;
     opts.crop_oversized = choice(id, p, "oversized", &[("refuse", false), ("crop", true)])?.unwrap_or(false);
     let version = opts.version();
@@ -103,10 +115,37 @@ pub(super) fn apply(id: &str, p: &Value, opts: &mut PdfOptions) -> Result<()> {
     if opts.tagged && !job.security.screen_reader {
         return Err(bad(id, "Screen reader access can't be turned off for a tagged PDF."));
     }
+    // A flattened area is one picture, on one layer, of everything under it.
+    let flattens = p.get("flatten").is_some_and(|f| !f.is_null() && *f != Value::Bool(false));
+    if job.include.create_layers && job.include.export_layers == ExportLayers::All && flattens {
+        return Err(bad(id, "`createLayers` with `exportLayers` all can't be flattened: hidden layers would show in the flattened areas"));
+    }
     if job.security.protected() {
         designcraft_pdf::check_security(&job.security, version).map_err(|e| bad(id, e.to_string()))?;
     }
     Ok(())
+}
+
+/// Visible Guides and Grids: `true` draws what a new window shows, an object says which of them the
+/// layout shows. `None` draws none.
+fn guides(id: &str, p: &Value) -> Result<Option<ShownGuides>> {
+    match p.get("guides") {
+        None | Some(Value::Null | Value::Bool(false)) => Ok(None),
+        Some(Value::Bool(true)) => Ok(Some(ShownGuides::default())),
+        Some(v @ Value::Object(m)) => {
+            const KEYS: [&str; 3] = ["guides", "baselineGrid", "documentGrid"];
+            if let Some(k) = m.keys().find(|k| !KEYS.contains(&k.as_str())) {
+                return Err(bad(id, format!("unknown `guides.{k}` (one of {})", KEYS.join(", "))));
+            }
+            let shown = ShownGuides {
+                guides: flag(id, v, "guides", false)?,
+                baseline_grid: flag(id, v, "baselineGrid", false)?,
+                document_grid: flag(id, v, "documentGrid", false)?,
+            };
+            Ok(Some(shown))
+        }
+        Some(_) => Err(bad(id, "`guides` must be true, false or {guides, baselineGrid, documentGrid}")),
+    }
 }
 
 /// The name pattern `fileSuffix` asks for: `pageNumber` (the default) puts `_` and the page after the

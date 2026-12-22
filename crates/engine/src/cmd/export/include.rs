@@ -27,10 +27,6 @@ pub(crate) enum ExportLayers {
 impl ExportLayers {
     pub(crate) const IDS: [(&'static str, ExportLayers); 3] =
         [("all", ExportLayers::All), ("visible", ExportLayers::Visible), ("visibleAndPrintable", ExportLayers::VisibleAndPrintable)];
-
-    pub(crate) fn parse(id: &str) -> Option<Self> {
-        Self::IDS.iter().find(|(name, _)| *name == id).map(|(_, layers)| *layers)
-    }
 }
 
 /// Which guides and grids the layout shows. The window keeps these switches, not the document; the

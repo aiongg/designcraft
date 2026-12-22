@@ -39,6 +39,7 @@ fn the_catalogue_and_the_export_refuse_the_same() {
     let path = dir.path().join("out.pdf");
     let mut s = session(1);
     let ask = |key: &str, value: &Value| match key {
+        "createLayers" => json!({"createLayers": true}),
         "view" => json!({"view": "fitPage"}),
         "security" => json!({"security": {"openPassword": "open"}}),
         "security.screenReader" => json!({"security": {"screenReader": false}}),
@@ -63,7 +64,7 @@ fn the_catalogue_and_the_export_refuse_the_same() {
     }
     assert!(refused > 0);
     assert!(names(dir.path()).is_empty(), "a refused export writes nothing");
-    for allowed in [json!({"view": "fitPage"}), json!({"security": {"openPassword": "open"}})] {
+    for allowed in [json!({"createLayers": true}), json!({"view": "fitPage"}), json!({"security": {"openPassword": "open"}})] {
         assert!(s.execute("file.exportPdf", &allowed).is_ok(), "{allowed}");
     }
 }
@@ -187,6 +188,24 @@ fn a_dry_run_reports_what_an_export_would_and_writes_nothing() {
     let r = s.execute("file.exportPdf", &json!({"path": path, "separateFiles": true, "dryRun": true})).unwrap();
     assert_eq!(r["pages"], json!(3));
     assert!(names(dir.path()).is_empty());
+}
+
+/// Layers and non-printing objects reach the file only as asked; a flattened picture can't hide a layer.
+#[test]
+fn layer_choices_reach_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("layers.pdf");
+    let mut s = session(1);
+    s.execute("layer.new", &json!({"name": "Notes"})).unwrap();
+    let doc = Arc::make_mut(&mut s.active_mut().unwrap().doc);
+    doc.layers.iter_mut().find(|l| l.name == "Notes").unwrap().visible = false;
+    let has_notes = |s: &mut Session, layers: &str| {
+        s.execute("file.exportPdf", &json!({"path": path, "createLayers": true, "exportLayers": layers})).unwrap();
+        std::fs::read(&path).unwrap().windows(5).any(|w| w == b"Notes")
+    };
+    assert!(has_notes(&mut s, "all"));
+    assert!(!has_notes(&mut s, "visible"));
+    refusal(&mut s, json!({"createLayers": true, "exportLayers": "all", "flatten": "high"}));
 }
 
 /// The range counts every page; the pages on hidden spreads then go, and the others keep their names.
