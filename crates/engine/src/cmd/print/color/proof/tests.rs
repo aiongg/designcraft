@@ -26,7 +26,7 @@ fn session() -> Session {
     s.execute("file.new", &json!({"width": PAGE.0, "height": PAGE.1, "pages": 1, "facingPages": false})).unwrap();
     s.execute("swatch.create", &json!({"name": "C", "color": {"c": 100, "m": 0, "y": 0, "k": 0}})).unwrap();
     s.execute("swatch.create", &json!({"name": "K", "color": {"c": 0, "m": 0, "y": 0, "k": 100}})).unwrap();
-    s.execute("swatch.create", &json!({"name": "R", "color": {"r": 200, "g": 40, "b": 30}})).unwrap();
+    s.execute("swatch.create", &json!({"name": "R", "color": [200, 40, 30]})).unwrap();
     for (x, name) in [(CYAN, "C"), (BLACK, "K"), (RED, "R")] {
         let id = s.execute("frame.create", &json!({"rect": [x - 15, 15, x + 15, 45]})).unwrap()["id"].clone();
         s.execute("object.fill", &json!({"swatch": name, "ids": [id]})).unwrap();
