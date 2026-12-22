@@ -180,6 +180,7 @@ pub(crate) mod framework {
     /// are disabled.
     fn effects_cells(app: &mut DesignApp, ui: &mut Ui, rect: Rect, selected: bool) {
         use crate::effects_dialog::{self as effects, FxMenu, level_label};
+        use crate::panels::properties::effects_menu;
         let language = app.ui.language.clone();
         let tr = |text: &str| crate::i18n::tr(&language, text).to_owned();
         let info = if selected { effects::levels_info(app) } else { None };
@@ -189,8 +190,8 @@ pub(crate) mod framework {
             st.doc.item(*st.selection.items.first()?)
         }
         let group = on && first(app).is_some_and(|it| it.is_group());
-        if let Some(info) = &info {
-            effects::follow_level(app, ui, info, group);
+        if on {
+            effects::follow_level(app, ui);
         }
         let level = if on { app.ui.effects_level } else { Level::Object };
         let label = tr("Apply Effects To: {level}").replace("{level}", &tr(level_label(level, group)));
@@ -232,8 +233,8 @@ pub(crate) mod framework {
                 .step_arrows(StepArrows::Leading)
                 .mixed_word(mixed);
             // An unfinished edit belongs to these objects and this level: it never lands on another.
-            let field = match kit::object_edit_target(app) {
-                Some(target) => field.edit_target(target.with(level.id())),
+            let field = match effects::edit_target(app, level) {
+                Some(target) => field.edit_target(target),
                 None => field,
             };
             field.show_at(ui, at).edit.events.committed().copied()
@@ -274,30 +275,36 @@ pub(crate) mod framework {
                     enabled: values.is_some_and(|v| v.has_effects()),
                     shortcut: None,
                 },
-                kit::MenuRow { key: FxRow::ClearAll, label: &clear_all, checked: None, enabled: true, shortcut: None },
+                kit::MenuRow {
+                    key: FxRow::ClearAll,
+                    label: &clear_all,
+                    checked: None,
+                    enabled: effects_menu::available(app, effects_menu::CLEAR_ALL) == Some(true),
+                    shortcut: None,
+                },
             ];
             kit::menu(ui, id("effects_menu"), &tr("Effects"), &opener, &[rows, clears])
         });
         if let Some(Some(percent)) = typed
             && percent.is_finite()
         {
-            let _ = app.run("object.opacity", json!({"opacity": (percent / 100.0).clamp(0.0, 1.0), "level": level.id()}));
+            let p = json!({"opacity": (percent / 100.0).clamp(0.0, 1.0), "level": level.id()});
+            let _ = effects_menu::apply(app, "object.opacity", p);
         }
         match ran {
             Some(FxRow::DropShadow) => {
-                let _ = app.run("object.dropShadow", json!({"on": !fx.applied.contains(&"dropShadow"), "level": level.id()}));
+                let p = json!({"on": !fx.applied.contains(&"dropShadow"), "level": level.id()});
+                let _ = effects_menu::apply(app, "object.dropShadow", p);
             }
             Some(FxRow::Page(page)) => {
                 // A refusal is on the status line.
                 let _ = effects::open(app, page);
             }
             Some(FxRow::ClearEffects) => {
-                let _ = app.run("object.clearEffects", json!({"level": level.id()}));
+                let _ = effects_menu::clear(app, group, &[level]);
             }
             Some(FxRow::ClearAll) => {
-                // A Direct-Selected graphic shows only its Graphic level: that one is cleared.
-                let p = if level == Level::Graphic { json!({"level": level.id(), "opaque": true}) } else { json!({"opaque": true}) };
-                let _ = app.run("object.clearEffects", p);
+                let _ = effects_menu::clear_all(app, info.as_ref().map_or(&[][..], |info| info.available.as_slice()));
             }
             None => {}
         }

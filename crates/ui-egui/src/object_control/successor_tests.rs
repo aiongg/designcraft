@@ -382,7 +382,7 @@ fn level(h: &Bar, id: u64, level: designcraft_doc::Level) -> designcraft_doc::Tr
 
 /// The level button of the Control bar chooses the level its Opacity and its Effects menu act on, the one the Effects
 /// panel shows. Drop Shadow goes on and off without the dialog, another effect opens it, Clear Effects keeps the
-/// level's opacity and Clear All Transparency does not. Each change is one undo step.
+/// level's opacity and Clear All Transparency does not. Each change is one undo step, and clearing says what it did.
 #[test]
 fn control_bar_effects_act_on_the_level_chosen_there() {
     use designcraft_doc::Level;
@@ -420,9 +420,11 @@ fn control_bar_effects_act_on_the_level_chosen_there() {
     choose_row(&mut h, Role::MenuItem, "Clear Effects");
     let fill = level(&h, id, Level::Fill);
     assert!(fill.effects == designcraft_doc::Effects::default() && fill.opacity < 0.5, "the opacity stays");
+    assert_eq!(h.state().app.ui.status, "Effects removed from Fill");
     let _ = open_bar_menu(&mut h, "Effects", Role::MenuItemCheckBox);
     choose_row(&mut h, Role::MenuItem, "Clear All Transparency");
     assert!(level(&h, id, Level::Fill).opacity > 0.9);
+    assert_eq!(h.state().app.ui.status, "Transparency cleared");
     assert_eq!(undo_steps(&h), steps + 5);
 
     h.state_mut().app.run("edit.deselectAll", json!({})).unwrap();
@@ -461,6 +463,26 @@ fn control_bar_level_follows_the_selection() {
     h.state_mut().app.run("selection.set", json!({"ids": [text]})).unwrap();
     h.run_steps(3);
     assert_eq!(h.state().app.ui.effects_level, Level::Object);
+}
+
+/// Clear Effects chosen as a text selection starts, before anything shows the level it moves to: the level is said aloud,
+/// then what was cleared there.
+#[test]
+fn clear_effects_says_the_level_a_text_selection_moved_it_to() {
+    let (mut h, id) = window_with_a_text_frame();
+    let app = &mut h.state_mut().app;
+    app.run("object.dropShadow", json!({"level": "text", "on": true})).unwrap();
+    let story = app.session.active().unwrap().doc.item(designcraft_doc::ItemId(id)).unwrap().text_frame().unwrap().story.0;
+    app.run("text.select", json!({"story": story, "anchor": 0, "focus": 3})).unwrap();
+    app.run("effects.clearEffects", json!({})).unwrap();
+    let mut said = Vec::new();
+    for _ in 0..4 {
+        h.run_steps(1);
+        said.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
+    }
+    let at = |part: &str| said.iter().position(|s| s.contains(part));
+    let (level, cleared) = (at("Effects level: Text"), at("Effects removed from Text"));
+    assert!(level.is_some() && level < cleared, "{said:?}");
 }
 
 /// Across objects whose opacities at the level differ, the Control bar's Opacity reads as mixed, and a typed value sets

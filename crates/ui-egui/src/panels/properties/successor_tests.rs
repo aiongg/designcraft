@@ -2134,6 +2134,209 @@ fn clear_effects_forgets_rows_selected_for_another_object() {
     assert_eq!(shadows(&h, other), (false, true), "the current level alone");
 }
 
+/// The drops of a dragged fx badge undo and redo one at a time, and the effects they leave are in the saved file.
+#[test]
+fn badge_drops_undo_redo_and_survive_saving() {
+    use crate::panels::properties::effects_drag::drag_kit::{drop_badge, level_row};
+    use designcraft_doc::Level;
+    use egui::Modifiers;
+    const REMOVE: &str = "Remove effects from the selected target";
+    let mut app = ln::document();
+    let id = shadowed(&mut app, &["stroke"]);
+    let look = |app: &DesignApp| {
+        let it = app.session.active().unwrap().doc.item(designcraft_doc::ItemId(id)).unwrap();
+        [Level::Object, Level::Stroke, Level::Fill].map(|level| it.transparency(level).unwrap())
+    };
+    let mut h = ln::open(app, crate::panels::properties::effects_panel);
+    let mut looks = vec![look(h.state())];
+    // A move, a copy and a clear.
+    for (from, onto, mods) in [("Stroke:", "Fill:", Modifiers::NONE), ("Fill:", "Object:", Modifiers::ALT), ("Fill:", REMOVE, Modifiers::NONE)] {
+        let at = if onto == REMOVE { h.get_by_label(REMOVE).rect().center() } else { level_row(&h, onto).1.center() };
+        drop_badge(&mut h, from, at, mods);
+        looks.push(look(h.state()));
+    }
+    assert!(looks.windows(2).all(|pair| pair[0] != pair[1]), "each drop changes the object");
+    for (step, before) in looks.iter().enumerate().rev().skip(1) {
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(&look(h.state()), before, "undo of drop {}", step + 1);
+    }
+    for (step, after) in looks.iter().enumerate().skip(1) {
+        h.state_mut().run("edit.redo", json!({})).unwrap();
+        assert_eq!(&look(h.state()), after, "redo of drop {step}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("drops.designcraft");
+    h.state_mut().run("file.saveAs", json!({"path": path})).unwrap();
+    let mut reopened = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    reopened.run("file.open", json!({"path": path})).unwrap();
+    assert_eq!(Some(&look(&reopened)), looks.last(), "in the saved file");
+}
+
+/// What is said aloud over a few frames.
+fn said(h: &mut Window) -> Vec<String> {
+    let mut said = Vec::new();
+    for _ in 0..4 {
+        ln::steps(h, 1);
+        said.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
+    }
+    said
+}
+
+/// A note under the Effects panel's Blending names the spot color the current level's blend mode can add unwanted colors
+/// to, and is said aloud when an edit brings it, not when an object that has it is selected. A process color, a level
+/// without the spot color and a spot color converted to process have none.
+#[test]
+fn the_effects_panel_cautions_a_blend_mode_on_a_spot_color() {
+    use designcraft_doc::Level;
+    let mut app = ln::document();
+    app.run("swatch.create", json!({"name": "Brand Gold", "spot": true, "color": {"c": 0, "m": 40, "y": 80, "k": 10}})).unwrap();
+    let process = ln::rectangle(&mut app);
+    app.run("object.fill", json!({"swatch": "C=100 M=0 Y=0 K=0"})).unwrap();
+    app.run("object.opacity", json!({"blend": "difference"})).unwrap();
+    let spot = ln::rectangle(&mut app);
+    app.run("object.fill", json!({"swatch": "Brand Gold"})).unwrap();
+    let mut h = ln::open(app, crate::panels::properties::effects_panel);
+    let cautions = |heard: Vec<String>| heard.into_iter().filter(|s| s.starts_with("Caution:")).collect::<Vec<_>>();
+    for (level, blend, cautioned) in [
+        (Level::Object, "Difference", true),
+        (Level::Object, "Multiply", false),
+        (Level::Stroke, "Saturation", false),
+        (Level::Fill, "Luminosity", true),
+        (Level::Object, "Exclusion", true),
+    ] {
+        h.state_mut().ui.select_effects_level(level);
+        assert_eq!(cautions(said(&mut h)), Vec::<String>::new(), "choosing the level is no edit");
+        h.state_mut().run("object.opacity", json!({"blend": blend, "level": level.id()})).unwrap();
+        let heard = cautions(said(&mut h));
+        let note = named_like(&h, &format!("{blend} can add unwanted colors")) && named_like(&h, "Brand Gold");
+        assert_eq!((note, heard.len()), (cautioned, usize::from(cautioned)), "{blend} on {level:?}: {heard:?}");
+        assert!(heard.iter().all(|s| s.contains(blend) && s.contains("Brand Gold")), "{heard:?}");
+    }
+    for (id, cautioned) in [(process, false), (spot, true)] {
+        h.state_mut().run("selection.set", json!({"ids": [id]})).unwrap();
+        assert_eq!(cautions(said(&mut h)), Vec::<String>::new(), "selecting an object is no edit");
+        assert_eq!(named_like(&h, "unwanted colors"), cautioned);
+    }
+    h.state_mut().run("ink.options", json!({"ink": "Brand Gold", "toProcess": true})).unwrap();
+    ln::steps(&mut h, 3);
+    assert!(!named_like(&h, "unwanted colors"), "converted to process");
+}
+
+/// Clear Effects can run exactly when the level it clears has effects, also before the Effects panel or the Control bar
+/// followed the selection: as a text selection starts, and in another document than the one the level was chosen in.
+#[test]
+fn clear_effects_is_enabled_for_the_level_it_clears() {
+    use designcraft_doc::Level;
+    for (what, level, clears) in [
+        ("a text selection", Level::Text, true),
+        ("a text selection", Level::Object, false),
+        ("another document", Level::Object, true),
+        ("another document", Level::Fill, false),
+    ] {
+        let mut app = ln::document();
+        if what == "another document" {
+            ln::rectangle(&mut app);
+            app.run("effects.clearEffects", json!({})).unwrap();
+            app.ui.select_effects_level(Level::Fill);
+            app.run("file.new", json!({})).unwrap();
+        }
+        let (id, story) = ln::text_frame(&mut app, "Words");
+        app.run("object.dropShadow", json!({"ids": [id], "level": level.id(), "on": true})).unwrap();
+        if what == "a text selection" {
+            ln::select_text(&mut app, story, 5);
+        }
+        let what = format!("{what}, effects on {level:?}");
+        assert_eq!(crate::menus::menu_enabled(&app, "effects.clearEffects"), clears, "{what}: enabled");
+        app.run("effects.clearEffects", json!({})).unwrap();
+        let it = app.session.active().unwrap().doc.item(designcraft_doc::ItemId(id)).unwrap();
+        assert_eq!(it.transparency(level).unwrap().effects.drop_shadow.on, !clears, "{what}");
+        assert_eq!(app.ui.status_announce.as_deref() == Some("Nothing changed"), !clears, "{what}: {:?}", app.ui.status_announce);
+    }
+}
+
+/// A refusal is on the status line and said aloud, whether the panel's command, a dialog or the engine refuses.
+#[test]
+fn a_refused_effect_command_is_said_aloud() {
+    use crate::panels::properties::effects_menu;
+    fn check(app: &mut DesignApp, what: &str, run: impl Fn(&mut DesignApp) -> Result<Value, String>) {
+        app.ui.status.clear();
+        app.ui.status_announce = None;
+        assert!(run(app).is_err(), "{what}");
+        assert!(!app.ui.status.is_empty(), "{what}: on the status line");
+        assert_eq!(app.ui.status_announce.as_ref(), Some(&app.ui.status), "{what}: said aloud");
+    }
+    let mut app = ln::document();
+    let id = ln::rectangle(&mut app);
+    check(&mut app, "no effects to copy", |app| app.run("effects.copyEffects", json!({})));
+    check(&mut app, "a dialog on a level the object lacks", |app| app.run("effects.dialog", json!({"level": "text"})));
+    check(&mut app, "the engine", |app| effects_menu::apply(app, "object.clearEffects", json!({"level": "text"})));
+    app.run("selection.set", json!({"ids": []})).unwrap();
+    for command in ["effects.clearEffects", "effects.clearAll", "effects.dialog"] {
+        check(&mut app, command, |app| app.run(command, json!({})));
+    }
+    app.run("selection.set", json!({"ids": [id]})).unwrap();
+    app.session.begin_interaction("Drag").unwrap();
+    for command in ["effects.dialog", "effects.globalLight"] {
+        check(&mut app, &format!("{command} during a drag"), |app| app.run(command, json!({})));
+    }
+}
+
+/// A value typed in one of the Effects panel's fields and not yet entered never lands on another object or level: when a
+/// script or an undo selects another object under it, when another level's row is clicked, and when the caret goes to
+/// another text frame.
+#[test]
+fn an_unfinished_effects_panel_value_stays_with_its_object_and_level() {
+    use crate::panels::properties::effects_drag::drag_kit::level_row;
+    use designcraft_doc::Level;
+    use egui::{Event, Key, Modifiers, accesskit::Role};
+    const LEVELS: [Level; 4] = [Level::Object, Level::Stroke, Level::Fill, Level::Text];
+    for field in ["Opacity", "Size"] {
+        for change in ["another object", "another level", "another text frame"] {
+            let mut app = ln::document();
+            let (other, other_story) = ln::text_frame(&mut app, "Other");
+            let (id, story) = ln::text_frame(&mut app, "Words");
+            // A shadow on each level, so its fields show throughout.
+            for level in LEVELS {
+                app.run("object.dropShadow", json!({"ids": [id, other], "level": level.id(), "on": true})).unwrap();
+            }
+            if change == "another text frame" {
+                ln::select_text(&mut app, story, 3);
+            }
+            let mut h = ln::open(app, crate::panels::properties::effects_panel);
+            let typed_for = h.state().ui.effects_level;
+            let before = (ln::item(&h, id), ln::item(&h, other));
+            let at = h
+                .query_all_by(|n| matches!(n.role(), Role::SpinButton | Role::TextInput) && n.label().as_deref() == Some(field))
+                .next()
+                .unwrap_or_else(|| panic!("no field named {field}"))
+                .rect()
+                .center();
+            ln::click_at(&mut h, at);
+            for pressed in [true, false] {
+                ln::event(&mut h, Event::Key { key: Key::A, physical_key: None, pressed, repeat: false, modifiers: Modifiers::COMMAND });
+            }
+            ln::event(&mut h, Event::Text("30".into()));
+            ln::event(&mut h, Event::ModifiersChanged(Modifiers::NONE));
+            match change {
+                "another object" => {
+                    h.state_mut().run("selection.set", json!({"ids": [other]})).unwrap();
+                }
+                "another level" => {
+                    let row = level_row(&h, "Fill:").1;
+                    ln::click_at(&mut h, egui::pos2(row.left() + 12.0, row.center().y));
+                }
+                _ => ln::select_text(h.state_mut(), other_story, 3),
+            }
+            ln::steps(&mut h, 2);
+            ln::key(&mut h, Key::Enter);
+            assert_eq!(ln::item(&h, other), before.1, "{field}, then {change}: the other object");
+            for level in LEVELS.into_iter().filter(|level| *level != typed_for) {
+                assert_eq!(ln::item(&h, id).transparency(level), before.0.transparency(level), "{field}, then {change}: {level:?}");
+            }
+        }
+    }
+}
+
 /// Successor of `the_text_wrap_panel_shows_each_offset_and_invert`: the Text Wrap panel shows Top, Left, Bottom and Right with
 /// each offset in the ruler unit (picas here: 0p1 = 1 pt) and Wrap To, and Invert sets the wrap's invert flag.
 #[test]

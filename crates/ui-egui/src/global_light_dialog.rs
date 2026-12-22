@@ -39,7 +39,7 @@ pub(crate) const FORM: crate::dialogs::framework::Form = crate::dialogs::framewo
 pub(crate) fn open(app: &mut DesignApp) -> Result<Value, String> {
     let Some(st) = app.session.active() else { return Err("no document open".into()) };
     if st.interaction.is_some() && !crate::dialogs::open_dialog_owns_interaction(app) {
-        app.status(crate::i18n::tr(&app.ui.language, FINISH_INTERACTION).to_string());
+        app.status_announced(crate::i18n::tr(&app.ui.language, FINISH_INTERACTION).to_string());
         return Err(FINISH_INTERACTION.into());
     }
     // The document's own light, not one the open dialog's preview shows.
@@ -122,7 +122,7 @@ pub(crate) fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> 
     if p == json!({}) {
         return Ok(Value::Null);
     }
-    app.run("object.globalLight", p)
+    crate::panels::properties::effects_menu::apply(app, "object.globalLight", p)
 }
 
 /// Preview on: the light shows on the page (redone when a value changes); off: it goes.

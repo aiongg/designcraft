@@ -167,22 +167,22 @@ pub(crate) fn targets(app: &DesignApp) -> Vec<designcraft_doc::ItemId> {
 
 /// The current level follows the selection: Text when the Type tool starts a text selection, Graphic when Direct
 /// Selection selects a placed graphic, Object when the selection lacks the level. The Effects panel and the Control bar
-/// both call it in every pass; the one that sees the change first says it aloud, in a pass that is shown. `group`:
-/// the first selected object is a group.
-pub(crate) fn follow_level(app: &mut DesignApp, ui: &egui::Ui, info: &LevelsInfo, group: bool) {
-    // An announcement waiting for a pass that is shown.
-    let waiting = egui::Id::unique("effects-level-announcement");
-    if crate::panels::properties::effects_menu::follow(app, &info.available) {
-        let level = crate::i18n::tr(&app.ui.language, level_label(app.ui.effects_level, group));
-        let said = crate::i18n::tr(&app.ui.language, "Effects level: {level}").replace("{level}", level);
-        ui.data_mut(|d| d.insert_temp(waiting, said));
-    }
+/// both call it in every pass; the one that sees the change first says it aloud, in a pass that is shown.
+pub(crate) fn follow_level(app: &mut DesignApp, ui: &egui::Ui) {
+    crate::panels::properties::effects_menu::follow(app);
     if !ui.is_sizing_pass()
         && !craft_ui_widgets::runtime::measure::active(ui.ctx())
-        && let Some(said) = ui.data_mut(|d| d.remove_temp::<String>(waiting))
+        && let Some(said) = app.ui.effects_level_announce.take()
     {
         craft_ui_widgets::contract::announce(ui.ctx(), said, craft_ui_widgets::contract::Politeness::Polite);
     }
+}
+
+/// The owner of a value typed for `level` and not yet entered: the document, the selection, the objects it acts on (with
+/// the Type tool the frames showing the text) and the level. A field given it drops such a value when any of them
+/// changes, so it never lands on another object or level.
+pub(crate) fn edit_target(app: &DesignApp, level: Level) -> Option<egui::Id> {
+    crate::framework_transform::object_edit_target(app).map(|selection| selection.with((targets(app), level.id())))
 }
 
 /// What the fx menu of the Effects panel and of the Control bar shows for one level.
@@ -234,9 +234,7 @@ const FINISH_INTERACTION: &str = "Finish the action in progress before you open 
 /// dialog is replaced.
 pub fn open(app: &mut DesignApp, page: &str) -> Result<(), String> {
     // The current level follows the selection here too, for a menu choice made before the panel showed it.
-    if let Some(info) = levels_info(app) {
-        crate::panels::properties::effects_menu::follow(app, &info.available);
-    }
+    crate::panels::properties::effects_menu::follow(app);
     let level = app.ui.effects_level;
     open_at(app, Some(page), level)
 }
@@ -255,7 +253,7 @@ pub(crate) fn command(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     if levels_info(app).is_some_and(|info| !info.available.contains(&level)) {
         let e = crate::i18n::tr(&app.ui.language, "The selection has no {level} level.");
         let e = e.replace("{level}", crate::i18n::tr(&app.ui.language, level.label()));
-        app.status(e.clone());
+        app.status_announced(e.clone());
         return Err(e);
     }
     open_at(app, Some(page), level).map(|()| Value::Null)
@@ -267,7 +265,7 @@ pub(crate) fn command(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
 pub fn open_at(app: &mut DesignApp, page: Option<&str>, level: Level) -> Result<(), String> {
     let Some(st) = app.session.active() else { return Err("no document open".into()) };
     if st.interaction.is_some() && !crate::dialogs::open_dialog_owns_interaction(app) {
-        app.status(crate::i18n::tr(&app.ui.language, FINISH_INTERACTION).to_string());
+        app.status_announced(crate::i18n::tr(&app.ui.language, FINISH_INTERACTION).to_string());
         return Err(FINISH_INTERACTION.into());
     }
     let targets = targets(app);
@@ -278,7 +276,7 @@ pub fn open_at(app: &mut DesignApp, page: Option<&str>, level: Level) -> Result<
     let Some(st) = app.session.active() else { return Err("no document open".into()) };
     let ids: Vec<u64> = targets.iter().map(|i| i.0).collect();
     let Some(it) = targets.first().and_then(|i| st.doc.item(*i)).cloned() else {
-        app.status(crate::i18n::tr(&app.ui.language, "Select an object.").to_string());
+        app.status_announced(crate::i18n::tr(&app.ui.language, "Select an object.").to_string());
         return Err("Select an object.".into());
     };
     let (uid, state, content) = (st.uid, doc_state(st, &ids), st.selection.content);
@@ -648,7 +646,7 @@ pub fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     if !changes(&p) {
         return Ok(Value::Null);
     }
-    app.run("object.effects", p)
+    crate::panels::properties::effects_menu::apply(app, "object.effects", p)
 }
 
 /// Preview on: the effects show on the page (redone when a value changes); off: they go. The

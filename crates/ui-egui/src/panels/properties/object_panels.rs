@@ -1079,12 +1079,12 @@ mod framework {
         let id = cid(ui, "isolate");
         let label = tr(app, "Isolate Blending");
         if let Some(on) = check(ui, Some(sub(b, 0.0, 0.0, 120.0, FIELD_H)), id, &label, isolate, group) {
-            let _ = app.run("object.transparencyGroup", json!({"isolate": on}));
+            let _ = effects_menu::apply(app, "object.transparencyGroup", json!({"isolate": on}));
         }
         let id = cid(ui, "knockout");
         let label = tr(app, "Knockout Group");
         if let Some(on) = check(ui, Some(sub(b, 126.0, 0.0, 120.0, FIELD_H)), id, &label, knockout, group) {
-            let _ = app.run("object.transparencyGroup", json!({"knockout": on}));
+            let _ = effects_menu::apply(app, "object.transparencyGroup", json!({"knockout": on}));
         }
         ui.add_space(4.0);
     }
@@ -1104,10 +1104,11 @@ mod framework {
             .clicked()
     }
 
-    /// The Effects panel, as InDesign's: Blending and Opacity of the current level, the level rows, the current level's
-    /// Drop Shadow, Isolate Blending and Knockout Group while its menu's Show Options is on, and Clear All, the fx menu and
-    /// Remove Effects. The values come from `object.levels`; across a selection a value that differs shows "Mixed", and a
-    /// typed value sets every selected object.
+    /// The Effects panel, as InDesign's: Blending and Opacity of the current level with the caution for a blend mode that
+    /// can add unwanted colors to a spot color, the level rows, the current level's Drop Shadow, Isolate Blending and
+    /// Knockout Group while its menu's Show Options is on, and Clear All, the fx menu and Remove Effects. The values come
+    /// from `object.levels`; across a selection a value that differs shows "Mixed", and a typed value sets every selected
+    /// object.
     pub(super) fn effects_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         let lang = app.ui.language.clone();
         let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
@@ -1120,7 +1121,7 @@ mod framework {
         };
         let first = crate::effects_dialog::targets(app).first().and_then(|i| app.session.active().and_then(|st| st.doc.item(*i)).cloned());
         let group = first.as_ref().is_some_and(|it| it.is_group());
-        crate::effects_dialog::follow_level(app, ui, &info, group);
+        crate::effects_dialog::follow_level(app, ui);
         let cur = app.ui.effects_level;
         let values = info.values(cur).cloned();
         let global = app.session.active().map_or(120.0, |st| st.doc.settings.global_light);
@@ -1132,26 +1133,33 @@ mod framework {
         if let Some(m) = choice(ui, Some(sub(b, 0.0, 0.0, 130.0, FIELD_H)), id, &tr("Blending"), blend, &modes, None) {
             // The blend mode alone: each object keeps its own opacity.
             let p = at_level(app, json!({"blend": m}), cur);
-            let _ = app.run("object.opacity", p);
+            let _ = effects_menu::apply(app, "object.opacity", p);
         }
         text(ui, Some(sub(b, 138.0, 0.0, 50.0, FIELD_H)), &tr("Opacity"));
         let id = cid(ui, "opacity");
         let opacity = values.as_ref().map_or(Some(1.0), |v| v.opacity).map(|o| (f64::from(o) * 100.0).round());
         let shown = opacity.map_or(craft_behavior::Mixed::Mixed, |o| craft_behavior::Mixed::Same(Some(o)));
-        let typed = NumberField::new(tr("Opacity"), Bind::given(shown))
+        let field = NumberField::new(tr("Opacity"), Bind::given(shown))
             .id(id)
             .unit_kind(UnitKind::Percent)
             .range(0.0..=100.0)
             .step_arrows(StepArrows::Leading)
             // Differing opacities: the field is empty with "Mixed" for its placeholder, and a typed value sets them all.
-            .mixed_word(opacity.is_none())
-            .show_at(ui, sub(b, 192.0, 0.0, 52.0, FIELD_H));
+            .mixed_word(opacity.is_none());
+        // An unfinished edit belongs to these objects and this level, in this field and the shadow's: it never lands on
+        // another.
+        let field = match crate::effects_dialog::edit_target(app, cur) {
+            Some(target) => field.edit_target(target),
+            None => field,
+        };
+        let typed = field.show_at(ui, sub(b, 192.0, 0.0, 52.0, FIELD_H));
         if let Some(Some(v)) = typed.edit.events.committed().copied()
             && v.is_finite()
         {
             let p = at_level(app, json!({"opacity": (v / 100.0).clamp(0.0, 1.0)}), cur);
-            let _ = app.run("object.opacity", p);
+            let _ = effects_menu::apply(app, "object.opacity", p);
         }
+        crate::effects_dialog::caution::under_blending(app, ui, cur);
         ui.add_space(4.0);
         let Some(scene) = Scene::of(app) else { return };
         let options = first.as_ref().map_or((false, false), |it| (it.isolate, it.knockout));
@@ -1159,13 +1167,14 @@ mod framework {
         let pick = level_list(app, ui, &rows, &scene);
         act_on_levels(app, ui, &scene, pick);
         let cur = app.ui.effects_level;
+        let target = crate::effects_dialog::edit_target(app, cur);
         divider(ui);
         // The current level's Drop Shadow, as the first selected object has it.
         let ds = first.as_ref().and_then(|it| it.transparency(cur)).unwrap_or_default().effects.drop_shadow;
         let id = cid(ui, "drop-shadow");
         if let Some(on) = check(ui, None, id, &tr("Drop Shadow"), ds.on, true) {
             let p = at_level(app, json!({"on": on}), cur);
-            let _ = app.run("object.dropShadow", p);
+            let _ = effects_menu::apply(app, "object.dropShadow", p);
         }
         if ds.on {
             // Distance and Size in the document's unit, as in the Effects dialog.
@@ -1175,44 +1184,45 @@ mod framework {
             let cell = |x: f32, y: f32, w: f32| sub(b, x, y, w, FIELD_H);
             text(ui, Some(cell(0.0, 0.0, 52.0)), &tr("Distance"));
             let id = cid(ui, "shadow-distance");
-            if let Some(Some(v)) =
-                number_field(ui, Some(cell(56.0, 0.0, SHADOW_FIELD_W)), id, Number::new(&tr("Distance"), Some(ds.distance), Quantity::Length(u)))
-            {
+            let distance = tr("Distance");
+            let n = Number::new(&distance, Some(ds.distance), Quantity::Length(u)).edit_target(target);
+            if let Some(Some(v)) = number_field(ui, Some(cell(56.0, 0.0, SHADOW_FIELD_W)), id, n) {
                 let p = at_level(app, json!({"on": true, "distance": v}), cur);
-                let _ = app.run("object.dropShadow", p);
+                let _ = effects_menu::apply(app, "object.dropShadow", p);
             }
             text(ui, Some(cell(120.0, 0.0, 40.0)), &tr("Angle"));
             let id = cid(ui, ("shadow-angle", ds.global_light));
-            let angle = if ds.global_light { global } else { ds.angle };
-            if let Some(Some(v)) = number_field(ui, Some(cell(164.0, 0.0, 50.0)), id, Number::new(&tr("Angle"), Some(angle), Quantity::Degrees)) {
+            let (angle, label) = (if ds.global_light { global } else { ds.angle }, tr("Angle"));
+            let n = Number::new(&label, Some(angle), Quantity::Degrees).edit_target(target);
+            if let Some(Some(v)) = number_field(ui, Some(cell(164.0, 0.0, 50.0)), id, n) {
                 // With Use Global Light on, the angle is the document's (every such shadow moves).
                 let _ = if ds.global_light {
-                    app.run("object.globalLight", json!({"angle": v}))
+                    effects_menu::apply(app, "object.globalLight", json!({"angle": v}))
                 } else {
                     let p = at_level(app, json!({"on": true, "angle": v}), cur);
-                    app.run("object.dropShadow", p)
+                    effects_menu::apply(app, "object.dropShadow", p)
                 };
             }
             let id = cid(ui, "shadow-global-light");
             if let Some(on) = check(ui, Some(cell(120.0, row, 130.0)), id, &tr("Use Global Light"), ds.global_light, true) {
                 let p = at_level(app, json!({"on": true, "globalLight": on}), cur);
-                let _ = app.run("object.dropShadow", p);
+                let _ = effects_menu::apply(app, "object.dropShadow", p);
             }
             text(ui, Some(cell(0.0, 2.0 * row, 52.0)), &tr("Opacity"));
             let id = cid(ui, "shadow-opacity");
             let opacity = tr("Opacity");
-            let n = Number::new(&opacity, Some(f64::from(ds.opacity) * 100.0), Quantity::Percent);
+            let n = Number::new(&opacity, Some(f64::from(ds.opacity) * 100.0), Quantity::Percent).edit_target(target);
             if let Some(Some(v)) = number_field(ui, Some(cell(56.0, 2.0 * row, 56.0)), id, n) {
                 let p = at_level(app, json!({"on": true, "opacity": v / 100.0}), cur);
-                let _ = app.run("object.dropShadow", p);
+                let _ = effects_menu::apply(app, "object.dropShadow", p);
             }
             text(ui, Some(cell(120.0, 2.0 * row, 40.0)), &tr("Size"));
             let id = cid(ui, "shadow-size");
-            if let Some(Some(v)) =
-                number_field(ui, Some(cell(164.0, 2.0 * row, SHADOW_FIELD_W)), id, Number::new(&tr("Size"), Some(ds.size), Quantity::Length(u)))
-            {
+            let size = tr("Size");
+            let n = Number::new(&size, Some(ds.size), Quantity::Length(u)).edit_target(target);
+            if let Some(Some(v)) = number_field(ui, Some(cell(164.0, 2.0 * row, SHADOW_FIELD_W)), id, n) {
                 let p = at_level(app, json!({"on": true, "size": v}), cur);
-                let _ = app.run("object.dropShadow", p);
+                let _ = effects_menu::apply(app, "object.dropShadow", p);
             }
         }
         divider(ui);

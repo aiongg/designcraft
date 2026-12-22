@@ -16,13 +16,13 @@ of in-scope menu items (75% against the documented menu tree) (see [target-app-p
 bound.
 
 <!-- SUMMARY -->
-**Weighted breadth parity: 99%** over 280 features.
+**Weighted breadth parity: 99%** over 284 features.
 
 | Priority | Features | Done | Partial | Missing | Parity |
 |---|---|---|---|---|---|
 | P0 | 104 | 102 | 2 | 0 | 99% |
-| P1 | 100 | 100 | 0 | 0 | 100% |
-| P2 | 76 | 72 | 4 | 0 | 97% |
+| P1 | 101 | 101 | 0 | 0 | 100% |
+| P2 | 79 | 75 | 4 | 0 | 97% |
 
 | Area | Parity |
 |---|---|
@@ -48,7 +48,7 @@ bound.
 
 Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print).
 
-**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 0 yes, 2 no (window 2, os 0, engine-gap 0), 3 partial, 275 unknown.** The rows name no command ids yet, so none can be `yes`. A row may add a fifth `Headless` cell, `no (<reach>)` or `partial (<reach>)` with a reach of `window`, `os` or `engine-gap`; a row without one is `unknown`.
+**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 0 yes, 3 no (window 3, os 0, engine-gap 0), 6 partial, 275 unknown.** The rows name no command ids yet, so none can be `yes`. A row may add a fifth `Headless` cell, `no (<reach>)` or `partial (<reach>)` with a reach of `window`, `os` or `engine-gap`; a row without one is `unknown`.
 
 ## Rows
 
@@ -180,6 +180,10 @@ Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print)
 | Effects & transparency | Inner Shadow, Outer Glow, Inner Glow, Bevel, Satin | P2 | D |
 | Effects & transparency | Basic/Directional/Gradient Feather | P2 | D |
 | Effects & transparency | Global Light | P2 | D |
+| Effects & transparency | Effects panel Show Options | P2 | D | no (window) |
+| Effects & transparency | Drag and drop of effects between levels and objects | P2 | D | partial (window) |
+| Effects & transparency | Control bar effect controls | P1 | D | partial (window) |
+| Effects & transparency | Spot color caution for blend modes | P2 | D | partial (window) |
 | Effects & transparency | Transparency blend space | P1 | D |
 | Effects & transparency | Transparency flattener | P2 | D |
 | Placing & links | Place | P0 | D |
