@@ -97,6 +97,8 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let Some(mut d) = app.ui.dialog.clone().filter(|d| d.id == ID) else { return host.close(ctx) };
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
+    // Shown, as after Cancel in the question about missing links, the dialog prints what it shows.
+    d.fields.remove(presets::DIRECT);
     settle(&lang, &mut d, ctx, &host.spooler);
     if let Err(why) = presets::settle(app, &mut d) {
         blame(&mut d, None, &why);

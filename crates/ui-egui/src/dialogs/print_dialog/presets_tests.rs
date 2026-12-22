@@ -220,10 +220,16 @@ fn printing_with_a_preset_at_once_opens_the_dialog_only_for_a_refusal() {
     let mut d = super::draft(&mut app, json!({"preset": "Proof copy"}));
     d.fields.insert(presets::DIRECT.into(), json!("Proof copy"));
     let params = presets::direct_params(&app, &d, "Proof copy");
+    app.ui.dialog = Some(d.clone());
+    let mut h = kit::harness(app);
+    kit::steps(&mut h, 2);
+    assert!(presets::direct(kit::draft(&h)).is_none(), "a dialog that is shown prints what it shows");
+    let app = h.state_mut();
+    app.ui.dialog = None;
     assert_eq!((&params["printer"], &params["preset"]), (&json!("Press"), &json!("Proof copy")));
     let result = json!({"printer": "Press", "pages": 4, "warnings": [], "skippedHidden": 0});
-    super::finish(&mut app, d, &params, Ok(result)).unwrap();
-    assert!(app.ui.dialog.is_none() && document(&mut app).is_null());
+    super::finish(app, d, &params, Ok(result)).unwrap();
+    assert!(app.ui.dialog.is_none() && document(app).is_null());
     assert!(app.ui.status.contains("Proof copy"), "{}", app.ui.status);
 }
 
