@@ -143,9 +143,15 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ),
     (
         "app.flattener",
-        "Transparency Flattener Presets",
+        "Default Flattener Preset",
         None,
-        "{preset: \"\"|high|medium|low} — PDF export rasterises spreads with transparency at 300 / 150 / 72 ppi",
+        "{preset: a flattener preset's name, high|medium|low, or \"\" for none} — the preset Export PDF, Print and scripted PDF export start with (preset.setDefault of kind flattener); Export PDF follows it until a flattener is chosen there",
+    ),
+    (
+        "app.flattenerPresetOptions",
+        "Flattener Preset Options…",
+        None,
+        "{name? | basedOn? | custom?} — edit the saved flattener preset `name`, or make a new one from the settings of `basedOn` (without either, from the defaults); `custom` (a `flatten` value) opens the settings alone over the open dialog, whose `flatten` field takes them on OK without a preset",
     ),
     ("app.graphicCell", "Convert Cell to Graphic Cell…", None, "{path?} — pick an image for the target table cell"),
     ("app.placeAndLink", "Place and Link", None, "{} — a linked copy of the selected frame's story, beside it"),

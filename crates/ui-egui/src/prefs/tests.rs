@@ -390,7 +390,7 @@ fn read_preferences_migrates_named_pdf_preset_flatten_and_keeps_custom() {
     assert_eq!(ui_custom.pdf_export.flatten, "medium");
     assert!(!ui_custom.pdf_export.flatten_chosen);
 
-    // Loading preferences syncs the Edit › Transparency Flattener Presets menu checkmark immediately.
+    // The flattener PDF export uses follows the loaded preferences.
     let mut app = DesignApp::new(designcraft_engine::Session::new(), Default::default());
     let old_desktop = json!({
         "flattener": "low",
@@ -409,6 +409,7 @@ fn read_preferences_migrates_named_pdf_preset_flatten_and_keeps_custom() {
     assert_eq!(crate::menus::checked(&app, "app.flattener", &json!({"preset": "low"})), Some(false));
 
     app.ui = ui_custom_global;
+    app.adopt_saved_flattener();
     assert_eq!(crate::menus::checked(&app, "app.flattener", &json!({"preset": "low"})), Some(true));
     assert_eq!(crate::menus::checked(&app, "app.flattener", &json!({"preset": ""})), Some(false));
 }

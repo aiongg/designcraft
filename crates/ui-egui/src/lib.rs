@@ -78,6 +78,8 @@ pub use prefs::sync::PrefsSync;
 
 mod app;
 mod clock;
+mod flattener_choice;
+mod flattener_options_dialog;
 mod framework_host;
 #[cfg(test)]
 mod framework_keys_tests;

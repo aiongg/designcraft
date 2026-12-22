@@ -419,8 +419,9 @@ pub(super) fn export_pdf_named(app: &mut DesignApp, p: &Value, remember_name: bo
     if let Some(o) = params.as_object_mut().filter(|_| !named) {
         o.entry("bleed").or_insert(json!(true));
         o.entry("tagged").or_insert(json!(true));
-        if app.ui.pdf_export.uses_global_flatten() && !app.ui.flattener.is_empty() {
-            o.entry("flatten").or_insert(json!(app.ui.flattener));
+        let default = crate::flattener_choice::default_value(app);
+        if app.ui.pdf_export.uses_global_flatten() && !default.is_empty() {
+            o.entry("flatten").or_insert(json!(default));
         }
     }
     let r = app.run("file.exportPdf", params)?;
