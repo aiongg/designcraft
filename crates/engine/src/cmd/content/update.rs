@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use designcraft_doc::{ButtonAction, Content, ContentLink, Document, Item, ItemId, LinkPart, LinkedObject, Selection, SpreadRef, Story, StoryId};
+use designcraft_doc::{ButtonAction, ContentLink, Document, Item, ItemId, LinkPart, LinkedObject, Selection, SpreadRef, Story, StoryId};
 use designcraft_geom::{Affine, Vec2};
 use serde_json::{Value, json};
 

@@ -2,7 +2,7 @@
 //!
 //! For the features that keep or place objects: [`selection_snippet`] turns the selected objects into bytes of either
 //! [`Form`], [`SnippetSource::read`] reads bytes of either form, and [`place_source`] puts the objects into the active
-//! document as a [`Placement`] says; [`place_sources`] does that with several in one edit. [`snippet_bytes`] and [`snippet_place`] are those with the commands' parameters.
+//! document as a [`Placement`] says; [`place_sources`] does that with several in one edit. [`snippet_bytes`] is the first with the commands' parameters.
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::EngineError;
@@ -146,14 +146,6 @@ impl Position {
 /// The `x` and `y` of `p`, when it has both.
 fn point(p: &Value) -> Option<Point> {
     Some(Point::new(p.get("x")?.as_f64()?, p.get("y")?.as_f64()?))
-}
-
-/// Places the snippet `p` names at `x` and `y`, else where it was. Library items and conveyor sets come this way: the
-/// position preference isn't for them.
-pub(crate) fn snippet_place(s: &mut Session, p: &Value) -> Result<Value> {
-    let source = source(p)?;
-    let place = Placement { spread: crate::cmd::spread_param(p, PLACE)?, at: point(p), named_layers: false };
-    place_source(s, &source, place, PLACE)
 }
 
 /// The command `snippet.place`.

@@ -38,7 +38,7 @@ pub(crate) use place::{
 pub(crate) use place_incoming::{default_crop, missing_box};
 pub use registry::specs;
 pub(crate) use save::keep_title;
-pub(crate) use snippets::{Copies, Form, Placement, delivered, place_sources, snippet_bytes, snippet_of, snippet_place};
+pub(crate) use snippets::{Copies, Form, Placement, delivered, place_sources, snippet_bytes, snippet_of};
 
 #[cfg(test)]
 thread_local! {
