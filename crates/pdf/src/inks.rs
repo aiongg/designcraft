@@ -8,13 +8,16 @@
 //! [`ink_list`] resolves every ink the Ink Manager shows: its kind, print flag, neutral
 //! density with its default, the plate it prints on, and spot inks that would print as
 //! duplicate plates (#2949).
+//!
+//! [`spot_names_of`] tells which spot inks an object, or one of its Effects levels, prints with.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use craft_prepress::{Alternate, CmsConversion, Ink, InkId, InkSet, Process, Spot, neutral_density_from_l, normalize_name};
 use designcraft_color::Color;
 use designcraft_color::swatch::{ColorType, Swatch, SwatchValue};
-use designcraft_doc::{Document, is_process_ink};
+use designcraft_compose::{Cache, ComposedStory, FrameText};
+use designcraft_doc::{Document, Effects, Item, ItemId, Level, StoryId, StrokeType, is_process_ink};
 
 fn is_spot(w: &Swatch) -> bool {
     matches!(w.value, SwatchValue::Color { color_type: ColorType::Spot, .. })
@@ -328,11 +331,202 @@ fn same_color(a: Color, b: Color) -> bool {
     }
 }
 
+/// How deep [`spot_names_of`] looks into groups, pasted-in and anchored objects, table cells and
+/// footnotes, so a document nested deeper can't exhaust the stack.
+const MAX_SPOT_DEPTH: u32 = 64;
+
+/// The spot swatches whose ink `level` of `item` prints with, each once, in the order found. An
+/// ink converted to process, by its own setting, its alias or All Spots to Process, is left out.
+///
+/// - Fill and Stroke: the swatch and the stroke's gap color, where they paint.
+/// - Text: what this frame shows of its story (text, underlines, rules, shading, tables, footnotes)
+///   and the objects anchored in it. Overset text isn't in it.
+/// - Graphic: the swatch a placed image is colored with, not the graphic's own inks.
+/// - Object: all of these, and for a group or a frame with pasted-in objects its descendants',
+///   hidden ones included.
+/// - Every level: the colors of the effects turned on there.
+///
+/// A level the item doesn't have gives an empty list. Text is composed for the call; use
+/// [`spot_names_in`] where a [`Cache`] is at hand or many items are asked for.
+pub fn spot_names_of(doc: &Document, item: &Item, level: Level) -> Vec<String> {
+    spot_names_in(doc, &Cache::new(), item, level)
+}
+
+/// [`spot_names_of`] with the text composed through `cache`.
+pub fn spot_names_in(doc: &Document, cache: &Cache, item: &Item, level: Level) -> Vec<String> {
+    // No spot has a plate: nothing to look for, so no text is composed.
+    if doc.inks.all_to_process || !doc.swatches.iter().any(is_spot) {
+        return Vec::new();
+    }
+    let mut search = SpotSearch { doc, cache, set: ink_set(doc), swatches: HashSet::new(), frames: HashSet::new(), names: Vec::new() };
+    search.level(item, level, 0);
+    search.names
+}
+
+struct SpotSearch<'a> {
+    doc: &'a Document,
+    cache: &'a Cache,
+    set: InkSet,
+    /// The swatches resolved so far.
+    swatches: HashSet<String>,
+    /// The text frames read so far: a frame anchored in its own text is read once.
+    frames: HashSet<ItemId>,
+    names: Vec<String>,
+}
+
+impl SpotSearch<'_> {
+    /// Adds the spot inks swatch `name` prints with: its own, those of a tint's base, those of a
+    /// gradient's stops. The one place a swatch name becomes inks.
+    fn swatch(&mut self, name: &str) {
+        let doc = self.doc;
+        let mut todo = vec![name];
+        while let Some(name) = todo.pop() {
+            if self.swatches.contains(name) {
+                continue;
+            }
+            self.swatches.insert(name.to_string());
+            match doc.swatch(name).map(|w| &w.value) {
+                Some(SwatchValue::Color { color_type: ColorType::Spot, .. }) => self.ink(name),
+                Some(SwatchValue::Tint { base, .. }) => todo.push(base),
+                Some(SwatchValue::Gradient { gradient }) => todo.extend(gradient.stops.iter().rev().filter_map(|s| s.swatch.as_deref())),
+                _ => {}
+            }
+        }
+    }
+
+    /// Adds spot swatch `name` if its ink prints on a spot plate.
+    fn ink(&mut self, name: &str) {
+        let plate = self.set.lookup(name).and_then(|id| self.set.plate_of(id)).and_then(|id| self.set.get(id));
+        if matches!(plate, Some(Ink::Spot(_))) {
+            self.names.push(name.to_string());
+        }
+    }
+
+    /// A stroke's swatch, and its gap swatch where the stroke type has gaps.
+    fn stroke(&mut self, kind: &StrokeType, swatch: &str, gap: &str) {
+        self.swatch(swatch);
+        if !matches!(self.doc.stroke_kind(kind), StrokeType::Solid) {
+            self.swatch(gap);
+        }
+    }
+
+    fn effects(&mut self, e: &Effects) {
+        let bevel = e.bevel.on;
+        for (on, color) in [
+            (e.drop_shadow.on, &e.drop_shadow.color),
+            (e.inner_shadow.on, &e.inner_shadow.color),
+            (e.outer_glow.on, &e.outer_glow.color),
+            (e.inner_glow.on, &e.inner_glow.color),
+            (e.satin.on, &e.satin.color),
+            (bevel, &e.bevel.highlight),
+            (bevel, &e.bevel.shadow),
+        ] {
+            if on {
+                self.swatch(color);
+            }
+        }
+    }
+
+    fn level(&mut self, it: &Item, level: Level, depth: u32) {
+        if depth > MAX_SPOT_DEPTH {
+            return;
+        }
+        let Some(own) = it.transparency(level) else { return };
+        match level {
+            Level::Object => {
+                for part in [Level::Fill, Level::Stroke, Level::Text, Level::Graphic] {
+                    self.level(it, part, depth);
+                }
+                for child in it.children() {
+                    self.level(child, Level::Object, depth + 1);
+                }
+            }
+            // A level that paints nothing has no effects to draw.
+            Level::Fill if it.fill.is_none() => return,
+            Level::Stroke if it.stroke.is_none() => return,
+            Level::Fill => self.swatch(&it.fill.swatch),
+            Level::Stroke => self.stroke(&it.stroke.kind, &it.stroke.swatch, &it.stroke.gap_swatch),
+            Level::Text => {
+                if let Some(tf) = it.text_frame() {
+                    self.text(it.id, tf.story, depth);
+                }
+            }
+            Level::Graphic => {
+                if let Some(g) = it.graphic() {
+                    self.swatch(&g.fill.swatch);
+                }
+            }
+        }
+        self.effects(&own.effects);
+    }
+
+    /// The part of `story` that `frame` shows.
+    fn text(&mut self, frame: ItemId, story: StoryId, depth: u32) {
+        if !self.frames.insert(frame) {
+            return;
+        }
+        let composed = self.cache.get(self.doc, story, None);
+        if let Some(text) = composed.frame(frame) {
+            self.composed(&composed, text, depth);
+        }
+    }
+
+    fn composed(&mut self, story: &ComposedStory, text: &FrameText, depth: u32) {
+        if depth > MAX_SPOT_DEPTH {
+            return;
+        }
+        for d in text.decos.iter().filter(|d| !d.nonprinting) {
+            self.swatch(&d.color);
+        }
+        // The run styles with a glyph drawn, and those with a bar drawn: an underlined tab has only the bar.
+        let glyphs = || text.lines.iter().flat_map(|l| &l.glyphs);
+        let inked: BTreeSet<u32> = glyphs().filter(|g| g.visible && !g.rendered_char.is_whitespace()).map(|g| g.style).collect();
+        let ruled: BTreeSet<u32> = glyphs().filter(|g| g.spans_rules()).map(|g| g.style).collect();
+        for style in inked.iter().filter_map(|i| story.styles.get(*i as usize)) {
+            self.swatch(&style.fill);
+            if style.stroke_weight > 0.0 {
+                self.swatch(&style.stroke);
+            }
+        }
+        for style in ruled.iter().filter_map(|i| story.styles.get(*i as usize)) {
+            for (rule, _) in style.rules(0.0, 0.0, 0.0) {
+                self.swatch(&rule.color);
+            }
+        }
+        for table in &text.tables {
+            let edges = table.strokes.iter().chain(table.cells.iter().flat_map(|c| &c.diagonals));
+            for edge in edges.map(|e| &e.stroke).filter(|s| s.weight > 0.0) {
+                self.stroke(&edge.kind, &edge.color, &edge.gap_color);
+            }
+            for cell in &table.cells {
+                if let Some((fill, _)) = &cell.fill {
+                    self.swatch(fill);
+                }
+                match (&cell.graphic, cell.text.frames.first()) {
+                    (Some(g), _) => self.swatch(&g.fill.swatch),
+                    (None, Some(t)) => self.composed(&cell.text, t, depth + 1),
+                    (None, None) => {}
+                }
+            }
+        }
+        for note in &text.notes {
+            if let Some(t) = note.text.frames.first() {
+                self.composed(&note.text, t, depth + 1);
+            }
+        }
+        for o in &text.objects {
+            self.level(&o.object.item, Level::Object, depth + 1);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use designcraft_color::Color;
+    use designcraft_color::{Color, Gradient, GradientStop};
     use designcraft_doc::build::NewDocument;
+    use designcraft_doc::{CharAttrs, Content, Fill, ParaFormat, Shape, SpreadRef, Stroke};
+    use designcraft_geom::{Rect, shapes};
 
     fn spot(d: &mut Document, name: &str, color: Color) {
         d.swatches.push(Swatch {
@@ -432,5 +626,92 @@ mod tests {
         assert!(navy > gold, "Navy {navy} is darker than Gold {gold}");
         let range = craft_prepress::MIN_NEUTRAL_DENSITY..=craft_prepress::MAX_NEUTRAL_DENSITY;
         assert!(range.contains(&gold) && range.contains(&navy), "{gold} {navy}");
+    }
+
+    /// Gold, Bronze and Copper (spots) beside "Gold 40%" (a tint) and "Fade" (a gradient from
+    /// that tint to a plain color).
+    fn spots() -> Document {
+        let mut d = Document::new(&NewDocument::default());
+        spot(&mut d, "Gold", Color::Cmyk { c: 0.0, m: 0.2, y: 0.8, k: 0.1 });
+        spot(&mut d, "Bronze", Color::Rgb { r: 0.6, g: 0.4, b: 0.2 });
+        spot(&mut d, "Copper", Color::Cmyk { c: 0.0, m: 0.5, y: 0.6, k: 0.2 });
+        let mut add = |name: &str, value| d.swatches.push(Swatch { name: name.into(), value, locked: false, named: true, hidden: false });
+        add("Gold 40%", SwatchValue::Tint { base: "Gold".into(), tint: 0.4 });
+        let from_gold = GradientStop { swatch: Some("Gold 40%".into()), ..GradientStop::new(0.0, Color::WHITE) };
+        add(
+            "Fade",
+            SwatchValue::Gradient { gradient: Gradient { stops: vec![from_gold, GradientStop::new(1.0, Color::BLACK)], ..Gradient::default() } },
+        );
+        d
+    }
+
+    fn rectangle(d: &mut Document, fill: &str) -> Item {
+        let (id, layer) = (ItemId(d.alloc()), d.default_layer());
+        let mut it = Item::new(id, layer, Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 50.0, 50.0)));
+        it.fill = Fill::swatch(fill);
+        it
+    }
+
+    #[test]
+    fn a_levels_spots_are_what_it_paints() {
+        let mut d = spots();
+        let mut it = rectangle(&mut d, "Fade");
+        it.stroke = Stroke { swatch: "[Black]".into(), gap_swatch: "Bronze".into(), ..Stroke::default() };
+        it.effects.outer_glow.color = "Copper".into();
+        assert_eq!(spot_names_of(&d, &it, Level::Fill), ["Gold"], "through the gradient's stop and the tint");
+        assert!(spot_names_of(&d, &it, Level::Stroke).is_empty(), "a solid stroke has no gap to show the color in");
+        assert_eq!(spot_names_of(&d, &it, Level::Object), ["Gold"], "an effect that is off paints nothing");
+        assert!(spot_names_of(&d, &it, Level::Text).is_empty(), "no such level");
+        it.stroke.kind = StrokeType::Dotted;
+        it.effects.outer_glow.on = true;
+        assert_eq!(spot_names_of(&d, &it, Level::Stroke), ["Bronze"]);
+        assert_eq!(spot_names_of(&d, &it, Level::Object), ["Gold", "Bronze", "Copper"]);
+
+        // A group paints with its members' inks, and has only the object level.
+        let mut group = rectangle(&mut d, "Copper");
+        group.shape = Shape::Group;
+        it.effects.outer_glow.on = false;
+        it.hidden = true;
+        group.content = Content::Group { items: vec![std::sync::Arc::new(it)] };
+        assert_eq!(spot_names_of(&d, &group, Level::Object), ["Gold", "Bronze"]);
+        assert!(spot_names_of(&d, &group, Level::Fill).is_empty());
+    }
+
+    #[test]
+    fn spots_printed_as_process_are_left_out() {
+        let mut d = spots();
+        let it = rectangle(&mut d, "Gold 40%");
+        assert_eq!(spot_names_of(&d, &it, Level::Fill), ["Gold"]);
+        d.inks.to_process = vec!["Bronze".into()];
+        assert_eq!(spot_names_of(&d, &it, Level::Fill), ["Gold"], "another ink's setting");
+        d.inks.aliases = vec![("Gold".into(), "Bronze".into())];
+        assert!(spot_names_of(&d, &it, Level::Fill).is_empty(), "it prints as the converted Bronze");
+        d.inks.aliases.clear();
+        d.inks.to_process = vec!["Gold".into()];
+        assert!(spot_names_of(&d, &it, Level::Fill).is_empty());
+        d.inks.to_process.clear();
+        d.inks.all_to_process = true;
+        assert!(spot_names_of(&d, &it, Level::Fill).is_empty());
+    }
+
+    /// Of two threaded frames, each has the inks of the text it shows; text in a style's color
+    /// counts as well as text colored itself.
+    #[test]
+    fn text_spots_are_those_of_the_text_in_the_frame() {
+        let mut d = spots();
+        let layer = d.default_layer();
+        let words = "Several words that fill the first frame. ".repeat(30);
+        let add = |d: &mut Document, y: f64, h: f64, text: &str| {
+            d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, y, 236.0, y + h), layer, text, ParaFormat::default()).unwrap()
+        };
+        let (first, sid) = add(&mut d, 36.0, 40.0, &words);
+        let (second, _) = add(&mut d, 100.0, 600.0, "");
+        d.thread(first, second).unwrap();
+        d.styles_mut().para_mut(designcraft_doc::story::BASIC_PARAGRAPH).unwrap().chars.fill = Some("Bronze".into());
+        let end = d.story(sid).unwrap().text.trim_end().len();
+        d.story_mut(sid).unwrap().format_chars(end - 5..end, |f| f.over = CharAttrs { fill: Some("Gold".into()), ..CharAttrs::default() });
+        let names = |id: ItemId| spot_names_of(&d, d.item(id).unwrap(), Level::Text);
+        assert_eq!(names(first), ["Bronze"], "the last word is in the second frame");
+        assert_eq!(names(second).into_iter().collect::<BTreeSet<_>>(), ["Bronze".to_string(), "Gold".to_string()].into());
     }
 }
