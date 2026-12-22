@@ -340,11 +340,9 @@ fn confirm_book(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     app.ask_save("Book.pdf", Bound::App, move |app, path| {
         app.run("book.exportPdf", with_path(&params, "path", path.clone()))
             .inspect(|result| {
-                // As file import: the engine's warnings, as it wrote them, in the status line.
-                let warnings: Vec<&str> = result["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                if !warnings.is_empty() {
-                    app.status(format!("{}: {}", tr(&app.ui.language, "Book"), warnings.join("; ")));
-                }
+                // The engine's warnings, as it wrote them, in the status line and an alert.
+                let book = tr(&app.ui.language, "Book").to_owned();
+                app.show_warnings("Export Warnings", &book, result);
                 if view {
                     view_file(app, &path);
                 }

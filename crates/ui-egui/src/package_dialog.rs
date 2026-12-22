@@ -300,16 +300,21 @@ pub fn package_to_folder(app: &mut DesignApp, idml: bool, pdf: Value, instructio
         }
         let r = app.run("file.package", p);
         match &r {
-            Ok(v) => app.status(
-                crate::i18n::tr(&app.ui.language, "Packaged {count} files into {dir}")
-                    .replace("{count}", &v["files"].as_array().map_or(0, |f| f.len()).to_string())
-                    .replace("{dir}", v["dir"].as_str().unwrap_or("")),
-            ),
+            Ok(v) => show_packaged(app, v),
             Err(_) if app.ui.dialog.is_none() => app.ui.dialog = Some(asking),
             Err(_) => {}
         }
         r
     })
+}
+
+/// Says what `file.package` did, and shows its warnings, those of the PDF it wrote included.
+pub(crate) fn show_packaged(app: &mut DesignApp, result: &Value) {
+    let done = crate::i18n::tr(&app.ui.language, "Packaged {count} files into {dir}")
+        .replace("{count}", &result["files"].as_array().map_or(0, |f| f.len()).to_string())
+        .replace("{dir}", result["dir"].as_str().unwrap_or(""));
+    app.status(done.clone());
+    app.show_warnings("Package Warnings", &done, result);
 }
 
 /// The Package dialog on the framework's dialog host.

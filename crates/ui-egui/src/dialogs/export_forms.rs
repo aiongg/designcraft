@@ -47,6 +47,11 @@ fn ignore_spread_overrides(ui: &mut Ui, d: &mut Dialog, lang: &str, overrides: b
     }
 }
 
+/// Convert spot color overlaps to process, under a flattener select.
+fn spot_overlaps_to_process(ui: &mut Ui, d: &mut Dialog, lang: &str) {
+    check(ui, d, "spotOverlapsToProcess", crate::i18n::tr(lang, "Convert spot color overlaps to process"), true);
+}
+
 /// Shared "Marks and Bleeds" group used by both Export PDF and Print.
 pub(super) fn marks_and_bleeds_group(ui: &mut Ui, d: &mut Dialog, lang: &str, id_prefix: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
@@ -262,6 +267,7 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             let note = crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency);
             crate::flattener_choice::show_note(ui, "print", note);
             ignore_spread_overrides(ui, d, &lang, overrides);
+            spot_overlaps_to_process(ui, d, &lang);
             check(ui, d, "compressImages", &tr("Compress images"), true);
         });
         let status = d.s("status");
@@ -575,6 +581,18 @@ mod tests {
         assert_eq!(crate::dialogs::print_params(kit::draft(&h))["ignoreSpreadOverrides"], false);
         kit::click(&mut h, CHECK, IGNORE, 0);
         assert_eq!(crate::dialogs::print_params(kit::draft(&h))["ignoreSpreadOverrides"], true);
+    }
+
+    /// The check box reaches the command.
+    #[test]
+    fn spot_overlaps_to_process_reaches_print() {
+        const SPOTS: &str = "Convert spot color overlaps to process";
+        let mut app = kit::app(1, false);
+        crate::dialogs::open_print(&mut app);
+        let mut h = kit::harness_sized(app, egui::vec2(1000.0, 2400.0));
+        assert_eq!(crate::dialogs::print_params(kit::draft(&h))["spotOverlapsToProcess"], false);
+        kit::click(&mut h, CHECK, SPOTS, 0);
+        assert_eq!(crate::dialogs::print_params(kit::draft(&h))["spotOverlapsToProcess"], true);
     }
 
     /// Mark weight or offset text that is no measure keeps the Print dialog open with the reason.

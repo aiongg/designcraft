@@ -7,6 +7,7 @@
 
 mod job;
 mod opaque;
+mod overprints;
 mod pictures;
 mod presets;
 mod preview;
@@ -17,18 +18,18 @@ use designcraft_geom::Rect;
 
 pub use designcraft_pdf::{RasterReason, RegionKind};
 pub use job::{FlattenJob, SpreadJob, job, override_id};
+pub use overprints::ConvertedOverprint;
 pub use pictures::TransparentPages;
 pub(crate) use pictures::{SpreadPlan, fitting_ppi, plan_spread};
 pub(crate) use presets::settings_object;
-pub use presets::{FlattenSource, Resolved, STROKES_NOTE, STROKES_OPTION, builtin, choice, choices, default_choice, resolve, resolve_preset};
+pub use presets::{FlattenSource, Resolved, builtin, choice, choices, default_choice, resolve, resolve_preset};
 pub use preview::{PreviewedSpread, preview, transparent_objects};
-pub use report::{AffectedItem, FlatRegion, FlattenReason, FlattenerReport, SpreadFlattening, report_for_export, report_spread};
-pub(crate) use report::{ink_flattening, plan_regions, rgb_regions};
+pub use report::{AffectedItem, FlatRegion, FlattenReason, FlattenerReport, SpreadFlattening, report_spread};
+pub(crate) use report::{draws_off_layer, ink_flattening, plan_regions, rgb_regions};
 
 /// What `it` paints on the spread, moved by `dx` (a parent item shown on a page).
 fn painted(it: &Item, dx: f64) -> Rect {
-    let out = designcraft_render::effect_outset(it) + it.stroke.extent();
-    it.bounds().inflate(out, out) + designcraft_geom::Vec2::new(dx, 0.0)
+    crate::cmd::printed_reach(it, 0.0) + designcraft_geom::Vec2::new(dx, 0.0)
 }
 
 /// Whether the spread's export draws `it`.

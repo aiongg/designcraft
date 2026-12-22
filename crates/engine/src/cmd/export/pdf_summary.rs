@@ -69,6 +69,7 @@ const ROWS: &[Row] = &[
     Row(5, "Subset fonts below (% of characters used)", "fontSubsetPercent", "100"),
     Row(5, "Transparency Flattener", "flatten", "None"),
     Row(5, "Ignore Spread Overrides", "ignoreSpreadOverrides", "Off"),
+    Row(5, "Convert spot color overlaps to process", "spotOverlapsToProcess", "Off"),
     Row(6, "Printing Allowed", "security.printing", "High Resolution"),
     Row(6, "Changes Allowed", "security.changes", "Any Except Extracting Pages"),
     Row(6, "Copying of text, images and other content", "security.copy", "On"),

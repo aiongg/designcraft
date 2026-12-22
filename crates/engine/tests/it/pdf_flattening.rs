@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 use craft_pdf::cos::{Dict, Document, ObjRef, Object};
 use designcraft_doc::{AnchoredObject, FlattenerSettings, ItemId, StoryId};
 use designcraft_engine::flattener::{RasterReason, RegionKind, SpreadFlattening, report_spread};
+use designcraft_engine::separations::{Print, separate};
 use designcraft_engine::{Session, cmd::base64_decode};
 use serde_json::{Value, json};
 
@@ -78,8 +79,10 @@ fn an_interactive_pdf_below_1_5_leaves_button_actions_out_with_a_warning() {
     assert!(!warned.contains("button actions were left out"), "{warned}");
 }
 
+/// A frame without a stroke: the default one is black, which overprints, and would add regions.
 fn filled(s: &mut Session, rect: [f64; 4], swatch: &str) -> u64 {
     let id = frame(s, rect);
+    s.execute("object.stroke", &json!({"swatch": "[None]", "ids": [id]})).unwrap();
     s.execute("object.fill", &json!({"swatch": swatch, "ids": [id]})).unwrap();
     id
 }
@@ -165,6 +168,23 @@ fn pdf_1_3_flattens_by_itself_and_later_versions_when_asked() {
         assert!(!designcraft_pdf::has_transparency(&pdf), "{flatten}");
         assert_eq!((&r["reason"], &r["preset"]["name"].is_string()), (&json!("preset"), &true), "{r}");
     }
+}
+
+/// Text on a panel stays text where a transparent object covers another part of the panel, and is
+/// not reported as outlined. A panel under a cut one is cut too, though nothing transparent is over it.
+#[test]
+fn an_object_on_a_cut_one_stays_whole() {
+    let mut s = page();
+    let lower = filled(&mut s, [10.0, 80.0, 50.0, 200.0], "C=0 M=100 Y=0 K=0");
+    let panel = filled(&mut s, [20.0, 20.0, 160.0, 160.0], "C=0 M=0 Y=100 K=0");
+    let text = s.execute("frame.create", &json!({"rect": [30, 30, 90, 60], "content": "text", "text": "Whole", "caret": false})).unwrap();
+    let glass = filled(&mut s, [120.0, 120.0, 200.0, 200.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    let r = s.execute("file.exportPdf", &json!({"compatibility": "1.3"})).unwrap();
+    assert_eq!(r["flattening"]["spreads"][0]["affected"], json!([lower, panel, glass]), "without the text, {}: {}", text["id"], r["flattening"]);
+    assert!(!r["warnings"].to_string().contains("converted to outlines"), "{}", r["warnings"]);
+    let pdf = base64_decode(r["base64"].as_str().unwrap());
+    assert!(String::from_utf8_lossy(&pdf).contains("/FontFile"), "the text is still text");
 }
 
 /// COL-T07-S16: the preview reports what the export does, in both blend spaces.
@@ -451,7 +471,7 @@ fn transparency_on_a_parent_page_keeps_the_bleed() {
 #[test]
 fn pdf_x1a_keeps_cmyk_numbers_and_names_overprinting_objects() {
     let mut s = page();
-    s.execute("swatch.create", &json!({"name": "Mix", "color": {"c": 20, "m": 40, "y": 60, "k": 10}})).unwrap();
+    s.execute("swatch.create", &json!({"name": "Mix", "color": {"c": 20, "m": 40, "y": 60, "k": 20}})).unwrap();
     filled(&mut s, [20.0, 20.0, 120.0, 120.0], "Mix");
     let shade = filled(&mut s, [90.0, 90.0, 160.0, 160.0], "C=0 M=100 Y=0 K=0");
     s.execute("object.opacity", &json!({"ids": [shade], "opacity": 0.5})).unwrap();
@@ -461,7 +481,7 @@ fn pdf_x1a_keeps_cmyk_numbers_and_names_overprinting_objects() {
     let r = s.execute("file.exportPdf", &json!({"standard": "x1a"})).unwrap();
     let file = Read::new(base64_decode(r["base64"].as_str().unwrap()));
     let contents = String::from_utf8_lossy(&file.contents(0)).into_owned();
-    assert!(contents.contains("0.2 0.4 0.6 0.1 k"), "{contents}");
+    assert!(contents.contains("0.2 0.4 0.6 0.2 k"), "{contents}");
     assert_eq!(r["flattening"]["reason"], json!("standard"));
     let warnings = r["warnings"].to_string();
     assert!(warnings.contains("soft effects") && warnings.contains(&format!("with overprint were flattened: ids {shade}.")), "{warnings}");
@@ -508,15 +528,13 @@ fn traps_survive_and_thin_ones_in_pictures_are_named() {
     assert_eq!(risky, [&json!(hairline)], "{r}");
 }
 
-/// A one-page PDF whose only picture can't be decoded.
-fn broken_picture() -> Vec<u8> {
+/// A PDF with a page of 100 pt, its `resources`, its `content` and one more object, number 5.
+fn one_page_pdf(resources: &str, content: &str, object: &str) -> Vec<u8> {
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut at = Vec::new();
-    let page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<</XObject<</I 5 0 R>>>>>>";
-    let image =
-        "<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length 4>>\nstream\nnope\nendstream";
-    let content = "<</Length 28>>\nstream\nq 100 0 0 100 0 0 cm /I Do Q\nendstream";
-    for body in ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", page, content, image] {
+    let page = format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<<{resources}>>>>");
+    let content = format!("<</Length {}>>\nstream\n{content}\nendstream", content.len());
+    for body in ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", &page, &content, object] {
         at.push(out.len());
         out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", at.len()).as_bytes());
     }
@@ -527,6 +545,48 @@ fn broken_picture() -> Vec<u8> {
     }
     out.extend_from_slice(format!("trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
     out
+}
+
+/// A one-page PDF whose only picture can't be decoded.
+fn broken_picture() -> Vec<u8> {
+    let image =
+        "<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length 4>>\nstream\nnope\nendstream";
+    one_page_pdf("/XObject<</I 5 0 R>>", "q 100 0 0 100 0 0 cm /I Do Q", image)
+}
+
+/// A placed PDF whose black text overprints has nothing transparent: a preset leaves the file as it
+/// is without one, whatever the page blends in, and the black prints over what is under the placed
+/// PDF. With an opacity in it the placed page is flattened.
+#[test]
+fn overprint_in_a_placed_pdf_is_no_transparency() {
+    let black = |opacity: &str| {
+        let resources = format!("/ExtGState<</O<</OP true/op true/OPM 1{opacity}>>>>/Font<</F 5 0 R>>");
+        let content = "/O gs 0 0 0 1 k 0 0 50 50 re f BT /F 20 Tf 10 70 Td (Black) Tj ET";
+        one_page_pdf(&resources, content, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+    };
+    let over_yellow = |blend: &str, pdf: Vec<u8>| {
+        let mut s = page();
+        s.execute("edit.transparencyBlendSpace", &json!({"space": blend})).unwrap();
+        filled(&mut s, [0.0, 0.0, 200.0, 200.0], "C=0 M=0 Y=100 K=0");
+        let placed = json!({"base64": designcraft_engine::cmd::base64_encode(&pdf), "name": "black.pdf", "x": 0, "y": 0, "width": 100});
+        s.execute("file.place", &placed).unwrap();
+        s
+    };
+    for blend in ["cmyk", "rgb"] {
+        let mut s = over_yellow(blend, black(""));
+        let (live, _) = export(&mut s, json!({"created": 0})).unwrap();
+        let (flat, r) = flattening(&mut s, json!({"created": 0, "flatten": "high"}));
+        assert_eq!(r["spreads"][0]["flattened"], false, "{blend}: {r}");
+        assert!(flat == live, "{blend}: the text stays text");
+        let (_, r) = flattening(&mut over_yellow(blend, black("/ca 0.5")), json!({"flatten": "low"}));
+        assert_eq!(r["spreads"][0]["flattened"], true, "{blend}: {r}");
+    }
+
+    let s = over_yellow("cmyk", black(""));
+    let sheet = separate(&s.doc().unwrap().doc, &s.cache, 0, 72.0, &Print::default()).unwrap();
+    // In the black square, which is at the bottom left of the placed page.
+    let tint = |ink: &str| sheet.plates.tint(sheet.ink(ink).unwrap(), 25, 75).unwrap();
+    assert!(tint("Black") > 250 && tint("Yellow") > 250, "black {}, yellow {}", tint("Black"), tint("Yellow"));
 }
 
 /// COL-T07-S17: a page the flattener can't read refuses PDF 1.3, which can't have transparency,
@@ -542,4 +602,284 @@ fn a_page_that_cannot_be_read_is_refused_or_kept_live() {
     assert!(refused.contains("page 1 could not be flattened"), "{refused}");
     let (pdf, warned) = export(&mut s, json!({"compatibility": "1.7", "flatten": "high"})).unwrap();
     assert!(designcraft_pdf::has_transparency(&pdf) && warned.contains("page 1 keeps its transparency"), "{warned}");
+}
+
+/// COL-T07-S11, S12: with the options off, a stroke and a text frame that nothing transparent
+/// overlaps stay a stroke and text on a flattened page; with them on, both become outlines.
+#[test]
+fn strokes_and_text_become_outlines_where_cut_or_when_asked() {
+    let mut s = page();
+    let [_, cyan, text] = glass(&mut s);
+    s.execute("object.stroke", &json!({"ids": [cyan], "swatch": "C=0 M=100 Y=0 K=0", "weight": 2})).unwrap();
+    let away = filled(&mut s, [190.0, 190.0, 230.0, 230.0], "[None]");
+    s.execute("object.stroke", &json!({"ids": [away], "swatch": "C=0 M=100 Y=0 K=0", "weight": 3})).unwrap();
+    let outlined = |s: &mut Session, settings: Value, key: &str| {
+        let (pdf, r) = flattening(s, json!({"compatibility": "1.3", "flatten": settings}));
+        let contents = String::from_utf8_lossy(&Read::new(pdf).contents(0)).into_owned();
+        let items = r["spreads"][0]["items"].as_array().unwrap().clone();
+        let ids: Vec<u64> = items.iter().filter(|i| i[key] == true).map(|i| i["id"].as_u64().unwrap()).collect();
+        (contents, ids)
+    };
+    let (contents, ids) = outlined(&mut s, json!({}), "outlinedStrokes");
+    assert!(contents.contains("3 w") && !contents.contains("2 w"), "{contents}");
+    assert_eq!(ids, [cyan]);
+    let (contents, ids) = outlined(&mut s, json!({"outlineStrokes": true}), "outlinedStrokes");
+    assert!(!contents.contains("3 w"), "{contents}");
+    assert_eq!(ids, [cyan, away]);
+
+    let (contents, ids) = outlined(&mut s, json!({}), "outlinedText");
+    assert!(contents.contains("BT") && ids.is_empty(), "{ids:?}: {contents}");
+    let (contents, ids) = outlined(&mut s, json!({"outlineText": true}), "outlinedText");
+    assert!(!contents.contains("BT"), "{contents}");
+    assert_eq!(ids, [text]);
+}
+
+/// COL-T07-S10: with Clip Complex Regions off, a picture fills its bounds and the report says so.
+#[test]
+fn unclipped_pictures_are_reported() {
+    let mut s = page();
+    filled(&mut s, [20.0, 20.0, 160.0, 160.0], "C=0 M=0 Y=100 K=0");
+    let soft = filled(&mut s, [60.0, 60.0, 140.0, 140.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.feather", &json!({"ids": [soft], "width": 8})).unwrap();
+    for clip in [true, false] {
+        let (_, r) =
+            flattening(&mut s, json!({"compatibility": "1.3", "flatten": {"lineArtPpi": 72, "gradientPpi": 72, "clipComplexRegions": clip}}));
+        let pictures: Vec<&Value> = r["spreads"][0]["regions"].as_array().unwrap().iter().filter(|r| r["kind"] == "raster").collect();
+        assert!(!pictures.is_empty() && pictures.iter().all(|p| (p["unclipped"] == true) != clip), "{r}");
+    }
+}
+
+/// `n` spot colors.
+fn spots(s: &mut Session, n: usize) -> Vec<String> {
+    let names: Vec<String> = (1..=n).map(|i| format!("Spot {i}")).collect();
+    for name in &names {
+        s.execute("swatch.create", &json!({"name": name, "spot": true, "color": {"c": 20, "m": 40, "y": 0, "k": 0}})).unwrap();
+    }
+    names
+}
+
+/// COL-T07-S13: a spot color under a transparent object stays a spot color, or becomes process
+/// color where they overlap when the export asks for it. PDF 1.4 takes 8 inks in one color, so
+/// there more become process color by themselves, with a warning; later versions keep them.
+#[test]
+fn spot_overlaps_stay_spot_or_become_process() {
+    let mut s = page();
+    let gold = spots(&mut s, 1).remove(0);
+    filled(&mut s, [20.0, 20.0, 120.0, 120.0], &gold);
+    let cyan = filled(&mut s, [70.0, 70.0, 170.0, 170.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.opacity", &json!({"ids": [cyan], "opacity": 0.5})).unwrap();
+    for ask in [false, true] {
+        let (_, r) = flattening(&mut s, json!({"compatibility": "1.3", "spotOverlapsToProcess": ask}));
+        let expected = if ask { (json!(1), json!([gold])) } else { (json!(0), json!([])) };
+        assert_eq!((&r["totals"]["spotOverlapsConverted"], &r["spots"]), (&expected.0, &expected.1), "{r}");
+    }
+
+    let mut s = page();
+    for name in spots(&mut s, 9) {
+        let id = filled(&mut s, [20.0, 20.0, 120.0, 120.0], &name);
+        s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
+    }
+    let out = s.execute("file.exportPdf", &json!({"compatibility": "1.3"})).unwrap();
+    assert_eq!(out["flattening"]["spots"].as_array().unwrap().len(), 9, "{}", out["flattening"]);
+    assert!(out["warnings"].to_string().contains("were converted to process colors"), "{}", out["warnings"]);
+    let (_, r) = flattening(&mut s, json!({"compatibility": "1.7", "flatten": "high"}));
+    assert_eq!(r["spots"], json!([]), "{r}");
+}
+
+/// COL-T06-S13 at PDF/X-1a: a spread with flattener settings of its own is flattened with those, its
+/// shadows included, and the other spread prints as it does without them, whichever comes first.
+#[test]
+fn pdf_x1a_flattens_each_spread_with_its_own_settings() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 240, "height": 240})).unwrap();
+    for si in 0..2 {
+        let mut square = |rect: [f64; 4], swatch: &str| {
+            let on = json!({"spread": {"kind": "doc", "index": si}, "rect": rect, "content": "unassigned"});
+            let id = s.execute("frame.create", &on).unwrap()["id"].as_u64().unwrap();
+            s.execute("object.stroke", &json!({"swatch": "[None]", "ids": [id]})).unwrap();
+            s.execute("object.fill", &json!({"swatch": swatch, "ids": [id]})).unwrap();
+            id
+        };
+        square([20.0, 20.0, 80.0, 80.0], "C=0 M=0 Y=100 K=0");
+        let glass = square([50.0, 50.0, 110.0, 110.0], "C=100 M=0 Y=0 K=0");
+        let shadowed = square([140.0, 140.0, 200.0, 200.0], "C=0 M=100 Y=0 K=0");
+        s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+        s.execute("object.dropShadow", &json!({"ids": [shadowed], "on": true, "distance": 8, "size": 6})).unwrap();
+    }
+    let params = json!({"standard": "x1a", "flatten": "high", "created": 0});
+    let (plain, plain_report) = flattening(&mut s, params.clone());
+    for (own, other) in [(0, 1), (1, 0)] {
+        let rough = json!({"rasterVectorBalance": 0, "lineArtPpi": 36, "gradientPpi": 36});
+        s.execute("layout.spreadFlattening", &json!({"spreads": [own], "mode": "custom", "settings": rough})).unwrap();
+        let (pdf, r) = flattening(&mut s, params.clone());
+        s.execute("layout.spreadFlattening", &json!({"spreads": [own], "mode": "default"})).unwrap();
+
+        let regions = |report: &Value, si: usize| report["spreads"][si]["regions"].as_array().unwrap().clone();
+        assert!(regions(&plain_report, own).iter().any(|r| r["kind"] == "vector"), "{plain_report}");
+        let made = regions(&r, own);
+        assert!(!made.is_empty() && made.iter().all(|r| r["kind"] == "raster" && r["ppi"] == json!(36.0)), "spread {own}: {r}");
+        assert_eq!(regions(&r, other), regions(&plain_report, other), "spread {other}");
+        assert!(printed(&pdf, own) != printed(&plain, own), "spread {own} is rough");
+        assert!(printed(&pdf, other) == printed(&plain, other), "spread {other} is as fine as without the override");
+    }
+}
+
+/// The objects an export of `s` with `params` says may overprint wrongly, and its warnings about them.
+fn wrong_overprints(s: &mut Session, params: Value) -> (Vec<Value>, Vec<String>) {
+    let r = s.execute("file.exportPdf", &params).unwrap();
+    let listed = r["flattening"]["spreads"].as_array().unwrap().iter().flat_map(|s| s["convertedOverprints"].as_array().cloned().unwrap_or_default());
+    let warnings = r["warnings"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|w| w.contains("wrong amounts of ink"));
+    (listed.collect(), warnings.map(str::to_owned).collect())
+}
+
+/// A rectangle of half cyan that overprints, which replaces what a converted spot color put on the
+/// cyan plate.
+fn half_cyan(s: &mut Session, on: Value, rect: [f64; 4]) -> u64 {
+    if s.doc().unwrap().doc.swatches.iter().all(|x| x.name != "Half Cyan") {
+        s.execute("swatch.create", &json!({"name": "Half Cyan", "color": {"c": 50, "m": 0, "y": 0, "k": 0}})).unwrap();
+    }
+    let id = square(s, on, rect, "Half Cyan");
+    s.execute("object.attributes", &json!({"ids": [id], "overprintFill": true})).unwrap();
+    id
+}
+
+fn square(s: &mut Session, on: Value, rect: [f64; 4], swatch: &str) -> u64 {
+    let id = s.execute("frame.create", &json!({"spread": on, "rect": rect, "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+    s.execute("object.stroke", &json!({"swatch": "[None]", "ids": [id]})).unwrap();
+    s.execute("object.fill", &json!({"swatch": swatch, "ids": [id]})).unwrap();
+    id
+}
+
+/// An object that overprints a converted spot color is named by its own id, on a page, in a group, on a
+/// parent page and as a placed PDF; one beside it, or over spot inks that stay, is not.
+#[test]
+fn objects_that_overprint_converted_spot_colors_are_named() {
+    let (page_1, parent) = (json!({"kind": "doc", "index": 0}), json!({"kind": "parent", "index": 0}));
+    for (on, how) in [(&page_1, "alone"), (&page_1, "grouped"), (&parent, "alone"), (&page_1, "placed")] {
+        let mut s = page();
+        let gold = spots(&mut s, 1).remove(0);
+        square(&mut s, on.clone(), [20.0, 20.0, 120.0, 120.0], &gold);
+        let glass = square(&mut s, on.clone(), [70.0, 70.0, 170.0, 170.0], "C=100 M=0 Y=0 K=0");
+        s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+        let beside = [190.0, 190.0, 220.0, 220.0];
+        let named = match how {
+            "grouped" => {
+                let over = half_cyan(&mut s, on.clone(), [80.0, 80.0, 110.0, 110.0]);
+                let partner = half_cyan(&mut s, on.clone(), beside);
+                s.execute("object.group", &json!({"ids": [over, partner]})).unwrap()["id"].as_u64().unwrap()
+            }
+            "placed" => {
+                let pdf = one_page_pdf("/ExtGState<</O<</OP true/op true/OPM 1>>>>", "/O gs 0.5 0 0 0 k 0 0 100 100 re f", "null");
+                let placed = json!({"base64": designcraft_engine::cmd::base64_encode(&pdf), "name": "cyan.pdf", "x": 80, "y": 80, "width": 30});
+                s.execute("file.place", &placed).unwrap()["id"].as_u64().unwrap()
+            }
+            _ => {
+                half_cyan(&mut s, on.clone(), beside);
+                half_cyan(&mut s, on.clone(), [80.0, 80.0, 110.0, 110.0])
+            }
+        };
+        let case = format!("{how} on {on}");
+        let (listed, warnings) = wrong_overprints(&mut s, json!({"compatibility": "1.3", "spotOverlapsToProcess": true}));
+        assert_eq!(listed.iter().map(|o| (&o["id"], &o["page"])).collect::<Vec<_>>(), [(&json!(named), &json!(1))], "{case}");
+        assert!(warnings.len() == 1 && warnings[0].contains(&format!("(ids {named})")), "{case}: {warnings:?}");
+        assert_eq!(wrong_overprints(&mut s, json!({"compatibility": "1.3"})), (vec![], vec![]), "{case}: the spot color stays");
+    }
+}
+
+/// Where the box of the art can belong to several objects, each that overprints is named. Text in the
+/// default black replaces all of its ink, so it is named only where an opacity, its own or its
+/// group's, changes that.
+#[test]
+fn every_object_that_can_be_the_overprinting_art_is_named() {
+    let mut s = page();
+    let on = json!({"kind": "doc", "index": 0});
+    let gold = spots(&mut s, 1).remove(0);
+    filled(&mut s, [20.0, 20.0, 120.0, 120.0], &gold);
+    let glass = filled(&mut s, [70.0, 70.0, 170.0, 170.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    // All of an ink prints right over converted ones, so only the box of the smaller one is listed.
+    let around = filled(&mut s, [75.0, 75.0, 115.0, 115.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.attributes", &json!({"ids": [around], "overprintFill": true})).unwrap();
+    let over = half_cyan(&mut s, on, [80.0, 80.0, 110.0, 110.0]);
+    // Frames around the box, with their text above all the art.
+    let mut text = |rect: [f64; 4]| {
+        let frame = json!({"rect": rect, "content": "text", "text": "Ink", "caret": false});
+        s.execute("frame.create", &frame).unwrap()["id"].as_u64().unwrap()
+    };
+    let _solid = text([78.0, 2.0, 180.0, 180.0]);
+    let faded = text([50.0, 2.0, 180.0, 180.0]);
+    let (inner, partner) = (text([20.0, 2.0, 180.0, 180.0]), text([190.0, 2.0, 230.0, 40.0]));
+    let group = s.execute("object.group", &json!({"ids": [inner, partner]})).unwrap()["id"].as_u64().unwrap();
+    s.execute("object.opacity", &json!({"ids": [faded], "opacity": 0.5})).unwrap();
+    s.execute("object.opacity", &json!({"ids": [group], "opacity": 0.5})).unwrap();
+    let (listed, _) = wrong_overprints(&mut s, json!({"compatibility": "1.3", "spotOverlapsToProcess": true}));
+    assert_eq!(listed.iter().map(|o| &o["id"]).collect::<Vec<_>>(), [&json!(around), &json!(over), &json!(faded), &json!(group)]);
+}
+
+/// A picture on a page of more spot colors than are separated can be painted in process color, where
+/// black doesn't replace the right ink either: it is named beside the object around it, also when no
+/// spot color of the picture is one of those that converted.
+#[test]
+fn black_in_a_picture_on_a_page_of_too_many_spots_is_named() {
+    let mut s = page();
+    let on = json!({"kind": "doc", "index": 0});
+    let names = spots(&mut s, 33);
+    for (i, name) in names.iter().enumerate() {
+        let x = 10.0 + 6.0 * i as f64;
+        filled(&mut s, [x, 200.0, x + 4.0, 204.0], name);
+    }
+    let black = filled(&mut s, [85.0, 85.0, 105.0, 105.0], "[Black]");
+    let over = half_cyan(&mut s, on, [80.0, 80.0, 110.0, 110.0]);
+    let glass = filled(&mut s, [70.0, 70.0, 170.0, 170.0], &names[0]);
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    let picture = json!({"rasterVectorBalance": 0, "lineArtPpi": 72, "gradientPpi": 72});
+    let (listed, _) = wrong_overprints(&mut s, json!({"compatibility": "1.3", "flatten": picture}));
+    let mut ids: Vec<u64> = listed.iter().filter_map(|o| o["id"].as_u64()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [black, over], "{listed:?}");
+}
+
+/// PDF/X-1a converts the overlap of more than 8 spot colors on a page it flattens, and names what
+/// overprints it.
+#[test]
+fn pdf_x1a_names_what_overprints_an_overlap_of_too_many_inks() {
+    let mut s = page();
+    let on = json!({"kind": "doc", "index": 0});
+    for name in spots(&mut s, 9) {
+        let id = filled(&mut s, [20.0, 20.0, 120.0, 120.0], &name);
+        s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
+    }
+    let over = half_cyan(&mut s, on.clone(), [40.0, 40.0, 80.0, 80.0]);
+    half_cyan(&mut s, on, [150.0, 150.0, 200.0, 200.0]);
+    let (listed, warnings) = wrong_overprints(&mut s, json!({"standard": "x1a"}));
+    assert_eq!(listed.iter().map(|o| &o["id"]).collect::<Vec<_>>(), [&json!(over)]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+}
+
+/// PDF/X-1a converts a color of more than 8 inks also on a page without transparency: an object that
+/// overprints it is named there, on the second page as on a flattened one.
+#[test]
+fn pdf_x1a_names_overprinting_objects_on_pages_it_does_not_flatten() {
+    let names: String = (1..=9).map(|i| format!("/Ink{i}")).collect();
+    let resources = format!("/ColorSpace<</N[/DeviceN[{names}]/DeviceCMYK 5 0 R]>>");
+    let content = format!("/N cs {}scn 0 0 100 100 re f", "1 ".repeat(9));
+    let program = "{pop pop pop pop pop}";
+    let function = format!(
+        "<</FunctionType 4/Domain[{}]/Range[{}]/Length {}>>\nstream\n{program}\nendstream",
+        "0 1 ".repeat(9),
+        "0 1 ".repeat(4),
+        program.len()
+    );
+    let nine = designcraft_engine::cmd::base64_encode(&one_page_pdf(&resources, &content, &function));
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 240, "height": 240})).unwrap();
+    let second = json!({"kind": "doc", "index": 1});
+    s.execute("file.place", &json!({"base64": nine, "name": "nine.pdf", "spread": 1, "x": 20, "y": 20, "width": 100})).unwrap();
+    let over = half_cyan(&mut s, second.clone(), [40.0, 40.0, 80.0, 80.0]);
+    half_cyan(&mut s, second, [150.0, 150.0, 200.0, 200.0]);
+    let r = s.execute("file.exportPdf", &json!({"standard": "x1a"})).unwrap();
+    assert!(r["flattening"]["spreads"].as_array().unwrap().iter().all(|s| s["flattened"] == false), "{}", r["flattening"]);
+    let (listed, warnings) = wrong_overprints(&mut s, json!({"standard": "x1a"}));
+    assert_eq!(listed.iter().map(|o| (&o["id"], &o["page"])).collect::<Vec<_>>(), [(&json!(over), &json!(2))]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
 }

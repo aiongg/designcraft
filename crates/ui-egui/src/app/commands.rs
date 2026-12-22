@@ -50,29 +50,6 @@ impl DesignApp {
         self.run_with_input(id, params, true, &dropped)
     }
 
-    /// Without `spreads`, Spread Flattening is for the Pages panel's selection: from the menus, their form and control
-    /// clients alike.
-    fn flatten_selected_spreads(&self, id: &str, params: &mut Value) {
-        if id == "layout.spreadFlattening"
-            && let Some(p) = params.as_object_mut()
-            && p.get("spreads").is_none_or(Value::is_null)
-            && let Some(spreads) = crate::panels::pages::flattening_spreads(self)
-        {
-            p.insert("spreads".into(), spreads);
-        }
-    }
-
-    /// After a preset command (`done`: its result), what remembers a flattener preset by name follows it.
-    fn follow_presets(&mut self, id: &str, params: &Value, done: &Value) {
-        if !id.starts_with("preset.") {
-            return;
-        }
-        if id == "preset.rename" {
-            crate::flattener_choice::follow_rename(self, params, done);
-        }
-        crate::flattener_choice::follow_default(self);
-    }
-
     /// [`Self::run`] once the clipboard's content is in `params` and the session's clipboards (`dropped`: what the
     /// pasted copy loses).
     fn run_with_input(&mut self, id: &str, mut params: Value, system_clipboard: bool, dropped: &[String]) -> Result<Value, String> {
@@ -84,12 +61,12 @@ impl DesignApp {
         {
             p.entry("spread").or_insert(json!(spread));
         }
-        self.flatten_selected_spreads(id, &mut params);
+        self.add_flattening_spreads(id, &mut params);
         Self::ask_paste_profiles(id, &mut params, !self.in_control);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
         self.after_engine();
         if let Ok(done) = &r {
-            self.follow_presets(id, &params, done);
+            crate::flattener_choice::follow_presets(self, id, &params, done);
         }
         if self.ask_paste_question(id, &params, &r, dropped) {
             return r;
@@ -155,6 +132,7 @@ impl DesignApp {
             {
                 self.paste_notice(dropped, v.get("warnings"))
             }
+            Ok(v) if v.get("flatteningLost").is_some() => self.paste_notice(&[], v.get("warnings")),
             Ok(v) => self.row_start_notice(id, v),
         }
         self.note_dropped_actions(&r, status_before);
@@ -256,6 +234,18 @@ impl DesignApp {
                 "edit.pasteSvg"
             }
             _ => id,
+        }
+    }
+
+    /// Spread Flattening without `spreads` is for the Pages panel's selection: from the menus, their form and
+    /// control clients alike.
+    fn add_flattening_spreads(&self, id: &str, params: &mut Value) {
+        if id == "layout.spreadFlattening"
+            && let Some(p) = params.as_object_mut()
+            && p.get("spreads").is_none_or(Value::is_null)
+            && let Some(spreads) = crate::panels::pages::flattening_spreads(self)
+        {
+            p.insert("spreads".into(), spreads);
         }
     }
 

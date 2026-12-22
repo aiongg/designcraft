@@ -40,7 +40,8 @@ pub(crate) struct Choice {
 }
 
 /// The panel's choice; without one, the preset Export PDF uses, else the default flattener preset,
-/// else Medium Resolution.
+/// else Medium Resolution. An export that can't keep transparency (PDF/X-1a, PDF/X-3, PDF 1.3) uses High
+/// Resolution without one.
 pub(crate) fn choice(app: &DesignApp) -> Choice {
     let lang = app.ui.language.as_str();
     let stored = app.ui.flattener_preset.as_str();
@@ -52,7 +53,9 @@ pub(crate) fn choice(app: &DesignApp) -> Choice {
     if let Some((name, settings)) = Some(stored).filter(|s| !s.is_empty()).and_then(resolve) {
         return Choice { name: caption(&name), settings: Some(settings), follows_export: false, missing: None };
     }
-    let export = [crate::flattener_choice::export_value(app), crate::flattener_choice::default_value(app), "medium".to_owned()];
+    let pdf = &app.ui.pdf_export;
+    let always = if crate::flattener_choice::always_flattens(&pdf.standard, &pdf.compatibility) { "high" } else { "" };
+    let export = [crate::flattener_choice::export_value(app), always.to_owned(), crate::flattener_choice::default_value(app), "medium".to_owned()];
     let (name, settings) = export.iter().filter(|v| !v.is_empty()).find_map(|v| resolve(v)).unwrap_or_default();
     Choice { name: caption(&name), settings: Some(settings), follows_export: true, missing: (!stored.is_empty()).then(|| stored.to_owned()) }
 }
@@ -533,13 +536,16 @@ fn take_results(app: &mut DesignApp, ctx: &egui::Context) {
 }
 
 /// What the highlight marks on the spread nearest the view centre: "All Rasterized Regions: 4 on this
-/// spread", with "(out of date)" when it is. `None` before there is a result.
+/// spread", with "(out of date)" when it is; before there is a result, that there is none yet.
 pub(crate) fn legend(app: &DesignApp) -> Option<String> {
     let lang = app.ui.language.as_str();
     let mode = app.ui.flattener_highlight;
     let (count, stale) = match crate::canvas::current_spread(app)? {
         SpreadRef::Doc(si) => {
-            let s = shown(app, current(app).as_ref(), si)?;
+            let Some(s) = shown(app, current(app).as_ref(), si) else {
+                let state = if app.flattener_preview.is_refreshing() { "Refreshing" } else { "Out of date" };
+                return Some(format!("{}: {}", tr(lang, mode.label()), tr(lang, state)));
+            };
             (marked(mode, &s.preview).1, s.stale)
         }
         parent if mode == H::Transparent => (flattener::transparent_objects(&app.session.active()?.doc, parent).len(), false),
@@ -679,6 +685,15 @@ mod tests {
         wait(&mut app, &ctx);
         finish(&mut app, &ctx);
         assert_eq!(status(&app), Status::Current);
+
+        // Turning Auto Refresh off and on again asks for it too.
+        edit(&mut app);
+        run(&mut app, json!({"refresh": true}));
+        run(&mut app, json!({"cancel": true}));
+        run(&mut app, json!({"autoRefresh": false}));
+        run(&mut app, json!({"autoRefresh": true}));
+        tick(&mut app, &ctx);
+        assert!(app.flattener_preview.is_refreshing());
     }
 
     /// Results of a refresh the document changed under are shown as out of date, never as current.
@@ -708,5 +723,12 @@ mod tests {
         assert_eq!(run(&mut app, json!({"preset": "none"}))["settings"], Value::Null);
         run(&mut app, json!({"preset": ""}));
         assert_eq!(choice(&app).settings, fallen.settings);
+        // These always flatten: without a preset, as Export PDF then does.
+        let high = app.run("flattener.resolve", json!({"flatten": "high"})).unwrap()["settings"].clone();
+        for (standard, compatibility) in [("x1a", ""), ("x3", ""), ("none", "1.3")] {
+            app.ui.pdf_export.standard = standard.into();
+            app.ui.pdf_export.compatibility = compatibility.into();
+            assert_eq!(json!(choice(&app).settings), high, "{standard} {compatibility}");
+        }
     }
 }

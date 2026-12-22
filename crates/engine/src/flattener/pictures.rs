@@ -11,7 +11,7 @@ use designcraft_images::Alpha;
 use designcraft_pdf::PdfOptions;
 
 use super::prints;
-use super::report::{drawn, holds_artwork, may_be_transparent, translucent_gradient};
+use super::report::{any, drawn, holds_artwork, may_be_transparent, translucent, translucent_gradient};
 use crate::Result;
 
 /// The largest picture, in pixels, the RGB flattener renders; a larger area is at a lower
@@ -54,7 +54,8 @@ pub(crate) fn plan_spread(d: &Document, cache: &Cache, opts: &PdfOptions, si: us
     let Some(sheet) = areas.iter().copied().reduce(|a, b| a.union(b)) else { return Ok(nothing) };
     let whole = SpreadPlan { whole: Some(sheet), objects: Vec::new() };
     let art = TransparentArt::new(d);
-    let mut parents = (0..sp.pages.len()).flat_map(|pi| d.shown_parent_items(SpreadRef::Doc(si), pi));
+    let first = d.first_page_of_spread(si);
+    let mut parents = exported_pages(d, opts, si).into_iter().flat_map(|page| d.shown_parent_items(SpreadRef::Doc(si), page.saturating_sub(first)));
     if parents.any(|s| prints(d, s.item) && art.in_item(s.item, 0)) {
         return Ok(whole);
     }
@@ -73,6 +74,13 @@ pub(crate) fn plan_spread(d: &Document, cache: &Cache, opts: &PdfOptions, si: us
     Ok(if transparent_without(d, cache, opts, si, &objects)? { whole } else { SpreadPlan { whole: None, objects } })
 }
 
+/// The pages of spread `si` (0-based, in the document) that an export with `opts` shows.
+fn exported_pages(d: &Document, opts: &PdfOptions, si: usize) -> Vec<usize> {
+    let first = d.first_page_of_spread(si);
+    let on_spread = first..first.saturating_add(d.spreads.get(si).map_or(0, |sp| sp.pages.len()));
+    on_spread.filter(|page| opts.spreads || opts.pages.as_ref().is_none_or(|pages| pages.contains(page))).collect()
+}
+
 /// Whether the exported pages of spread `si` are still transparent without `objects`. A page that
 /// can't be read counts as transparent.
 fn transparent_without(d: &Document, cache: &Cache, opts: &PdfOptions, si: usize, objects: &[(ItemId, Rect)]) -> Result<bool> {
@@ -85,10 +93,7 @@ fn transparent_without(d: &Document, cache: &Cache, opts: &PdfOptions, si: usize
     if !drawn(&rest, si).iter().any(|s| may_be_transparent(&rest, s.item)) {
         return Ok(false);
     }
-    let first = d.first_page_of_spread(si);
-    let on_spread = first..first.saturating_add(d.spreads.get(si).map_or(0, |sp| sp.pages.len()));
-    let exported = |page: &usize| opts.spreads || opts.pages.as_ref().is_none_or(|pages| pages.contains(page));
-    let pages: Vec<usize> = on_spread.filter(exported).collect();
+    let pages = exported_pages(d, opts, si);
     let count = pages.len();
     let opts = PdfOptions { pages: Some(pages), bleed: opts.bleed, output: opts.output.clone(), compress: false, ..PdfOptions::default() };
     let pdf = crate::cmd::pdf_to_analyze(&rest, cache, &opts, si)?;
@@ -111,19 +116,37 @@ enum Look {
     Opaque,
     /// Only the exported page shows it: vector artwork, an image with an alpha channel that is
     /// opaque throughout (the PDF writer can still give it a soft mask), a file that can't be read.
+    /// A PDF without transparency too: it is placed as an isolated group, and what overprints in one
+    /// (100% black does by default) has to be flattened.
     Unsure,
     Transparent,
 }
 
 /// Which objects draw something transparent by their own settings or in the artwork placed in them.
-struct TransparentArt<'a> {
+pub(super) struct TransparentArt<'a> {
     doc: &'a Document,
     assets: RefCell<HashMap<AssetId, Look>>,
 }
 
 impl<'a> TransparentArt<'a> {
-    fn new(doc: &'a Document) -> Self {
+    pub(super) fn new(doc: &'a Document) -> Self {
         Self { doc, assets: RefCell::default() }
+    }
+
+    /// Whether the flattener may cut `it` for what is in it, and not only for what is above it: for
+    /// a transparency setting, artwork that isn't known to be opaque, objects or tables in its text,
+    /// a gradient with a translucent stop, or Isolate Blending, as it cuts such a group when anything
+    /// in it overprints. False only for an object it doesn't.
+    pub(super) fn may_be_cut(&self, it: &Item) -> bool {
+        let gradient = translucent_gradient(self.doc);
+        let paints = |name: &str| self.doc.swatches.iter().any(|s| s.name == name && translucent(&s.value));
+        it.involves_transparency()
+            || any(it, &|x| {
+                x.isolate
+                    || x.graphic().is_some_and(|g| self.graphic(g) != Look::Opaque)
+                    || x.text_frame().is_some_and(|t| gradient || self.doc.story(t.story).is_some_and(holds_artwork))
+                    || (gradient && (paints(&x.fill.swatch) || paints(&x.stroke.swatch)))
+            })
     }
 
     fn in_item(&self, it: &Item, depth: usize) -> bool {
@@ -142,7 +165,7 @@ impl<'a> TransparentArt<'a> {
                 if designcraft_pdf::has_transparency(&bytes) {
                     Look::Transparent
                 } else {
-                    Look::Opaque
+                    Look::Unsure
                 }
             }
             Ok(bytes) => match designcraft_images::alpha(&bytes) {

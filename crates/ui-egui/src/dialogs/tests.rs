@@ -4444,3 +4444,25 @@ fn insert_rows_and_sort_dialogs_are_refused_after_their_document_is_edited() {
     assert!(confirm(&mut app).is_err());
     assert!(app.ui.dialog.is_none() && app.ui.status.contains("changed"), "the closed dialog's reason is on the status line: {}", app.ui.status);
 }
+
+/// Someone printing sees what the printed file left out or changed, not only that it was sent.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_print_shows_its_warnings() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    let frame = app.run("frame.create", json!({"rect": [36, 36, 136, 136], "content": "unassigned"})).unwrap()["id"].clone();
+    app.run("object.fill", json!({"ids": [frame], "swatch": "[Black]"})).unwrap();
+    // The dry run answers as a print does, and sends nothing.
+    let print = |app: &mut DesignApp| {
+        app.ui.dialog = None;
+        let printed = app.run("file.print", json!({"dryRun": true})).unwrap();
+        show_printed(app, &printed);
+    };
+    print(&mut app);
+    assert!(app.ui.dialog.is_none(), "nothing to say: {}", app.ui.status);
+    app.run("object.feather", json!({"ids": [frame], "width": 6})).unwrap();
+    print(&mut app);
+    let alert = app.ui.dialog.as_ref().expect("the warning is shown");
+    assert!(alert.id == "alert" && alert.s("message").contains("soft effects"), "{}", alert.s("message"));
+}

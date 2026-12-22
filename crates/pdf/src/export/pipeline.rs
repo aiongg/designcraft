@@ -111,6 +111,11 @@ pub fn sheet_areas(doc: &Document, opts: &PdfOptions) -> Vec<(usize, Rect)> {
     sheets(doc, opts).map(|v| v.iter().map(|s| (s.spread, s.media)).collect()).unwrap_or_default()
 }
 
+/// What messages call each exported PDF page (in page order).
+pub fn sheet_labels(doc: &Document, opts: &PdfOptions) -> Vec<String> {
+    sheets(doc, opts).map(|v| v.into_iter().map(|s| s.label).collect()).unwrap_or_default()
+}
+
 pub(crate) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
@@ -410,9 +415,20 @@ pub(super) fn written_version(opts: &PdfOptions) -> PdfVersion {
     }
 }
 
+/// What each sheet is flattened with ([`PdfOptions::flatten`]).
+fn sheet_settings(opts: &PdfOptions, sheets: &[Sheet]) -> Vec<Option<designcraft_doc::FlattenerSettings>> {
+    sheets.iter().map(|sh| opts.flatten.get(&sh.spread).copied()).collect()
+}
+
+/// `bytes`, which hold placed PDF pages if `placed`, with those of them that have no transparency as part of their page. In
+/// every export, and before the pages are flattened.
+fn plain_placed(bytes: Vec<u8>, placed: bool) -> Vec<u8> {
+    if placed { crate::flatten::plain_placed_pages(bytes) } else { bytes }
+}
+
 /// `bytes` with the pages of the spreads [`PdfOptions::flatten`] names flattened, and what was done
-/// to each page (nothing without such spreads). The step of a standard that flattens ([`Standard::flattens`]) comes later: its pages are
-/// only looked at. `cmyk_icc`: the CMYK profile of print output.
+/// to each page (nothing without such spreads). The step of a standard that flattens ([`Standard::flattens`]) comes later.
+/// `cmyk_icc`: the CMYK profile of print output.
 fn flatten_sheets(
     doc: &Document,
     opts: &PdfOptions,
@@ -422,18 +438,15 @@ fn flatten_sheets(
     warnings: &mut Vec<String>,
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<(Vec<u8>, Vec<crate::PageFlattening>)> {
-    if opts.flatten.is_empty() || !print_color(doc, opts) {
+    if opts.flatten.is_empty() || opts.standard.flattens() || !print_color(doc, opts) {
         return Ok((bytes, Vec::new()));
     }
-    let settings: Vec<_> = sheets.iter().map(|sh| opts.flatten.get(&sh.spread).copied()).collect();
-    if opts.standard.flattens() {
-        let pages = settings.iter().enumerate().map(|(i, s)| crate::flatten::analyze_x1a(&bytes, i, s.as_ref(), opts.flatten_dpi)).collect();
-        return Ok((bytes, pages));
-    }
+    let settings = sheet_settings(opts, sheets);
     let labels: Vec<String> = sheets.iter().map(|sh| sh.label.clone()).collect();
     let run = crate::flatten::Run {
         version: written_version(opts),
         cmyk_icc,
+        spots_to_process: opts.spot_overlaps_to_process,
         must: opts.version() == Compatibility::Pdf13,
         labels: &labels,
         should_cancel,
@@ -721,7 +734,8 @@ fn export_with_form_fields(
     }
     // Before the CMYK profile is attached to the pages, so the flattener reads their CMYK numbers
     // as they are and the flattened pages get the profile too.
-    let flattened;
+    bytes = plain_placed(bytes, !ex.pdfs.is_empty());
+    let mut flattened;
     (bytes, flattened) = flatten_sheets(doc, opts, bytes, &sheets, cmyk_icc.as_deref(), &mut warnings, should_cancel)?;
     let rewritten: Vec<&str> = sheets.iter().zip(&flattened).filter(|(_, page)| page.transparent).map(|(sh, _)| sh.label.as_str()).collect();
     warnings.extend(ex.font_use.lost_on(&rewritten));
@@ -740,7 +754,8 @@ fn export_with_form_fields(
         warnings.extend(standard_issues.iter().map(|issue| format!("PDF/X-4: {issue}")));
     }
     if opts.standard == Standard::PdfX1a {
-        bytes = crate::pdfx1a::flatten_x1a(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &mut warnings)?;
+        let flatten = crate::flatten::x1a_options(&sheet_settings(opts, &sheets), opts);
+        (bytes, flattened) = crate::pdfx1a::flatten_x1a(&bytes, &flatten, &page_graphics(doc, &sheets), &mut warnings)?;
         bytes = crate::pdfx1a::write_condition(bytes, &opts.output)?;
         // The flattener has made each of these a warning.
         standard_issues = crate::standard_issues(opts.standard, &bytes);
@@ -749,7 +764,8 @@ fn export_with_form_fields(
         if converted_rgb || crate::pdfx3::uses_rgb(&bytes) {
             warnings.push("PDF/X-3: RGB colors were converted to the CMYK of the output intent".into());
         }
-        bytes = crate::pdfx3::flatten_x3(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &opts.output, &mut warnings)?;
+        let flatten = crate::flatten::x1a_options(&sheet_settings(opts, &sheets), opts);
+        (bytes, flattened) = crate::pdfx3::flatten_x3(&bytes, &flatten, &page_graphics(doc, &sheets), &opts.output, &mut warnings)?;
         standard_issues = crate::standard_issues(opts.standard, &bytes);
     }
     if display_doc_title {

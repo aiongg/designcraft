@@ -1859,6 +1859,7 @@ pub fn open_print(app: &mut DesignApp) {
             "standard": "none",
             "flatten": flatten,
             "ignoreSpreadOverrides": false,
+            "spotOverlapsToProcess": false,
             "compressImages": false,
         }),
     ));
@@ -2451,6 +2452,16 @@ fn print_choice(d: &Dialog, k: &str, fallback: Value) -> Value {
     }
 }
 
+/// Says what `file.print` did, and shows what the printed PDF left out or changed, as Export PDF does.
+fn show_printed(app: &mut DesignApp, result: &Value) {
+    let printer = result["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
+    let done = crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
+        .replace("{count}", &result["pages"].to_string())
+        .replace("{printer}", printer);
+    app.status(done.clone());
+    app.show_warnings("Print Warnings", &done, result);
+}
+
 /// The `file.print` options the Print dialog's fields stand for (alternate-layout choices aside).
 pub(crate) fn print_params(d: &Dialog) -> Value {
     let pages = if d.s("range") == "range" { json!(d.s("pages")) } else { Value::Null };
@@ -2473,6 +2484,7 @@ pub(crate) fn print_params(d: &Dialog) -> Value {
     params["standard"] = print_choice(d, "standard", json!("none"));
     params["flatten"] = print_choice(d, "flatten", json!(false));
     params["ignoreSpreadOverrides"] = json!(d.b("ignoreSpreadOverrides"));
+    params["spotOverlapsToProcess"] = json!(d.b("spotOverlapsToProcess"));
     params["compressImages"] = json!(d.b("compressImages"));
     params
 }
@@ -5030,12 +5042,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                     return Err(e);
                 }
             };
-            let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
-            app.status(
-                crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
-                    .replace("{count}", &r["pages"].to_string())
-                    .replace("{printer}", printer),
-            );
+            show_printed(app, &r);
             Ok(r)
         }
         "printBooklet" => {

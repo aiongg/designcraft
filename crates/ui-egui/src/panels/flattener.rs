@@ -66,10 +66,12 @@ pub(crate) fn run(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     if let Some(value) = preset {
         app.ui.flattener_preset = value;
     }
+    // Turning Auto Refresh on also takes back an earlier Cancel.
+    let resumed = auto == Some(true) && !app.ui.flattener_auto_refresh;
     app.ui.flattener_auto_refresh = auto.unwrap_or(app.ui.flattener_auto_refresh);
     app.ui.flattener_ignore_overrides = ignore.unwrap_or(app.ui.flattener_ignore_overrides);
     app.ui.flattener_highlight = next;
-    if now == H::None && next != H::None {
+    if next != H::None && (now == H::None || resumed) {
         app.flattener_preview.wake();
     }
     if cancel {
@@ -148,20 +150,20 @@ fn notes(app: &DesignApp, choice: &preview::Choice) -> Vec<String> {
     let mut say = |text: &str| out.push(tr(lang, text).to_owned());
     say("Highlights estimate what export does; the exported file is exact.");
     let export = &app.ui.pdf_export;
-    let x1a = export.standard == "x1a";
+    let always = crate::flattener_choice::always_flattens(&export.standard, &export.compatibility);
     let rgb = app.session.active().is_some_and(|st| st.doc.settings.blend_space == BlendSpace::Rgb);
     if rgb {
         say(
             "This document blends in RGB: every transparent area becomes a picture, and the preset's balance, outline and clipping settings have no effect.",
         );
-        if x1a || export.standard == "x4" {
+        if matches!(export.standard.as_str(), "x1a" | "x3" | "x4") {
             say("PDF/X export flattens in inks instead, so its result differs.");
         }
     } else if export.standard == "a2b" || export.destination == designcraft_color::cms::SRGB {
         say("PDF export blends in RGB with the current settings: there every transparent area becomes a picture.");
     }
     let value = crate::flattener_choice::export_value(app);
-    if value.is_empty() && !x1a {
+    if value.is_empty() && !always {
         say("PDF export keeps transparency with the current settings; this shows what the preset would flatten.");
     } else if !choice.follows_export && !value.is_empty() && value != app.ui.flattener_preset {
         say("PDF export uses another preset with the current settings.");

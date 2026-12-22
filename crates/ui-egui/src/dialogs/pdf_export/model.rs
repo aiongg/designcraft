@@ -35,7 +35,7 @@ pub(in crate::dialogs) const PDF_IMAGE_CLASSES: [(&str, &str); 3] =
     [("color", "Color Images"), ("gray", "Grayscale Images"), ("mono", "Monochrome Images")];
 
 /// The settings with a row of this app's own that a preset fills: the field, the section of its row and its label.
-pub(super) const HOST_KEYS: [(&str, &str, &str); 37] = [
+pub(super) const HOST_KEYS: [(&str, &str, &str); 38] = [
     ("standard", "general", "Standard"),
     ("compatibility", "general", "Compatibility"),
     ("spreads", "general", "Spreads"),
@@ -73,6 +73,7 @@ pub(super) const HOST_KEYS: [(&str, &str, &str); 37] = [
     ("profiles", "output", "Profile Inclusion Policy"),
     ("flatten", "advanced", "Transparency Flattener"),
     ("ignoreSpreadOverrides", "advanced", "Ignore Spread Overrides"),
+    ("spotOverlapsToProcess", "advanced", "Convert spot color overlaps to process"),
 ];
 
 /// What belongs to one export: no preset sets it.
@@ -121,6 +122,7 @@ pub(in crate::dialogs) fn defaults() -> Value {
         ("fontSubsetPercent", json!("100")),
         ("flatten", json!("")),
         ("ignoreSpreadOverrides", json!(false)),
+        ("spotOverlapsToProcess", json!(false)),
         ("spreads", json!(false)),
         ("separateFiles", json!(false)),
         ("fileSuffix", json!("pageNumber")),
@@ -554,7 +556,7 @@ pub(super) fn asked_params(d: &Dialog) -> Value {
 }
 
 /// The on/off options of `file.exportPdf` whose key and field have one name, each with its default.
-const FLAGS: [(&str, bool); 10] = [
+const FLAGS: [(&str, bool); 11] = [
     ("fullScreen", false),
     ("thumbnails", false),
     ("fastWebView", false),
@@ -565,6 +567,7 @@ const FLAGS: [(&str, bool); 10] = [
     ("includeNonPrinting", false),
     ("includeHiddenSpreads", false),
     ("ignoreSpreadOverrides", false),
+    ("spotOverlapsToProcess", false),
 ];
 
 /// Takes the option at the dotted `key` out of `params`, and the object it was in when it was its last.

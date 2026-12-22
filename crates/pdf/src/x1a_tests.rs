@@ -325,7 +325,7 @@ fn x1a_refuses_to_leave_images_out() {
         b"<</Producer(test)>>".to_vec(),
     ];
     let pages = [crate::pdfx1a::PageGraphics { label: "iv".into(), graphics: vec!["logo.pdf".into()] }];
-    let err = crate::pdfx1a::flatten_x1a(&assemble(&objects), 72.0, &pages, &mut Vec::new()).unwrap_err().to_string();
+    let err = crate::pdfx1a::flatten_x1a(&assemble(&objects), &Default::default(), &pages, &mut Vec::new()).unwrap_err().to_string();
     assert!(err.contains("1 image on page iv") && err.contains("`logo.pdf`"), "{err}");
 }
 

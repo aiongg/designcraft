@@ -11,14 +11,6 @@ use crate::cmd::bad;
 use crate::presets::{self, PresetKind};
 use crate::{Result, Session};
 
-/// Whether flattening can leave strokes as strokes. Until it can, every stroke on a page with
-/// transparency is outlined whatever [`FlattenerSettings::outline_strokes`] says, so dialogs show
-/// [`STROKES_NOTE`] in place of the option.
-pub const STROKES_OPTION: bool = false;
-
-/// What dialogs say while [`STROKES_OPTION`] is off.
-pub const STROKES_NOTE: &str = "Strokes on pages with transparency are always converted to outlines in this version.";
-
 /// A built-in preset. `id` is accepted wherever a `flatten` value is read and is what dialogs keep
 /// for it, so settings stay readable by builds that know the ids only.
 struct BuiltIn {
@@ -93,17 +85,14 @@ impl PresetKind for FlattenerSettings {
 
     fn summary(&self) -> Vec<(&'static str, String)> {
         let on_off = |b: bool| if b { "On" } else { "Off" }.to_owned();
-        let mut lines = vec![
+        vec![
             ("Raster/Vector Balance", self.raster_vector_balance.to_string()),
             ("Line Art and Text Resolution", format!("{} ppi", self.line_art_ppi)),
             ("Gradient and Mesh Resolution", format!("{} ppi", self.gradient_ppi)),
             ("Convert All Text to Outlines", on_off(self.outline_text)),
-        ];
-        if STROKES_OPTION {
-            lines.push(("Convert All Strokes to Outlines", on_off(self.outline_strokes)));
-        }
-        lines.push(("Clip Complex Regions", on_off(self.clip_complex_regions)));
-        lines
+            ("Convert All Strokes to Outlines", on_off(self.outline_strokes)),
+            ("Clip Complex Regions", on_off(self.clip_complex_regions)),
+        ]
     }
 }
 

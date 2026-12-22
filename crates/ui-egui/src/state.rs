@@ -345,6 +345,8 @@ pub struct PdfExportSettings {
     /// Transparency Flattener › Ignore Spread Overrides: `flatten` applies to every spread, also
     /// those with a flattening of their own.
     pub ignore_spread_overrides: bool,
+    /// Convert spot color overlaps to process.
+    pub spot_overlaps_to_process: bool,
     pub spreads: bool,
     /// How a viewer opens the file: `view` (`fitPage`, `fitWidth`, `actual`), `page_layout` (`single`, `continuous`,
     /// `twoUp`, …; both empty = the viewer's default) and full screen.
@@ -412,6 +414,7 @@ impl Default for PdfExportSettings {
             flatten: "".into(),
             flatten_chosen: false,
             ignore_spread_overrides: false,
+            spot_overlaps_to_process: false,
             spreads: false,
             view: String::new(),
             page_layout: String::new(),

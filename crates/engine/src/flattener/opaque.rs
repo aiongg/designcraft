@@ -18,13 +18,16 @@ pub(super) struct Opaque {
     pub doc: Document,
     /// The parent item each item of a copied parent stands for.
     pub originals: HashMap<ItemId, ItemId>,
+    /// Objects that show on an opaque spread but are transparent still, since they show on another
+    /// spread too: those in a table's repeated header or footer.
+    pub kept: BTreeSet<ItemId>,
 }
 
 /// `doc` with every object that document spreads `spreads` show made opaque: their own, those of
 /// their parents and those anchored in their text. `None` when nothing there is transparent.
 /// Other spreads look as before: spreads share parents, so opaque spreads get parents of their
 /// own, and of a story that runs through several spreads only the objects placed on opaque ones
-/// change.
+/// change ([`Opaque::kept`] lists the exceptions).
 pub(super) fn without_transparency(doc: &Document, cache: &Cache, spreads: &BTreeSet<usize>) -> Result<Option<Opaque>> {
     let anchored = transparent_stories(doc);
     let shows = |it: &Item| shows_transparency(doc, &anchored, it);
@@ -50,10 +53,14 @@ pub(super) fn without_transparency(doc: &Document, cache: &Cache, spreads: &BTre
         SpreadRef::Doc(si) => spreads.contains(&si),
         SpreadRef::Parent(pi) => pi >= first_copy,
     };
-    let placed: Vec<(StoryId, HashSet<ItemId>)> =
-        transparent_stories(&out).into_iter().map(|sid| (sid, placed_on(&out, cache, sid, &opaque))).filter(|(_, ids)| !ids.is_empty()).collect();
-    for (sid, ids) in placed {
-        if let Some(st) = out.story_mut(sid) {
+    let transparent: HashSet<ItemId> = out.anchored_items().into_iter().filter(|(_, it)| it.involves_transparency()).map(|(_, it)| it.id).collect();
+    let placed: Vec<(StoryId, Placed)> = transparent_stories(&out).into_iter().map(|sid| (sid, placed_on(&out, cache, sid, &opaque))).collect();
+    let mut kept = BTreeSet::new();
+    for (sid, Placed { opaque: ids, both }) in placed {
+        kept.extend(both.into_iter().filter(|id| transparent.contains(id)));
+        if !ids.is_empty()
+            && let Some(st) = out.story_mut(sid)
+        {
             // A new revision, so no composition made with the transparent objects is taken for it.
             st.rev = st.rev.wrapping_add(1);
             st.for_each_anchored_item_mut(&mut |it| {
@@ -72,7 +79,7 @@ pub(super) fn without_transparency(doc: &Document, cache: &Cache, spreads: &BTre
             }
         }
     }
-    Ok(Some(Opaque { doc: out, originals }))
+    Ok(Some(Opaque { doc: out, originals, kept }))
 }
 
 /// The stories with a transparent object anchored in their text, notes or cells.
@@ -108,7 +115,13 @@ fn opaque_parents(out: &mut Document, src: &Document, spreads: &BTreeSet<usize>,
         let prefix = parent.parent.as_ref().map(|info| info.prefix.clone()).unwrap_or_default();
         let (id, at) = out.duplicate_parent_shell(parent.id, &prefix)?;
         let ids: Vec<ItemId> = parent.items.iter().map(|it| it.id).collect();
-        let copies = crate::cmd::duplicate_from(out, src, &ids, SpreadRef::Parent(at), Vec2::ZERO)?;
+        let (copies, stories) = crate::cmd::duplicate_from_with_story_map(out, src, &ids, SpreadRef::Parent(at), Vec2::ZERO)?;
+        out.numbered_as.extend(stories.into_iter().map(|(original, copy)| (copy, original)));
+        for (copy, original) in copies.iter().zip(&parent.items) {
+            if let Some(copy) = out.item_mut(*copy) {
+                same_field_names(copy, original);
+            }
+        }
         parents.insert(parent.id, id);
         items.extend(ids.into_iter().zip(copies));
     }
@@ -144,9 +157,31 @@ fn opaque_parents(out: &mut Document, src: &Document, spreads: &BTreeSet<usize>,
     Ok(items.into_iter().map(|(original, copy)| (copy, original)).collect())
 }
 
-/// The objects anchored in story `sid` that show on a spread `opaque` accepts and on no other (a
-/// table's repeated header can show on several).
-fn placed_on(doc: &Document, cache: &Cache, sid: StoryId, opaque: &dyn Fn(SpreadRef) -> bool) -> HashSet<ItemId> {
+/// Gives the form fields in `copy` the names they have in `original`: fields of one name are one
+/// field with one value on every page that shows them, which a copy's new names would end.
+fn same_field_names(copy: &mut Item, original: &Item) {
+    if let (Some(field), Some(named)) = (copy.form_field.as_mut(), &original.form_field) {
+        field.name.clone_from(&named.name);
+    }
+    for (copy, original) in copy.children_mut().into_iter().flatten().zip(original.children()) {
+        let mut fields = false;
+        original.walk(&mut |it| fields |= it.form_field.is_some());
+        if fields {
+            same_field_names(Arc::make_mut(copy), original);
+        }
+    }
+}
+
+/// Where the objects anchored in a story show.
+struct Placed {
+    /// On opaque spreads only.
+    opaque: HashSet<ItemId>,
+    /// On an opaque spread and on another one.
+    both: HashSet<ItemId>,
+}
+
+/// Where the objects anchored in story `sid` show; `opaque` tells the opaque spreads.
+fn placed_on(doc: &Document, cache: &Cache, sid: StoryId, opaque: &dyn Fn(SpreadRef) -> bool) -> Placed {
     let (mut on, mut elsewhere) = (HashSet::new(), HashSet::new());
     for ft in &cache.get(doc, sid, None).frames {
         let spread = match doc.find(ft.frame) {
@@ -159,8 +194,8 @@ fn placed_on(doc: &Document, cache: &Cache, sid: StoryId, opaque: &dyn Fn(Spread
         };
         anchored_in(ft, if opaque(spread) { &mut on } else { &mut elsewhere }, 0);
     }
-    on.retain(|id| !elsewhere.contains(id));
-    on
+    let (both, opaque) = on.into_iter().partition(|id| elsewhere.contains(id));
+    Placed { opaque, both }
 }
 
 /// Adds the objects anchored in the text frame `ft` shows, its footnotes and table cells.

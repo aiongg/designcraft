@@ -120,6 +120,8 @@ To make a preset, choose **Edit > Transparency Flattener Presets…** and click 
 
 A spread can differ from the rest of the document. In the Pages panel, right-click one of its pages and choose **Spread Flattening**: **None (Ignore Transparency)** exports its objects as if they were opaque, and **Custom…** gives it flattener settings of its own. To use the preset for every spread again without changing them, turn on **Ignore Spread Overrides** when you export or print.
 
+Where transparent artwork overlaps spot colors, flattening keeps the spot inks if it can. Turn on **Convert spot color overlaps to process** to convert the overlapping areas to CMYK instead.
+
 To see what flattening will change before you export, open **Window > Output > Flattener Preview** and pick a **Highlight**.
 
 ## Other exports

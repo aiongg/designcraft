@@ -633,6 +633,31 @@ fn a_flattened_page_shows_a_placed_pdf_with_its_layer_choice() {
     assert!(out["warnings"].to_string().contains("no longer switch"), "{}", out["warnings"]);
 }
 
+/// In a document that blends in RGB, a flattened area is a picture: the export says that what it
+/// shows of a placed PDF no longer switches with the PDF's layers, and says nothing when the
+/// placed PDF, which keeps its layers, is elsewhere.
+#[test]
+fn a_picture_of_a_placed_pdf_no_longer_switches_with_its_layers() {
+    let warned = |glass: [i32; 4]| {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 300, "height": 100, "pages": 1, "facingPages": false})).unwrap();
+        s.execute("edit.transparencyBlendSpace", &json!({"space": "rgb"})).unwrap();
+        place(&mut s, &two_layer_pdf(), 0.0);
+        // Two layers of the document under the transparent object: the file doesn't have those.
+        let under = s.execute("frame.create", &json!({"rect": [200, 0, 280, 80], "content": "unassigned"})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [under], "swatch": "[Black]"})).unwrap();
+        s.execute("layer.new", &json!({"name": "Glass"})).unwrap();
+        let id = s.execute("frame.create", &json!({"rect": glass, "content": "unassigned"})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [id], "swatch": "[Black]"})).unwrap();
+        s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
+        let out = s.execute("file.exportPdf", &json!({"flatten": "low"})).unwrap();
+        assert_eq!(out["flattening"]["spreads"][0]["picturesOnly"], true, "{out}");
+        out["warnings"].to_string().contains("the flattened areas of page(s) 1 show their layers")
+    };
+    assert!(warned([10, 10, 60, 60]), "over the placed PDF");
+    assert!(!warned([220, 10, 260, 60]), "away from it");
+}
+
 /// Relinking a placed PDF to an image leaves the item's layer fields behind. They are no longer a
 /// placed-PDF choice: the package report asks for a graphic whose asset is a PDF, the same thing
 /// the export walks ask for, so it does not name the stale field, and exports run unaffected.

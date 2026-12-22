@@ -224,6 +224,7 @@ impl Document {
             next_id: 0,
             id_floor: Default::default(),
             font_scope: 0,
+            numbered_as: Default::default(),
             alpha_outlines: Vec::new(),
         };
         let lid = LayerId(d.alloc());
@@ -758,6 +759,26 @@ impl Document {
         }
         // Pages can change sides, and so parent pages.
         self.sync_parent_margins();
+    }
+
+    /// The pages (1-based) that in `old` were on a spread with a flattening override and now are on
+    /// another spread, without it: laid out again with pages that had a different one.
+    pub fn pages_without_their_flattening(&self, old: &Document) -> Vec<usize> {
+        let had: HashMap<PageId, (SpreadId, crate::SpreadFlatten)> = old
+            .spreads
+            .iter()
+            .filter_map(|sp| Some((sp, sp.flatten?)))
+            .flat_map(|(sp, flatten)| sp.pages.iter().map(move |p| (p.id, (sp.id, flatten))))
+            .collect();
+        if had.is_empty() {
+            return Vec::new();
+        }
+        self.pages()
+            .filter(|(_, si, p)| {
+                self.spreads.get(*si).zip(had.get(&p.id)).is_some_and(|(sp, (id, flatten))| sp.id != *id && sp.flatten != Some(*flatten))
+            })
+            .map(|(abs, ..)| abs.saturating_add(1))
+            .collect()
     }
 
     /// After pages were copied here from `src` (`copies`: the index of each in `src` and the id of

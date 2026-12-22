@@ -5,24 +5,27 @@
 //! craft-prepress composites inks: what it flattens is CMYK and spot colour, RGB converted. So
 //! only exports that blend in CMYK ([`crate::print_color`]) are flattened here.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet};
 
 use craft_pdf::write::backend::configure::PdfVersion;
 use craft_prepress::flatten::pdf::{ReadOptions, read_page};
-use craft_prepress::flatten::raster::MAX_RASTER_PIXELS;
-use craft_prepress::flatten::write::WriteError;
+use craft_prepress::flatten::write::{WriteError, max_colorants};
 use craft_prepress::flatten::{
-    ComplexReason, ComplexRegion, DisplayList, FlattenDocumentError, FlattenDocumentOptions, FlattenOptions, FlattenTotals, Flattened, GroupItem,
-    ImageSpace, Item, Paint, flatten, flatten_document,
+    ComplexReason, FlattenDocumentError, FlattenDocumentReport, FlattenOptions, FlattenPagesOptions, FlattenSettings, FlattenTotals, ImageSpace,
+    Item, OverLimit, PageRegions, Paint, RasterRegion, SpotOverlaps, analyze_pages,
 };
-use craft_prepress::{Fallback, InkColor, InkId};
+use craft_prepress::{Blending, Fallback, InkColor, InkId};
 use designcraft_doc::FlattenerSettings;
 use designcraft_geom::kurbo::Shape as _;
 use designcraft_geom::{Affine, BezPath, Rect};
 
-use crate::PdfError;
+use crate::{PdfError, PdfOptions};
 
 mod replace;
+
+/// What transparent objects blend with, on flattened pages and in Separations Preview alike, so that
+/// a flattened page prints as the preview of the live one shows it: each other, and not the paper.
+pub const BLENDING: Blending = Blending::PageGroup;
 
 /// What a flattened region is in the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,8 +60,6 @@ pub enum RasterReason {
     Balance,
     /// Its objects' outlines couldn't be cut.
     Degenerate,
-    /// The picture fills the region's bounding rectangle (Clip Complex Regions is off).
-    Unclipped,
     /// The export blends in RGB, where every transparent area is a picture.
     Rgb,
 }
@@ -72,7 +73,6 @@ impl RasterReason {
             Self::Effect => "effect",
             Self::Balance => "balance",
             Self::Degenerate => "degenerate",
-            Self::Unclipped => "unclipped",
             Self::Rgb => "rgb",
         }
     }
@@ -90,6 +90,11 @@ pub struct PageRegion {
     pub ppi: Option<f64>,
     /// The picture's resolution was lowered to fit the largest picture the flattener makes.
     pub lowered: bool,
+    /// The picture fills these bounds, instead of only the region's outline (Clip Complex Regions
+    /// is off).
+    pub unclipped: bool,
+    /// Its spot inks became process colour.
+    pub to_process: bool,
 }
 
 /// What flattening does to one page.
@@ -98,8 +103,17 @@ pub struct PageFlattening {
     /// The page has transparency. A page without any has no regions.
     pub transparent: bool,
     pub regions: Vec<PageRegion>,
-    /// The resolution its pictures are asked for; `None` without a picture.
-    pub(crate) asked_ppi: Option<f64>,
+    /// The spot inks that became process colour in a region or, over the version's limit of inks in
+    /// one colour, elsewhere on the page.
+    pub converted_spots: Vec<String>,
+    /// The boxes, in points from the top left corner of the PDF page, of overprinting art that may
+    /// print a wrong amount of ink because spot inks under it, or its own, became process colour. In
+    /// painting order; also on a page without transparency, which PDF/X-1a writes anew.
+    pub overprints: Vec<Rect>,
+    /// `overprints` isn't empty and the file names more spot inks than are separated, on whatever
+    /// page. A picture can then be painted in process colour from the start, where also opaque
+    /// overprinting art at 100 % of a process ink can print a wrong amount.
+    pub many_spots: bool,
 }
 
 /// The printing condition RGB, Lab and ICC colours convert into on a page without an output intent:
@@ -108,36 +122,97 @@ fn condition(icc: Option<&[u8]>) -> Fallback {
     icc.map_or_else(Fallback::default, |icc| Fallback::Profile(icc.into()))
 }
 
-fn cut_options(settings: &FlattenerSettings, ppi: f64) -> FlattenOptions {
-    FlattenOptions { max_regions: settings.max_regions(), raster_dpi: ppi as f32, ..FlattenOptions::default() }
+/// craft-prepress's settings for a page of a file of `version`. `spots_to_process`: spot inks in
+/// overlaps become process colour.
+fn page_settings(s: &FlattenerSettings, version: PdfVersion, spots_to_process: bool) -> FlattenSettings {
+    FlattenSettings {
+        cut: FlattenOptions { max_regions: s.max_regions(), raster_dpi: s.line_art_ppi as f32, ..FlattenOptions::default() },
+        gradient_dpi: Some(s.gradient_ppi as f32),
+        keep_strokes: !s.outline_strokes,
+        clip_regions: s.clip_complex_regions,
+        outline_text: s.outline_text,
+        spot_overlaps: if spots_to_process { SpotOverlaps::ToProcess } else { SpotOverlaps::Keep },
+        // Up to PDF 1.4 a colour takes 8 inks, which a few overlapping spots can pass; the 32 of later
+        // versions are the most that are separated at all, and passing them is an error.
+        over_limit: if max_colorants(version) < max_colorants(PdfVersion::Pdf17) { OverLimit::ToProcess } else { OverLimit::Fail },
+        blending: BLENDING,
+    }
+}
+
+/// craft-prepress's options for the pages of `settings` (`None`: not flattened) in a file of
+/// `version`.
+fn page_options(settings: &[Option<FlattenerSettings>], version: PdfVersion, cmyk_icc: Option<&[u8]>, spots_to_process: bool) -> FlattenPagesOptions {
+    let per_page: BTreeMap<usize, FlattenSettings> =
+        settings.iter().enumerate().filter_map(|(i, s)| Some((i, page_settings(s.as_ref()?, version, spots_to_process)))).collect();
+    FlattenPagesOptions {
+        read: ReadOptions { fallback: condition(cmyk_icc), ..ReadOptions::default() },
+        pages: Some(per_page.keys().copied().collect()),
+        per_page,
+        producer: "DesignCraft".into(),
+        version,
+        ..FlattenPagesOptions::default()
+    }
 }
 
 /// What flattening page `page` (from 0) of `pdf` with `settings` does, without making its
 /// pictures. An error says why the page can't be read or cut.
 pub fn analyze_page(pdf: &[u8], page: usize, settings: &FlattenerSettings) -> Result<PageFlattening, String> {
-    // The colours don't change what is cut.
-    analyze(pdf, page, settings, Fallback::default())
+    let mut all = vec![None; page];
+    all.push(Some(*settings));
+    // Neither the version nor the colours change what is cut. Without the export's version and spot
+    // conversion no ink converts, so `converted_spots` and `overprints` are empty here.
+    let opts = page_options(&all, PdfVersion::Pdf17, None, false);
+    let report = analyze_pages(pdf, &opts, &mut |_, _| {}).map_err(|e| flatten_error(e).1)?;
+    let (_, flattening) = page_flattenings(&report, pdf).pop().ok_or("it is missing from the report")?;
+    flattening
 }
 
-fn analyze(pdf: &[u8], page: usize, settings: &FlattenerSettings, fallback: Fallback) -> Result<PageFlattening, String> {
-    let read = ReadOptions { raster_dpi: settings.gradient_ppi as f32, fallback, ..ReadOptions::default() };
-    let (list, report) = read_page(pdf, page, &read).map_err(|e| e.to_string())?;
-    let flat = flatten(&list, &cut_options(settings, f64::from(settings.line_art_ppi))).map_err(|e| e.to_string())?;
-    let flattening = page_flattening(&list, &flat, settings);
-    // The flattener leaves such a picture out.
-    if flattening.transparent && report.unreadable_images > 0 {
-        return Err("a picture on it can't be read".into());
-    }
-    Ok(flattening)
+/// What `report` says of each page (from 0) of `pdf`, the file before flattening; an error for one
+/// with a picture that can't be read, which the flattener would leave out.
+fn page_flattenings(report: &FlattenDocumentReport, pdf: &[u8]) -> Vec<(usize, Result<PageFlattening, String>)> {
+    let many = report.regions.iter().any(|(_, r)| !r.overprints.is_empty())
+        && replace::open(pdf.to_vec()).map_or(true, |doc| replace::more_spots_than(&doc, craft_prepress::MAX_SPOT_INKS));
+    let of = |(page, regions): &(usize, PageRegions), transparent: bool, unreadable: usize| {
+        if transparent && unreadable > 0 {
+            return (*page, Err("a picture on it can't be read".to_string()));
+        }
+        let regions_of = regions.regions.iter().map(page_region).collect();
+        let overprints: Vec<Rect> = regions.overprints.iter().map(|o| o.rect).collect();
+        let many_spots = many && !overprints.is_empty();
+        (*page, Ok(PageFlattening { transparent, regions: regions_of, converted_spots: regions.spots.names.clone(), overprints, many_spots }))
+    };
+    // One entry each per page, in the same order.
+    let pages = report.pages.iter().zip(&report.regions);
+    pages.map(|((_, r), regions)| of(regions, r.flatten.flattened > 0, r.read.unreadable_images)).collect()
 }
 
-/// What the PDF/X-1a step does to page `page` of its print file: it cuts with craft-prepress's
-/// defaults and makes every picture at `dpi`. A page it can't read fails there.
-pub(crate) fn analyze_x1a(pdf: &[u8], page: usize, settings: Option<&FlattenerSettings>, dpi: f32) -> PageFlattening {
-    if settings.is_none() {
-        return PageFlattening::default();
+fn page_region(r: &craft_prepress::flatten::FlatRegion) -> PageRegion {
+    use craft_prepress::flatten::RegionKind as Kind;
+    let region =
+        PageRegion { rect: r.rect, kind: RegionKind::Vector, reason: None, ppi: None, lowered: false, unclipped: false, to_process: r.to_process };
+    match &r.kind {
+        Kind::Raster(raster) => PageRegion {
+            kind: RegionKind::Raster,
+            reason: Some(raster_reason(raster)),
+            ppi: Some(f64::from(raster.ppi)),
+            lowered: raster.lowered(),
+            unclipped: !raster.clipped,
+            ..region
+        },
+        _ => region,
     }
-    analyze_page(pdf, page, &FlattenerSettings::from_ppi(f64::from(dpi))).unwrap_or_default()
+}
+
+/// The main reason a region is a picture: that its objects were not cut at all, else what in it has
+/// no single colour.
+fn raster_reason(r: &RasterRegion) -> RasterReason {
+    match r.whole {
+        Some(ComplexReason::TooManyRegions(_)) => RasterReason::Balance,
+        Some(_) => RasterReason::Degenerate,
+        None if r.reach.gradient => RasterReason::Gradient,
+        None if r.reach.image => RasterReason::Image,
+        None => RasterReason::SoftMask,
+    }
 }
 
 /// How [`flatten_pages`] flattens an exported file.
@@ -146,12 +221,56 @@ pub(crate) struct Run<'a> {
     pub version: PdfVersion,
     /// The CMYK profile the file blends in, for pages without an output intent.
     pub cmyk_icc: Option<&'a [u8]>,
+    /// Spot inks in overlaps become process colour.
+    pub spots_to_process: bool,
     /// Refuse a page that can't be flattened. Otherwise it keeps its transparency, with a warning.
     pub must: bool,
     /// The name of each page, for messages.
     pub labels: &'a [String],
-    /// Asked before each page is read and before pages are flattened.
+    /// Asked before the pages are analyzed and before they are flattened, each time again without a page that failed.
     pub should_cancel: &'a dyn Fn() -> bool,
+}
+
+impl Run<'_> {
+    fn label(&self, page: usize) -> String {
+        self.labels.get(page).cloned().unwrap_or_else(|| page.saturating_add(1).to_string())
+    }
+
+    /// Takes `page` out of `settings` because of `why`, or refuses the file.
+    fn leave(&self, page: Option<usize>, why: &str, settings: &mut [Option<FlattenerSettings>], warnings: &mut Vec<String>) -> crate::Result<()> {
+        let Some(page) = page else { return Err(PdfError::Write(format!("the transparency flattener failed: {why}"))) };
+        // A page that is out already can't be what failed: stop rather than try for ever.
+        let slot = settings.get_mut(page).filter(|s| s.is_some() && !self.must);
+        let Some(slot) = slot else {
+            return Err(PdfError::Unsupported(format!("page {} could not be flattened: {why}; nothing was written", self.label(page))));
+        };
+        *slot = None;
+        warnings.push(format!("page {} keeps its transparency, because it could not be flattened: {why}", self.label(page)));
+        Ok(())
+    }
+
+    /// Calls `f` with the options for the pages in `settings`, again without a page it fails on.
+    /// `None` when no page is left.
+    fn retry<T>(
+        &self,
+        settings: &mut [Option<FlattenerSettings>],
+        warnings: &mut Vec<String>,
+        mut f: impl FnMut(&FlattenPagesOptions) -> Result<T, FlattenDocumentError>,
+    ) -> crate::Result<Option<T>> {
+        while settings.iter().any(Option::is_some) {
+            if (self.should_cancel)() {
+                return Err(PdfError::Cancelled);
+            }
+            match f(&page_options(settings, self.version, self.cmyk_icc, self.spots_to_process)) {
+                Ok(done) => return Ok(Some(done)),
+                Err(e) => {
+                    let (page, why) = flatten_error(e);
+                    self.leave(page, &why, settings, warnings)?;
+                }
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// `pdf` with its transparent pages flattened, page `i` with `settings[i]` (`None`: left as it
@@ -163,92 +282,84 @@ pub(crate) fn flatten_pages(
     run: &Run<'_>,
     warnings: &mut Vec<String>,
 ) -> crate::Result<(Vec<u8>, Vec<PageFlattening>)> {
-    let label = |page: usize| run.labels.get(page).cloned().unwrap_or_else(|| page.saturating_add(1).to_string());
-    let failed = |page: usize, why: String| PdfError::Unsupported(format!("page {} could not be flattened: {why}; nothing was written", label(page)));
-    let keeps = |page: usize, why: &str| format!("page {} keeps its transparency, because it could not be flattened: {why}", label(page));
     let mut done = vec![PageFlattening::default(); settings.len()];
-    // Neighbouring pages with the same options are flattened together and share their fonts.
-    let mut jobs: VecDeque<(std::ops::Range<usize>, FlattenOptions, f32)> = VecDeque::new();
-    for (page, s) in settings.iter().enumerate() {
-        let Some(s) = s else { continue };
-        if (run.should_cancel)() {
-            return Err(PdfError::Cancelled);
-        }
-        let flattening = match analyze(&pdf, page, s, condition(run.cmyk_icc)) {
-            Ok(f) => f,
-            Err(why) if run.must => return Err(failed(page, why)),
-            Err(why) => {
-                warnings.push(keeps(page, &why));
-                continue;
-            }
-        };
-        if !flattening.transparent {
-            continue;
-        }
-        let ppi = flattening.asked_ppi.unwrap_or(f64::from(s.line_art_ppi));
-        let (cut, shading) = (cut_options(s, ppi), s.gradient_ppi as f32);
-        match jobs.back_mut() {
-            Some((pages, c, g)) if pages.end == page && *c == cut && *g == shading => pages.end = page.saturating_add(1),
-            _ => jobs.push_back((page..page.saturating_add(1), cut, shading)),
-        }
-        if let Some(slot) = done.get_mut(page) {
-            *slot = flattening;
-        }
-    }
-    let mut sources = Vec::with_capacity(jobs.len());
-    while let Some((pages, cut, shading)) = jobs.pop_front() {
-        if (run.should_cancel)() {
-            return Err(PdfError::Cancelled);
-        }
-        let opts = FlattenDocumentOptions {
-            read: ReadOptions { raster_dpi: shading, fallback: condition(run.cmyk_icc), ..ReadOptions::default() },
-            flatten: cut,
-            pages: Some(pages.clone()),
-            producer: "DesignCraft".into(),
-            version: run.version,
-            ..FlattenDocumentOptions::default()
-        };
-        let (file, report) = match flatten_document(&pdf, &opts) {
-            Ok(done) => done,
-            Err(e) => {
-                let (page, why) = flatten_error(e);
-                let page = match page {
-                    Some(page) if !run.must && pages.contains(&page) => page,
-                    Some(page) => return Err(failed(page, why)),
-                    None => return Err(PdfError::Write(format!("the transparency flattener failed: {why}"))),
-                };
-                warnings.push(keeps(page, &why));
-                if let Some(slot) = done.get_mut(page) {
-                    *slot = PageFlattening::default();
+    let mut settings = settings.to_vec();
+    let Some(found) = run.retry(&mut settings, warnings, |opts| analyze_pages(&pdf, opts, &mut |_, _| {}))? else { return Ok((pdf, done)) };
+    for (page, flattening) in page_flattenings(&found, &pdf) {
+        match flattening {
+            Ok(f) if f.transparent => {}
+            Ok(_) => {
+                if let Some(s) = settings.get_mut(page) {
+                    *s = None;
                 }
-                // The other pages again, without it.
-                let rest = [pages.start..page, page.saturating_add(1)..pages.end];
-                jobs.extend(rest.into_iter().filter(|r| !r.is_empty()).map(|r| (r, cut, shading)));
-                continue;
             }
-        };
-        warnings.extend(lost(&report.totals));
-        sources.push(replace::Source { file, pages: pages.enumerate().map(|(from, page)| (page, from)).collect() });
+            Err(why) => run.leave(Some(page), &why, &mut settings, warnings)?,
+        }
     }
-    if sources.is_empty() {
-        return Ok((pdf, done));
+    let flattened = run.retry(&mut settings, warnings, |opts| {
+        craft_prepress::flatten::flatten_pages(&pdf, opts, &mut |_, _| {})
+            .map(|(file, report)| (file, report, opts.pages.clone().unwrap_or_default()))
+    })?;
+    let Some((file, report, pages)) = flattened else { return Ok((pdf, done)) };
+    for (page, flattening) in page_flattenings(&report, &pdf) {
+        if let (Some(slot), Ok(f)) = (done.get_mut(page), flattening) {
+            *slot = f;
+        }
     }
+    warnings.extend(lost(&report.totals));
+    let source = replace::Source { file, pages: pages.into_iter().enumerate().map(|(from, page)| (page, from)).collect() };
     let replaced =
-        replace::replace_pages(pdf, sources).map_err(|e| PdfError::Write(format!("the flattened pages couldn't be put into the file: {e}")))?;
-    let names = |pages: &[usize]| pages.iter().map(|p| label(*p)).collect::<Vec<_>>().join(", ");
+        replace::replace_pages(pdf, vec![source]).map_err(|e| PdfError::Write(format!("the flattened pages couldn't be put into the file: {e}")))?;
+    let names = |pages: &[usize]| pages.iter().map(|p| run.label(*p)).collect::<Vec<_>>().join(", ");
     if !replaced.untagged.is_empty() {
         warnings.push(format!("transparency flattened: the text and graphics of page(s) {} are no longer tagged", names(&replaced.untagged)));
     }
     if !replaced.layered.is_empty() {
-        let pages: Vec<String> = replaced.layered.iter().map(|p| label(*p)).collect();
-        warnings.push(layers_flattened(&pages.iter().map(String::as_str).collect::<Vec<_>>()));
+        warnings.push(layers_warning(&names(&replaced.layered), true));
     }
     Ok((replaced.bytes, done))
 }
 
-/// The warning that the layers of `pages`, by name, no longer switch where transparency was flattened.
-pub fn layers_flattened(pages: &[&str]) -> String {
-    format!("transparency flattened: page(s) {} show their layers as they are when the file opens, and no longer switch with them", pages.join(", "))
+/// The warning that flattening took what `pages` show, or with `whole` false only their flattened
+/// areas, off the file's layers.
+pub fn layers_warning(pages: &str, whole: bool) -> String {
+    let areas = if whole { "" } else { "the flattened areas of " };
+    format!("transparency flattened: {areas}page(s) {pages} show their layers as they are when the file opens, and no longer switch with them")
+}
+
+/// The names of the layers the contents of page `page` (from 0) of `pdf` are on; none for a page
+/// that can't be read.
+pub fn page_layers(pdf: Vec<u8>, page: usize) -> Vec<String> {
+    replace::open(pdf).and_then(|doc| replace::layer_names(&doc, page)).unwrap_or_default()
+}
+
+/// `pdf` with the placed PDF pages in it that have nothing transparent drawn as part of the page:
+/// their overprint reaches what is under them, and they are nothing to flatten. A file that can't be
+/// read back stays as it is.
+pub(crate) fn plain_placed_pages(pdf: Vec<u8>) -> Vec<u8> {
+    let changed =
+        replace::open(pdf.clone()).and_then(|mut doc| Ok(if replace::plain_placed_pages(&mut doc)? { Some(replace::save(&doc)?) } else { None }));
+    changed.ok().flatten().unwrap_or(pdf)
+}
+
+/// PDF/X-1a's flattening of every page of `pdf`: page `i` with `settings[i]`, else at `opts`'
+/// [`PdfOptions::flatten_dpi`].
+pub(crate) fn x1a_options(settings: &[Option<FlattenerSettings>], opts: &PdfOptions) -> FlattenPagesOptions {
+    let plain = FlattenSettings {
+        cut: FlattenOptions { raster_dpi: opts.flatten_dpi, ..FlattenOptions::default() },
+        // The page's mesh and function shadings are sampled at it too.
+        gradient_dpi: Some(opts.flatten_dpi),
+        over_limit: OverLimit::ToProcess,
+        blending: BLENDING,
+        ..FlattenSettings::default()
+    };
+    let of_pages = page_options(settings, PdfVersion::Pdf14, None, opts.spot_overlaps_to_process);
+    FlattenPagesOptions { pages: None, settings: plain, ..of_pages }
+}
+
+/// What `report` says of each page of the PDF/X-1a file made from `pdf`.
+pub(crate) fn x1a_flattenings(report: &FlattenDocumentReport, pdf: &[u8]) -> Vec<PageFlattening> {
+    page_flattenings(report, pdf).into_iter().map(|(_, f)| f.unwrap_or_default()).collect()
 }
 
 /// The page (from 0) `e` is about, if it is about one, and what is wrong.
@@ -257,7 +368,7 @@ fn flatten_error(e: FlattenDocumentError) -> (Option<usize>, String) {
         FlattenDocumentError::Write { page, source: WriteError::SpotInks { inks, max, unseparated } } => (
             Some(page),
             format!(
-                "a region that becomes a picture paints {inks} spot inks, and at most {max} are separated (not {}); convert those inks to process in the Ink Manager",
+                "a region that becomes a picture paints {inks} spot inks, and at most {max} are separated (not {}); turn on Convert spot color overlaps to process, or convert those inks to process in the Ink Manager",
                 unseparated.join(", ")
             ),
         ),
@@ -287,6 +398,11 @@ fn lost(t: &FlattenTotals) -> Vec<String> {
 /// can't be read does.
 pub fn has_transparency(pdf: &[u8]) -> bool {
     replace::open(pdf.to_vec()).map_or(true, |doc| replace::transparency(&doc).iter().any(|what| *what != replace::GROUP))
+}
+
+/// Whether anything in `pdf` overprints; a file that can't be read does.
+pub fn has_overprint(pdf: &[u8]) -> bool {
+    replace::open(pdf.to_vec()).map_or(true, |doc| replace::overprints(&doc))
 }
 
 /// `pdf`, written with the PDF 1.4 settings, as a PDF 1.3 file: an error, naming what is left,
@@ -340,134 +456,6 @@ pub fn spots_within(pdf: &[u8], page: usize, areas: &[Rect]) -> Vec<String> {
         walk(item, areas, &mut found);
     }
     found.into_iter().filter_map(|id| list.inks.get(id)).filter(|ink| ink.is_spot()).map(|ink| ink.name().to_string()).collect()
-}
-
-/// The regions of `flat`, made from `list`.
-fn page_flattening(list: &DisplayList, flat: &Flattened, settings: &FlattenerSettings) -> PageFlattening {
-    // A transparent item is always cut or rasterised, never kept.
-    if flat.report.flattened == 0 {
-        return PageFlattening::default();
-    }
-    let on_page = |r: Rect| {
-        let r = r.intersect(list.page);
-        (r.width() > 0.0 && r.height() > 0.0).then(|| r - list.page.origin().to_vec2())
-    };
-    let vector = region_fills(list, flat).into_iter().filter_map(on_page).map(|rect| PageRegion {
-        rect,
-        kind: RegionKind::Vector,
-        reason: None,
-        ppi: None,
-        lowered: false,
-    });
-    let pictures: Vec<(Rect, RasterReason, bool)> = flat
-        .complex
-        .iter()
-        .filter_map(|c| {
-            let (reason, gradient) = why_raster(list, c);
-            Some((on_page(c.path.bounding_box())?, reason, gradient))
-        })
-        .collect();
-    // craft-prepress makes all pictures of a page at one resolution: with a gradient in one of
-    // them, the gradient resolution.
-    let asked = f64::from(if pictures.iter().any(|(_, _, gradient)| *gradient) { settings.gradient_ppi } else { settings.line_art_ppi });
-    let raster = pictures.iter().map(|&(rect, reason, _)| {
-        let ppi = fitting_ppi(rect, asked);
-        PageRegion { rect, kind: RegionKind::Raster, reason: Some(reason), ppi: Some(ppi), lowered: ppi < asked }
-    });
-    PageFlattening { transparent: true, regions: vector.chain(raster).collect(), asked_ppi: (!pictures.is_empty()).then_some(asked) }
-}
-
-/// The highest resolution up to `ppi` at which a picture of `rect` fits the flattener's limit.
-fn fitting_ppi(rect: Rect, ppi: f64) -> f64 {
-    let pixels = rect.area() * (ppi / 72.0).powi(2);
-    let most = MAX_RASTER_PIXELS as f64;
-    if pixels <= most { ppi } else { ppi * (most / pixels).sqrt() }
-}
-
-/// Why region `c` is a picture, and whether a gradient reaches it.
-fn why_raster(list: &DisplayList, c: &ComplexRegion) -> (RasterReason, bool) {
-    let area = c.path.bounding_box();
-    let mut found = Found::default();
-    for item in c.items.iter().filter_map(|i| list.items.get(*i)) {
-        look(item, area, &mut found);
-    }
-    let reason = match c.whole {
-        Some(ComplexReason::TooManyRegions(_)) => RasterReason::Balance,
-        Some(_) => RasterReason::Degenerate,
-        None if found.gradient => RasterReason::Gradient,
-        None if found.image => RasterReason::Image,
-        None => RasterReason::SoftMask,
-    };
-    (reason, found.gradient)
-}
-
-/// What without one flat colour paints in an area.
-#[derive(Default)]
-struct Found {
-    gradient: bool,
-    image: bool,
-}
-
-fn look(item: &Item, area: Rect, found: &mut Found) {
-    if !bounds(item).is_some_and(|b| b.intersect(area).area() > 0.0) {
-        return;
-    }
-    match item {
-        Item::Fill(f) => found.gradient |= matches!(f.paint, Paint::Gradient { .. }),
-        Item::Text(t) => found.gradient |= matches!(t.paint, Paint::Gradient { .. }),
-        Item::Image(_) => found.image = true,
-        Item::Group(g) => {
-            for child in &g.children {
-                look(child, area, found);
-            }
-        }
-    }
-}
-
-/// The bounds of the region fills in `flat`: its items that aren't items of `list` it kept.
-/// Fills that show one text are in one group.
-fn region_fills(list: &DisplayList, flat: &Flattened) -> Vec<Rect> {
-    let mut kept: HashMap<[u64; 4], Vec<&Item>> = HashMap::new();
-    for item in &list.items {
-        if let Some(b) = bounds(item) {
-            kept.entry(key(b)).or_default().push(item);
-        }
-    }
-    let mut out = Vec::new();
-    for item in &flat.items {
-        let Some(b) = bounds(item) else { continue };
-        // Each item of the page is kept at most once.
-        if let Some(same) = kept.get_mut(&key(b))
-            && let Some(at) = same.iter().position(|k| paints_as(k, item))
-        {
-            same.swap_remove(at);
-            continue;
-        }
-        match item {
-            Item::Group(g) => out.extend(g.children.iter().filter_map(bounds)),
-            _ => out.push(b),
-        }
-    }
-    out
-}
-
-fn key(r: Rect) -> [u64; 4] {
-    [r.x0, r.y0, r.x1, r.y1].map(f64::to_bits)
-}
-
-/// Whether `kept` is `item` as the flattener keeps it: the same, its groups no longer isolated or
-/// knockout groups.
-fn paints_as(item: &Item, kept: &Item) -> bool {
-    match (item, kept) {
-        (Item::Group(a), Item::Group(b)) => {
-            // Compared field by field, so that no child is cloned.
-            let GroupItem { opacity, blend, isolated: _, knockout: _, clip, clip_rule, mask, actual_text, children } = a;
-            (opacity, blend, clip, clip_rule, mask, actual_text) == (&b.opacity, &b.blend, &b.clip, &b.clip_rule, &b.mask, &b.actual_text)
-                && children.len() == b.children.len()
-                && children.iter().zip(&b.children).all(|(a, b)| paints_as(a, b))
-        }
-        (a, b) => a == b,
-    }
 }
 
 /// What `item` paints within, clips applied; `None` for nothing.

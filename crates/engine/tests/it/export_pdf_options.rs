@@ -342,6 +342,7 @@ fn a_value_of_the_wrong_type_is_refused_by_its_key() {
         "thumbnails",
         "createLayers",
         "ignoreSpreadOverrides",
+        "spotOverlapsToProcess",
         "simulateOverprint",
     ];
     let wrong = texts.map(|k| (k, json!(4711))).into_iter().chain(flags.map(|k| (k, json!("s3cret"))));
