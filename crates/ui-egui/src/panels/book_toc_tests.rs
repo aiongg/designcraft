@@ -501,7 +501,11 @@ fn continue_exports_a_book_with_errors() {
     h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("action".into(), json!("continue"));
     crate::dialogs::confirm(h.state_mut()).unwrap();
     h.state_mut().settle_dialogs();
-    assert!(h.state().ui.dialog.is_none() && pdf.exists(), "{}", h.state().ui.status);
+    assert!(pdf.exists(), "{}", h.state().ui.status);
+    // The export's own warnings, of the text that doesn't fit.
+    let warnings = h.state_mut().ui.dialog.take().expect("the warnings are shown");
+    assert_eq!((warnings.id.as_str(), warnings.s("title").as_str()), ("alert", "Export Warnings"));
+    assert!(warnings.s("message").contains("do not fit"), "{}", warnings.s("message"));
     click_book_export(&mut h, Some(path));
     assert_eq!(asked_about(&h), Some(1));
 }
