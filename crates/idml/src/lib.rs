@@ -55,6 +55,7 @@ mod cjk;
 mod export;
 mod import;
 mod names;
+mod path_brackets;
 mod ruby;
 mod xml;
 

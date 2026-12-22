@@ -308,6 +308,7 @@ const COMPOSITION_CHANGES: &[&str] = &[
     "default tab stops follow the unit of the horizontal ruler",
     "tab stops of right-to-left paragraphs count from the right edge of the column",
     "columns of a set width in right-to-left stories start at the right edge of the frame",
+    "type on a path is one line of whole words, and on a closed path it can run over the first point",
 ];
 
 /// The hint under "Use current composition rules", naming `changes`.

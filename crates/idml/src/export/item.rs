@@ -4,6 +4,13 @@ use super::common::{affine_s, bool_s, color_percent, p, tint_value, uid, with_pr
 use super::{Affine, ColumnsKind, Content, El, Ex, Item, Node, OBJECT_BUILTINS, PathData, Shape, TextFrameOptions, base64_encode, names, num, pt};
 
 impl<'a> Ex<'a> {
+    /// The frames before and after text object `id` in its thread, on the element that holds its text.
+    fn set_thread(&self, el: &mut El, id: u64) {
+        let (prev, next) = self.threads.get(&id).cloned().unwrap_or((None, None));
+        el.set("PreviousTextFrame", prev.unwrap_or_else(|| "n".into()));
+        el.set("NextTextFrame", next.unwrap_or_else(|| "n".into()));
+    }
+
     pub(super) fn item_el(&mut self, it: &Item, xf: Affine) -> El {
         let d = self.d;
         let path_text = matches!(&it.content, Content::Text(t) if t.options.path.is_some());
@@ -29,20 +36,20 @@ impl<'a> Ex<'a> {
             && let Some(pt) = &t.options.path
         {
             // Type on a path: a TextPath child holds the story.
-            let len = designcraft_geom::warp::PathWarp::new(&it.path.to_bezpath(), false).length();
-            el.push(crate::xml::from_craft(craft_idml::model::TextPath::to_el(
+            let (start_bracket, end_bracket) = crate::path_brackets::write(d, it, pt);
+            let mut text_path = crate::xml::from_craft(craft_idml::model::TextPath::to_el(
                 &uid(it.id.0),
                 &uid(t.story.0),
                 names::path_align_out(pt.align),
                 pt.flip,
-                pt.start,
-                pt.end.map_or(len, |end| end.min(len)),
-            )));
+                start_bracket,
+                end_bracket,
+            ));
+            self.set_thread(&mut text_path, it.id.0);
+            el.push(text_path);
         } else if let Content::Text(t) = &it.content {
-            let (prev, next) = self.threads.get(&it.id.0).copied().unwrap_or((None, None));
             el.set("ParentStory", uid(t.story.0));
-            el.set("PreviousTextFrame", prev.map(uid).unwrap_or_else(|| "n".into()));
-            el.set("NextTextFrame", next.map(uid).unwrap_or_else(|| "n".into()));
+            self.set_thread(&mut el, it.id.0);
         }
         if tag != "Group" {
             el.set(

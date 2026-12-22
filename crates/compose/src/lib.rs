@@ -20,6 +20,7 @@ pub mod hyphen;
 pub mod kenten;
 mod mojikumi;
 mod notes;
+mod on_path;
 pub mod optical;
 mod outline;
 mod overlay;
@@ -53,6 +54,7 @@ use crate::breaker::{Break, Spacing};
 pub use crate::cache::{Cache, ShownOn};
 use crate::notes::{NoteColumn, Notes};
 pub use crate::notes::{find_note, hit_note, hit_note_with, note_caret};
+pub use crate::on_path::{PathTextMap, path_glyphs};
 pub use crate::outline::FrameOutline;
 use crate::parabox::ParaBox;
 pub use crate::placed::Placement;
@@ -342,6 +344,9 @@ pub struct FrameText {
     pub notes: Vec<PlacedNote>,
     /// Anchored objects placed in this frame's lines.
     pub objects: Vec<PlacedObject>,
+    /// Type on a closed path that runs on over the path's first anchor
+    /// ([`Document::wraps_type_on_paths`]).
+    pub path_wraps: bool,
 }
 
 /// An anchored object placed in the text.
@@ -1623,24 +1628,7 @@ fn frame_wrap_exclusions(doc: &Document, sp: &designcraft_doc::Spread, item: &It
 /// the start offset).
 fn frame_text_area(doc: &Document, st: &Story, item: &Item, tf: &designcraft_doc::TextFrame) -> (Rect, TextFrameOptions) {
     match &tf.options.path {
-        Some(pt) => {
-            let len = designcraft_geom::warp::PathWarp::new(&item.path.to_bezpath(), false).length();
-            let size = st
-                .paras
-                .first()
-                .map(|p| doc.styles.resolve_para(p).1)
-                .map(|base| st.runs().map(|(_, f)| doc.styles.resolve_char(&base, f).size).fold(base.size, f64::max))
-                .unwrap_or(12.0);
-            let opts = TextFrameOptions {
-                columns: 1,
-                inset: [0.0; 4],
-                first_baseline: designcraft_doc::FirstBaseline::Ascent,
-                // Keep the path identity: its synthetic area uses full line extents.
-                ..tf.options.clone()
-            };
-            let end = pt.end.map_or(len, |e| e.max(0.0).min(len));
-            (Rect::new(0.0, 0.0, (end - pt.start).max(1.0), size * 1.6), opts)
-        }
+        Some(pt) => on_path::text_area(doc, st, item, &tf.options, pt),
         None => (item.text_area(), tf.options.clone()),
     }
 }
@@ -2109,7 +2097,8 @@ fn makes_rule_room(doc: &Document, first: FirstBaseline, pp: &ParaProps) -> bool
 /// and `table::compose_cell` and `table::place_table` one that a cell or a table would cut.
 fn keep_rule_baseline(doc: &Document, f: &FrameSpec, pp: &ParaProps, line_no: usize, cur: &Cursor) -> Option<f64> {
     let r = &pp.rule_above;
-    let opens = line_no == 0 && cur.last_baseline.is_none();
+    // Type on a path draws no rules.
+    let opens = line_no == 0 && cur.last_baseline.is_none() && f.opts.path.is_none();
     (opens && makes_rule_room(doc, f.opts.first_baseline, pp))
         .then(|| frame_top(f) + r.offset + r.weight)
         .filter(|b| b.is_finite() && *b <= f.text_limit + 0.01)
@@ -2233,7 +2222,8 @@ pub fn right_to_left_columns(columns: &mut [Rect], area: Rect, opts: &TextFrameO
     columns.reverse();
 }
 
-fn frame_columns_and_text(frames: &[FrameSpec], direction: designcraft_doc::TextDirection, revision: u32) -> (Vec<Vec<Rect>>, Vec<FrameText>) {
+fn frame_columns_and_text(doc: &Document, frames: &[FrameSpec], direction: designcraft_doc::TextDirection) -> (Vec<Vec<Rect>>, Vec<FrameText>) {
+    let revision = doc.composition_revision();
     let columns: Vec<Vec<Rect>> = frames
         .iter()
         .map(|frame| {
@@ -2247,7 +2237,13 @@ fn frame_columns_and_text(frames: &[FrameSpec], direction: designcraft_doc::Text
     let frame_text = frames
         .iter()
         .zip(&columns)
-        .map(|(frame, columns)| FrameText { frame: frame.id, vertical: frame.vertical, columns: columns.clone(), ..Default::default() })
+        .map(|(frame, columns)| FrameText {
+            frame: frame.id,
+            vertical: frame.vertical,
+            columns: columns.clone(),
+            path_wraps: frame.opts.path.is_some() && doc.wraps_type_on_paths(),
+            ..Default::default()
+        })
         .collect();
     (columns, frame_text)
 }
@@ -3053,10 +3049,15 @@ struct BreakInput<'a> {
     rtl: bool,
     has_tabs: bool,
     spacing: &'a Spacing,
+    /// The line is type on a path, which holds one ([`on_path::one_line`]).
+    one_line: bool,
 }
 
 fn choose_paragraph_breaks(input: BreakInput<'_>) -> Vec<Break> {
-    let BreakInput { text, glyphs, hyphens, props: pp, tabs, slots, column: col, drop_cap, line_no, col_first_line, rtl, has_tabs, spacing } = input;
+    let BreakInput { text, glyphs, hyphens, props: pp, tabs, slots, column: col, drop_cap, line_no, col_first_line, rtl, has_tabs, spacing, one_line } =
+        input;
+    let whole_words = one_line.then(|| on_path::whole_words(glyphs));
+    let (glyphs, hyphens) = whole_words.as_ref().map_or((glyphs, hyphens), |(glyphs, hyphens)| (glyphs.as_slice(), hyphens.as_slice()));
     let width = |j: usize| -> f64 {
         let (x0, x1) = slots.get(j).copied().unwrap_or((col.x0, col.x1));
         let indent = pp.left_indent
@@ -3068,7 +3069,9 @@ fn choose_paragraph_breaks(input: BreakInput<'_>) -> Vec<Break> {
             };
         (x1 - x0 - indent).max(1.0)
     };
-    match line_breaker(pp, glyphs, has_tabs, spacing) {
+    // The line on a path is as full as it goes: no lines follow it in its frame to be evened out.
+    let breaker = if one_line { LineBreaker::FirstFit } else { line_breaker(pp, glyphs, has_tabs, spacing) };
+    match breaker {
         LineBreaker::FirstFit => {
             let tab = |j: usize, x: f64, i: usize| {
                 let (x0, x1) = slots.get(j).copied().unwrap_or((col.x0, col.x1));
@@ -3138,6 +3141,10 @@ struct LineFitInput<'a> {
     hyphen_at: Option<usize>,
     sub_objects: &'a HashMap<usize, shape::ObjectSpec>,
     carry: &'a mut Vec<(f64, f64)>,
+    /// The paragraph from the line's start on, the width the line has for it, and its spacing.
+    rest: &'a [Glyph],
+    measure: f64,
+    spacing: &'a Spacing,
 }
 
 enum LineFit {
@@ -3150,6 +3157,9 @@ enum LineFit {
 }
 
 fn fit_line(input: LineFitInput<'_>) -> LineFit {
+    if on_path::one_line(input.doc, input.frame) {
+        return on_path::fit_line(input);
+    }
     let LineFitInput {
         rule_room,
         doc,
@@ -3192,6 +3202,7 @@ fn fit_line(input: LineFitInput<'_>) -> LineFit {
         hyphen_at,
         sub_objects,
         carry,
+        ..
     } = input;
     let capped = cur.split.is_none() && line_cap[pi] == Some(line_no) && line_no > col_first_line;
     let line_notes = if notes.active() { notes.refs_in(line_glyphs) } else { Vec::new() };
@@ -3526,7 +3537,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
         let col = cur.clip(base);
         // A spanning paragraph isn't held to the balanced bottom of the columns above it.
         let col = if spanning { span_rect(&cols[cur.fi], Rect::new(col.x0, col.y0, col.x1, base.y1), pp.span_columns) } else { col };
-        let col = cur.split_rect(col);
+        let col = on_path::split_rect(doc, f, cur, col);
         // Estimate slots for the breaker with the paragraph's base leading.
         let (est_asc, est_band) = estimate_line_extent(f, &glyphs[g0..], base_chars, mark_leading, mark_chars, db, styles_tab);
         let est_tops = Tops { typo_ascent: est_asc, cap: est_asc * 0.72, xh: est_asc * 0.5, em: base_chars.size * 0.88 };
@@ -3554,6 +3565,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             rtl,
             has_tabs,
             spacing,
+            one_line: on_path::one_line(doc, f),
         });
         let mut moved = false;
         // Set by a line with an Indent to Here character, for the lines broken again after it.
@@ -3641,6 +3653,9 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
                 moved = true;
                 break;
             }
+            let (ind_l, ind_r) = line_indents(pp, beside_cap, line_no, col_first_line, rtl);
+            let lx0 = x0 + ind_l;
+            let lx1 = x1 - ind_r;
             let line_notes = match fit_line(LineFitInput {
                 rule_room: keep_baseline.map(|_| column_bottom),
                 doc,
@@ -3683,6 +3698,9 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
                 hyphen_at,
                 sub_objects,
                 carry: &mut carry,
+                rest: &glyphs[s..],
+                measure: lx1 - lx0,
+                spacing,
             }) {
                 // The line goes in this frame: its page numbers show this frame's page.
                 LineFit::Ready(_)
@@ -3735,17 +3753,11 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             };
             let col_w = notes.area(&cols[cur.fi], cur.col).map_or(0.0, |r| r.width());
             let note_column = NoteColumn { frame_index: cur.fi, column_index: cur.col, width: col_w, frame: f };
-            let (ind_l, ind_r) = line_indents(pp, beside_cap, line_no, col_first_line, rtl);
-            let lx0 = x0 + ind_l;
-            let lx1 = x1 - ind_r;
             let last = k + 1 == breaks.len();
             // The break character that ends this line, if any (it is the line's last glyph).
             let brk =
                 if b.forced && e > s { e.checked_sub(1).and_then(|i| glyphs.get(i)).map(|g| g.ch).filter(|&c| breaker::is_forced(c)) } else { None };
-            // A column, frame or page break ends the line as a paragraph's last line (last-line
-            // alignment); a justified line ended by a forced line break stays justified.
-            let ends_para = last || brk.is_some_and(story::is_break_char);
-            let forced_mid = brk == Some(story::FORCED_LINE_BREAK) && !last;
+            let (ends_para, forced_mid) = on_path::line_end(doc, f, last, brk);
             // An overfull centred line hangs left of its slot only at the column's edge, not onto a drop cap or wrap.
             let beside = beside_cap.filter(|dc| line_no < dc.lines && col_first_line == 0).map(|dc| dc.indent());
             let hang_left = beside.is_none() && x0 <= col.x0;
@@ -4537,7 +4549,7 @@ fn compose_run(
     let mut styles_tab: Vec<RunStyle> = Vec::new();
     let mut missing_fonts: HashMap<String, bool> = HashMap::new();
     let plain_english = OnceCell::new();
-    let (cols, frame_text) = frame_columns_and_text(frames, story.direction, doc.composition_revision());
+    let (cols, frame_text) = frame_columns_and_text(doc, frames, story.direction);
     out.frames = frame_text;
     let mut cur = Cursor {
         fi: 0,
@@ -9519,122 +9531,6 @@ pub fn adjacent_row(l: &Line, x: f64, caret_y: f64, up: bool) -> Option<f64> {
 
 #[cfg(test)]
 mod tests;
-
-/// Type on a path: between the composed line (x along it, y as composed) and the frame's path
-/// space, as `path_glyphs` places the glyphs.
-pub struct PathTextMap {
-    warp: designcraft_geom::warp::PathWarp,
-    start: f64,
-    /// Line y that sits on the path (the alignment), and the line's baseline.
-    on: f64,
-    baseline: f64,
-}
-
-impl PathTextMap {
-    /// The map of `item` (type on a path) for its composed frame `ft`; None for other frames.
-    pub fn new(item: &designcraft_doc::Item, ft: &FrameText) -> Option<Self> {
-        let pt = item.text_frame()?.options.path.as_ref()?;
-        Some(Self::on_path(&item.path.to_bezpath(), pt, ft))
-    }
-
-    /// The map of the composed frame `ft` laid on `path` (in frame space) with options `pt`.
-    pub fn on_path(path: &designcraft_geom::BezPath, pt: &designcraft_doc::PathType, ft: &FrameText) -> Self {
-        let warp = designcraft_geom::warp::PathWarp::new(path, pt.flip);
-        let (on, baseline) = match ft.lines.first() {
-            Some(l) => (
-                match pt.align {
-                    designcraft_doc::PathAlign::Baseline => l.baseline,
-                    designcraft_doc::PathAlign::Ascender => l.baseline - l.ascent,
-                    designcraft_doc::PathAlign::Descender => l.baseline + l.descent,
-                    designcraft_doc::PathAlign::Center => l.baseline - (l.ascent - l.descent) / 2.0,
-                },
-                l.baseline,
-            ),
-            None => (0.0, 0.0),
-        };
-        PathTextMap { warp, start: pt.start, on, baseline }
-    }
-
-    /// The transform that carries the composed line around line x `x` onto the path: x along the
-    /// path, turned with the path's direction there. None past the path's end.
-    pub fn place(&self, x: f64) -> Option<designcraft_geom::Affine> {
-        let (q, a) = self.warp.at(self.start + x)?;
-        Some(
-            designcraft_geom::Affine::translate(q.to_vec2())
-                * designcraft_geom::Affine::rotate(a)
-                * designcraft_geom::Affine::translate((-x, -self.on)),
-        )
-    }
-
-    /// A point of the composed line, on the path: along it by x, across it by y.
-    pub fn to_path(&self, p: Point) -> Point {
-        match self.warp.at(self.start + p.x) {
-            Some((q, a)) => q + designcraft_geom::Vec2::new(-a.sin(), a.cos()) * (p.y - self.on),
-            None => p,
-        }
-    }
-
-    /// A point of the path space, on the composed line: how far along the path its nearest point
-    /// is, at the baseline (for hit testing).
-    pub fn to_line(&self, p: Point) -> Point {
-        Point::new(self.warp.nearest(p) - self.start, self.baseline)
-    }
-}
-
-/// Each visible glyph of a type-on-a-path frame placed on the path: its outline in frame space
-/// (grouped by run style).
-pub fn path_glyphs(
-    cs: &ComposedStory,
-    ft: &FrameText,
-    path: &designcraft_geom::BezPath,
-    pt: &designcraft_doc::PathType,
-) -> Vec<(u32, designcraft_geom::BezPath)> {
-    let db = designcraft_fonts::FontDb::global();
-    let warp = designcraft_geom::warp::PathWarp::new(path, pt.flip);
-    let mut runs: Vec<(u32, designcraft_geom::BezPath)> = Vec::new();
-    for l in &ft.lines {
-        // The part of the type that sits on the path.
-        let on = match pt.align {
-            designcraft_doc::PathAlign::Baseline => l.baseline,
-            designcraft_doc::PathAlign::Ascender => l.baseline - l.ascent,
-            designcraft_doc::PathAlign::Descender => l.baseline + l.descent,
-            designcraft_doc::PathAlign::Center => l.baseline - (l.ascent - l.descent) / 2.0,
-        };
-        for g in l.glyphs.iter().filter(|g| g.visible) {
-            let outline = db.outline(&g.face, g.gid);
-            if outline.elements().is_empty() {
-                continue;
-            }
-            let style = &cs.styles[g.style as usize];
-            let mid = g.x + g.adv / 2.0;
-            let Some((p, a)) = warp.at(pt.start + mid) else { continue };
-            let place = designcraft_geom::Affine::translate(p.to_vec2())
-                * designcraft_geom::Affine::rotate(a)
-                * designcraft_geom::Affine::translate((-mid, -on));
-            let skew = if style.skew != 0.0 {
-                designcraft_geom::Affine::new([1.0, 0.0, -style.skew.to_radians().tan(), 1.0, 0.0, 0.0])
-            } else {
-                designcraft_geom::Affine::IDENTITY
-            };
-            let shatai = style.shatai_xf(g, l.baseline).unwrap_or(designcraft_geom::Affine::IDENTITY);
-            let m = place
-                * shatai
-                * designcraft_geom::Affine::translate((g.x, l.baseline + g.y))
-                * skew
-                * designcraft_geom::Affine::scale_non_uniform(g.sx, g.sy);
-            let k = match runs.iter().position(|r| r.0 == g.style) {
-                Some(k) => k,
-                None => {
-                    runs.push((g.style, designcraft_geom::BezPath::new()));
-                    runs.len() - 1
-                }
-            };
-            let bp = &mut runs[k].1;
-            bp.extend((m * outline.as_ref().clone()).elements().iter().copied());
-        }
-    }
-    runs
-}
 
 #[cfg(test)]
 mod column_allocation_safety_tests {

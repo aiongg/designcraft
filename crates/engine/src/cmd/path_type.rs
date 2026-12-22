@@ -1,20 +1,33 @@
 //! Type on a Path: a story set along any path (lines, curves, shapes), with Type on a Path
 //! Options (start, flip, alignment) and Delete Type from Path.
 
-use designcraft_doc::{Content, ItemId, PathAlign, PathType, Selection, Story, StoryId, TextFrame, TextSel};
+use designcraft_doc::{Content, Document, Item, ItemId, PathAlign, PathType, Selection, Story, StoryId, TextFrame, TextSel};
+use designcraft_geom::warp::PathWarp;
+use designcraft_geom::{Affine, Point};
+use designcraft_tools::path_marks::{PathMark, PathMarks, Placing};
 use serde_json::{Value, json};
 
-use super::{CommandSpec, bad, cmd, has_doc};
-use crate::{Result, Session};
+use super::{CommandSpec, bad, cmd, has_doc, id_param, point_param, text_param};
+use crate::{EngineError, Result, Session};
+
+const ON_PATH: &str = "type.onPath";
+const OPTIONS: &str = "type.pathOptions";
+/// Why a command finds no type on a path: nothing is selected, or none of what is selected is.
+pub const NOTHING_SELECTED: &str = "Select type on a path first.";
+pub const NOT_PATH_TYPE: &str = "This is not type on a path.";
+
+fn not_path_type() -> EngineError {
+    EngineError::Other(NOT_PATH_TYPE.into())
+}
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
             "type.onPath",
             "Type on a Path",
-            [],
+            ["Type", "Type on a Path"],
             None,
-            "{id: path, text?, start?: distance along the path, flip?, align?: baseline|ascender|descender|center} → {story} — the text cursor goes into it",
+            "{id?: an empty open or closed path of one piece (default: the selected one), text?, start?: distance along the path, end?: distance along the path or null (the path's end; on a closed path all the way round to start), flip?, align?: baseline|ascender|descender|center} → {story} — the text cursor goes into it. On a closed path an end before the start runs over its first point",
             has_doc,
             on_path
         ),
@@ -23,35 +36,89 @@ pub fn specs() -> Vec<CommandSpec> {
             "Type on a Path Options…",
             ["Type", "Type on a Path"],
             None,
-            "{id?, start?, end?: distance along the path or null (the path's end), flip?, align?: baseline|ascender|descender|center, delete?: true (Delete Type from Path)} — start and end are the brackets: start ≤ end, both on the path",
+            "{id?, start?, end?: distance along the path or null (the path's end; on a closed path all the way round to start), flip?, align?: baseline|ascender|descender|center, delete?: true (Delete Type from Path: from id, or from every selected type on a path)} — start and end are the brackets, both on the path: start ≤ end on an open path; on a closed path start > end wraps across its first point. → {start, end, flip, align}, or for delete {deleted: true, objects: their ids, invisible: how many of them have neither a fill nor a stroke}. Deleting keeps the text of a story that has other frames",
             has_doc,
             path_options
+        ),
+        cmd!(
+            query "type.pathPlace",
+            "Place Type on a Path",
+            [],
+            None,
+            "{id, from: [x, y], to?: [x, y]} → {start, end} — the brackets the Type on a Path tool gives type on path `id` for a click at `from`, or a drag from `from` to `to` (spread coordinates). On a closed path the drag goes the shorter way round",
+            has_doc,
+            path_place
+        ),
+        cmd!(
+            query "type.pathMarks",
+            "Marks of Type on a Path",
+            [],
+            None,
+            "{id?, zoom?: screen pixels per point (default 1)} → {start, end, centre: distances along the path, startPoint, endPoint, centrePoint, inPort, outPort: [x, y] in spread coordinates} — where the brackets, the centre mark and the thread ports of type on a path stand; the ports keep their size on the screen, so their place depends on the zoom",
+            has_doc,
+            path_marks
         ),
     ]
 }
 
-fn align_param(p: &Value) -> Result<Option<PathAlign>> {
-    p.get("align").map(|v| serde_json::from_value(v.clone()).map_err(|e| bad("type.onPath", format!("align: {e}")))).transpose()
+fn align_param(p: &Value, cmd: &str) -> Result<Option<PathAlign>> {
+    p.get("align").map(|v| serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("align: {e}")))).transpose()
+}
+
+/// The `end` param: `None` when it isn't given, else a distance or null.
+fn end_param(p: &Value, cmd: &str) -> Result<Option<Option<f64>>> {
+    match p.get("end") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(v) => v.as_f64().filter(|v| v.is_finite()).map(|v| Some(Some(v))).ok_or_else(|| bad(cmd, "end: a distance or null")),
+    }
+}
+
+/// Moves the brackets of `pt` to `start` and `end` where they are given, onto the path `warp`. On an
+/// open path they can't cross: the one being moved stops at the other. On a closed path an end
+/// before the start runs over the first anchor.
+fn move_brackets(pt: &mut PathType, warp: &PathWarp, start: Option<f64>, end: Option<Option<f64>>) {
+    let len = warp.length();
+    let on_path = |v: f64| v.max(0.0).min(len);
+    if let Some(v) = start {
+        pt.start = on_path(v);
+    }
+    if let Some(e) = end {
+        pt.end = e.filter(|e| warp.is_closed() || *e < len - 0.01).map(on_path);
+    }
+    if !warp.is_closed()
+        && let Some(e) = pt.end
+        && pt.start > e
+    {
+        if end.is_some() {
+            pt.end = Some(pt.start);
+        } else {
+            pt.start = e;
+        }
+    }
 }
 
 fn on_path(s: &mut Session, p: &Value) -> Result<Value> {
-    let id = super::id_param(p, "id").ok_or_else(|| bad("type.onPath", "missing id"))?;
-    let text = super::text_param(p, "text");
-    let mut pt = PathType {
-        start: p.get("start").and_then(Value::as_f64).unwrap_or(0.0).max(0.0),
-        flip: p.get("flip").and_then(Value::as_bool).unwrap_or(false),
-        ..Default::default()
+    let id = match id_param(p, "id") {
+        Some(id) => id,
+        None => match s.doc()?.selection.items[..] {
+            [id] => id,
+            _ => return Err(bad(ON_PATH, "missing id: select one path")),
+        },
     };
-    if let Some(a) = align_param(p)? {
+    let text = text_param(p, "text");
+    let start = p.get("start").and_then(Value::as_f64).filter(|v| v.is_finite());
+    let end = end_param(p, ON_PATH)?;
+    let mut pt = PathType { flip: p.get("flip").and_then(Value::as_bool).unwrap_or(false), ..Default::default() };
+    if let Some(a) = align_param(p, ON_PATH)? {
         pt.align = a;
     }
     s.edit(|d, sel| {
-        let it = d.item(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
-        match &it.content {
-            Content::Unassigned => {}
-            Content::Text(_) => return Err(bad("type.onPath", "the object already holds text")),
-            _ => return Err(bad("type.onPath", "type goes on empty paths, lines and shapes")),
+        if let Some(reason) = d.refuses_path_type(id) {
+            return Err(EngineError::Other(reason.into()));
         }
+        let warp = d.path_type_warp(d.item(id).ok_or(designcraft_doc::DocError::NoItem(id))?, &pt);
+        move_brackets(&mut pt, &warp, start, end);
         let sid = StoryId(d.alloc());
         let mut st = Story::with_text(sid, &text, Default::default());
         st.direction = d.new_story_direction();
@@ -68,59 +135,46 @@ fn on_path(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-fn path_options(s: &mut Session, p: &Value) -> Result<Value> {
-    let id: ItemId = match super::id_param(p, "id") {
-        Some(i) => i,
+fn is_path_type(d: &Document, id: ItemId) -> bool {
+    d.item(id).and_then(Item::text_frame).is_some_and(|tf| tf.options.path.is_some())
+}
+
+/// The type on a path the command is about: `id`, else the selected ones, else the one with the
+/// caret in it.
+fn targets(s: &Session, p: &Value) -> Result<Vec<ItemId>> {
+    let st = s.doc()?;
+    let on_paths = |ids: &[ItemId]| ids.iter().copied().filter(|id| is_path_type(&st.doc, *id)).collect::<Vec<_>>();
+    let found = match id_param(p, "id") {
+        Some(id) => {
+            st.doc.item(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
+            on_paths(&[id])
+        }
+        None if !st.selection.items.is_empty() => on_paths(&st.selection.items),
         None => {
-            let st = s.doc()?;
-            st.selection
-                .items
-                .first()
-                .copied()
-                .or_else(|| st.selection.text.and_then(|t| st.doc.story(t.story)?.frames.first().copied()))
-                .ok_or_else(|| bad("type.pathOptions", "select type on a path"))?
+            let frame = designcraft_tools::caret_frame(&st.doc, &s.cache, &st.selection).ok_or_else(|| EngineError::Other(NOTHING_SELECTED.into()))?;
+            on_paths(&[frame])
         }
     };
-    let align = align_param(p)?;
-    let delete = p.get("delete").and_then(Value::as_bool).unwrap_or(false);
-    let p = p.clone();
-    s.edit(|d, sel| {
+    if found.is_empty() { Err(not_path_type()) } else { Ok(found) }
+}
+
+fn path_options(s: &mut Session, p: &Value) -> Result<Value> {
+    let ids = targets(s, p)?;
+    if p.get("delete").and_then(Value::as_bool).unwrap_or(false) {
+        return delete_type(s, ids);
+    }
+    let Some(&id) = ids.first() else { return Err(not_path_type()) };
+    let align = align_param(p, OPTIONS)?;
+    let start = p.get("start").and_then(Value::as_f64).filter(|v| v.is_finite());
+    let end = end_param(p, OPTIONS)?;
+    let flip = p.get("flip").and_then(Value::as_bool);
+    s.edit(|d, _| {
+        let wraps = d.wraps_type_on_paths();
         let it = d.item_mut(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
-        let len = designcraft_geom::warp::PathWarp::new(&it.path.to_bezpath(), false).length();
-        let Content::Text(tf) = &mut it.content else { return Err(bad("type.pathOptions", "not type on a path")) };
-        let Some(pt) = tf.options.path.as_mut() else { return Err(bad("type.pathOptions", "not type on a path")) };
-        if delete {
-            let sid = tf.story;
-            it.content = Content::Unassigned;
-            if d.story(sid).is_some_and(|st| st.frames.len() == 1) {
-                d.story_element_to_item(sid, id);
-            }
-            d.stories.remove(&sid);
-            sel.text = None;
-            return Ok(json!({"deleted": true}));
-        }
-        if let Some(v) = p.get("start").and_then(Value::as_f64).filter(|v| v.is_finite()) {
-            pt.start = v.max(0.0).min(len);
-        }
-        match p.get("end") {
-            Some(Value::Null) => pt.end = None,
-            Some(v) => {
-                let e = v.as_f64().filter(|v| v.is_finite()).ok_or_else(|| bad("type.pathOptions", "end: a distance or null"))?;
-                pt.end = (e < len - 0.01).then_some(e.max(0.0));
-            }
-            None => {}
-        }
-        // The brackets can't cross: the one being moved stops at the other.
-        if let Some(e) = pt.end
-            && pt.start > e
-        {
-            if p.get("end").is_some() {
-                pt.end = Some(pt.start);
-            } else {
-                pt.start = e;
-            }
-        }
-        if let Some(v) = p.get("flip").and_then(Value::as_bool) {
+        let warp = PathWarp::new(&it.path.to_bezpath(), false).wrapping(wraps);
+        let Some(pt) = it.text_frame_mut().and_then(|tf| tf.options.path.as_mut()) else { return Err(not_path_type()) };
+        move_brackets(pt, &warp, start, end);
+        if let Some(v) = flip {
             pt.flip = v;
         }
         if let Some(a) = align {
@@ -128,6 +182,77 @@ fn path_options(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Ok(json!({"start": pt.start, "end": pt.end, "flip": pt.flip, "align": pt.align}))
     })
+}
+
+/// Delete Type from Path: the objects stay as empty paths, selected.
+fn delete_type(s: &mut Session, ids: Vec<ItemId>) -> Result<Value> {
+    s.edit(|d, sel| {
+        let locked = |id: &ItemId| d.item(*id).is_some_and(|it| it.locked || d.layer(it.layer).is_some_and(|l| l.locked));
+        if ids.iter().any(locked) {
+            return Err(EngineError::Other("This object is locked.".into()));
+        }
+        for id in &ids {
+            d.delete_type_from_path(*id)?;
+        }
+        sel.text = None;
+        if sel.items.is_empty() {
+            *sel = Selection::items(ids.clone());
+        }
+        let invisible = ids.iter().filter(|id| d.item(**id).is_some_and(|it| it.fill.is_none() && it.stroke.is_none())).count();
+        let objects: Vec<u64> = ids.iter().map(|id| id.0).collect();
+        Ok(json!({"deleted": true, "objects": objects, "invisible": invisible}))
+    })
+}
+
+/// Object `id` and the transform from its own space to its spread's.
+fn on_spread(d: &Document, id: ItemId) -> Option<(&Item, Affine)> {
+    let it = d.item(id)?;
+    Some((it, d.parent_xf(&d.find(id)?) * it.xf))
+}
+
+fn path_place(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "type.pathPlace";
+    let id = id_param(p, "id").ok_or_else(|| bad(ID, "missing id"))?;
+    let point = |key: &str| point_param(p, key).filter(|p| p.x.is_finite() && p.y.is_finite());
+    let from = point("from").ok_or_else(|| bad(ID, "from: [x, y]"))?;
+    let to = match p.get("to") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(point("to").ok_or_else(|| bad(ID, "to: [x, y]"))?),
+    };
+    let d = &s.doc()?.doc;
+    let (it, xf) = on_spread(d, id).ok_or(designcraft_doc::DocError::NoItem(id))?;
+    let measured = PathWarp::new(&it.path.to_bezpath(), false).length();
+    if xf.determinant().abs() < 1e-12 || !(measured.is_finite() && measured > 0.0) {
+        return Err(EngineError::Other("The path has no length.".into()));
+    }
+    let inverse = xf.inverse();
+    let mut placing = Placing::at(d, it, inverse * from);
+    if let Some(to) = to {
+        placing.go_to(inverse * to);
+    }
+    let (start, end) = placing.span();
+    Ok(json!({"start": start, "end": end}))
+}
+
+fn path_marks(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "type.pathMarks";
+    let ids = targets(s, p)?;
+    let zoom = p.get("zoom").and_then(Value::as_f64).filter(|z| z.is_finite() && *z > 0.0).unwrap_or(1.0);
+    let d = &s.doc()?.doc;
+    let marks = ids.first().and_then(|id| on_spread(d, *id)).and_then(|(it, xf)| PathMarks::of(d, it, xf, zoom));
+    let marks = marks.ok_or_else(not_path_type)?;
+    let at = |mark: PathMark| marks.point(mark).map(|Point { x, y }| [x, y]);
+    let stretch = marks.stretch();
+    Ok(json!({
+        "start": stretch.start,
+        "end": stretch.end,
+        "centre": stretch.centre,
+        "startPoint": at(PathMark::Start),
+        "endPoint": at(PathMark::End),
+        "centrePoint": at(PathMark::Centre),
+        "inPort": at(PathMark::InPort),
+        "outPort": at(PathMark::OutPort),
+    }))
 }
 
 #[cfg(test)]
@@ -216,6 +341,22 @@ mod tests {
         let back = crate::cmd::file_from(&crate::cmd::file_bytes(&d).unwrap()).unwrap();
         let path = |d: &designcraft_doc::Document| d.item(designcraft_doc::ItemId(id)).unwrap().text_frame().unwrap().options.path.clone();
         assert_eq!(path(&back), path(&d));
+
+        // On a closed path, start > end wraps across the seam and survives editing other options.
+        let rect = s.execute("frame.create", &json!({"rect": [100, 100, 200, 120]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("type.onPath", &json!({"id": rect, "text": "Wrapped", "flip": true})).unwrap();
+        let r = s.execute("type.pathOptions", &json!({"id": rect, "start": 135, "end": 5})).unwrap();
+        assert_eq!((r["start"].as_f64(), r["end"].as_f64()), (Some(135.0), Some(5.0)));
+        let r = s.execute("type.pathOptions", &json!({"id": rect, "align": "center"})).unwrap();
+        assert_eq!((r["start"].as_f64(), r["end"].as_f64()), (Some(135.0), Some(5.0)));
+        // Finite end brackets close to the perimeter stay finite on a closed path; past it they stop at
+        // the first anchor, while null runs on round to the start.
+        let r = s.execute("type.pathOptions", &json!({"id": rect, "start": 239.999, "end": 239.995})).unwrap();
+        assert_eq!((r["start"].as_f64(), r["end"].as_f64()), (Some(239.999), Some(239.995)));
+        let r = s.execute("type.pathOptions", &json!({"id": rect, "end": 1000.0})).unwrap();
+        assert_eq!(r["end"].as_f64(), Some(240.0));
+        let r = s.execute("type.pathOptions", &json!({"id": rect, "end": null})).unwrap();
+        assert!(r["end"].is_null());
     }
 
     #[test]

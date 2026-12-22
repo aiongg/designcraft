@@ -19,6 +19,8 @@ pub mod layout;
 mod nav;
 pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN, place_text_story};
 pub use thread::FlowMode;
+pub mod path_marks;
+mod path_type;
 mod pen;
 mod pencil;
 pub mod select;
@@ -482,7 +484,7 @@ pub enum OverlayRole {
     Selection,
     /// The colour of a layer, a colour the document stores.
     Layer([u8; 3]),
-    /// Marks on an object whose layer has no colour: the path-type brackets.
+    /// Marks on an object whose layer has no colour: those of type on a path.
     ObjectDefault,
     /// The pencil stroke when its layer has no colour.
     StrokeDefault,
@@ -597,7 +599,13 @@ pub enum Cursor {
     PenConvert,
     /// Over a type-on-a-path bracket: dragging it moves where the text starts or ends.
     PathBracket,
+    /// Over the mark in the middle of type on a path.
+    PathCentre,
     Text,
+    /// Over a path that takes type on it: a click or drag puts it there.
+    TextOnPath,
+    /// The Type on a Path tool over an object that takes no type on its path.
+    TextRefused,
     Hand,
     HandGrab,
     ZoomIn,
@@ -713,7 +721,7 @@ pub fn create(id: &str) -> Box<dyn Tool> {
         "placeGun" => Box::new(nav::PlaceGun::default()),
         "zoom" => Box::new(nav::ZoomTool::default()),
         "page" => Box::new(nav::PageTool::default()),
-        "typeOnPath" => Box::new(nav::PathTypeTool),
+        "typeOnPath" => Box::new(path_type::PathTypeTool::default()),
         "gap" => Box::new(nav::GapTool::default()),
         "contentCollector" => Box::new(nav::ConveyorTool::new(false)),
         "contentPlacer" => Box::new(nav::ConveyorTool::new(true)),

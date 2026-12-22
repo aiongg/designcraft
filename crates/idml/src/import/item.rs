@@ -50,6 +50,24 @@ fn svg_viewbox_size(data: &[u8]) -> Option<(f64, f64)> {
     }
 }
 
+/// The options of an IDML `TextPath` on `path`.
+fn idml_path_type(tp: &craft_idml::model::TextPath, path: &PathData) -> designcraft_doc::PathType {
+    let flip = tp.flipped();
+    let (start, end) = crate::path_brackets::read(tp.start_bracket(), tp.end_bracket(), flip, path);
+    designcraft_doc::PathType { start, end, flip, align: names::path_align_in(tp.alignment().unwrap_or("")) }
+}
+
+/// The `Self` of the text before and after an item in its thread: named by its `TextPath` when its
+/// text is on a path (`text_path`), else by the item.
+fn thread_names(item: &craft_idml::model::PageItem, text_path: Option<&craft_idml::model::TextPath>) -> (String, String) {
+    let named = |key: &str| text_path.and_then(|tp| tp.values.get(key)).filter(|name| *name != "n");
+    let or_none = |name: Option<&str>| name.unwrap_or("n").to_string();
+    (
+        or_none(named("PreviousTextFrame").or_else(|| item.previous_text_frame())),
+        or_none(named("NextTextFrame").or_else(|| item.next_text_frame())),
+    )
+}
+
 impl<'r> Importer<'r> {
     pub(super) fn item(&mut self, e: &El, parent: Affine) -> Option<Item> {
         let model_item = craft_idml::model::PageItem::from_el(&crate::xml::to_craft(e))?;
@@ -177,32 +195,20 @@ impl<'r> Importer<'r> {
         // are set as the item's content here; for a TextFrame, read_content then replaces them
         // when the frame's own ParentStory has text.
         if let Some(tp) = model_item.text_path() {
+            // Its neighbours in a thread may name the item or its TextPath.
+            if let Some(name) = tp.values.get("Self") {
+                self.item_ids.entry(name.to_string()).or_insert(id);
+            }
             let story_self = tp.parent_story().unwrap_or("n").to_string();
             if let Some(story) = self.story_ids.get(&story_self).copied() {
-                let options = TextFrameOptions {
-                    path: Some(designcraft_doc::PathType {
-                        start: tp.start_bracket().unwrap_or(0.0).max(0.0),
-                        // At (or past) the path's length it is the path's end: no end bracket.
-                        end: tp
-                            .end_bracket()
-                            .filter(|e| e.is_finite() && *e >= 0.0)
-                            .filter(|e| *e < designcraft_geom::warp::PathWarp::new(&it.path.to_bezpath(), false).length() - 0.01),
-                        flip: tp.flipped(),
-                        align: names::path_align_in(tp.alignment().unwrap_or("")),
-                    }),
-                    ..Default::default()
-                };
+                let options = TextFrameOptions { path: Some(idml_path_type(&tp, &it.path)), ..Default::default() };
                 it.content = Content::Text(TextFrame { story, options });
                 // A plain path (Polygon/GraphicLine) never reaches the TextFrame arm of
                 // read_content, so its thread is pushed here. A TextFrame is threaded there,
                 // once it is known which story it keeps.
                 if tag != "TextFrame" {
-                    self.ctx.threads.push((
-                        id,
-                        story_self,
-                        model_item.previous_text_frame().unwrap_or("n").to_string(),
-                        model_item.next_text_frame().unwrap_or("n").to_string(),
-                    ));
+                    let (previous, next) = thread_names(&model_item, Some(&tp));
+                    self.ctx.threads.push((id, story_self, previous, next));
                 }
             }
         }
@@ -390,12 +396,8 @@ impl<'r> Importer<'r> {
                     if let Some(tf) = item.text_frame_mut() {
                         tf.options = TextFrameOptions { path: path_from_textpath, ..options };
                     }
-                    self.ctx.threads.push((
-                        id,
-                        path_story_self,
-                        model_item.previous_text_frame().unwrap_or("n").to_string(),
-                        model_item.next_text_frame().unwrap_or("n").to_string(),
-                    ));
+                    let (previous, next) = thread_names(&model_item, model_item.text_path().as_ref());
+                    self.ctx.threads.push((id, path_story_self, previous, next));
                     return;
                 }
                 let story = match self.story_ids.get(&story_self) {
@@ -414,12 +416,8 @@ impl<'r> Importer<'r> {
                 let same_story = textpath_story_self.as_ref().map(|tps| tps == &story_self).unwrap_or(false);
                 let path = if same_story { path_from_textpath } else { None };
                 item.content = Content::Text(TextFrame { story, options: TextFrameOptions { path, ..options } });
-                self.ctx.threads.push((
-                    id,
-                    story_self,
-                    model_item.previous_text_frame().unwrap_or("n").to_string(),
-                    model_item.next_text_frame().unwrap_or("n").to_string(),
-                ));
+                let (previous, next) = thread_names(&model_item, model_item.text_path().filter(|_| same_story).as_ref());
+                self.ctx.threads.push((id, story_self, previous, next));
             }
             "Group" => {
                 let mut kids = Vec::new();

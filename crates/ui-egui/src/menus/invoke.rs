@@ -188,7 +188,10 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         crate::panels::properties::update_links(app, p);
         return;
     }
-    let _ = app.run(id, p);
+    // The caret is in the new type: typing goes there.
+    if app.run(id, p).is_ok() && id == "type.onPath" {
+        app.select_tool("type");
+    }
 }
 
 /// The spread the guide commands of the menus act on: the one in view (a parent spread while

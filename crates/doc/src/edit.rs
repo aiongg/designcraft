@@ -349,7 +349,7 @@ impl Document {
     /// frame that followed it, if any). If `to` held its own text, that text is appended to the
     /// story (as new paragraphs) and its old story is removed; frames that followed `to` come
     /// along, frames before it keep an empty story of their own. An empty (unassigned) `from` or
-    /// `to` becomes a text frame. `from`'s story keeps its id.
+    /// `to` becomes a text frame, or type on its path when that is open. `from`'s story keeps its id.
     pub fn thread(&mut self, from: ItemId, to: ItemId) -> Result<()> {
         if from == to {
             return Err(DocError::Invalid("cannot thread a frame to itself".into()));
@@ -369,7 +369,7 @@ impl Document {
             st.frames.insert(at, to);
             st.rev = st.rev.wrapping_add(1);
             let it = self.item_mut(to).ok_or(DocError::NoItem(to))?;
-            it.content = Content::Text(TextFrame { story: fs, options: TextFrameOptions::default() });
+            it.content = Content::Text(Self::threaded_frame(it, fs));
             return Ok(());
         };
         let mut other = Arc::unwrap_or_clone(self.stories.remove(&ts).ok_or(DocError::NoStory(ts))?);
@@ -439,7 +439,7 @@ impl Document {
         let it = self.item_mut(from).ok_or(DocError::NoItem(from))?;
         match it.text_frame_mut() {
             Some(t) => t.story = ts,
-            None => it.content = Content::Text(TextFrame { story: ts, options: TextFrameOptions::default() }),
+            None => it.content = Content::Text(Self::threaded_frame(it, ts)),
         }
         Ok(())
     }
@@ -514,19 +514,20 @@ impl Document {
         Ok(())
     }
 
-    /// Can a user thread `from` → `to`? Both are text frames or empty frames (a line only with
-    /// text on it), on
-    /// document spreads or on the same parent spread, not in one story already, and no frame
-    /// threads into `to` yet. [`Document::thread`] itself is less strict (import and autoflow).
+    /// Can a user thread `from` → `to`? Both are text frames, type on a path or empty objects of one
+    /// path (an open one gets the text on it), on document spreads or on the same parent spread, not in
+    /// one story already, and no frame threads into `to` yet. [`Document::thread`] itself is less strict (import and autoflow).
     pub fn check_thread(&self, from: ItemId, to: ItemId) -> Result<()> {
         if from == to {
             return Err(DocError::Invalid("cannot thread a frame to itself".into()));
         }
         for id in [from, to] {
             let it = self.item(id).ok_or(DocError::NoItem(id))?;
-            let path_text = it.text_frame().is_some_and(|t| t.options.path.is_some());
-            if !matches!(it.content, Content::Text(_) | Content::Unassigned) || (it.shape == Shape::GraphicLine && !path_text) {
+            if !matches!(it.content, Content::Text(_) | Content::Unassigned) {
                 return Err(DocError::Invalid(format!("{id} is not a text frame or an empty frame")));
+            }
+            if matches!(it.content, Content::Unassigned) && it.path.subpaths.len() > 1 {
+                return Err(DocError::Invalid(crate::path_type::COMPOUND_PATH.into()));
             }
             if it.locked || self.layer(it.layer).is_some_and(|l| l.locked) {
                 return Err(DocError::Invalid(format!("{id} is locked or on a locked layer")));
@@ -583,7 +584,7 @@ impl Document {
         st.direction = self.new_story_direction();
         st.frames.push(id);
         let it = self.item_mut(id).ok_or(DocError::NoItem(id))?;
-        it.content = Content::Text(TextFrame { story: sid, options: TextFrameOptions::default() });
+        it.content = Content::Text(Self::threaded_frame(it, sid));
         self.stories.insert(sid, Arc::new(st));
         Ok(sid)
     }

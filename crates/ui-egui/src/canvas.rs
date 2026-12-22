@@ -24,6 +24,7 @@ mod input;
 mod locked_rows;
 pub(crate) mod marks;
 mod page_decor;
+mod path_status;
 mod place_cursor;
 mod render;
 mod rulers;
@@ -358,6 +359,9 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         ui.ctx().accesskit_node_builder(resp.id, |node| {
             node.set_label(status);
         });
+    }
+    if let Some(description) = path_status::description(app) {
+        ui.ctx().accesskit_node_builder(resp.id, |node| node.set_description(description));
     }
     if bars {
         scrollbars(app, ui, outer, screen, rect, &t);

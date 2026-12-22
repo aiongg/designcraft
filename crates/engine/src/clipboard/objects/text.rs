@@ -56,6 +56,10 @@ pub(super) struct Tables {
     para_styles: HashMap<String, co::ParaStyleId>,
 }
 
+/// How far before its start the end of a whole loop of type on a closed path is written, as a
+/// fraction of the path.
+const LOOP_GAP: f64 = 1e-9;
+
 /// The stories and frames a clipping has so far.
 #[derive(Default)]
 pub(super) struct ReadState {
@@ -80,14 +84,14 @@ pub(super) fn write_text(w: &mut Writer, it: &Item, frame: &TextFrame) -> Option
         Some(pt) => {
             // One subpath: the payload's clipping cut compound on-path frames to their first.
             let sp = it.path.subpaths.first()?;
-            let length = designcraft_geom::warp::PathWarp::new(&it.path.to_bezpath(), pt.flip).length();
+            let warp = doc.path_type_warp(it, pt);
+            let length = warp.length();
             let fraction = |d: f64| if length > 0.0 { (d / length).clamp(0.0, 1.0) } else { 0.0 };
-            co::Frame::OnPath {
-                path: subpaths(&PathData::single(sp.clone())).pop()?,
-                start: fraction(pt.start),
-                end: pt.end.map_or(1.0, fraction),
-                flip: pt.flip,
-            }
+            let covered = warp.stretch(pt.start, pt.end);
+            let start = fraction(covered.start);
+            // A whole loop ends a hair before it starts: with both at one place it would be empty.
+            let end = if covered.whole_loop && start > 0.0 { (start - LOOP_GAP).max(0.0) } else { fraction(covered.end) };
+            co::Frame::OnPath { path: subpaths(&PathData::single(sp.clone())).pop()?, start, end, flip: pt.flip }
         }
         None if path.is_empty() => return None,
         None => co::Frame::Area { path: subpaths(&path) },
@@ -504,10 +508,14 @@ pub(super) fn read_text(r: &mut Reader, n: &co::Node, text: &co::Text, xf: Affin
             if data.subpaths.is_empty() {
                 return None;
             }
-            let length = designcraft_geom::warp::PathWarp::new(&data.to_bezpath(), *flip).length();
+            let warp = designcraft_geom::warp::PathWarp::new(&data.to_bezpath(), *flip);
+            let (start, end) = (start.clamp(0.0, 1.0), end.clamp(0.0, 1.0));
+            // On a closed path no end bracket is the whole loop; one at the path's end stays there.
+            let whole_loop = start > end && start - end <= 2.0 * LOOP_GAP;
+            let to_the_end = end >= 1.0 && (start <= 0.0 || !warp.is_closed());
             options.path = Some(PathType {
-                start: start.clamp(0.0, 1.0) * length,
-                end: (*end < 1.0).then(|| end.clamp(0.0, 1.0) * length),
+                start: start * warp.length(),
+                end: (!whole_loop && !to_the_end).then(|| end * warp.length()),
                 flip: *flip,
                 align: PathAlign::Baseline,
             });

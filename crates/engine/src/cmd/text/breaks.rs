@@ -26,7 +26,7 @@ pub const NO_BREAK_HERE: &str = "A break character can't be inserted here.";
 /// Whether the text at the caret takes the break `ch`. The endnote frame takes none: its text is
 /// made from the endnotes again after each edit. A column, frame or page break needs a place where
 /// it has an effect: in a story's own text it moves the text after it on, in a body cell of a table
-/// there it sets the row's Start Row. Footnotes, text on a path, header and footer rows and nested
+/// there it sets the row's Start Row. Footnotes, text on paths alone, header and footer rows and nested
 /// tables have none.
 fn takes_break(s: &Session, ch: char) -> Result<bool> {
     let st = s.doc()?;

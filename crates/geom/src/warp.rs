@@ -1,6 +1,6 @@
 //! Type on a path: positions along a path by arc length, with the tangent angle.
 
-use kurbo::{Affine, BezPath, ParamCurve, ParamCurveArclen, ParamCurveDeriv, PathSeg, Point};
+use kurbo::{Affine, BezPath, ParamCurve, ParamCurveArclen, ParamCurveDeriv, PathEl, PathSeg, Point};
 
 /// Direction at a curve end whose derivative vanishes: from the end anchor towards the nearest
 /// control point that differs from it (`at_end` selects the last anchor).
@@ -16,6 +16,23 @@ fn first_distinct(pts: &[Point], at_end: bool) -> kurbo::Vec2 {
     kurbo::Vec2::ZERO
 }
 
+/// Differences in arc length below this are rounding: a stretch this close to a whole closed path
+/// is the whole of it.
+const LOOP_EPS: f64 = 1e-6;
+
+/// The stretch of a path that type on it covers, in arc lengths measured the way the text runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretch {
+    pub start: f64,
+    /// Where it ends on the path; before `start` when it runs over the first anchor.
+    pub end: f64,
+    pub length: f64,
+    /// Halfway between the two, along the text.
+    pub centre: f64,
+    /// It is the whole of a closed path, back to where it starts.
+    pub whole_loop: bool,
+}
+
 /// A path measured for placing glyphs along it.
 #[derive(Clone, Debug)]
 pub struct PathWarp {
@@ -23,23 +40,97 @@ pub struct PathWarp {
     total: f64,
     /// Glyphs run the other way (Type on a Path Options › Flip).
     flip: bool,
+    /// Single closed subpath whose arc lengths wrap across the seam (`total ≡ 0`).
+    closed: bool,
 }
 
 impl PathWarp {
     pub fn new(bp: &BezPath, flip: bool) -> Self {
         let segs: Vec<(PathSeg, f64)> = bp.segments().map(|s| (s, s.arclen(1e-3))).collect();
         let total = segs.iter().map(|s| s.1).sum();
-        PathWarp { segs, total, flip }
+        let closed = bp.elements().iter().filter(|e| matches!(e, PathEl::MoveTo(_))).count() == 1
+            && bp.elements().iter().any(|e| matches!(e, PathEl::ClosePath));
+        PathWarp { segs, total, flip, closed }
+    }
+
+    /// With `on` false a closed path is measured like an open one, from its first anchor to its
+    /// last: nothing runs over the first anchor.
+    pub fn wrapping(mut self, on: bool) -> Self {
+        self.closed &= on;
+        self
     }
 
     pub fn length(&self) -> f64 {
         self.total
     }
 
-    /// Point and tangent angle (radians) at arc length `s` (clamped to the path).
+    /// Whether arc lengths run on over the first anchor.
+    pub fn is_closed(&self) -> bool {
+        self.closed && self.total.is_finite() && self.total > 0.0
+    }
+
+    /// Normalize a start bracket onto `[0, length]`. On a single closed path, out-of-range
+    /// values (`< 0` or `> length`) wrap modulo the perimeter to match [`Self::at`], while an
+    /// exact `length` stays at `length` to preserve terminal empty spans.
+    pub fn normalize_start(&self, start: f64) -> f64 {
+        if !self.total.is_finite() || self.total <= 0.0 || !start.is_finite() {
+            return 0.0;
+        }
+        if self.closed && (start < 0.0 || start > self.total + LOOP_EPS) {
+            let r = start.rem_euclid(self.total);
+            if r >= self.total { 0.0 } else { r }
+        } else {
+            start.max(0.0).min(self.total)
+        }
+    }
+
+    /// The length of path between `start` and `end` in the direction the text runs. On a closed
+    /// path `end < start` runs over the first anchor and no `end` is the whole loop, back to
+    /// `start`; on an open path no `end` is the path's end.
+    pub fn span(&self, start: f64, end: Option<f64>) -> f64 {
+        if !self.total.is_finite() || self.total <= 0.0 {
+            return 0.0;
+        }
+        let start = self.normalize_start(start);
+        match end {
+            None if self.closed => self.total,
+            None => (self.total - start).max(0.0),
+            Some(e) => {
+                let e = if e.is_finite() { e.max(0.0).min(self.total) } else { self.total };
+                if e >= start {
+                    e - start
+                } else if self.closed {
+                    (self.total - start) + e
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+
+    /// The stretch between the brackets `start` and `end`, as [`Self::span`] measures it.
+    pub fn stretch(&self, start: f64, end: Option<f64>) -> Stretch {
+        let length = self.span(start, end);
+        let start = self.normalize_start(start);
+        let on_path = |s: f64| if self.is_closed() && s > self.total { s - self.total } else { s };
+        Stretch {
+            start,
+            end: on_path(start + length),
+            length,
+            centre: on_path(start + length / 2.0),
+            whole_loop: self.is_closed() && length >= self.total - LOOP_EPS,
+        }
+    }
+
+    /// Point and tangent angle (radians) at arc length `s` (clamped on open paths; wrapped modulo
+    /// the perimeter on a single closed path).
     pub fn at(&self, s: f64) -> Option<(Point, f64)> {
-        let s = if self.flip { self.total - s } else { s };
-        let mut s = s.max(0.0).min(self.total);
+        let raw = if self.flip { self.total - s } else { s };
+        let mut s = if self.is_closed() && raw.is_finite() && (raw < 0.0 || raw > self.total) {
+            raw.rem_euclid(self.total)
+        } else {
+            raw.max(0.0).min(self.total)
+        };
         let n = self.segs.len();
         for (i, (seg, len)) in self.segs.iter().enumerate() {
             if s <= *len || i + 1 == n {
@@ -138,5 +229,54 @@ mod tests {
         bp.curve_to((10.0, 0.0), (10.0, 10.0), (10.0, 10.0));
         let w = PathWarp::new(&bp, false);
         assert!((w.at(w.length()).unwrap().1 - half_pi).abs() < 1e-9, "end handle on the anchor");
+    }
+
+    #[test]
+    fn closed_path_wraps_arc_length_and_span() {
+        // 100x20 closed rectangle: perimeter 240.
+        // Seg 0 (0..100): bottom right->left (100,20)->(0,20); Seg 1 (100..120): left (0,20)->(0,0);
+        // Seg 2 (120..220): top left->right (0,0)->(100,0); Seg 3 (220..240): right (100,0)->(100,20).
+        let mut bp = BezPath::new();
+        bp.move_to((100.0, 20.0));
+        bp.line_to((0.0, 20.0));
+        bp.line_to((0.0, 0.0));
+        bp.line_to((100.0, 0.0));
+        bp.line_to((100.0, 20.0));
+        bp.close_path();
+
+        let fwd = PathWarp::new(&bp, false);
+        assert!(fwd.is_closed());
+        assert!((fwd.span(200.0, Some(30.0)) - 70.0).abs() < 1e-6);
+        let (p, _) = fwd.at(250.0).unwrap();
+        assert!((p - Point::new(90.0, 20.0)).hypot() < 1e-6, "wraps past total onto segment 0: {p:?}");
+
+        let rev = PathWarp::new(&bp, true);
+        assert!(rev.is_closed());
+        // Flipped span starting at u = 135 (s_fwd = 105, on left edge) wrapping across u = 240 to u = 5 (s_fwd = 235, on right edge).
+        assert!((rev.span(135.0, Some(5.0)) - 110.0).abs() < 1e-6);
+        // Past the seam (u = 243 -> s_fwd = 237, on the right edge 3 pt above (100, 20)).
+        let (q, a) = rev.at(243.0).unwrap();
+        assert!((q - Point::new(100.0, 17.0)).hypot() < 1e-6, "flipped wrap lands on right edge: {q:?}");
+        assert!((a - (-std::f64::consts::FRAC_PI_2)).abs() < 1e-6 || (a - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1e-6);
+
+        // Out-of-range closed-path starts wrap modulo the perimeter to match `at`, while an exact
+        // `start == len` has nothing before an end at the first anchor.
+        assert!((fwd.span(5000.0, Some(2.0)) - 42.0).abs() < 1e-6, "5000 mod 240 = 200 -> 240 - 200 + 2 = 42");
+        assert!((fwd.span(5000.0, Some(240.0)) - 40.0).abs() < 1e-6);
+        assert!((fwd.span(-10.0, Some(2.0)) - 12.0).abs() < 1e-6);
+        assert_eq!(fwd.span(240.0, Some(240.0)), 0.0);
+        assert_eq!(fwd.span(240.0, Some(0.0)), 0.0);
+        // No end is the whole loop from wherever it starts, unless the path is measured as open.
+        assert!([0.0, 100.0, 240.0].iter().all(|&start| (fwd.span(start, None) - 240.0).abs() < 1e-6));
+        assert!((fwd.clone().wrapping(false).span(200.0, None) - 40.0).abs() < 1e-6);
+        assert!((fwd.span(240.0, Some(2.0)) - 2.0).abs() < 1e-6);
+
+        // An open path does not wrap `end < start`.
+        let mut open = BezPath::new();
+        open.move_to((0.0, 0.0));
+        open.line_to((100.0, 0.0));
+        let ow = PathWarp::new(&open, true);
+        assert!(!ow.is_closed());
+        assert_eq!(ow.span(80.0, Some(20.0)), 0.0);
     }
 }

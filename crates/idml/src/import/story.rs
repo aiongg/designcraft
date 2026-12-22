@@ -445,13 +445,16 @@ impl<'r> Importer<'r> {
         self.path_tables_to_text();
     }
 
-    /// Type on a path sets one line along the path and can't hold a table: a story on a path gets
-    /// its tables as text, cells separated by tabs and rows by returns, with a warning.
+    /// Type on a path sets one line along the path and can't hold a table: a story with no frame
+    /// off the paths gets its tables as text, cells separated by tabs and rows by returns, with a
+    /// warning.
     fn path_tables_to_text(&mut self) {
         let mut on_path = std::collections::BTreeSet::new();
+        let mut in_frames = std::collections::BTreeSet::new();
         let mut mark = |i: &designcraft_doc::Item| {
-            if let Some(tf) = i.text_frame().filter(|tf| tf.options.path.is_some()) {
-                on_path.insert(tf.story);
+            if let Some(tf) = i.text_frame() {
+                let stories = if tf.options.path.is_some() { &mut on_path } else { &mut in_frames };
+                stories.insert(tf.story);
             }
         };
         for sp in self.spreads.iter().chain(self.parents.iter()) {
@@ -469,7 +472,7 @@ impl<'r> Importer<'r> {
             }
         }
         let anchor = designcraft_doc::TABLE_ANCHOR.len_utf8();
-        for sid in on_path {
+        for sid in on_path.difference(&in_frames).copied() {
             let Some(st) = self.stories.get_mut(&sid) else { continue };
             let done = st.tables_to_text();
             if done.is_empty() {

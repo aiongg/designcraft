@@ -124,9 +124,13 @@ fn frame_inner(s: &Session, story: designcraft_doc::StoryId, frame: u64) -> Opti
     Some((spec.columns().first()?.width(), spec.area.height()))
 }
 
-/// Type on a path sets one line along the path, so a table can't go in its story.
+/// Type on a path sets one line along the path, so a table can't go in where the caret is on one,
+/// nor in a story that has no other frame.
 fn refuse_path(s: &Session, t: &TextSel, cmd: &str) -> Result<()> {
-    if crate::cmd::edit::story_on_path(&s.doc()?.doc, t.story) {
+    use crate::cmd::edit::{is_path_text, story_on_path};
+    let st = s.doc()?;
+    let on_path = || designcraft_tools::caret_frame(&st.doc, &s.cache, &st.selection).is_some_and(|id| is_path_text(&st.doc, id));
+    if story_on_path(&st.doc, t.story) || t.cell.is_none() && on_path() {
         return Err(bad(cmd, "a table can't be placed in text on a path"));
     }
     Ok(())
