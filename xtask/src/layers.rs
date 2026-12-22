@@ -37,6 +37,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("color", Class::Layer(0)),
     ("doc", Class::Layer(1)),
     ("fonts", Class::Layer(1)),
+    ("psd-composite", Class::Layer(1)),
     ("compose", Class::Layer(2)),
     ("images", Class::Layer(2)),
     ("render", Class::Layer(3)),
