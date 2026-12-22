@@ -6,6 +6,7 @@ use designcraft_doc::{Document, ItemId, SpreadRef};
 use designcraft_geom::{Affine, Vec2};
 use serde_json::{Value, json};
 
+use super::super::content::copies::without_link;
 use super::super::edit::{clip_doc, clip_items};
 use super::super::file::read_source;
 use super::super::snippet_source::{SnippetSource, refused_for};
@@ -107,6 +108,15 @@ fn append_one(s: &mut Session, handle: u32, item: LibraryItem, command: &str) ->
     Ok(json!({"library": handle, "index": index, "id": id}))
 }
 
+/// `r` with `warnings`: the `unlinked` objects that lost their link, then `more`.
+fn told(mut r: Value, unlinked: usize, more: &[String]) -> Value {
+    let warnings: Vec<String> = without_link(unlinked).into_iter().chain(more.iter().cloned()).collect();
+    if !warnings.is_empty() {
+        r["warnings"] = json!(warnings);
+    }
+    r
+}
+
 /// `library.add`: the selected objects as one item.
 pub(super) fn add(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "library.add";
@@ -114,9 +124,11 @@ pub(super) fn add(s: &mut Session, p: &Value) -> Result<Value> {
     let clip = clip_doc(s)?;
     check_whole(&clip, s.doc()?.selection.items.len(), ID)?;
     let name = default_name(&clip);
-    let mut item = NewContent::of(clip, ID)?.into_item(name, now());
+    let content = NewContent::of(clip, ID)?;
+    let unlinked = content.unlinked;
+    let mut item = content.into_item(name, now());
     set_info(&mut item, p, ID)?;
-    append_one(s, handle, item, ID)
+    append_one(s, handle, item, ID).map(|r| told(r, unlinked, &[]))
 }
 
 /// `library.defaults`: the name and type [`add`] gives the selected objects unless the call has others.
@@ -165,6 +177,7 @@ pub(super) fn add_page(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({"library": handle, "ids": [], "count": 0, "note": format!("{name} has no objects")}));
     }
     let mut items = Vec::new();
+    let mut unlinked = 0;
     if bool_or(p, "separate", false) {
         if let Some(library) = s.libraries.get(handle) {
             library.check_room(objects.len(), ID)?;
@@ -173,17 +186,21 @@ pub(super) fn add_page(s: &mut Session, p: &Value) -> Result<Value> {
             let clip = clip_items(&doc, std::slice::from_ref(id), false);
             check_whole(&clip, 1, ID)?;
             let label = default_name(&clip);
-            items.push(NewContent::of(clip, ID)?.into_item(label, now()));
+            let content = NewContent::of(clip, ID)?;
+            unlinked += content.unlinked;
+            items.push(content.into_item(label, now()));
         }
     } else {
         let clip = clip_items(&doc, &objects, false);
         check_whole(&clip, objects.len(), ID)?;
-        let mut item = NewContent::of(clip, ID)?.into_item(name.chars().take(MAX_NAME).collect(), now());
+        let content = NewContent::of(clip, ID)?;
+        unlinked = content.unlinked;
+        let mut item = content.into_item(name.chars().take(MAX_NAME).collect(), now());
         item.kind = ItemKind::Page;
         items.push(item);
     }
     let ids = append(s, handle, items, ID)?;
-    Ok(json!({"library": handle, "count": ids.len(), "ids": ids}))
+    Ok(told(json!({"library": handle, "count": ids.len(), "ids": ids}), unlinked, &[]))
 }
 
 /// `library.addFile`: the objects of a snippet file as one item, named as the file.
@@ -210,12 +227,9 @@ pub(super) fn add_file(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let stem = std::path::Path::new(&file.name).file_stem().map(|stem| stem.to_string_lossy().into_owned());
     let name = stem.as_deref().and_then(one_line).map_or_else(|| default_name(&clip), |name| name.chars().take(MAX_NAME).collect());
-    let item = NewContent::of(clip, ID)?.into_item(name, now());
-    let mut r = append_one(s, handle, item, ID)?;
-    if !snippet.warnings().is_empty() {
-        r["warnings"] = json!(snippet.warnings());
-    }
-    Ok(r)
+    let content = NewContent::of(clip, ID)?;
+    let unlinked = content.unlinked;
+    append_one(s, handle, content.into_item(name, now()), ID).map(|r| told(r, unlinked, snippet.warnings()))
 }
 
 /// `library.setInfo`: the name, description and type of an item.
@@ -247,12 +261,13 @@ pub(super) fn update(s: &mut Session, p: &Value) -> Result<Value> {
     let clip = clip_doc(s)?;
     check_whole(&clip, selected, ID)?;
     let content = NewContent::of(clip, ID)?;
+    let unlinked = content.unlinked;
     let id = change(s, handle, ID, |library| {
         let Some(item) = library.items.get_mut(at) else { return Ok((false, None)) };
         content.replace(item, now());
         Ok((true, Some(item.id.clone())))
     })?;
-    Ok(json!({"library": handle, "index": at, "id": id}))
+    Ok(told(json!({"library": handle, "index": at, "id": id}), unlinked, &[]))
 }
 
 /// Takes the items at `places` out of `items`.

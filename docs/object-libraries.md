@@ -84,4 +84,6 @@ JSON text:
 - A file without `version` is of version 1: `{"items": [{"name", "description", "snippet"}]}`. It opens as it is and becomes version 2 at the first change. A DesignCraft that knows only version 1 opens a version 2 file too, and leaves out what it doesn't know when it saves.
 - A file of a later version is refused. An item whose snippet can't be read stays in the library with its `problem`, and the other items work.
 
+An object linked to other content (*Place and Link*) keeps its link in an item only when its parent is in the item too, or in another document that has a name. Otherwise it is stored without its link, and `library.add`, `library.addPage` and `library.update` say so in `warnings`.
+
 Limits: 10,000 items in a library, 64 MB for the objects of a new item, 255 characters for a name and 4,096 for a description.

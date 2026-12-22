@@ -6,6 +6,7 @@ use designcraft_compose::Cache;
 use designcraft_doc::{Content, Document, Item};
 
 use super::super::bad;
+use super::super::content::copies::drop_unfollowed;
 use super::super::edit::{copied_bounds, drawn_png};
 use super::super::file::{Form, base64_decode, base64_encode, from_bytes, snippet_of};
 use super::super::snippet_source::{SnippetSource, refused_for};
@@ -51,18 +52,21 @@ pub(super) struct NewContent {
     snippet: Arc<str>,
     described: Described,
     thumb: Option<Arc<str>>,
+    /// How many objects are stored without their content link: a library can't name the document of their parent.
+    pub unlinked: usize,
 }
 
 impl NewContent {
     /// The objects on the first spread of `clip`, a document made for them.
-    pub(super) fn of(clip: Document, command: &str) -> Result<NewContent> {
+    pub(super) fn of(mut clip: Document, command: &str) -> Result<NewContent> {
         let described = Described::of(&clip).ok_or_else(|| bad(command, "nothing to store in the library"))?;
+        let unlinked = drop_unfollowed(&mut clip);
         let thumb = draw(&clip);
         let written = snippet_of(clip, Form::DesignCraft, None)?;
         if written.bytes.len() > MAX_SNIPPET {
             return Err(bad(command, "The selection is larger than 64 MB and can't be stored in a library."));
         }
-        Ok(NewContent { snippet: base64_encode(&written.bytes).into(), described, thumb })
+        Ok(NewContent { snippet: base64_encode(&written.bytes).into(), described, thumb, unlinked })
     }
 
     /// A new item, made at `now`. Its id is for the library that takes it.
