@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::build::{GuideOwner, MAX_SPREAD_PAGES, lift_items, page_of_x, record_guides, restore_guides, settle_sections};
+use crate::build::{GuideOwner, MAX_SPREAD_PAGES, lift_items, record_guides, restore_guides, settle_sections};
 use crate::{DocError, Document, Guide, Item, ItemId, ItemList, Orientation, Page, PageId, PageSide, Result, Spread, SpreadId};
 use designcraft_geom::Affine;
 
@@ -696,7 +696,7 @@ impl Document {
         let mut first = 0_usize;
         for sp in &self.spreads {
             let goes =
-                |it: &Item| page_of_x(&sp.pages, it.bounds().center().x).is_some_and(|pi| gone.binary_search(&first.saturating_add(pi)).is_ok());
+                |it: &Item| sp.page_at_x(it.bounds().center().x).is_some_and(|pi| gone.binary_search(&first.saturating_add(pi)).is_ok());
             doomed.extend(sp.items.iter().filter(|it| goes(it)).map(|it| it.id));
             first = first.saturating_add(sp.pages.len());
         }

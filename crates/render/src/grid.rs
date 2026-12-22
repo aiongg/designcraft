@@ -2,8 +2,8 @@
 //!
 //! The lines are the positions Snap to Document Grid snaps to: every `vertical / subdivisions`
 //! on x and `horizontal / subdivisions` on y, counted from the top-left corner of the page that
-//! owns that x (`Spread::page_at_x`: a page owns its own width, the outer pages also own the
-//! pasteboard beside them).
+//! owns that x (`Spread::page_at_x`: a page owns its own width, and the nearest page owns the
+//! pasteboard and the gaps between pages).
 
 use designcraft_doc::{DocumentGrid, Spread};
 use designcraft_geom::Rect;

@@ -224,3 +224,94 @@ fn splitting_a_hidden_spread_keeps_its_pages_hidden() {
     s.execute("layout.pages.splitSpread", &json!({"page": 2})).unwrap();
     assert_eq!(s.doc().unwrap().doc.hidden_pages(), [1, 2]);
 }
+
+/// Three spreads with random gaps between their pages, as an imported file can have, and objects
+/// on the pages, in the gaps and beside them; a second document; and the pages to take there.
+/// An object is told apart by its height.
+fn gapped(case: u64) -> (Session, Vec<usize>) {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64.wrapping_mul(case + 1);
+    let mut pick = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let binding = if pick(2) == 0 { "leftToRight" } else { "rightToLeft" };
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 5, "width": 300, "height": 400, "binding": binding})).unwrap();
+    if pick(2) == 0 {
+        s.execute("layout.pages.toSpread", &json!({"page": 4, "spread": 1})).unwrap();
+    }
+    let gaps: Vec<f64> = (0..3).map(|_| pick(300) as f64).collect();
+    s.edit(|d, _| {
+        for sp in &mut d.spreads {
+            let sp = std::sync::Arc::make_mut(sp);
+            let mut across: Vec<usize> = (0..sp.pages.len()).collect();
+            across.sort_by(|a, b| sp.pages[*a].x.total_cmp(&sp.pages[*b].x));
+            let mut shift = 0.0;
+            for (gap, i) in gaps.iter().zip(across) {
+                sp.pages[i].x += shift;
+                shift += gap;
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    let spreads = s.doc().unwrap().doc.spreads.len() as u64;
+    for height in 20..32 {
+        let left = pick(1500) as f64 - 200.0;
+        s.execute("frame.create", &json!({"spread": pick(spreads), "rect": [left, 10.0, left + 30.0, 10 + height]})).unwrap();
+    }
+    let count = 1 + pick(3);
+    let pages: std::collections::BTreeSet<usize> = (0..count).map(|_| pick(5) as usize).collect();
+    s.execute("file.new", &json!({"pages": 1})).unwrap();
+    s.set_active(0);
+    (s, pages.into_iter().collect())
+}
+
+/// Pages moved to another document take exactly the objects that are on them along; pages copied
+/// there take a copy of the same ones.
+#[test]
+fn objects_in_page_gaps_go_with_one_page_to_another_document() {
+    let heights = |d: &designcraft_doc::Document, on: &dyn Fn(usize) -> bool| {
+        let items = d.spreads.iter().flat_map(|sp| sp.items.iter()).filter(|it| on(d.page_of_item(it.id).unwrap()));
+        let mut v: Vec<u64> = items.map(|it| it.bounds().height().round() as u64).collect();
+        v.sort_unstable();
+        v
+    };
+    let every = |_: usize| true;
+    let all: Vec<u64> = (20..32).collect();
+    for case in 0..40 {
+        for delete in [true, false] {
+            let (mut s, pages) = gapped(case);
+            let taken = heights(&s.documents()[0].doc, &|page| pages.contains(&page));
+            let left = heights(&s.documents()[0].doc, &|page| !pages.contains(&page));
+            let params = json!({"pages": pages, "document": 1, "deleteAfterMoving": delete});
+            s.execute("layout.pages.moveToDocument", &params).unwrap();
+            assert_eq!(heights(&s.documents()[1].doc, &every), taken, "case {case}, pages {pages:?}, delete {delete}");
+            let here = heights(&s.documents()[0].doc, &every);
+            assert_eq!(here, if delete { left } else { all.clone() }, "case {case}, pages {pages:?}, delete {delete}");
+        }
+    }
+}
+
+/// The page nearer to a gap has what is in it.
+#[test]
+fn an_object_in_a_gap_survives_a_move_to_another_document() {
+    let mut s = session(3);
+    s.edit(|d, _| {
+        std::sync::Arc::make_mut(&mut d.spreads[1]).pages[1].x += 200.0;
+        Ok(())
+    })
+    .unwrap();
+    // Centre 10 pt right of page 2, 190 pt left of page 3.
+    let edge = s.doc().unwrap().doc.spreads[1].pages[0].width;
+    let rect = json!([edge, 50.0, edge + 20.0, 80.0]);
+    let id = s.execute("frame.create", &json!({"spread": 1, "rect": rect})).unwrap()["id"].as_u64().unwrap();
+    s.execute("file.new", &json!({"pages": 1})).unwrap();
+    s.set_active(0);
+    s.execute("layout.pages.moveToDocument", &json!({"pages": [1], "document": 1})).unwrap();
+    let here = s.documents()[0].doc.item(ItemId(id)).is_some();
+    let there: usize = s.documents()[1].doc.spreads.iter().map(|sp| sp.items.len()).sum();
+    assert_eq!(usize::from(here) + there, 1, "the object is in neither document, or in both");
+}

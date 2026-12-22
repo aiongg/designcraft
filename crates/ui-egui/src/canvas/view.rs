@@ -154,8 +154,7 @@ pub(super) fn target_pressed_page(app: &mut DesignApp, p: Point, picked: Option<
     let Some(st) = app.session.active() else { return };
     let Some((sr, at)) = st.canvas_layout().spread_containing(p, 0.0) else { return };
     let x = picked.and_then(|id| st.doc.item(id)).map_or(at.x, |it| it.bounds().center().x);
-    let gap = |pg: &designcraft_doc::Page| (pg.x - x).max(x - (pg.x + pg.width)).max(0.0);
-    let page = st.doc.spread(sr).and_then(|sp| sp.pages.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)))).map(|pg| pg.id);
+    let page = st.doc.spread(sr).and_then(|sp| sp.pages.get(sp.page_at_x(x)?)).map(|pg| pg.id);
     if let Some(page) = page {
         target_page(app, page);
         if matches!(sr, SpreadRef::Parent(_)) {
