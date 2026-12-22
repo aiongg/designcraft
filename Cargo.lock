@@ -2825,6 +2825,7 @@ dependencies = [
  "image",
  "kurbo",
  "log",
+ "proptest",
  "same-file",
  "serde",
  "serde_json",

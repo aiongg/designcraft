@@ -553,6 +553,9 @@ pub struct Prefs {
     /// Preferences › File Handling › Relink Preserves Image Dimensions: a relinked graphic keeps
     /// the old one's box (fitted inside it with a uniform scale) instead of its scale percentage.
     pub relink_preserves_dimensions: bool,
+    /// Preferences › General › Replace swatches of the same name with incoming spot colors: a placed
+    /// graphic's spot ink takes over a swatch of its name that the document defines otherwise.
+    pub placed_spots_replace: bool,
     /// Preferences › File Handling › Default Relink Folder: where the relink file pickers start.
     pub relink_folder: RelinkFolder,
     /// Preferences › File Handling › Find Missing Links When Opening.
@@ -830,6 +833,7 @@ impl Default for Prefs {
             recovery_minutes: 0.5,
             link_text_files: false,
             relink_preserves_dimensions: true,
+            placed_spots_replace: false,
             relink_folder: RelinkFolder::Original,
             find_missing_links: FindMissingLinks::Auto,
             check_links_on_open: true,
@@ -859,6 +863,10 @@ pub struct Session {
     /// typed in a table cell records a Start Row change, not typing). Only the outermost
     /// command's choice is kept.
     pub(crate) step_label: Option<&'static str>,
+    /// What the graphics the running command placed brought in spot inks, for its result.
+    spot_report: cmd::SpotReport,
+    /// The next edit gives every graphic in use its spot swatches, not only those that arrive.
+    pub(crate) sync_every_graphic: bool,
     /// Scripts running one inside another, and the steps the outermost may still run
     /// ([`script::MAX_SCRIPT_DEPTH`], [`script::MAX_SCRIPT_STEPS`]).
     pub(crate) script_depth: usize,
@@ -998,6 +1006,8 @@ impl Session {
             active: None,
             in_undo_step: false,
             step_label: None,
+            spot_report: Default::default(),
+            sync_every_graphic: false,
             script_depth: 0,
             script_steps: 0,
             prefs: Prefs::default(),
@@ -1401,6 +1411,9 @@ impl Session {
         // What an undoable command runs is part of its undo step.
         let nested = self.in_undo_step;
         self.in_undo_step = nested || spec.undoable;
+        if !nested {
+            self.spot_report = Default::default();
+        }
         let outer_label = self.step_label.take();
         let ran = (spec.run)(self, params);
         self.in_undo_step = nested;
@@ -1483,7 +1496,7 @@ impl Session {
         // Colour settings and loaded profiles change outside any document edit (and an undo
         // brings back outlines traced under older ones): retrace what they changed.
         self.refresh_outlines();
-        Ok(r)
+        Ok(if nested { r } else { std::mem::take(&mut self.spot_report).into_result(r) })
     }
 
     /// Fails with `Disabled` unless the command is enabled or names objects or a table it can act on.
@@ -1824,6 +1837,7 @@ impl Session {
     /// Mutate the active document (copy-on-write) and bump the revision.
     pub fn edit<T>(&mut self, f: impl FnOnce(&mut Document, &mut Selection) -> Result<T>) -> Result<T> {
         let defer_shrink = self.in_undo_step;
+        let (every_graphic, replace_spots) = (std::mem::take(&mut self.sync_every_graphic), self.prefs.placed_spots_replace);
         let st = self.doc_mut()?;
         let mut doc = (*st.doc).clone();
         let mut sel = st.selection.clone();
@@ -1850,6 +1864,9 @@ impl Session {
         if doc.anchored_items_changed_since(&st.doc) && doc.fix_anchored_text_frames() > 0 {
             doc.sync_endnote_story();
         }
+        let arrived = if every_graphic { doc.used_assets().into_iter().collect() } else { doc.arrived_spot_graphics(&st.doc) };
+        let spots = doc.sync_placed_spots(&arrived, &st.doc, replace_spots);
+        let notes: Vec<String> = arrived.iter().filter_map(|id| doc.assets.get(id)).flat_map(|a| a.spot_notes.iter().cloned()).collect();
         let prev_doc = st.doc.clone();
         st.doc = Arc::new(doc);
         st.selection = sel;
@@ -1861,6 +1878,7 @@ impl Session {
         }
         st.bump_revision();
         self.reset_find_scope();
+        self.spot_report.add(spots, notes);
         Ok(r)
     }
 }

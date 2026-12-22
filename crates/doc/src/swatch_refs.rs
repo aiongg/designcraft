@@ -34,8 +34,9 @@ pub enum SwatchClash {
     /// takes the swatch as it is now. An unnamed colour (a hidden swatch) is numbered all the same.
     Keep,
     /// This document's listed swatch takes the arriving definition, in its place in the list, and what
-    /// uses it changes with it. Numbered all the same: an unnamed colour's name, and a swatch that a
-    /// tint or a gradient stop here could no longer be made from.
+    /// uses it changes with it. Numbered all the same: an unnamed colour's name, a swatch that a tint
+    /// or a gradient stop here could no longer be made from, and one that a placed graphic defines
+    /// ([`Document::placed_spot_swatches`]).
     Replace,
 }
 
@@ -615,12 +616,6 @@ impl Document {
         loose.chain(members).filter(|n| listed.contains(n) && seen.insert(*n)).map(str::to_string).collect()
     }
 
-    /// The spot swatches that placed graphics print with, which can't be deleted while the graphic
-    /// is there. None are recorded yet.
-    pub fn placed_spot_swatches(&self) -> BTreeSet<String> {
-        BTreeSet::new()
-    }
-
     /// Copy from `src` what `items` of this document (pasted from `src`) name and this document
     /// lacks: the paragraph and character styles of the text in their frames (with the styles
     /// those are based on), and the swatches named in their fills, strokes and effects, in the
@@ -834,7 +829,9 @@ impl Document {
         for name in mine.keys() {
             note_number(&mut numbered, name);
         }
-        let made_from = if op.clash == SwatchClash::Replace { self.made_from() } else { HashMap::new() };
+        let replace = op.clash == SwatchClash::Replace;
+        let made_from = if replace { self.made_from() } else { HashMap::new() };
+        let placed = if replace { self.placed_spot_swatches() } else { BTreeSet::new() };
         let mut replaced: Vec<(usize, Swatch)> = Vec::new();
         let (mut added, mut reused): (Vec<(usize, Swatch)>, Vec<(usize, String)>) = (Vec::new(), Vec::new());
         let mut shown: HashSet<String> = HashSet::new();
@@ -849,7 +846,10 @@ impl Document {
                 }
                 Some(here) if here.same_definition(&w) => Some(w.name.clone()),
                 Some(here)
-                    if op.clash == SwatchClash::Replace && !here.hidden && made_from.get(&w.name).is_none_or(|user| user.takes(&w.value)) =>
+                    if replace
+                        && !here.hidden
+                        && !placed.contains(&w.name)
+                        && made_from.get(&w.name).is_none_or(|user| user.takes(&w.value)) =>
                 {
                     w.hidden = false;
                     mine.insert(w.name.clone(), w.clone());
@@ -862,6 +862,8 @@ impl Document {
                     let taken = |n: &str| mine.contains_key(n) || seen.contains(n);
                     let name = same.clone().unwrap_or_else(|| crate::styles::Styles::unique_name(taken, &w.name));
                     op.renamed.insert(std::mem::replace(&mut w.name, name.clone()), name);
+                    // No graphic has an ink of the numbered name.
+                    w.imported = false;
                     same
                 }
             };
