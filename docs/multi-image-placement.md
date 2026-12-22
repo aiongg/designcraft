@@ -17,6 +17,8 @@ For larger selections, choose **File > Place Contact Sheet…** after loading th
 
 A single file fills the one frame you have selected, empty or with a picture. A picture it replaces is gone from the document when nothing else shows it; the frame keeps its size, fitting options, crop and swatch, and Edit shows **Undo Replace**. With nothing selected, several objects, a text frame or a locked frame selected, the picture loads the place cursor and the status line says why. A single PDF of several pages asks for its page first. Several files go to the place cursor whatever is selected, even with a PDF first. A multi-page PDF in a batch pauses the batch at its import options; once confirmed, it queues after the images loaded before it and the rest of the batch follows. Cancelling them ends the batch, and the images already loaded stay. The place cursor holds up to 1000 images, counting those already in it when a batch adds to them. Rows and columns each range from 1 to 100. A batch containing an unreadable image fails without replacing the existing queue or changing the document. An invalid grid or contact-sheet area also leaves the document and queue unchanged.
 
+With a picture selected, **Replace Image** in the Properties panel puts another file in its frame. An empty graphic frame has **Import Image** in the Contextual Task Bar, and an empty page shows **Start with Image** at its centre until it holds an object or you close it.
+
 ## Place Options
 
 **File > Place Options** keeps the choices for the next Place, between sessions. They belong to the application, not to the document.

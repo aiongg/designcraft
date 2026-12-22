@@ -1268,54 +1268,73 @@ pub(super) mod framework {
         Button::new(label.to_owned()).id(id).show_at(ui, at)
     }
 
-    /// Quick Actions for a placed image: Import File (place another file in the frame), Embed, Edit Original (the
-    /// linked file in its default application) and a reveal in the file manager. The linked-file
-    /// actions are greyed without a link, and Embed once the image is embedded.
+    /// [`action`] greyed for the reason `blocked`, which its tooltip says.
+    fn action_unless(ui: &mut Ui, at: Rect, key: &'static str, label: &str, blocked: Option<String>) -> bool {
+        let id = control_id(ui, ("action", key));
+        let button = Button::new(label.to_owned()).id(id).enabled(blocked.is_none());
+        let button = match blocked {
+            Some(why) => button.tooltip(why),
+            None => button,
+        };
+        button.show_at(ui, at).clicked()
+    }
+
+    /// Quick Actions for a placed image: Replace Image (another file in the frame, whatever File › Place Options say),
+    /// Embed or, once the document holds the image, Unembed, Edit Original (the linked file in its default application)
+    /// and a reveal in the file manager. The last two are greyed without a link.
     fn image_actions(app: &mut DesignApp, ui: &mut Ui, half: f32) {
         let lang = app.ui.language.clone();
         let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
-        let asset = app.session.active().and_then(|st| {
-            let g = st.selection.items.first().and_then(|id| st.doc.item(*id)).and_then(|it| it.graphic())?;
-            st.doc.assets.get(&g.asset).map(|a| (a.id, a.link.clone(), a.storage == designcraft_doc::Storage::Linked))
-        });
-        let link = asset.as_ref().and_then(|(_, l, _)| l.clone()).filter(|l| !l.is_empty());
+        let Some((frame, locked, asset)) = app.session.active().and_then(|st| {
+            let id = *st.selection.items.first()?;
+            let it = st.doc.item(id)?;
+            Some((id, it.locked, st.doc.assets.get(&it.graphic()?.asset)?.clone()))
+        }) else {
+            return;
+        };
+        let linked = asset.storage == designcraft_doc::Storage::Linked;
+        let has_link = asset.link.as_ref().is_some_and(|l| !l.is_empty());
+        let no_unembed = || {
+            if let Some(Err(why)) = designcraft_engine::find_command("links.unembed").map(|c| (c.enabled)(&app.session)) {
+                return Some(tr(&why));
+            }
+            let held = asset.data.embedded_bytes().is_some_and(|b| !b.is_empty());
+            (!held).then(|| tr("Nothing to unembed: this picture has no original file"))
+        };
         // Edit Original and Reveal need the system's opener: a browser won't open file:// URLs, so the web build greys
         // them out.
-        let can_open = link.is_some() && app.services.open_path.is_some();
+        let can_open = has_link && app.services.open_path.is_some();
         let h = widgets::BUTTON_H;
-        let mut clicked = [false; 4];
         let b = block(ui, h);
-        clicked[0] = action(ui, sub(b, 0.0, 0.0, half, h), "import-file", &tr("Import File")).clicked();
-        ui.add_enabled_ui(link.is_some() && asset.as_ref().is_some_and(|a| a.2), |ui| {
-            clicked[1] = action(ui, sub(b, half + 10.0, 0.0, half, h), "embed", &tr("Embed")).clicked();
-        });
+        let replace = action_unless(ui, sub(b, 0.0, 0.0, half, h), "replace-image", &tr("Replace Image"), locked.then(|| tr("The frame is locked")));
+        let at = sub(b, half + 10.0, 0.0, half, h);
+        let embed = linked && action_unless(ui, at, "embed", &tr("Embed"), None);
+        let unembed = !linked && action_unless(ui, at, "unembed", &tr("Unembed"), no_unembed());
         ui.add_space(4.0);
         let b = block(ui, h);
+        let mut open = None;
         ui.add_enabled_ui(can_open, |ui| {
-            clicked[2] = action(ui, sub(b, 0.0, 0.0, half, h), "edit-original", &tr("Edit Original")).clicked();
-            clicked[3] = action(ui, sub(b, half + 10.0, 0.0, half, h), "reveal", &tr("Reveal in File Manager")).clicked();
-        });
-        if clicked[0] {
-            // With the frame selected, the file placed replaces the image (File › Place).
-            if let Err(e) = app.pick_and_open("place") {
-                app.status(e);
+            if action(ui, sub(b, 0.0, 0.0, half, h), "edit-original", &tr("Edit Original")).clicked() {
+                open = Some("links.editOriginal");
             }
+            if action(ui, sub(b, half + 10.0, 0.0, half, h), "reveal", &tr("Reveal in File Manager")).clicked() {
+                open = Some("links.reveal");
+            }
+        });
+        if replace && let Err(e) = app.pick_into_frame(frame) {
+            app.status(e);
         }
-        if clicked[1]
-            && let Some((id, _, _)) = asset
-        {
-            let _ = app.run("links.embed", json!({"asset": id.0}));
+        if embed && let Err(e) = app.run("links.embed", json!({"asset": asset.id.0})) {
+            app.status_error("Embed", e);
         }
-        let open = if clicked[2] {
-            Some("links.editOriginal")
-        } else if clicked[3] {
-            Some("links.reveal")
-        } else {
-            None
-        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if unembed {
+            app.unembed_link(asset.id.0);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = unembed;
         if let Some(cmd) = open
-            && let Some((id, _, _)) = asset.as_ref()
-            && let Err(e) = app.run(cmd, json!({"asset": id.0}))
+            && let Err(e) = app.run(cmd, json!({"asset": asset.id.0}))
         {
             app.status(e);
         }

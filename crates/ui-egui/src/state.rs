@@ -757,6 +757,9 @@ pub struct UiState {
     /// Where the Contextual Task Bar is pinned: its top-left, in points from the canvas's top-left
     /// (`None`: it follows the selection).
     pub task_bar_pin: Option<[f32; 2]>,
+    /// The start bar on empty pages was closed, for the session.
+    #[serde(skip)]
+    pub start_bar_closed: bool,
     /// Where the Contextual Task Bar was last shown, like [`Self::task_bar_pin`].
     #[serde(skip)]
     pub task_bar_at: Option<[f32; 2]>,
@@ -939,6 +942,7 @@ impl Default for UiState {
             task_bar: true,
             task_bar_pin: None,
             task_bar_at: None,
+            start_bar_closed: false,
             about: false,
             about_tab: 0,
             pending_urls: Vec::new(),

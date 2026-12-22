@@ -457,6 +457,16 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         && r.intersects(screen)
     {
         crate::taskbar::show(app, &ui.ctx().clone(), r, screen);
+    } else if sel_rect.is_none()
+        && !preview
+        && let Some((spread, page)) = view::current_spread_page(app)
+        && matches!(spread, SpreadRef::Doc(_))
+        && crate::taskbar::page_is_empty(&doc, spread, page)
+        && let Some(bounds) = doc.spread(spread).and_then(|sp| sp.pages.get(page)).map(|p| p.bounds())
+    {
+        let corner = |x: f64, y: f64| xf.to_screen(layout.to_canvas(spread, Point::new(x, y)));
+        let page = Rect::from_two_pos(corner(bounds.x0, bounds.y0), corner(bounds.x1, bounds.y1));
+        crate::taskbar::show_start(app, &ui.ctx().clone(), page, screen);
     }
     // Cursor.
     if let Some(p) = resp.hover_pos().filter(|p| screen.contains(*p) && !elsewhere) {
