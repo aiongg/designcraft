@@ -200,7 +200,8 @@ impl<'a> PageSink<'a> {
                 let own_page = pages == Pages::Plates;
                 let screen = match ink.frequency.filter(|_| own_page) {
                     Some(lpi) => {
-                        ink.check_screen(f64::from(plates.dpi)).map_err(|why| format!("{why}. The page is separated at no more: choose a coarser screen"))?;
+                        ink.check_screen(f64::from(plates.dpi))
+                            .map_err(|why| format!("{why}. The page is separated at no more: choose a coarser screen"))?;
                         Some(Screen::new(plates.dpi, lpi, ink.angle).map_err(|e| format!("{}: {e}", ink.name))?)
                     }
                     None => None,

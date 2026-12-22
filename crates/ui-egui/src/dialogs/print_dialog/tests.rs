@@ -553,7 +553,9 @@ fn ink_settings_apply_to_plates_only() {
     let too_coarse = json!([{"ink": "Black", "frequency": "5"}, {"ink": "Cyan", "print": false}]);
     let d = draft(json!({"colorMode": "separations", "inks": too_coarse}));
     assert!(super::refusal(&d).unwrap().1.contains("Black"));
-    for fields in [json!({"colorMode": "rgb", "inks": too_coarse}), json!({"colorMode": "separations", "separationsOutput": "proof", "inks": too_coarse})] {
+    for fields in
+        [json!({"colorMode": "rgb", "inks": too_coarse}), json!({"colorMode": "separations", "separationsOutput": "proof", "inks": too_coarse})]
+    {
         let d = draft(fields.clone());
         assert!(super::refusal(&d).is_none(), "{fields}");
         assert_eq!(to_store(&d, &print_params(&d))["inks"], json!([{"ink": "Cyan", "print": false}]), "what can be stored stays: {fields}");
@@ -572,8 +574,9 @@ fn the_ink_list_works_by_keyboard() {
     let d = super::draft(&mut app, json!({"colorMode": "separations", "section": "output"}));
     app.ui.dialog = Some(d);
     let mut h = kit::harness(app);
-    let focused =
-        |h: &egui_kittest::Harness<'_, DesignApp>, name: &str| h.query_by(|node| node.is_focused() && node.label().as_deref() == Some(name)).is_some();
+    let focused = |h: &egui_kittest::Harness<'_, DesignApp>, name: &str| {
+        h.query_by(|node| node.is_focused() && node.label().as_deref() == Some(name)).is_some()
+    };
     let press = |h: &mut egui_kittest::Harness<'_, DesignApp>, key: Key| {
         kit::key(h, key, Modifiers::NONE);
         kit::steps(h, 2);

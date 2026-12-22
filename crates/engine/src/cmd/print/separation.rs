@@ -159,9 +159,12 @@ impl InkChoice {
         };
         let angle = match object.get("angle") {
             None | Some(Value::Null) => None,
-            Some(v) => {
-                Some(v.as_f64().filter(|a| a.is_finite()).map(turn).ok_or_else(|| bad(id, format!("`inks.angle` of {ink} is a number of degrees, not {v}")))?)
-            }
+            Some(v) => Some(
+                v.as_f64()
+                    .filter(|a| a.is_finite())
+                    .map(turn)
+                    .ok_or_else(|| bad(id, format!("`inks.angle` of {ink} is a number of degrees, not {v}")))?,
+            ),
         };
         Ok(Self { ink, print, frequency, angle })
     }
