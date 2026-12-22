@@ -207,7 +207,7 @@ fn pick_screening(entries: &mut Vec<Entry>, list: &[Ink], picked: &str) -> Optio
 
 /// Makes the draft consistent before its rows are made, and reads the inks where the list shows. Returns
 /// what to say through the polite live region.
-pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
+pub(super) fn settle(app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog) -> Option<String> {
     let separations = mode(d) == "separations";
     let document_all = app.session.active()?.doc.inks.all_to_process;
     // The document's setting shows until the job has one of its own.
@@ -225,7 +225,7 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
     if !separations {
         return None;
     }
-    let said = preparation::settle(app, d);
+    let said = preparation::settle(app, ctx, d);
     let listed = app.session.execute("file.printInks", &json!({"allSpotsToProcess": d.b("allSpotsToProcess")})).ok()?;
     let before = d.fields.contains_key(LIST).then(|| list(d));
     d.fields.insert(LIST.into(), listed["inks"].clone());

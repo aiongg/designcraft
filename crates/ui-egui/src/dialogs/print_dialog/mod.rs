@@ -20,6 +20,7 @@ pub(crate) mod host;
 mod marks_bleed;
 mod output;
 mod parts;
+pub(crate) mod placed_files;
 mod preview;
 mod separations;
 mod settings;

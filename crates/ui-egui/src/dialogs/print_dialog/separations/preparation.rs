@@ -9,6 +9,7 @@ use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use craft_ui_widgets::contract::{Bind, Entry as Choice, Props as _, Show as _, Sizing, TooltipSpec};
 use craft_ui_widgets::display::Text;
 use craft_ui_widgets::pickers::Select;
+use designcraft_engine::cmd::PlacedFiles;
 use designcraft_engine::screens::{LOW_RESOLUTION, LOW_RESOLUTION_RULINGS, RULINGS, is_fine};
 use serde_json::{Value, json};
 
@@ -19,11 +20,17 @@ use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::i18n::tr;
 
-/// The notes of the last check.
+/// The notes to show.
 const NOTES: &str = "_jobNotes";
+/// Those of the last check, which read no file.
+const OWN_NOTES: &str = "_jobOwnNotes";
+/// Which placed files the others are about, and whether they are still being read.
+const PLACED: &str = "_jobPlaced";
+const READING: &str = "_jobReading";
 /// What they are about: the document's state and the job's settings the check takes.
 const CHECKED: &str = "_jobChecked";
-/// What an action has to say through the polite live region: a text, or `true` for the check's result.
+/// What an action has to say: a text or, as `true`, the check's result for the polite live region, or an
+/// object with the `status` to show and say.
 const SAY: &str = "_jobSay";
 
 const CHECK: &str = "checkJob";
@@ -35,27 +42,59 @@ const ROUND: &str = "round";
 /// The words of `dotShape`.
 const SHAPES: [(&str, &str); 5] = [(ROUND, "Round"), ("ellipse", "Ellipse"), ("line", "Line"), ("square", "Square"), ("diamond", "Diamond")];
 
-/// Checks the job again if it changed since the last time. Returns what an action has to say.
-pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
+/// Checks the job again if it changed since the last time. The notes that need no file are there at
+/// once, those about placed graphics when their files have been read. Returns what an action has to say.
+pub(super) fn settle(app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog) -> Option<String> {
     let st = app.session.active()?;
+    let document = json!([st.uid, st.identity_epoch]);
     let params = json!({
         "flatten": print_choice(d, "flatten", json!(false)),
         "standard": print_choice(d, "standard", json!("none")),
         "allSpotsToProcess": d.b("allSpotsToProcess"),
+        "placed": false,
     });
-    let now = json!([st.uid, st.identity_epoch, st.revision, params]);
+    let now = json!([document, st.revision, params]);
     if d.fields.get(CHECKED) != Some(&now) {
         let notes = match app.session.execute("prepress.separationCheck", &params) {
             Ok(checked) => checked["notes"].clone(),
             Err(why) => json!([{"severity": "warning", "message": why.to_string()}]),
         };
-        d.fields.insert(NOTES.into(), notes);
+        if let Ok(files) = PlacedFiles::of(&app.session) {
+            let key = json!([document, files.key()]);
+            // Asked anew when the dialog opens and by Check Job.
+            app.placed_files.ask(ctx, key.clone(), files, !d.fields.contains_key(CHECKED));
+            d.fields.insert(PLACED.into(), key);
+        }
+        d.fields.insert(OWN_NOTES.into(), notes);
         d.fields.insert(CHECKED.into(), now);
     }
+    join_notes(app, d);
     match d.fields.remove(SAY)? {
         Value::String(said) => Some(said),
+        // Seen in the dialog's status line and said through the live region, once.
+        Value::Object(told) => {
+            d.fields.insert("status".into(), told.get("status").cloned().unwrap_or_default());
+            d.announce_status = true;
+            None
+        }
         _ => Some(tr(&app.ui.language, "Job check updated: {warnings}").replace("{warnings}", &warnings(&app.ui.language, d))),
     }
+}
+
+/// Puts the notes about the placed files, once they are read, with the others: warnings first.
+fn join_notes(app: &mut DesignApp, d: &mut Dialog) {
+    let placed = d.fields.get(PLACED).map(|key| app.placed_files.notes(key).map(<[Value]>::to_vec));
+    let was_reading = d.b(READING);
+    let reading = matches!(placed, Some(None));
+    d.fields.insert(READING.into(), json!(reading));
+    let mut all = d.fields.get(OWN_NOTES).and_then(Value::as_array).cloned().unwrap_or_default();
+    let placed = placed.flatten().unwrap_or_default();
+    if was_reading && !reading && !placed.is_empty() && !d.fields.contains_key(SAY) {
+        d.fields.insert(SAY.into(), json!(true));
+    }
+    all.extend(placed);
+    all.sort_by_key(|note| note["severity"] != "warning");
+    d.fields.insert(NOTES.into(), Value::Array(all));
 }
 
 fn notes(d: &Dialog) -> &[Value] {
@@ -93,6 +132,9 @@ pub(super) fn job_check(lang: &str, d: &Dialog) -> Vec<Param> {
             None => line,
         });
     }
+    if d.b(READING) {
+        rows.push(Param::content_line("jobReading", tr(lang, "Reading the placed graphics…").to_owned()));
+    }
     rows
 }
 
@@ -103,7 +145,7 @@ fn note_line(lang: &str, note: &Value) -> String {
     let text = |item: &Value, key: &str| crate::rtl::isolate(item[key].as_str().unwrap_or_default());
     let names: Vec<String> = match note["kind"].as_str().unwrap_or_default() {
         "rgbColor" => items.iter().map(|item| text(item, "swatch")).collect(),
-        "rgbImage" | "labImage" | "grayImage" | "unknownImageMode" => {
+        "rgbImage" | "unreadableGraphic" | "labImage" | "grayImage" | "unknownImageMode" => {
             let place = tr(lang, "{name}, page {page}");
             items.iter().map(|item| place.replace("{page}", &item["page"].to_string()).replace("{name}", &text(item, "name"))).collect()
         }
@@ -118,8 +160,9 @@ fn note_line(lang: &str, note: &Value) -> String {
     if names.is_empty() {
         return format!("{severity} {message}");
     }
-    // A note lists its first ten.
-    let more = if names.len() >= 10 && note["count"].as_u64().is_some_and(|n| n > names.len() as u64) { "; …" } else { "" };
+    // A note lists its first ten: of pairs, where it counts them apart from the inks.
+    let count = note["pairs"].as_u64().or_else(|| note["count"].as_u64());
+    let more = if names.len() >= 10 && count.is_some_and(|n| n > names.len() as u64) { "; …" } else { "" };
     format!("{severity} {message} ({}{more})", names.join("; "))
 }
 
@@ -222,7 +265,16 @@ pub(super) fn action(app: &mut DesignApp, d: &mut Dialog, id: &str) {
         }
         CONVERT => {
             let Some((_, scope)) = convertible(notes(d)) else { return };
-            app.run("prepress.convertRgbToCmyk", json!({"scope": scope})).map_or_else(Value::String, |_| Value::Bool(true))
+            match app.run("prepress.convertRgbToCmyk", json!({"scope": scope, "images": false})) {
+                Ok(done) => match done["warnings"].as_array() {
+                    Some(told) => {
+                        let told: Vec<&str> = told.iter().filter_map(Value::as_str).collect();
+                        json!({"status": told.join("; ")})
+                    }
+                    None => Value::Bool(true),
+                },
+                Err(refused) => json!({"status": refused}),
+            }
         }
         _ => {
             let Some(lpi) = id.strip_prefix(RULING).filter(|lpi| number(lpi).is_some()) else { return };
@@ -296,5 +348,48 @@ mod tests {
         assert!(!kit::shows(&h, "Convert RGB to CMYK (1)"), "nothing is left to convert");
         assert_eq!(kit::undo_steps(&h), steps + 1);
         assert_eq!(kit::draft(&h).id, "print");
+    }
+
+    /// The notes about placed files come from a read in the background, one for each state of them.
+    #[test]
+    fn placed_files_are_read_once_and_join_the_other_notes() {
+        let mut h = output();
+        let reading = |h: &egui_kittest::Harness<'_, crate::DesignApp>| kit::draft(h).b(super::READING);
+        assert!(!reading(&h), "nothing is placed");
+        let svg = designcraft_engine::cmd::base64_encode(br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>"#);
+        h.state_mut().session.execute("file.place", &json!({"base64": svg, "name": "logo.svg", "x": 72, "y": 72, "width": 90})).unwrap();
+        let noted = |h: &egui_kittest::Harness<'_, crate::DesignApp>| super::notes(kit::draft(h)).iter().any(|n| n["kind"] == "unknownImageMode");
+        for _ in 0..500 {
+            kit::steps(&mut h, 1);
+            if noted(&h) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(noted(&h) && !reading(&h));
+        // An edit that leaves the files alone keeps what was found.
+        h.state_mut().session.execute("swatch.create", &json!({"name": "Spare", "color": {"c": 0, "m": 0, "y": 0, "k": 10}})).unwrap();
+        kit::steps(&mut h, 1);
+        assert!(noted(&h) && !reading(&h));
+    }
+
+    /// Screening's choice that sets nothing says whose screens apply.
+    #[test]
+    fn the_cleared_screens_are_the_documents() {
+        let mut app = kit::app(1, false);
+        app.run("ink.options", json!({"ink": "Black", "frequency": 60})).unwrap();
+        crate::dialogs::open_print(&mut app);
+        for (key, value) in [("section", "output"), ("colorMode", "separations")] {
+            app.ui.dialog.as_mut().unwrap().fields.insert(key.into(), json!(value));
+        }
+        let mut h = kit::harness(app);
+        kit::steps(&mut h, 2);
+        assert!(kit::picker_shows(&h, "Screening", "As in Ink Manager"));
+        kit::pick_named_like(&mut h, "Screening", 0, "85 lpi / 1200 dpi");
+        kit::steps(&mut h, 2);
+        kit::pick_named_like(&mut h, "Screening", 0, "As in Ink Manager");
+        kit::steps(&mut h, 2);
+        assert!(kit::picker_shows(&h, "Screening", "As in Ink Manager"));
+        assert!(print_params(kit::draft(&h)).get("inks").is_none());
     }
 }

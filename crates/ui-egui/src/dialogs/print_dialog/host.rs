@@ -63,7 +63,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     settle(&mut d, ctx);
-    if let Some(said) = separations::settle(app, &mut d) {
+    if let Some(said) = separations::settle(app, ctx, &mut d) {
         announce(ctx, said, Politeness::Polite);
     }
     let status = tr(&d.s("status"));
