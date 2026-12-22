@@ -15,6 +15,7 @@ use super::{Dialog, link_forms, page_numbering_param};
 use crate::DesignApp;
 
 mod advanced;
+pub(super) mod booklet;
 mod color;
 mod destination;
 #[cfg(test)]
@@ -35,7 +36,7 @@ mod output;
 mod parts;
 mod pass_through;
 mod pdf_preset;
-mod preview;
+pub(super) mod preview;
 mod printer_info;
 mod scope;
 mod separations;
@@ -46,7 +47,7 @@ mod setup_tests;
 mod summary;
 #[cfg(test)]
 mod tests;
-mod textures;
+pub(super) mod textures;
 mod unused;
 
 #[cfg(windows)]
@@ -66,7 +67,7 @@ const DOCUMENT: &str = "doc";
 
 /// Whether the printer was picked for this job; otherwise it is the one used last, or none yet, and gives way to the
 /// system's default when the spooler doesn't list it.
-const PRINTER_CHOSEN: &str = "printerChosen";
+pub(super) const PRINTER_CHOSEN: &str = "printerChosen";
 
 /// The draft's own notes, which only this module writes.
 const BOOKKEEPING: [&str; 5] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::KEPT, scope::FIELD];
@@ -459,7 +460,7 @@ fn refuse(app: &mut DesignApp, mut d: Dialog, spec: Option<&SectionSpec>, why: S
 }
 
 /// The refusal `why` of a command without the words that name the command.
-fn plain(why: &str) -> &str {
+pub(super) fn plain(why: &str) -> &str {
     why.strip_prefix("invalid parameters for `").and_then(|rest| rest.split_once("`: ")).map_or(why, |(_, message)| message)
 }
 

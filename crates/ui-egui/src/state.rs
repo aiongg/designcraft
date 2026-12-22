@@ -541,6 +541,8 @@ pub struct UiState {
     pub print_destination: String,
     /// The section of the Print dialog shown last, by its id; empty for the first.
     pub print_section: String,
+    /// What Print Booklet was last set to, by its fields' names; measures in points.
+    pub print_booklet: serde_json::Value,
     /// The Pages panel's parents part as its divider was last dragged, and the height the two
     /// parts shared then (None: a few rows).
     pub pages_parents_height: Option<[f32; 2]>,
@@ -885,6 +887,7 @@ impl Default for UiState {
             print_printer: String::new(),
             print_destination: String::new(),
             print_section: String::new(),
+            print_booklet: serde_json::Value::Null,
             pages_parents_height: None,
             pages_selected_parent: None,
             pages_selection: None,

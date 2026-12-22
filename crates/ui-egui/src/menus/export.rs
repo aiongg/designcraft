@@ -226,21 +226,9 @@ pub(crate) fn export_epub(app: &mut DesignApp, p: &Value) -> Result<Value, Strin
     export_bytes(app, &q, "epub", "file.exportEpub")
 }
 
-/// Print Booklet's OK: `file.printBooklet` with the dialog's options, to a file the user picks. A
-/// failure after the save dialog reopens `dialog` with the reason, so its options aren't lost.
-pub(crate) fn print_booklet(app: &mut DesignApp, p: &Value, dialog: crate::dialogs::Dialog) -> Result<Value, String> {
-    if p.get("path").and_then(Value::as_str).is_some() {
-        return export_bytes(app, p, "pdf", "file.printBooklet");
-    }
-    let name = format!("{}.pdf", app.session.active().ok_or("no document")?.doc.title);
-    ask_then_export(app, &name, p.clone(), move |app, q| {
-        export_bytes(app, q, "pdf", "file.printBooklet").inspect_err(|e| {
-            let mut d = dialog;
-            d.fields.insert("status".into(), json!(e));
-            d.announce_status = true;
-            app.ui.dialog = Some(d);
-        })
-    })
+/// Print Booklet › Export…: writes the booklet `p` to its `path`.
+pub(crate) fn export_booklet(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
+    export_bytes(app, p, "pdf", "file.printBooklet")
 }
 
 pub(super) fn export_bytes(app: &mut DesignApp, p: &Value, ext: &str, cmd: &str) -> Result<Value, String> {
@@ -269,7 +257,11 @@ pub(super) fn export_bytes(app: &mut DesignApp, p: &Value, ext: &str, cmd: &str)
     // `warnings` is always a list, empty when nothing was reported: the engine's export
     // contract pins `"warnings": []` for the page reports, and a format that has no report
     // of its own (text, XML) would otherwise answer `null` — the same thing said two ways.
-    let out = json!({"path": path, "bytes": bytes.len(), "warnings": r["warnings"].as_array().cloned().unwrap_or_default()});
+    let mut out = json!({"path": path, "bytes": bytes.len(), "warnings": r["warnings"].as_array().cloned().unwrap_or_default()});
+    // A booklet's printer spreads.
+    if !r["sheets"].is_null() {
+        out["sheets"] = r["sheets"].clone();
+    }
     show_export_warnings(app, &path, &out);
     Ok(out)
 }

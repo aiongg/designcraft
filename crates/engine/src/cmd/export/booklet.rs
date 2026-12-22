@@ -76,8 +76,7 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
     if let Some(m) = params.as_object_mut() {
         let mut dropped = Vec::new();
         m.retain(|k, v| {
-            let converts = k == "colorMode" && !matches!(v.as_str(), Some("unchanged" | "gray"));
-            let used = given(p, k) || SHEET_KEYS.contains(&k.as_str()) || (print && JOB_KEYS.contains(&k.as_str()) && !converts);
+            let used = given(p, k) || (uses_setting(k, v) && (print || !is_booklet_job_setting(k)));
             if !used && !v.is_null() {
                 dropped.push(format!("`{k}`"));
             }
@@ -207,11 +206,21 @@ pub fn booklet_range_refusal(doc: &Document, pages: &str, numbering: PageNumberi
     ranges(doc, &[pages], numbering).err()
 }
 
-/// Whether a booklet takes the `file.print` setting `key` of a document or a preset, and whether only a printed one does.
-pub fn booklet_print_setting(key: &str) -> Option<bool> {
-    let stored = keys(OutputKind::Print).contains(&key) || key == "driverOptions";
-    let job = JOB_KEYS.contains(&key);
-    (stored && (job || SHEET_KEYS.contains(&key))).then_some(job)
+/// Whether a booklet uses the `file.print` setting `key: value` of a document or a preset: its colours print as they are or in
+/// gray.
+fn uses_setting(key: &str, value: &Value) -> bool {
+    let converts = key == "colorMode" && !matches!(value.as_str(), Some("unchanged" | "gray"));
+    SHEET_KEYS.contains(&key) || (JOB_KEYS.contains(&key) && !converts)
+}
+
+/// The members of a document's or a preset's print `settings` that a booklet uses.
+pub fn booklet_settings(settings: &serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
+    settings.iter().filter(|(key, value)| uses_setting(key, value)).map(|(key, value)| (key.clone(), value.clone())).collect()
+}
+
+/// Whether the setting `key` is about the print job, so a booklet takes it only with `print: true`.
+pub fn is_booklet_job_setting(key: &str) -> bool {
+    JOB_KEYS.contains(&key)
 }
 
 /// `margins`: `{top, bottom, left, right}`, a side left out being 0, or the four in that order.

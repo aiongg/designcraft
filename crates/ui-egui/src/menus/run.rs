@@ -31,10 +31,39 @@ pub(crate) fn with_save_extension(path: &str, ext: &str) -> String {
 /// options fill). The two ways out can't be combined, and an option the route doesn't carry is
 /// refused, not dropped.
 fn print_booklet_route(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    const DIALOG: [&str; 5] = ["path", "type", "spaceBetween", "paper", "orientation"];
-    const PRINT: [&str; 9] = ["print", "printer", "copies", "collate", "duplex", "colorMode", "grayscale", "driverOptions", "dryRun"];
+    const OPTIONS: [&str; 28] = [
+        "path",
+        "type",
+        "pages",
+        "pageNumbering",
+        "binding",
+        "signatureSize",
+        "spaceBetween",
+        "bleedBetween",
+        "creep",
+        "autoMargins",
+        "margins",
+        "printBlankSpreads",
+        "printBlankPages",
+        "paper",
+        "orientation",
+        "scaleToFit",
+        "marks",
+        "bleed",
+        "output",
+        "sequence",
+        "reverseOrder",
+        "layers",
+        "nonPrinting",
+        "guides",
+        "preset",
+        "useDocumentSettings",
+        "title",
+        "created",
+    ];
+    const PRINT: [&str; 10] = ["print", "printer", "copies", "collate", "duplex", "colorMode", "grayscale", "media", "driverOptions", "dryRun"];
     let keys: Vec<&str> = p.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
-    if let Some(k) = keys.iter().find(|k| !DIALOG.contains(k) && !PRINT.contains(k)) {
+    if let Some(k) = keys.iter().find(|k| !OPTIONS.contains(k) && !PRINT.contains(k)) {
         return Err(format!("app.printBooklet: unknown option `{k}`"));
     }
     let has_path = match p.get("path") {
@@ -56,7 +85,7 @@ fn print_booklet_route(app: &mut DesignApp, p: &Value) -> Result<Value, String> 
     if let Some(k) = keys.iter().find(|k| PRINT.contains(k) && **k != "print") {
         return Err(format!("app.printBooklet: `{k}` is for printing: add `print: true`"));
     }
-    if has_path { export_bytes(app, p, "pdf", "file.printBooklet") } else { crate::dialogs::open_print_booklet(app, p).map(|()| Value::Null) }
+    if has_path { export_bytes(app, p, "pdf", "file.printBooklet") } else { crate::dialogs::print_booklet::open(app, p).map(|()| Value::Null) }
 }
 
 fn toggle_tabs_panel(app: &mut DesignApp) {

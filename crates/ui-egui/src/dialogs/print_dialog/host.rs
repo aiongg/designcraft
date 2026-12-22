@@ -328,12 +328,12 @@ fn settle(lang: &str, d: &mut Dialog, ctx: &egui::Context, spooler: &Spooler) {
 }
 
 /// `why`, a refusal or a failure, as the dialog shows it; empty without one.
-fn shown_error(lang: &str, why: &str) -> String {
+pub(in crate::dialogs) fn shown_error(lang: &str, why: &str) -> String {
     if why.is_empty() { String::new() } else { format!("{} {}", crate::i18n::tr(lang, "Error:"), crate::i18n::tr(lang, why)) }
 }
 
 /// What the dialog says when the printers could not be read, an i18n key.
-const PRINTERS_FAILED: &str = "The printers could not be read. Refresh asks again.";
+pub(in crate::dialogs) const PRINTERS_FAILED: &str = "The printers could not be read. Refresh asks again.";
 
 /// Whether the spooler has answered that there are no printers.
 pub(super) fn no_printers(d: &Dialog) -> bool {
@@ -358,7 +358,7 @@ fn printers(d: &Dialog, lang: &str) -> Vec<Printer> {
 /// Takes the spooler's answer about the printers: the list, or none when it could not say, which leaves the draft's printers
 /// as they are. A printer picked for the job stays when the list lacks it, unless Refresh asked: then it gives way to the
 /// default one, and the dialog says so.
-pub(super) fn printers_arrived(lang: &str, d: &mut Dialog, found: Option<Printers>, refreshed: bool) {
+pub(in crate::dialogs) fn printers_arrived(lang: &str, d: &mut Dialog, found: Option<Printers>, refreshed: bool) {
     let Some(found) = found else { return };
     d.fields.insert("defaultPrinter".into(), json!(found.default));
     d.fields.insert("printers".into(), json!(found.names));
@@ -379,7 +379,7 @@ pub(super) fn printers_arrived(lang: &str, d: &mut Dialog, found: Option<Printer
 /// Makes the row show the value that prints. A number stands as text in a row of text or choices, and a value a menu or a
 /// radio group doesn't list gets an entry of its own; text that is a number counts as one in a row of numbers, also in the
 /// draft, where the command wants a number. An empty value is the row's default, as the job takes it.
-fn show_value(row: &mut Param, d: &mut Dialog, fields: &mut DialogFields) {
+pub(in crate::dialogs) fn show_value(row: &mut Param, d: &mut Dialog, fields: &mut DialogFields) {
     let Some(value) = fields.get(&row.key).cloned() else { return };
     let key = row.key.as_str();
     match &mut row.kind {
@@ -428,7 +428,7 @@ fn notice_row(key: &str, text: String) -> Param {
 }
 
 /// The draft's settings as the rows hold them.
-fn fields_of(d: &Dialog) -> DialogFields {
+pub(super) fn fields_of(d: &Dialog) -> DialogFields {
     let mut fields = DialogFields::default();
     for (key, value) in advanced::chosen(d) {
         fields.set(key, value);
@@ -443,7 +443,7 @@ fn fields_of(d: &Dialog) -> DialogFields {
     fields
 }
 
-fn field_value(value: &Value) -> FieldValue {
+pub(in crate::dialogs) fn field_value(value: &Value) -> FieldValue {
     match value {
         Value::Bool(on) => FieldValue::Bool(*on),
         Value::Number(n) => n.as_i64().map_or_else(|| FieldValue::Number(n.as_f64().unwrap_or_default()), FieldValue::Int),
@@ -454,7 +454,7 @@ fn field_value(value: &Value) -> FieldValue {
 
 /// Puts the rows' edits of this pass, from `before` to `now`, into the draft. Returns whether there
 /// were any.
-fn write_back(d: &mut Dialog, before: &DialogFields, now: &DialogFields) -> bool {
+pub(super) fn write_back(d: &mut Dialog, before: &DialogFields, now: &DialogFields) -> bool {
     let mut edited = false;
     for (key, value) in now.iter().filter(|(key, value)| before.get(key) != Some(*value)) {
         let value = serde_json::to_value(value).unwrap_or_default();

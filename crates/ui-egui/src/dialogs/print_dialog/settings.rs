@@ -46,9 +46,10 @@ fn controls(params: &Value, key: &str) -> Value {
 /// Fills the draft `d` from the document's stored print settings. The control of a member this build
 /// can't use keeps its default, and the dialog names every one of them.
 pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
-    let stored = app.session.execute(COMMAND, &json!({"kind": OutputKind::Print.id()})).unwrap_or_default();
-    let Some(stored) = stored["settings"].as_object() else { return };
-    let (usable, refused) = usable(&app.session, stored);
+    let (usable, refused) = stored(app);
+    if usable.is_empty() && refused.is_empty() {
+        return;
+    }
     print_seed(d, &Value::Object(usable));
     if refused.is_empty() {
         return;
@@ -59,6 +60,12 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     let whys: Vec<&str> = refused.iter().map(|(_, why)| why.as_str()).collect();
     let said = "Some saved print settings could not be used here. They stay saved with the document until you change them: {message}";
     super::say(d, crate::i18n::tr(&app.ui.language, said).replace("{message}", &whys.join("; ")));
+}
+
+/// The document's stored print settings this build can use, and the others with why each was refused.
+pub(super) fn stored(app: &mut DesignApp) -> (Map<String, Value>, Vec<(String, String)>) {
+    let stored = app.session.execute(COMMAND, &json!({"kind": OutputKind::Print.id()})).unwrap_or_default();
+    stored["settings"].as_object().map(|stored| usable(&app.session, stored)).unwrap_or_default()
 }
 
 /// The stored settings `key` is judged with: those that say whether it applies.
