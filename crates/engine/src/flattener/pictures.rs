@@ -11,7 +11,7 @@ use designcraft_images::Alpha;
 use designcraft_pdf::PdfOptions;
 
 use super::prints;
-use super::report::{drawn, holds_artwork, may_be_transparent, translucent_gradient};
+use super::report::{any, drawn, holds_artwork, may_be_transparent, translucent, translucent_gradient};
 use crate::Result;
 
 /// The largest picture, in pixels, the RGB flattener renders; a larger area is at a lower
@@ -123,14 +123,30 @@ enum Look {
 }
 
 /// Which objects draw something transparent by their own settings or in the artwork placed in them.
-struct TransparentArt<'a> {
+pub(super) struct TransparentArt<'a> {
     doc: &'a Document,
     assets: RefCell<HashMap<AssetId, Look>>,
 }
 
 impl<'a> TransparentArt<'a> {
-    fn new(doc: &'a Document) -> Self {
+    pub(super) fn new(doc: &'a Document) -> Self {
         Self { doc, assets: RefCell::default() }
+    }
+
+    /// Whether the flattener may cut `it` for what is in it, and not only for what is above it: for
+    /// a transparency setting, artwork that isn't known to be opaque, objects or tables in its text,
+    /// a gradient with a translucent stop, or Isolate Blending, as it cuts such a group when anything
+    /// in it overprints. False only for an object it doesn't.
+    pub(super) fn may_be_cut(&self, it: &Item) -> bool {
+        let gradient = translucent_gradient(self.doc);
+        let paints = |name: &str| self.doc.swatches.iter().any(|s| s.name == name && translucent(&s.value));
+        it.involves_transparency()
+            || any(it, &|x| {
+                x.isolate
+                    || x.graphic().is_some_and(|g| self.graphic(g) != Look::Opaque)
+                    || x.text_frame().is_some_and(|t| gradient || self.doc.story(t.story).is_some_and(holds_artwork))
+                    || (gradient && (paints(&x.fill.swatch) || paints(&x.stroke.swatch)))
+            })
     }
 
     fn in_item(&self, it: &Item, depth: usize) -> bool {
