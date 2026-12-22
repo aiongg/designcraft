@@ -102,6 +102,21 @@ fn mentions(result: &Value, text: &str) -> bool {
     result["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(text))
 }
 
+/// Color bars print on the plates of their own inks and make a plate of an otherwise empty page; registration marks print on
+/// every process plate.
+#[test]
+fn marks_print_on_their_plates() {
+    let job = |marks: Value| json!({"colorMode": "separations", "plateResolution": 150, "marks": marks});
+    let mut s = session(1);
+    assert!(refusal(&mut s, job(json!(false))).contains("no page has ink"));
+    let (_, bars) = printed(&mut s, job(json!({"colorBars": true})));
+    assert_eq!(plates(&bars, 0), ["Cyan", "Magenta", "Yellow", "Black"]);
+    let (_, targets) = printed(&mut s, job(json!({"registration": true})));
+    for ink in ["Cyan", "Magenta", "Yellow", "Black"] {
+        assert!(plates(&targets, 0).contains(&ink), "{ink}: {targets}");
+    }
+}
+
 /// S01 to S04.
 #[test]
 fn each_ink_prints_on_a_grey_page_of_its_own_unless_the_job_or_the_document_leaves_it_out() {

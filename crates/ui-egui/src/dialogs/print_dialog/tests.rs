@@ -694,6 +694,103 @@ fn a_job_has_a_bleed_and_slug_of_its_own() {
     assert_eq!((settings.bleed, settings.slug), ([9.0, 9.0, 12.0, 5.0], [28.0; 4]));
 }
 
+/// Selects what the `nth` field named like `part` holds and types `text` over it one key at a time.
+fn type_by_key(h: &mut egui_kittest::Harness<'_, DesignApp>, part: &str, nth: usize, text: &str) {
+    {
+        let mut fields = h.query_all_by_label_contains(part).filter(|node| kit::FIELD.contains(&node.accesskit_node().role()));
+        fields.nth(nth).unwrap_or_else(|| panic!("no field named like {part:?}")).scroll_to_me();
+    }
+    kit::steps(h, 2);
+    kit::click_named_like(h, kit::FIELD, part, nth);
+    kit::key(h, egui::Key::A, egui::Modifiers::COMMAND);
+    for key in text.chars() {
+        kit::event(h, egui::Event::Text(key.to_string()));
+        kit::steps(h, 2);
+    }
+}
+
+/// Linked sides stay linked through text that is no measure yet, for the bleed and the slug, in Print and in Export PDF. Sides
+/// set apart from outside come apart, and stay so through such text.
+#[test]
+fn linked_sides_stay_together_while_typing() {
+    let params = |h: &egui_kittest::Harness<'_, DesignApp>| {
+        let mut p = json!({});
+        crate::dialogs::marks_bleed::params(kit::draft(h), &mut p);
+        p
+    };
+    for print in [true, false] {
+        let mut h = marks_section(true);
+        if !print {
+            crate::dialogs::cancel(h.state_mut());
+            crate::dialogs::open_pdf_export(h.state_mut());
+        }
+        let d = h.state_mut().ui.dialog.as_mut().unwrap();
+        d.fields.insert("bleed".into(), json!(false));
+        d.fields.insert("slug".into(), json!(true));
+        kit::steps(&mut h, 3);
+        for (nth, group) in [(0, "bleed"), (1, "slug")] {
+            type_by_key(&mut h, "Top", nth, "5 mm");
+            let sides: Vec<f64> = params(&h)[group].as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect();
+            assert!(sides.len() == 4 && sides.iter().all(|side| (side - 14.173).abs() < 0.001), "{group}, print {print}: {sides:?}");
+        }
+        h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("bleedBottom".into(), json!("2 mm"));
+        kit::steps(&mut h, 3);
+        type_by_key(&mut h, "Top", 0, "7 mm");
+        let sides: Vec<i64> = params(&h)["bleed"].as_array().unwrap().iter().map(|n| (n.as_f64().unwrap() / 72.0 * 25.4).round() as i64).collect();
+        assert_eq!(sides, [7, 2, 5, 5], "print {print}");
+    }
+}
+
+/// Include Slug Area ticked on the document's own amounts is the document's slug, however the unit rounds them; an own amount
+/// leaves the other sides exactly the document's.
+#[test]
+fn the_documents_slug_is_known_in_every_unit() {
+    let slug = [28.0, 8.504, 14.173_228, 100.0 / 7.0];
+    let mut doc = (*kit::app(1, false).session.active().unwrap().doc).clone();
+    doc.settings.slug = slug;
+    for unit in designcraft_geom::Unit::ALL {
+        let mut d = crate::dialogs::Dialog::new("print", json!({"slug": true}));
+        d.unit = unit;
+        crate::dialogs::marks_bleed::open(&mut d, Some(&doc));
+        // The rows put what they show into the draft.
+        for (side, points) in ["Top", "Bottom", "Inside", "Outside"].iter().zip(slug) {
+            d.fields.insert(format!("slug{side}"), json!(designcraft_geom::format_measure(points, unit)));
+        }
+        assert_eq!(print_params(&d)["slug"], true, "{unit:?}");
+        d.fields.insert("slugTop".into(), json!("90 pt"));
+        let own: Vec<f64> = print_params(&d)["slug"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect();
+        assert_eq!(own[1..], slug[1..], "{unit:?}");
+        assert!((own[0] - 90.0).abs() < 1e-6, "{unit:?}: {own:?}");
+    }
+}
+
+/// Without a mark, a weight or offset the command doesn't take can't be seen or changed, so it doesn't stand in the way of the
+/// job; with one, the dialog says which it is. An export remembered from before the limits is such a case.
+#[test]
+fn marks_that_are_off_have_no_say() {
+    let mut app = kit::app(1, false);
+    (app.ui.pdf_export.marks_offset, app.ui.pdf_export.marks_weight) = ("800 pt".into(), "8 pt".into());
+    crate::dialogs::open_pdf_export(&mut app);
+    for (id, key, value) in [("pdfExport", "", Value::Null), ("print", "marksOffset", json!("800 pt")), ("print", "marksWeight", json!("8 pt"))] {
+        if id == "print" {
+            crate::dialogs::open_print(&mut app);
+            app.ui.dialog.as_mut().unwrap().fields.insert(key.into(), value);
+        }
+        let mut d = app.ui.dialog.take().unwrap();
+        let params = |d: &crate::dialogs::Dialog| {
+            let mut p = json!({});
+            crate::dialogs::marks_bleed::params(d, &mut p);
+            p
+        };
+        assert_eq!(crate::dialogs::marks_bleed::check(&d), None, "{id} {key}");
+        app.session.execute("file.exportPdf", &params(&d)).unwrap();
+        d.fields.insert("marksCrop".into(), json!(true));
+        let why = crate::dialogs::marks_bleed::check(&d).expect("a mark needs a weight and offset that can print");
+        assert!(why.contains("weight") || why.contains("offset"), "{why}");
+        assert!(app.session.execute("file.exportPdf", &params(&d)).is_err());
+    }
+}
+
 /// Amounts out of range keep the dialog open on the section, with the limit in the document's unit; the limit itself is
 /// taken, however the unit rounds it.
 #[test]

@@ -5,7 +5,8 @@ use craft_pdf::syntax::{Pdf, object::Rect as PdfRect, page::Page};
 use designcraft_compose::Cache;
 use designcraft_doc::{Document, build::NewDocument};
 use designcraft_pdf::{
-    BookletOptions, ColorConversion, MarkStyle, Marks, OutputSettings, PdfOptions, Slug, export_booklet, export_pdf_with_report, print_margins,
+    BookletOptions, ColorConversion, MarkStyle, Marks, OutputSettings, PdfOptions, Slug, Standard, check_pdfx1a, check_pdfx4, export_booklet,
+    export_pdf_with_report, print_margins,
 };
 use hayro_interpret::font::Glyph;
 use hayro_interpret::{
@@ -26,6 +27,7 @@ struct Drawn {
     circles: Vec<Rect>,
     patches: Vec<Rect>,
     glyphs: Vec<Point>,
+    text: String,
 }
 
 impl Device<'_> for Drawn {
@@ -53,8 +55,13 @@ impl Device<'_> for Drawn {
     }
     fn push_clip_path(&mut self, _: &ClipPath) {}
     fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'_>>, _: BlendMode) {}
-    fn draw_glyph(&mut self, _: &Glyph<'_>, to_page: Affine, _: Affine, _: &Paint<'_>, _: &GlyphDrawMode) {
+    fn draw_glyph(&mut self, glyph: &Glyph<'_>, to_page: Affine, _: Affine, _: &Paint<'_>, _: &GlyphDrawMode) {
         self.glyphs.push(to_page * Point::ZERO);
+        match glyph.as_unicode() {
+            Some(hayro_cmap::BfString::Char(c)) => self.text.push(c),
+            Some(hayro_cmap::BfString::String(s)) => self.text.push_str(&s),
+            None => self.text.push('\u{FFFD}'),
+        }
     }
     fn draw_image(&mut self, _: Image<'_, '_>, _: Affine) {}
     fn pop_clip_path(&mut self) {}
@@ -134,6 +141,12 @@ fn middles(trim: Rect, gap: f64) -> [Point; 4] {
     [Point::new(c.x, trim.y0 - d), Point::new(c.x, trim.y1 + d), Point::new(trim.x0 - d, c.y), Point::new(trim.x1 + d, c.y)]
 }
 
+/// Which sides (as [`middles`]) are long enough for a mark in their middle that clears the ones at their ends.
+fn long_enough(marks: &Marks, trim: Rect) -> [bool; 4] {
+    let mark = 16.8 + marks.weight.max(0.05);
+    [trim.width(), trim.width(), trim.height(), trim.height()].map(|side| side >= mark)
+}
+
 /// The strokes `marks` has beside the crosses of its registration marks.
 fn strokes(marks: &Marks, trim: Rect, bleed: Rect, gap: f64) -> Vec<Rect> {
     let mut out = Vec::new();
@@ -147,7 +160,11 @@ fn strokes(marks: &Marks, trim: Rect, bleed: Rect, gap: f64) -> Vec<Rect> {
         out.extend(corners(trim, trim.inflate(SECOND_STROKE, SECOND_STROKE), gap, CROP));
         let half = CROP / 2.0;
         let along = [(0.0, half), (0.0, half), (half, 0.0), (half, 0.0)];
-        out.extend(middles(trim, gap).iter().zip(along).map(|(m, (dx, dy))| Rect::new(m.x - dx, m.y - dy, m.x + dx, m.y + dy)));
+        for ((m, (dx, dy)), fits) in middles(trim, gap).iter().zip(along).zip(long_enough(marks, trim)) {
+            if fits {
+                out.push(Rect::new(m.x - dx, m.y - dy, m.x + dx, m.y + dy));
+            }
+        }
     }
     out
 }
@@ -162,8 +179,12 @@ fn pick(state: &mut u64, n: u64) -> u64 {
 fn check_strokes(drawn: &Drawn, marks: &Marks, trim: Rect, bleed: Rect, gap: f64, context: &str) {
     let mut expected = strokes(marks, trim, bleed, gap);
     let lines: Vec<Rect> = drawn.lines.iter().map(|(a, b)| Rect::from_points(*a, *b)).collect();
-    let crosses = if marks.registration { 8 } else { 0 };
-    assert_eq!(lines.len(), expected.len() + crosses, "{context}");
+    let targets: Vec<Point> = middles(trim, gap)
+        .into_iter()
+        .zip(long_enough(marks, trim))
+        .filter_map(|(middle, fits)| (marks.registration && fits).then_some(middle))
+        .collect();
+    assert_eq!(lines.len(), expected.len() + 2 * targets.len(), "{context}");
     for line in &lines {
         let at = expected.iter().position(|e| near(*e, *line));
         match at {
@@ -171,17 +192,18 @@ fn check_strokes(drawn: &Drawn, marks: &Marks, trim: Rect, bleed: Rect, gap: f64
                 expected.swap_remove(at);
             }
             // One of a cross's two, centred on its side.
-            None => assert!(middles(trim, gap).iter().any(|m| (*m - line.center()).hypot() < 0.01), "{line:?} of {context}"),
+            None => assert!(targets.iter().any(|m| (*m - line.center()).hypot() < 0.01), "{line:?} of {context}"),
         }
     }
     assert!(expected.is_empty(), "{expected:?} missing in {context}");
-    assert_eq!(drawn.circles.len(), crosses / 2, "{context}");
-    for middle in middles(trim, gap).iter().filter(|_| marks.registration) {
+    assert_eq!(drawn.circles.len(), targets.len(), "{context}");
+    for middle in &targets {
         assert!(drawn.circles.iter().any(|circle| (circle.center() - *middle).hypot() < 0.02), "no target at {middle:?} of {context}");
     }
 }
 
-/// Nothing of any mark is in the bleed or off the sheet, and no mark is on another.
+/// Nothing of any mark is in the bleed or off the sheet; the color bars and the page information stay off the registration
+/// marks, and the page information between the crop marks and off the middle where a mark stands there.
 fn check_room(drawn: &Drawn, marks: &Marks, [media, bleed, trim]: [Rect; 3], context: &str) {
     let bars = &drawn.patches;
     let targets = if marks.registration { drawn.circles.clone() } else { Vec::new() };
@@ -199,7 +221,10 @@ fn check_room(drawn: &Drawn, marks: &Marks, [media, bleed, trim]: [Rect; 3], con
     }
     assert!(bars.iter().copied().chain(text).all(|mark| !targets.iter().any(|target| overlap(mark, *target))), "{context}");
     assert!(marks.page_info || drawn.glyphs.is_empty(), "{context}");
-    assert_eq!(marks.page_info && trim.width() > 119.0, marks.page_info && drawn.glyphs.len() > 3, "{context}");
+    assert!(!marks.page_info || trim.width() < 119.0 || drawn.glyphs.len() > 3, "{context}");
+    let centred = marks.registration || (marks.crop && marks.style == MarkStyle::Japanese);
+    let end = if centred && long_enough(marks, trim)[1] { trim.center().x } else { trim.x1 - CROP };
+    assert!(drawn.glyphs.iter().all(|at| at.x > trim.x0 + CROP - 0.01 && at.x < end), "{context}");
 }
 
 /// Random marks, offsets, bleeds, slugs, page sizes and bindings.
@@ -214,7 +239,7 @@ fn every_sheet_holds_its_marks_outside_the_bleed() {
         let (own_bleed, own_slug) = (edges(&[0.0, 3.0, 8.504, 14.173, 40.0]), edges(&[0.0, 10.0, 40.0, 300.0]));
         let (facing, right_to_left, spreads) = (pick(r, 2) == 1, pick(r, 2) == 1, pick(r, 2) == 1);
         let right_to_left = facing && right_to_left;
-        let width = [60.0, 120.0, 300.0, 595.0][pick(r, 4) as usize];
+        let width = [12.0, 60.0, 120.0, 300.0, 595.0][pick(r, 5) as usize];
         let new = NewDocument { width, height: 200.0, pages: 3, facing_pages: facing, right_to_left_binding: right_to_left, ..Default::default() };
         let mut doc = Document::new(&new);
         (doc.settings.bleed, doc.settings.slug) = (doc_bleed, doc_slug);
@@ -253,7 +278,7 @@ fn every_sheet_holds_its_marks_outside_the_bleed() {
         let sheets: Vec<(usize, usize)> = if spreads && facing { vec![(1, 1), (2, 3)] } else { vec![(1, 1), (2, 2), (3, 3)] };
         let pages = drawn(&Pdf::new(report.bytes).unwrap());
         assert_eq!(pages.len(), sheets.len(), "{context}");
-        let mut shortened = false;
+        let (mut shortened, mut too_short) = (false, false);
         for ((drawn, boxes), (first, last)) in pages.into_iter().zip(sheets) {
             let [Some(media), Some(bleed), Some(trim)] = boxes else { panic!("a box is missing: {context}") };
             // The boxes.
@@ -273,6 +298,7 @@ fn every_sheet_holds_its_marks_outside_the_bleed() {
             assert!(bars.iter().all(|bar| bar.x0 >= trim.x0 && bar.x1 <= trim.center().x), "{context}");
             assert!(bars.iter().all(|bar| (bar.width() - bar.height()).abs() < 0.01), "{context}");
             shortened |= bars.len() < 10;
+            too_short |= long_enough(&marks, trim).contains(&false);
             if marks.color_bars && !srgb {
                 assert_eq!(bars.len() == 10, trim.width() > 299.0, "{} bars in {context}", bars.len());
                 patches_seen[usize::from(bars.len() == 10)] = true;
@@ -281,9 +307,51 @@ fn every_sheet_holds_its_marks_outside_the_bleed() {
         }
         let warned = |part: &str| report.warnings.iter().any(|w| w.contains(part));
         assert_eq!(warned("left out of RGB"), marks.color_bars && srgb, "{:?} {context}", report.warnings);
+        let centred = marks.registration || (marks.crop && marks.style == MarkStyle::Japanese);
+        assert_eq!(warned("center marks"), centred && too_short, "{:?} {context}", report.warnings);
         assert_eq!(warned("shortened"), marks.color_bars && !srgb && shortened, "{:?} {context}", report.warnings);
     }
     assert_eq!(patches_seen, [true; 2], "both a full and a shortened bar were seen");
+}
+
+/// A long title gives way to the page and the date, which stay whole on a sheet and on a business card; a short one is kept.
+#[test]
+fn page_information_keeps_the_page_and_the_date() {
+    let line = |(width, height): (f64, f64), title: &str, marks: Marks| {
+        let mut doc = Document::new(&NewDocument { width, height, pages: 2, facing_pages: false, ..Default::default() });
+        doc.title = title.into();
+        let opts = PdfOptions { marks, pages: Some(vec![1]), created: Some(0), ..Default::default() };
+        let report = export_pdf_with_report(&doc, &Cache::new(), &opts).unwrap();
+        let text = drawn(&Pdf::new(report.bytes).unwrap()).remove(0).0.text;
+        text.split_whitespace().collect::<String>()
+    };
+    let end = "Page21970-01-0100:00UTC";
+    let long = "Annual report of the regional association, final version for the printer ".repeat(4);
+    for size in [(595.0, 842.0), (420.0, 595.0), (252.0, 144.0)] {
+        for marks in [Marks::ALL, Marks { registration: true, ..Marks::ALL }, Marks { style: MarkStyle::Japanese, ..Marks::ALL }] {
+            let text = line(size, &long, marks);
+            assert!(text.ends_with(end), "{size:?} {marks:?}: {text}");
+        }
+        assert!(line(size, &long, Marks::ALL).starts_with("Annual"), "{size:?}");
+        assert_eq!(line(size, "Card", Marks::ALL), format!("Card{end}"));
+    }
+}
+
+/// Color bars and registration marks go into PDF/X as they are: all the bars, nothing the standard refuses and no warning
+/// that the same file without marks doesn't have.
+#[test]
+fn color_bars_are_allowed_in_pdfx() {
+    let doc = Document::new(&NewDocument { width: 595.0, height: 200.0, pages: 1, ..Default::default() });
+    let marks = Marks { registration: true, color_bars: true, ..Marks::ALL };
+    for standard in [Standard::PdfX4, Standard::PdfX1a] {
+        let export = |marks: Marks| export_pdf_with_report(&doc, &Cache::new(), &PdfOptions { standard, marks, ..Default::default() }).unwrap();
+        let (bare, marked) = (export(Marks::NONE), export(marks));
+        assert_eq!(marked.warnings, bare.warnings, "{standard:?}");
+        let found = if standard == Standard::PdfX4 { check_pdfx4(&marked.bytes) } else { check_pdfx1a(&marked.bytes) };
+        assert!(found.is_empty(), "{standard:?}: {found:?}");
+        let page = drawn(&Pdf::new(marked.bytes).unwrap()).remove(0).0;
+        assert!(page.patches.len() >= 10, "{standard:?}: {} bars", page.patches.len());
+    }
 }
 
 /// A booklet's sheet says where its printer spread is cut, on the paper it is scaled onto; without marks and bleed it has no
