@@ -327,7 +327,7 @@ fn documents_with_variables() -> Session {
         d.text_variables.push(TextVariable::new("Edition", VarKind::Custom { text: "Spring".into() }));
         d.text_variables.push(TextVariable::new("Chapter", header));
         let at = |name: &str| d.text_variables.iter().position(|v| v.name == name).and_then(var_char).unwrap();
-        let text = format!("Folio {}{}", at("Edition"), at("Chapter"));
+        let text = format!("Colophon {}{}", at("Edition"), at("Chapter"));
         let note = format!("Note {}", at("Edition"));
         let layer = d.default_layer();
         let (_, story) = d.add_text_frame(SpreadRef::Doc(1), Rect::new(72.0, 500.0, 300.0, 600.0), layer, &text, ParaFormat::default())?;
@@ -360,7 +360,7 @@ fn moved_text_keeps_its_variables() {
     let there = s.documents()[1].doc.text_variables.len();
     s.execute("layout.pages.moveToDocument", &json!({"pages": "2", "document": 1, "deleteAfterMoving": false})).unwrap();
     let d = &s.documents()[1].doc;
-    let st = d.stories.values().find(|st| st.text.contains("Folio")).unwrap();
+    let st = d.stories.values().find(|st| st.text.contains("Colophon")).unwrap();
     assert_eq!(variables_in(d, &st.text), ["Edition", "Chapter"]);
     assert_eq!(variables_in(d, &st.notes[0].text.text), ["Edition"]);
     assert_eq!(d.text_variables.len(), there + 1, "only Chapter is new there");

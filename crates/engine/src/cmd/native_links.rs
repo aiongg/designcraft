@@ -292,17 +292,24 @@ pub(crate) fn resolve(d: &mut Document, document: Option<&Path>, migrate: bool) 
 /// `path` (a file found to hold `a`'s bytes) as `a`'s link, with its path relative to the
 /// document and its bytes (under their key) read from there.
 fn adopt_path(a: &mut Asset, path: &Path, document: Option<&Path>) {
+    if name_file(a, path, document)
+        && let Some(source) = LinkedSource::of(a, document)
+    {
+        a.data = AssetData::linked_under(a.data.key(), source);
+    }
+}
+
+/// `path` as the path in `a`'s link record, with its path relative to the document. → whether it was another.
+fn name_file(a: &mut Asset, path: &Path, document: Option<&Path>) -> bool {
     let found = path.to_string_lossy().into_owned();
     if a.link.as_deref() == Some(found.as_str()) {
-        return;
+        return false;
     }
     a.link = Some(found);
     if let Some(relative) = document.and_then(|d| relative_to(d, path)) {
         a.link_relative = Some(relative);
     }
-    if let Some(source) = LinkedSource::of(a, document) {
-        a.data = AssetData::linked_under(a.data.key(), source);
-    }
+    true
 }
 
 /// `target` relative to the folder of the document file `document`, as link records store it.
@@ -316,28 +323,44 @@ pub(super) fn relative_to(document: &Path, target: &Path) -> Option<String> {
     Some(relative)
 }
 
-/// Point each linked asset of `d`, read from the file `document`, at the first of its files that is there: the absolute path,
-/// else the one relative to the document. An open looks for them in the background ([`start`]); a document that is only
-/// copied from has no state to keep that for.
+/// Point the link record of each asset of `d`, read from the file `document`, at the first of its files that is there: the
+/// absolute path, else the one relative to the document. An asset whose bytes the document holds (a small bitmap that
+/// follows its file, [`Asset::auto_embedded`], or a graphic embedded by choice) keeps them. An open looks for linked files
+/// in the background ([`start`]); a document that is only copied from has no state to keep that for.
 pub(crate) fn find_files(d: &mut Document, document: &Path) {
     #[cfg(not(target_arch = "wasm32"))]
-    for asset in d.assets.values_mut().filter(|a| a.storage == Storage::Linked) {
-        let Some(source) = LinkedSource::of(asset, Some(document)) else { continue };
-        if let Some(found) = crate::asset_io::candidates(&source).into_iter().find(|p| crate::io::is_file(p)) {
-            adopt_path(Arc::make_mut(asset), &found, Some(document));
+    for asset in d.assets.values_mut() {
+        let Some(path) = asset.link.clone() else { continue };
+        // Only where the file may be: the record's size and hash, which some lack, play no part.
+        let source = LinkedSource {
+            path,
+            relative: asset.link_relative.clone(),
+            document: Some(document.to_path_buf()),
+            len: 0,
+            fingerprint: None,
+            hash: None,
+        };
+        let Some(found) = crate::asset_io::candidates(&source).into_iter().find(|p| crate::io::is_file(p)) else { continue };
+        let a = Arc::make_mut(asset);
+        if a.storage == Storage::Linked {
+            adopt_path(a, &found, Some(document));
+        } else {
+            name_file(a, &found, Some(document));
         }
     }
     #[cfg(target_arch = "wasm32")]
     let _ = (d, document);
 }
 
-/// Has the linked assets of `d`, about to be copied into the document saved at `document` (`None`: never saved), name their
-/// files from there.
+/// Has the link records of `d`'s assets, about to be copied into the document saved at `document` (`None`: never saved),
+/// name their files from there.
 pub(crate) fn link_from(d: &mut Document, document: Option<&Path>) {
-    for asset in d.assets.values_mut().filter(|a| a.storage == Storage::Linked) {
+    for asset in d.assets.values_mut().filter(|a| a.link.is_some()) {
         let a = Arc::make_mut(asset);
-        a.link_relative = a.link.as_deref().and_then(|link| relative_to(document?, Path::new(link)));
-        if let Some(source) = LinkedSource::of(a, document) {
+        a.link_relative = a.link.as_deref().and_then(|link| relative_to(document?, &crate::io::document_path(link, document).ok()?));
+        if a.storage == Storage::Linked
+            && let Some(source) = LinkedSource::of(a, document)
+        {
             a.data = AssetData::linked_under(a.data.key(), source);
         }
     }
