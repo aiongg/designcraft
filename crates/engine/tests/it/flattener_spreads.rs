@@ -418,7 +418,8 @@ fn a_page_edit_says_which_pages_lost_their_setting() {
 fn an_export_names_parent_items_by_their_own_ids() {
     let mut s = pages(1);
     glass(&mut s, on(0));
-    let placed = run(&mut s, "file.exportPdf", json!({}))["base64"].clone();
+    // No newer than the pages of a PDF 1.3 export are written as.
+    let placed = run(&mut s, "file.exportPdf", json!({"compatibility": "1.4"}))["base64"].clone();
 
     let mut s = pages(1);
     let parent = json!({"kind": "parent", "index": 0});

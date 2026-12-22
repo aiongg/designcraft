@@ -884,14 +884,22 @@ mod print_group_tests {
     use crate::Session;
     use crate::cmd::{base64_decode, base64_encode};
 
-    /// A one-page PDF 1.7 with a black box, as VectorCraft writes a logo.
+    /// A one-page PDF 1.7 with a black box at 50 %, which has no transparency group of its own.
     fn logo() -> Vec<u8> {
-        let mut s = Session::new();
-        s.execute("file.new", &json!({"width": 100, "height": 50})).unwrap();
-        s.execute("frame.create", &json!({"rect": [10, 10, 90, 40]})).unwrap();
-        s.execute("object.fill", &json!({"swatch": "[Black]"})).unwrap();
-        let r = s.execute("file.exportPdf", &json!({})).unwrap();
-        base64_decode(r["base64"].as_str().unwrap())
+        let content = "/G gs 0 0 0 1 k 10 10 80 30 re f";
+        let objects = [
+            "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_owned(),
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 50]/Contents 4 0 R/Resources<</ExtGState<</G<</ca 0.5>>>>>>>>".to_owned(),
+            format!("<</Length {}>>\nstream\n{content}\nendstream", content.len()),
+        ];
+        let (mut out, mut xref) = ("%PDF-1.7\n".to_owned(), "xref\n0 5\n0000000000 65535 f \n".to_owned());
+        for (i, body) in objects.iter().enumerate() {
+            xref += &format!("{:010} 00000 n \n", out.len());
+            out += &format!("{} 0 obj\n{body}\nendobj\n", i + 1);
+        }
+        let at = out.len();
+        (out + &xref + &format!("trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n{at}\n%%EOF\n")).into_bytes()
     }
 
     fn page_with(pdf: &[u8]) -> Session {
@@ -921,8 +929,8 @@ mod print_group_tests {
         assert_eq!(groups(&mut s, json!({"standard": "a2b"})), (false, true), "PDF/A: (CMYK group, RGB group)");
     }
 
-    /// A placed PDF's transparency group blends in CMYK in a print document and in RGB in a
-    /// screen one.
+    /// The transparency group of a placed PDF with transparency blends in CMYK in a print document
+    /// and in RGB in a screen one.
     #[test]
     fn print_transparency_groups_blend_in_cmyk() {
         let mut s = page_with(&logo());
