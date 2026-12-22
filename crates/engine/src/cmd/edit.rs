@@ -464,6 +464,10 @@ fn paste_text_or_html(s: &mut Session, text: Option<&str>, html: Option<&str>) -
 fn paste_imported(s: &mut Session, t: TextSel, imp: designcraft_textimport::Imported) -> Result<Value> {
     let mut source = designcraft_doc::Document::clone(&s.doc()?.doc);
     let styles = source.styles_mut();
+    // The import's tables were made without this document's styles: they come from built-in ones
+    // that set nothing, so what the import leaves open follows [Basic Table] here.
+    let blank = designcraft_doc::Styles::default();
+    (styles.cell, styles.table) = (blank.cell, blank.table);
     for st in &imp.para_styles {
         if styles.para(&st.name).is_none() {
             styles.paragraph.push(designcraft_doc::ParagraphStyle {
@@ -973,9 +977,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paste without Formatting",
             ["Edit"],
             Some("Cmd+Shift+V"),
-            "{text?} — plain text at the insertion point, in the format there",
+            "{text?} — plain text at the insertion point, in the format there; with cells selected, or at an insertion point in a cell when the text holds a TAB, it fills the cells as edit.paste with plainText does",
             super::has_text,
-            |s, p| paste_text(s, super::str_param(p, "text").map(str::to_string), false)
+            |s, p| {
+                let text = super::str_param(p, "text");
+                match cells::paste_cells(s, text, false)? {
+                    Some(r) => Ok(r),
+                    None => paste_text(s, text.map(str::to_string), false),
+                }
+            }
         ),
         cmd!(
             "edit.paste",
