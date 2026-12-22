@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use designcraft_doc::{PageId, SpreadId};
 use designcraft_engine::{Destination, DocState};
 
+use super::pages_gone::{Place, landing, places};
 use super::view::{
     centred_origin, fit, go_through_history, go_to_destination, go_to_spread_rect, page_ids, show_page, slot_near_centre, went_to_selection,
 };
@@ -105,6 +106,8 @@ struct Laid {
     all: CanvasLayout,
     /// Without them.
     visible: CanvasLayout,
+    /// The spreads the first and the second pane show: the parents while these are edited.
+    panes: (Vec<Place>, Vec<Place>),
 }
 
 impl Laid {
@@ -119,7 +122,18 @@ impl Laid {
         let spreads: Vec<LaidSpread> = st.doc.spreads.iter().map(|sp| laid(sp)).collect();
         let all = st.canvas_layout_with(false, true);
         let visible = if spreads.iter().any(|sp| sp.hidden) { st.canvas_layout_visible() } else { all.clone() };
-        Laid { from, spreads, all, visible }
+        let pane = |second: bool| {
+            if from.editing_parents {
+                return places(&st.doc, &st.canvas_layout_with(true, true));
+            }
+            places(&st.doc, if from.lays_out(second) { &all } else { &visible })
+        };
+        let panes = (pane(false), pane(true));
+        Laid { from, spreads, all, visible, panes }
+    }
+
+    fn pane(&self, second: bool) -> &[Place] {
+        if second { &self.panes.1 } else { &self.panes.0 }
     }
 
     fn layout(&self, hidden: bool) -> &CanvasLayout {
@@ -178,7 +192,8 @@ pub(crate) fn sync(app: &mut DesignApp) {
 
 /// [`sync`], and when the active document's spreads were hidden or unhidden since the last call (by
 /// any command, undo included) or a view began or stopped showing hidden ones: keep the views on
-/// what they showed, deselect what went out of sight and say what happened.
+/// what they showed, deselect what went out of sight and say what happened. A view that lost its
+/// pages goes to others.
 pub(crate) fn settle(app: &mut DesignApp) {
     sync(app);
     let Some(st) = app.session.active() else { return };
@@ -189,7 +204,10 @@ pub(crate) fn settle(app: &mut DesignApp) {
     }
     let new = Laid::of(st, from);
     match app.hidden_spreads.laid.remove(&uid) {
-        Some(old) => follow(app, uid, &old, &new),
+        Some(old) => {
+            follow(app, uid, &old, &new);
+            bring_pages_back(app, uid, &old, &new);
+        }
         None => {
             let open: HashSet<u64> = app.session.documents().iter().map(|d| d.uid).collect();
             app.hidden_spreads.laid.retain(|uid, _| open.contains(uid));
@@ -226,6 +244,23 @@ fn follow(app: &mut DesignApp, uid: u64, old: &Laid, new: &Laid) {
     };
     let said = tr(&app.ui.language, said).to_string();
     app.status_announced(said);
+}
+
+/// Move the views of document `uid` that pages taken away since `old` leave with no page in them.
+fn bring_pages_back(app: &mut DesignApp, uid: u64, old: &Laid, new: &Laid) {
+    if old.from.editing_parents != new.from.editing_parents {
+        return;
+    }
+    for second in [false, true] {
+        let key = if second { uid ^ SECOND_PANE } else { uid };
+        let Some(rect) = pane_rect(app, second) else { continue };
+        let kept = app.ui.presentation_view.as_mut().filter(|(of, _)| *of == key).map(|(_, v)| v);
+        for v in app.views.get_mut(&key).into_iter().chain(kept) {
+            if let Some(origin) = landing(v, rect, old.pane(second), new.pane(second)) {
+                v.origin = origin;
+            }
+        }
+    }
 }
 
 /// Move a pane's view of document `uid`, and the one Presentation will give back to it, from `old`

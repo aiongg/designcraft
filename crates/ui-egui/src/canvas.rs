@@ -25,6 +25,7 @@ mod input;
 mod locked_rows;
 pub(crate) mod marks;
 mod page_decor;
+mod pages_gone;
 mod place_cursor;
 mod render;
 mod rulers;
