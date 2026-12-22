@@ -1368,6 +1368,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Constrain proportions for width and height", "אילוץ פרופורציות רוחב וגובה"),
     ("Corner", "פינה"),
     ("Custom", "מותאם אישית"),
+    ("Customize…", "התאמה אישית…"),
     ("Czech", "צ׳כית"),
     ("Danish", "דנית"),
     ("Dashed", "מקווקו"),
