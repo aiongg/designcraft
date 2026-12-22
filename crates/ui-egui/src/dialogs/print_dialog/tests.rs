@@ -497,23 +497,6 @@ fn every_layout_prints_until_one_is_unticked() {
     assert!(left.as_array().is_some_and(|names| names.len() == 1 && !names.contains(&json!("Wide"))), "{left}");
 }
 
-/// Refresh replaces a queue the system no longer has, says so, and drops what was chosen for it; choosing another printer
-/// drops it too.
-#[test]
-fn a_printer_that_is_gone_is_replaced_with_its_choices() {
-    let mut app = kit::app(1, false);
-    let mut d = crate::dialogs::Dialog::new("print", json!({"printer": "No such queue", "media": "A4", "driverOptions": {"Tray": "Two"}}));
-    super::host::refresh(&mut app, &mut d);
-    assert_ne!(d.s("printer"), "No such queue");
-    assert!(d.fields.contains_key("printers"));
-    assert!(d.s("status").contains("No such queue"), "{}", d.s("status"));
-    assert!(!d.fields.contains_key("media") && !d.fields.contains_key("driverOptions"));
-
-    d.fields.insert("media".into(), json!("A4"));
-    d.set_field("printer", json!("New queue"));
-    assert!(!d.fields.contains_key("media"), "a paper belongs to the queue it was picked for");
-}
-
 /// Output Resolution takes input only for the choice that uses it, and the dialog says so; page groups with collated
 /// copies keep the dialog open until Collate is off.
 #[test]
@@ -546,4 +529,265 @@ fn graphics_and_page_groups_follow_the_choices_they_depend_on() {
     draft(&mut h, "collate", json!(false));
     assert_eq!(refusal(&h), None);
     assert_eq!(print_params(kit::draft(&h))["pagesPerJob"], 10);
+}
+
+/// Stores `settings` with the active document as a file from elsewhere has them, checked by nobody.
+fn store_unchecked(app: &mut DesignApp, settings: &Value) {
+    let settings = designcraft_doc::OutputParams(settings.as_object().unwrap().clone());
+    app.session
+        .edit(|doc, _| {
+            doc.settings.output.set(designcraft_doc::OutputKind::Print, Some(settings));
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// Presses Save on the open draft.
+fn save(app: &mut DesignApp) -> Result<Value, String> {
+    app.ui.dialog.as_mut().unwrap().fields.insert("save".into(), json!(true));
+    crate::dialogs::confirm(app)
+}
+
+/// Changes one field of the open draft as the control channel does.
+fn set(app: &mut DesignApp, key: &str, value: Value) {
+    app.ui.dialog.as_mut().unwrap().set_field(key, value);
+}
+
+/// What a job that was sent gives back.
+fn sent(extra: &Value) -> Value {
+    let mut result = json!({"printer": "Office", "pages": 3, "warnings": [], "skippedHidden": 0});
+    result.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    result
+}
+
+/// Ends the job of the open draft with `result`, as the spooler would.
+fn finish(app: &mut DesignApp, result: Result<Value, String>) -> Result<Value, String> {
+    let d = app.ui.dialog.take().unwrap();
+    let params = super::job_params(app, &d);
+    super::finish(app, d, &params, result)
+}
+
+/// A stored member this build doesn't know or refuses stays in the document through Save and Print until its control
+/// changes, also when the control is changed back; the dialog names each of them.
+#[test]
+fn a_refused_stored_value_survives_save() {
+    let lost = json!({"copies": 4, "duplex": "sideways", "fromLater": {"a": [1]}, "colorMode": "cmyk", "colorManagement": {"profile": "Press 9"}});
+    for print in [false, true] {
+        let mut app = kit::app(1, false);
+        store_unchecked(&mut app, &lost);
+        crate::dialogs::open_print(&mut app);
+        let status = app.ui.dialog.as_ref().unwrap().s("status");
+        for key in ["duplex", "fromLater", "colorManagement"] {
+            assert!(status.contains(key), "{key} is named: {status}");
+        }
+        set(&mut app, "copies", json!(5));
+        if print { finish(&mut app, Ok(sent(&json!({})))).unwrap() } else { save(&mut app).unwrap() };
+        let kept = stored(&mut app);
+        assert_eq!(kept["copies"], 5);
+        for key in ["duplex", "fromLater", "colorMode", "colorManagement"] {
+            assert_eq!(kept[key], lost[key], "{key} stays as stored");
+        }
+    }
+
+    let mut app = kit::app(1, false);
+    store_unchecked(&mut app, &lost);
+    crate::dialogs::open_print(&mut app);
+    for (key, value) in [("duplex", "off"), ("duplex", "default"), ("colorMode", "rgb")] {
+        set(&mut app, key, json!(value));
+    }
+    save(&mut app).unwrap();
+    let kept = stored(&mut app);
+    assert_eq!((&kept["duplex"], &kept["colorMode"]), (&json!("default"), &json!("rgb")));
+    assert!(kept["colorManagement"].get("profile").is_none(), "the profile was for the mode it was stored with: {kept}");
+    assert_eq!(kept["fromLater"], lost["fromLater"], "no control stands for it");
+}
+
+/// The draft belongs to the document it was opened on: with another one active it neither prints nor stores, shows
+/// nothing of the other one, and works again once its own is back.
+#[test]
+fn a_draft_is_not_stored_in_another_document() {
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    set(&mut app, "copies", json!(7));
+    set(&mut app, "section", json!("summary"));
+    app.run("file.new", json!({"pages": 2})).unwrap();
+    app.run("layout.createAlternate", json!({"name": "Wide", "width": 900, "height": 600})).unwrap();
+    let mut h = kit::harness(app);
+    assert!(says(&h, "The active document changed") && !says(&h, "Mark weight"), "no summary of the other document");
+    let app = h.state_mut();
+    assert!(save(app).is_err());
+    assert!(crate::dialogs::confirm(app).is_err());
+    assert!(kit::journal(&h, "file.print").is_empty());
+    let app = h.state_mut();
+    assert!(stored(app).is_null(), "the other document has no print settings");
+    app.run("file.activate", json!({"index": 0})).unwrap();
+    assert!(stored(app).is_null());
+    save(app).unwrap();
+    assert_eq!(stored(app)["copies"], 7);
+}
+
+/// A row shows the value that prints, however the control channel wrote it.
+#[test]
+fn a_number_in_a_text_row_shows() {
+    let mut app = kit::app(4, false);
+    let given = json!({"range": "range", "pages": 3, "marksCrop": true, "marksWeight": 0.5, "flatten": 150, "scaling": "", "copies": "2"});
+    app.ui.dialog = Some(super::draft(&mut app, given));
+    let before = print_params(app.ui.dialog.as_ref().unwrap());
+    let mut h = kit::harness(app);
+    let shows = |h: &egui_kittest::Harness<'_, DesignApp>, part: &str, text: &str| {
+        let mut found = h.query_all_by_label_contains(part).filter(|node| kit::FIELD.contains(&node.accesskit_node().role()));
+        assert!(found.any(|node| node.value().as_deref() == Some(text)), "{part} shows {text}");
+    };
+    shows(&h, "Pages", "3");
+    shows(&h, "Copies", "2");
+    go(&mut h, "Setup");
+    shows(&h, "Scaling", "Shrink to Fit");
+    go(&mut h, "Marks and Bleed");
+    shows(&h, "Weight", "0.5");
+    go(&mut h, "Output");
+    shows(&h, "Transparency Flattener", "150");
+    assert_eq!(print_params(kit::draft(&h)), before, "showing the values changes none");
+}
+
+/// A spooler with these queues, for a test.
+fn spooler(printers: fn(&str) -> Option<super::super::print_controls::Printers>) -> super::super::print_controls::Spooler {
+    super::super::print_controls::Spooler { printers, ..Default::default() }
+}
+
+fn two_printers(_: &str) -> Option<super::super::print_controls::Printers> {
+    Some(super::super::print_controls::Printers { names: vec!["Office".into(), "Press".into()], default: Some("Office".into()) })
+}
+
+/// Any change of the draft takes a refusal away, another printer as much as a setting, and it doesn't come back.
+#[test]
+fn another_printer_takes_the_refusal_away() {
+    let mut app = kit::app(1, false);
+    app.print_dialog.spooler = spooler(two_printers);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    assert_eq!(kit::draft(&h).s("printer"), "Office", "the system's default");
+    set(h.state_mut(), "marksCrop", json!(true));
+    set(h.state_mut(), "marksWeight", json!("abc"));
+    kit::steps(&mut h, 2);
+    kit::click(&mut h, BUTTON, "Print", 0);
+    kit::steps(&mut h, 2);
+    let why = "Enter the mark weight as a measure.";
+    assert!(says(&h, why));
+    kit::pick_named_like(&mut h, "Printer", 0, "Press");
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!((d.s("printer"), d.s("status"), d.s("statusSection")), ("Press".to_owned(), String::new(), String::new()));
+    assert!(!says(&h, why));
+}
+
+/// A lookup that fails keeps the printers, the printer and what was chosen for it, and says so. A printer that is gone
+/// is replaced only when Refresh asked, and a paper goes once the queue says it lacks it.
+#[test]
+fn a_failed_lookup_changes_nothing() {
+    let mut app = kit::app(1, false);
+    app.print_dialog.spooler = spooler(two_printers);
+    app.ui.dialog = Some(super::draft(&mut app, json!({"printer": "Press", "driverOptions": {"Tray": "Two"}})));
+    let mut h = kit::harness(app);
+    h.state_mut().print_dialog.spooler = spooler(|_| None);
+    kit::click(&mut h, BUTTON, "Refresh", 0);
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!((d.s("printer"), &d.fields["printers"]), ("Press".to_owned(), &json!(["Office", "Press"])));
+    assert!(d.fields.contains_key("driverOptions"));
+    assert!(says(&h, "The printers could not be read"));
+
+    h.state_mut().print_dialog.spooler = spooler(|_| {
+        Some(super::super::print_controls::Printers { names: vec!["Office".into()], default: None })
+    });
+    kit::click(&mut h, BUTTON, "Refresh", 0);
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!(d.s("printer"), "Office");
+    assert!(d.s("status").contains("Press") && !d.fields.contains_key("driverOptions"), "{}", d.s("status"));
+
+    // Picked for the job, a printer the first list lacks stays; the one used last gives way to the default.
+    for (given, expected) in [(json!({"printer": "Hidden"}), "Hidden"), (json!({}), "Office")] {
+        let mut app = kit::app(1, false);
+        app.ui.print_printer = "Gone".into();
+        app.print_dialog.spooler = spooler(two_printers);
+        app.ui.dialog = Some(super::draft(&mut app, given));
+        let h = kit::harness(app);
+        assert_eq!(kit::draft(&h).s("printer"), expected);
+    }
+}
+
+/// A chosen paper keeps its row while the queue can't say what it offers, and goes, with a word about it, once the queue
+/// says it lacks it.
+#[cfg(unix)]
+#[test]
+fn a_paper_the_queue_lacks_is_dropped_and_said() {
+    let mut app = kit::app(1, false);
+    app.print_dialog.spooler = super::super::print_controls::Spooler { papers: |_| None, ..spooler(two_printers) };
+    app.ui.dialog = Some(super::draft(&mut app, json!({"printer": "Press", "media": "A4", "section": "setup"})));
+    let mut h = kit::harness(app);
+    assert_eq!(kit::draft(&h).s("media"), "A4");
+    assert!(kit::picker_shows(&h, "Paper Size", "A4") && says(&h, "paper sizes could not be read"));
+    h.state_mut().print_dialog.spooler = super::super::print_controls::Spooler { papers: |_| Some(vec![("Letter".into(), "Letter".into())]), ..spooler(two_printers) };
+    kit::click(&mut h, BUTTON, "Retry", 0);
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!(d.s("media"), "");
+    assert!(d.s("status").contains("A4"), "{}", d.s("status"));
+}
+
+/// A layout the document no longer has is refused on General, whatever its name reads like, and has a tick to take away.
+#[test]
+fn a_layout_that_is_gone_is_refused_on_general() {
+    let mut app = kit::app(1, false);
+    for name in ["Gone", "flatten"] {
+        app.ui.dialog = Some(super::draft(&mut app, json!({"range": "layouts", "layouts": [name], "section": "output"})));
+        assert!(crate::dialogs::confirm(&mut app).is_err());
+        let d = app.ui.dialog.as_ref().unwrap();
+        assert_eq!(d.s("section"), "general", "{name}");
+        assert!(d.s("status").contains(name), "{}", d.s("status"));
+    }
+    let h = kit::harness(app);
+    assert!(h.query_by_role_and_label(Role::CheckBox, "flatten").is_some());
+    assert_eq!(super::named_section("file.print: `layouts`: no layout `flatten`").map(|spec| spec.id), Some("general"));
+    assert_eq!(super::named_section("the spooler is busy").map(|spec| spec.id), None);
+}
+
+/// A job that was sent keeps its settings and says what it left out or changed; one that failed, also after some of its
+/// parts went out, keeps the dialog open and stores nothing.
+#[test]
+fn a_sent_job_stores_and_reports_and_a_failed_one_does_neither() {
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    set(&mut app, "copies", json!(3));
+    for why in ["file.print: printer offline", "file.print: The spooler acknowledged 1 of 2 jobs before an error: printer offline"] {
+        assert!(finish(&mut app, Err(why.into())).is_err());
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s("status"), why);
+        assert!(stored(&mut app).is_null(), "{why}");
+    }
+    finish(&mut app, Ok(sent(&json!({"warnings": ["Text is overset"], "skippedHidden": 2})))).unwrap();
+    assert_eq!(stored(&mut app)["copies"], 3);
+    let alert = app.ui.dialog.take().expect("the warnings show");
+    assert_eq!(alert.id, "alert");
+    assert!(alert.s("message").contains("Text is overset") && alert.s("message").contains('2'), "{}", alert.s("message"));
+    assert!(app.ui.status.contains("Submitted"), "{}", app.ui.status);
+    let announced = app.ui.status_announce.take().unwrap();
+    assert!(announced.contains("Submitted") && announced.contains("Text is overset"), "{announced}");
+
+    crate::dialogs::open_print(&mut app);
+    finish(&mut app, Ok(sent(&json!({})))).unwrap();
+    assert!(app.ui.dialog.is_none(), "nothing to report, nothing in the way");
+}
+
+/// A printer or a layout may be named like one of our words: the Summary leaves names as they are.
+#[test]
+fn the_summary_leaves_names_alone() {
+    let mut app = kit::app(1, false);
+    app.ui.language = "de".into();
+    assert_ne!(crate::i18n::tr("de", "None"), "None", "the catalog has the word");
+    app.ui.dialog = Some(super::draft(&mut app, json!({"printer": "None", "section": "summary"})));
+    let mut d = app.ui.dialog.take().unwrap();
+    d.fields.insert("section".into(), json!("summary"));
+    let rows = (super::section("summary").unwrap().rows)(&mut app, &d);
+    let printer = rows.iter().find(|row| row.key == "summary.printer").expect("the printer's line");
+    assert!(format!("{:?}", printer.kind).contains("\"None\""), "{:?}", printer.kind);
 }

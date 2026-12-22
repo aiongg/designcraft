@@ -127,7 +127,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "file.printDialog",
         "Print Dialog…",
         None,
-        "{section?: general|setup|marksAndBleed|output|advanced|summary} — the Print dialog, on that section, else on the one shown last (file.print prints without it)",
+        "{section?: general|setup|marksAndBleed|output|graphics|colorManagement|advanced|summary} — the Print dialog, on that section, else on the one shown last (file.print prints without it)",
     ),
     (
         "app.printBooklet",
