@@ -66,7 +66,7 @@ pub fn painted(pdf: &[u8], height: f64) -> Vec<Vec<Rect>> {
             match mode {
                 GlyphDrawMode::Fill => self.add((at * outline).bounding_box()),
                 GlyphDrawMode::Stroke(props) => self.stroke(&outline, at, props),
-                GlyphDrawMode::Invisible => {}
+                GlyphDrawMode::Invisible | GlyphDrawMode::Clip => {}
             }
         }
         // The whole placed box, see-through pixels included.

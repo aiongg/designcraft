@@ -1402,7 +1402,7 @@ fn save_writes_the_groups_that_changed_and_no_others() {
         let edits = own.or_else(|| edits(key));
         for edit in [Edit::Another, Edit::Own, Edit::Undone] {
             for drawn in [false, true] {
-                let Some((field, values)) = edits.clone().or((edit == Edit::Another).then(|| ("", [Value::Null, Value::Null]))) else { continue };
+                let Some((field, values)) = edits.clone().or((edit == Edit::Another).then_some(("", [Value::Null, Value::Null]))) else { continue };
                 let context = format!("{settings}, {edit:?}, drawn {drawn}");
                 let app = h.state_mut();
                 store_unchecked(app, &settings);

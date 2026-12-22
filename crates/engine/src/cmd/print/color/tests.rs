@@ -274,7 +274,7 @@ fn labels_and_warnings_say_what_the_file_holds() {
     };
     let press = json!(GENERIC_CMYK);
     let into = some(&[json!("destination")]);
-    let stored = sets(&some(&[json!("gray"), json!("rgb"), json!("cmyk")]), &some(&[json!("printer")]), &into, &some(&[press.clone()]));
+    let stored = sets(&some(&[json!("gray"), json!("rgb"), json!("cmyk")]), &some(&[json!("printer")]), &into, &some(std::slice::from_ref(&press)));
     let given = sets(
         &some(&[Value::Null, json!("unchanged"), json!("gray"), json!("cmyk")]),
         &some(&[json!("app"), json!("printer")]),
