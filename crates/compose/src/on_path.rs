@@ -345,15 +345,15 @@ impl PathTextMap {
     }
 
     /// The line x of the point nearest `p` on any letter. Of letters that lie over each other there
-    /// it is the one with its middle closest.
+    /// it is one that shows before a space, and then the one with its middle closest.
     fn nearest_letter(&self, p: Point) -> Option<f64> {
-        let mut best: Option<(f64, f64, f64)> = None;
+        let mut best: Option<(f64, (bool, f64), f64)> = None;
         for l in self.letters.iter().flat_map(Letters::iter) {
             let Some(m) = self.placed(self.foot(l, l.centre)) else { continue };
             let inside = m.inverse() * p;
             let near = Point::new(inside.x.max(l.x0).min(l.x1), inside.y.max(self.top).min(self.bottom));
             let away = (m * near).distance(p);
-            let off = (near.x - (l.x0 + l.x1) / 2.0).abs() / (l.x1 - l.x0);
+            let off = (!l.shown, (near.x - (l.x0 + l.x1) / 2.0).abs() / (l.x1 - l.x0));
             let nearer = best.is_none_or(|(d, o, _)| away < d - 1e-6 || away <= d + 1e-6 && off < o);
             if away.is_finite() && nearer {
                 best = Some((away, off, near.x));

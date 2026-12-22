@@ -678,7 +678,6 @@ mod tests {
         let (b, _) = text_frame(&mut s, [72.0, 300.0, 200.0, 400.0], "b");
         let (x, _) = text_frame(&mut s, [300.0, 72.0, 400.0, 120.0], "x");
         let (y, _) = text_frame(&mut s, [300.0, 300.0, 400.0, 400.0], "y");
-        let g = s.execute("line.create", &json!({"a": [300, 500], "b": [400, 600]})).unwrap()["id"].as_u64().unwrap();
         let group = {
             let p = s.execute("frame.create", &json!({"rect": [500, 500, 550, 550], "content": "unassigned"})).unwrap()["id"].clone();
             let q = s.execute("frame.create", &json!({"rect": [560, 500, 600, 550], "content": "unassigned"})).unwrap()["id"].clone();
@@ -692,9 +691,8 @@ mod tests {
         let doc = s.doc().unwrap().doc.clone();
         for p in [
             json!({"from": a, "to": a}),
-            json!({"from": a, "to": g}),
-            json!({"from": g, "to": a}),
             json!({"from": a, "to": group}),
+            json!({"from": group, "to": a}),
             // Earlier in the same thread.
             json!({"from": b, "to": a}),
             // Text already flows into y from x.

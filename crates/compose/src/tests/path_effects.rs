@@ -163,8 +163,15 @@ impl Laid<'_> {
                 let step = [(x0, self.top), (x1, self.top), (x1, self.bottom), (x0, self.bottom)].map(|(x, y)| m * Point::new(x, y));
                 assert!(band.len() == 1 && band[0].iter().zip(step).all(|(a, b)| a.distance(b) < 1e-6), "{what}: {band:?}, not {step:?}");
             }
-            let hit = map.to_line(m * Point::new(centre, (self.top + self.bottom) / 2.0)).x;
-            assert!(default || (x0 - 1e-6..=x1 + 1e-6).contains(&hit), "{what}: a click on {x0}..{x1} finds {hit}");
+            // A letter shows over a space, so a click there may be for the letter.
+            if default || g.rendered_char.is_whitespace() {
+                continue;
+            }
+            let clicked = m * Point::new(centre, (self.top + self.bottom) / 2.0);
+            let hit = map.to_line(clicked).x;
+            // Where the path doubles back two letters can lie with their middles on each other.
+            let same_place = map.place(hit).is_some_and(|m| (m * Point::new(hit, (self.top + self.bottom) / 2.0)).distance(clicked) < 1e-6);
+            assert!(same_place || (x0 - 1e-6..=x1 + 1e-6).contains(&hit), "{what}: a click on {x0}..{x1} finds {hit}");
         }
     }
 }

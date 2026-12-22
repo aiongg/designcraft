@@ -20,6 +20,8 @@ pub(crate) struct Letter {
     pub centre: f64,
     /// How far it is moved back along the path; negative is forward.
     pub shift: f64,
+    /// Whether there is anything to see of it: not a space.
+    pub shown: bool,
     rtl: bool,
 }
 
@@ -60,9 +62,13 @@ impl Letters {
 
     fn add(&mut self, g: &PlacedGlyph) {
         let (x0, x1) = (left(g), left(g) + g.adv);
+        let shown = g.visible && !g.rendered_char.is_whitespace();
         match self.list.last_mut() {
-            Some(last) if x0 < last.x1 - TOUCH => last.x1 = last.x1.max(x1),
-            _ => self.list.push(Letter { x0, x1, centre: g.x + g.adv / 2.0, shift: 0.0, rtl: g.rtl }),
+            Some(last) if x0 < last.x1 - TOUCH => {
+                last.x1 = last.x1.max(x1);
+                last.shown |= shown;
+            }
+            _ => self.list.push(Letter { x0, x1, centre: g.x + g.adv / 2.0, shift: 0.0, shown, rtl: g.rtl }),
         }
     }
 
