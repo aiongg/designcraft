@@ -966,6 +966,12 @@ pub(crate) fn format_targets_pub(s: &Session) -> Vec<Target> {
     format_targets(s)
 }
 
+/// The text character formatting goes to: the selected cells' texts, else the text selection, else the
+/// whole stories of the selected text frames, each once. A caret is an empty range.
+pub fn format_ranges(s: &Session) -> Vec<(StoryId, Option<CellAddr>, std::ops::Range<usize>)> {
+    format_targets(s).into_iter().map(|t| (t.story, t.cell, t.range)).collect()
+}
+
 #[cfg(test)]
 mod nested_style_tests {
     use serde_json::json;
