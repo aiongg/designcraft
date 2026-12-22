@@ -115,6 +115,7 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
         spectrum_or_wheel(app, ui, stroke, None);
         return;
     };
+    let edited = edit_target(app, stroke, None);
     // A named swatch shows its tint; mixing its values makes an unnamed colour.
     if let Some(sw) = sw.as_ref().filter(|w| !w.hidden && !w.locked) {
         let cur = f64::from(if stroke { stroke_tint } else { fill_tint }) * 100.0;
@@ -122,16 +123,17 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
             Text::new("T").show(ui);
             // The slider applies on release; the field applies a typed value, clamped, on a commit.
             // A tint that differs between the selected cells (NaN): the field is empty, the slider at full.
+            // Both belong to the swatch and what it colours: an edit in progress ends without applying when either changes.
             let slid = Slider::new(Bind::given(if cur.is_finite() { cur.round() } else { 100.0 }), 0.0..=100.0)
                 .step(1.0)
                 .label(tr(&lang, "Tint").to_owned())
-                .id_salt("color_tint_slider")
+                .id_salt(("color_tint_slider", edited, &sw.name))
                 .show(ui)
                 .events
                 .committed()
                 .copied();
             let typed = NumberField::new(tr(&lang, "Tint").to_owned(), Bind::given(Some(cur).filter(|t| t.is_finite())))
-                .id_salt("color_tint")
+                .id_salt(("color_tint", edited, &sw.name))
                 .unit_kind(UnitKind::Percent)
                 .range(0.0..=100.0)
                 .fixed_decimals(0)
@@ -148,7 +150,6 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
         }
     }
     let options = EntryOptions { modes: &MODES, hex: true, bar: false, gamut: true, id_salt: "color" };
-    let edited = edit_target(app, stroke, None);
     let out = ColorEntry { color: c, mode: panel_mode(app), options, target: edited, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
     take(app, ui, out, stroke, |app, c| apply_color(app, json!(c), target));
     spectrum_or_wheel(app, ui, stroke, Some(c));

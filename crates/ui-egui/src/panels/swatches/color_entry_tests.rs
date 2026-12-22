@@ -203,6 +203,38 @@ fn a_drag_applies_nothing_to_a_colour_it_did_not_begin_on() {
     assert_eq!((fill(&h), undo_len(&h)), (now, undo), "the colour bar");
 }
 
+/// The tint slider's drag ends the same way when the selection changes to an object with the same swatch and tint.
+#[test]
+fn a_tint_drag_does_not_finish_on_another_object() {
+    let mut app = app_with_frame();
+    let a = app.session.active().unwrap().selection.items[0].0;
+    let b = app.run("frame.create", json!({"rect": [320, 72, 500, 300], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+    app.run("object.fill", json!({"ids": [a, b], "swatch": "Port Fill"})).unwrap();
+    app.run("selection.set", json!({"ids": [a]})).unwrap();
+    let mut h = harness(app, vec![color_panel as Panel]);
+    let tints = |h: &Harness<'_, State>| {
+        let d = &h.state().app.session.active().unwrap().doc;
+        [a, b].map(|id| d.item(designcraft_doc::ItemId(id)).unwrap().fill.tint)
+    };
+    for (goes, want) in [(true, [1.0, 1.0]), (false, [0.5, 1.0])] {
+        let track = rect_of(&h, Role::Slider, "Tint");
+        let at = |x: f32| egui::pos2(track.left() + track.width() * x, track.center().y);
+        event(&mut h, Event::PointerMoved(at(0.98)));
+        button(&mut h, at(0.98), true, Modifiers::NONE);
+        event(&mut h, Event::PointerMoved(at(0.7)));
+        if goes {
+            h.state_mut().app.run("selection.set", json!({"ids": [b]})).unwrap();
+        }
+        event(&mut h, Event::PointerMoved(at(0.5)));
+        button(&mut h, at(0.5), false, Modifiers::NONE);
+        steps(&mut h, 3);
+        let got = tints(&h);
+        assert!(got.iter().zip(want).all(|(a, b): (&f32, f32)| (a - b).abs() < 0.1), "{got:?}");
+        h.state_mut().app.run("selection.set", json!({"ids": [a]})).unwrap();
+        steps(&mut h, 2);
+    }
+}
+
 /// Escape gives up a slider drag, and an HSB colour taken to grey keeps its hue for the way back.
 #[test]
 fn escape_ends_a_drag_and_a_grey_keeps_its_hue() {

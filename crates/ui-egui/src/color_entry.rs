@@ -63,7 +63,7 @@ const LAB: [Channel; 3] =
 const GRAY: [Channel; 1] = [channel("K", "Black", 0.0, 100.0, PERCENT)];
 
 /// A mode's channel values, in its fields' units; unused places are 0.
-type Values = [f64; 4];
+pub(crate) type Values = [f64; 4];
 
 impl EntryMode {
     pub fn id(self) -> &'static str {
@@ -121,7 +121,7 @@ impl EntryMode {
     }
 
     /// `c` in this mode's channels, through the document's colour context.
-    fn values(self, c: &Color) -> Values {
+    pub(crate) fn values(self, c: &Color) -> Values {
         let cms = cms::active();
         let model = match self {
             EntryMode::Cmyk => cms::Model::Cmyk,
@@ -143,7 +143,7 @@ impl EntryMode {
     }
 
     /// The colour `v` stands for: HSB as RGB, the others in their own model.
-    fn color(self, v: Values) -> Color {
+    pub(crate) fn color(self, v: Values) -> Color {
         let f = v.map(|v| v as f32);
         match self {
             EntryMode::Cmyk => Color::cmyk(f[0] / 100.0, f[1] / 100.0, f[2] / 100.0, f[3] / 100.0),
@@ -602,12 +602,17 @@ fn printable(cms: &cms::Cms, shown: Srgba) -> Srgba {
     }
 }
 
+/// The document's RGB numbers of a colour of the screen.
+pub(crate) fn document_rgb(shown: Srgba) -> [f32; 3] {
+    cms::active().srgb_to_rgb([shown.r, shown.g, shown.b].map(|v| v.clamp(0.0, 1.0))).map(|v| v.clamp(0.0, 1.0))
+}
+
 /// The document colour that shows as `picked`, a colour of the screen, in the steps the fields of `mode` show: inks in
 /// CMYK mode, else the document's own RGB numbers.
 pub(crate) fn screen_color(mode: EntryMode, picked: Srgba) -> Color {
-    let cms = cms::active();
-    let shown = [picked.r, picked.g, picked.b].map(|v| v.clamp(0.0, 1.0));
     if mode == EntryMode::Cmyk {
+        let cms = cms::active();
+        let shown = [picked.r, picked.g, picked.b].map(|v| v.clamp(0.0, 1.0));
         let [c, m, y, k] = cms.srgb_to_cmyk(shown, cms.settings().intent).map(|v| (v * 100.0).round() / 100.0);
         Color::cmyk(c, m, y, k)
     } else {

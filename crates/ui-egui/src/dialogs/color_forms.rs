@@ -10,6 +10,7 @@ use super::framework::Form;
 use super::options::{LAB_KEYS, dialog_color, set_color};
 use super::{PickComp, Picked, nums, picked_of, store_picked};
 use crate::DesignApp;
+use crate::color_entry::{EntryMode, document_rgb, srgba};
 use crate::dialogs::Dialog;
 use crate::effects_dialog::form::{check, choose, edited};
 use craft_behavior::{ColumnWidth, Mixed};
@@ -115,9 +116,66 @@ impl ColorModel for WorkingCmyk {
     }
 }
 
-/// The inks, in percent, of the display colour `rgb` in the working CMYK space.
+/// The inks, in percent, of the colour of the screen `rgb` in the working CMYK space.
 fn working_cmyk(rgb: [f32; 3]) -> [f32; 4] {
-    Color::Rgb { r: rgb[0], g: rgb[1], b: rgb[2] }.to_cmyk_managed(designcraft_color::cms::active_settings().intent).map(|v| v * 100.0)
+    let [r, g, b] = document_rgb(srgb(rgb));
+    inks(&Color::rgb(r, g, b))
+}
+
+/// The inks, in percent, `c` prints in.
+fn inks(c: &Color) -> [f32; 4] {
+    EntryMode::Cmyk.values(c).map(|v| v as f32)
+}
+
+/// A model of the picker over the document's own numbers. The picker holds a colour of the screen and asks a model for its
+/// values: the draft's own while that is the colour shown, so a colour the screen can't show keeps its numbers.
+struct DocumentModel {
+    mode: EntryMode,
+    /// The model as the framework knows it: its key, name and channels.
+    base: &'static dyn ColorModel,
+    shown: Srgba,
+    held: Color,
+}
+
+impl DocumentModel {
+    /// The picker's models, in its field order, over the draft's colour `held`, which it shows as `shown`.
+    fn all(shown: Srgba, held: Color) -> [DocumentModel; 4] {
+        const BASES: [(EntryMode, &dyn ColorModel); 4] =
+            [(EntryMode::Hsb, &HsbModel), (EntryMode::Rgb, &RgbModel), (EntryMode::Lab, &LabModel), (EntryMode::Cmyk, &WorkingCmyk)];
+        BASES.map(|(mode, base)| DocumentModel { mode, base, shown, held })
+    }
+}
+
+impl ColorModel for DocumentModel {
+    fn id(&self) -> &'static str {
+        self.base.id()
+    }
+
+    fn name(&self) -> &'static str {
+        self.base.name()
+    }
+
+    fn channels(&self) -> &[Channel] {
+        self.base.channels()
+    }
+
+    fn from_srgb(&self, color: Srgba) -> ModelValues {
+        let c = if color.same_rgb8(self.shown) {
+            self.held
+        } else {
+            let [r, g, b] = document_rgb(color);
+            Color::rgb(r, g, b)
+        };
+        ModelValues::new(self.id(), &self.mode.values(&c).map(|v| v as f32))
+    }
+
+    fn to_srgb(&self, values: &[f32; MAX_CHANNELS]) -> Srgba {
+        srgba(&self.mode.color(values.map(f64::from)))
+    }
+
+    fn default_on(&self) -> DefaultOn {
+        self.base.default_on()
+    }
 }
 
 /// What the area shows for the picker's component key, and back.
@@ -160,24 +218,67 @@ pub(super) fn draft_color(d: &Dialog) -> Option<Color> {
     }
 }
 
-/// Makes the draft the CMYK colour `c`, its inks as they are.
-fn take_inks(d: &mut Dialog, c: Color, hue: f32) {
-    let shown = crate::color_entry::srgba(&c);
-    let inks = c.to_cmyk().map(|v| v * 100.0);
-    take(d, PickedColor::in_model(shown, ModelValues::new("cmyk", &inks)), hue);
+/// The document colour the picker shows: the inks or the Lab values OK applies, else the draft's RGB numbers. A CMYK draft
+/// edited in another model (`_apart`) shows the colour entered; its inks are the closest to it.
+fn held_color(d: &Dialog) -> Color {
+    let own = match d.s("model").as_str() {
+        "cmyk" if !d.b("_apart") => draft_color(d),
+        "lab" => draft_color(d),
+        _ => None,
+    };
+    own.unwrap_or_else(|| {
+        let [r, g, b] = picked_of(d).rgb;
+        Color::rgb(r, g, b)
+    })
 }
 
-/// The draft after the picker set `color`: its colour in every space, as the native picker stores it, and the values of
-/// the model it was edited in. Red, green or blue makes the colour RGB, typed inks make it CMYK and Lab values Lab, as
-/// the native fields do. An edit in no model of its own (hex digits, a colour off the screen) and an HSB one make a Lab
-/// colour RGB: the Lab values no longer are what was entered.
-fn take(d: &mut Dialog, color: PickedColor, hue: f32) {
-    let p = Picked::from_rgb([color.color.r, color.color.g, color.color.b], hue);
-    store_picked(d, &p);
+/// Whether two colours of the screen are the same but for the rounding of a way through the document's RGB and back.
+fn near(a: Srgba, b: Srgba) -> bool {
+    [a.r - b.r, a.g - b.g, a.b - b.b].iter().all(|step| step.abs() <= 1.5 / 255.0)
+}
+
+/// `c` as the picker takes a colour, with its values in its own model.
+fn picked_color(c: &Color) -> PickedColor {
+    let mode = match c {
+        Color::Cmyk { .. } => EntryMode::Cmyk,
+        Color::Lab { .. } => EntryMode::Lab,
+        Color::Rgb { .. } | Color::Gray { .. } => EntryMode::Rgb,
+    };
+    let values: Vec<f32> = mode.values(c).iter().map(|v| *v as f32).collect();
+    match model_id(mode.id()) {
+        Some(model) => PickedColor::in_model(srgba(c), ModelValues::new(model, &values)),
+        None => PickedColor::rgb(srgba(c)),
+    }
+}
+
+/// The draft after the picker set `picked`: its colour in every space and the values of the model it was edited in, all in
+/// the document's own numbers. Values typed in a field are those numbers. The area and the strip count red, green, blue
+/// and HSB on the screen, and hex digits and a sample are colours of the screen: those become the document colour that
+/// shows the same.
+///
+/// Red, green or blue makes the colour RGB, typed inks make it CMYK and Lab values Lab. An edit in no model of its own
+/// (hex digits, a sample) and an HSB one make a Lab colour RGB: the Lab values no longer are what was entered.
+fn take(d: &mut Dialog, picked: PickedColor) {
+    let hue = picked_of(d).hsb[0];
+    let mode = picked.model.and_then(|v| EntryMode::parse(v.model));
+    // Only the document's numbers give the colour the picker reports for them.
+    let entered = picked.model.zip(mode).map(|(v, m)| m.color(v.values.map(f64::from))).filter(|c| {
+        let counted_on_screen = matches!(mode, Some(EntryMode::Hsb | EntryMode::Rgb));
+        !counted_on_screen || srgba(c).same_rgb8(picked.color)
+    });
+    let color = entered.unwrap_or_else(|| {
+        let [r, g, b] = document_rgb(picked.color);
+        Color::rgb(r, g, b)
+    });
+    let [r, g, b, _] = EntryMode::Rgb.values(&color).map(|v| (v / 255.0) as f32);
+    store_picked(d, &Picked::from_rgb([r, g, b], hue));
+    d.fields.insert("cmyk".into(), json!(inks(&color)));
+    d.fields.insert("_shown".into(), json!([picked.color.r, picked.color.g, picked.color.b]));
     if d.s("model") == "lab" {
         d.fields.insert("model".into(), json!("rgb"));
     }
-    let Some(values) = color.model else {
+    d.fields.insert("_apart".into(), json!(d.s("model") == "cmyk" && mode != Some(EntryMode::Cmyk)));
+    let Some(values) = picked.model else {
         d.fields.remove("_kept");
         return;
     };
@@ -188,10 +289,12 @@ fn take(d: &mut Dialog, color: PickedColor, hue: f32) {
             d.fields.insert("model".into(), json!("cmyk"));
         }
         "rgb" => {
-            d.fields.insert("rgb".into(), json!([v[0], v[1], v[2]]));
+            if entered.is_some() {
+                d.fields.insert("rgb".into(), json!([v[0], v[1], v[2]]));
+            }
             d.fields.insert("model".into(), json!("rgb"));
         }
-        "hsb" => {
+        "hsb" if entered.is_some() => {
             d.fields.insert("_hsb".into(), json!([v[0], v[1] / 100.0, v[2] / 100.0]));
         }
         "lab" => {
@@ -200,6 +303,7 @@ fn take(d: &mut Dialog, color: PickedColor, hue: f32) {
         }
         _ => {}
     }
+    // As the picker reported them: it tells its area's values from the document's by the colour they give.
     d.fields.insert("_kept".into(), json!({"model": values.model, "values": v}));
 }
 
@@ -217,29 +321,37 @@ fn color_picker(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
     d.fields.entry("component").or_insert_with(|| json!(app.ui.color_picker_component));
     let p = picked_of(d);
     d.fields.entry("rgb").or_insert_with(|| json!(p.rgb.map(|x| x * 255.0)));
+    let held = held_color(d);
     if !d.fields.contains_key("cmyk") {
-        d.fields.insert("cmyk".into(), json!(working_cmyk(p.rgb)));
+        d.fields.insert("cmyk".into(), json!(inks(&held)));
     }
+    let opened = d.fields.entry("_opened").or_insert_with(|| json!(held)).clone();
+    // The colour of the screen the picker itself reported last, while the draft still shows it.
+    let last = nums::<3>(d, "_shown").map(|v| srgb(v.map(|v| v as f32)));
+    let color = last.filter(|c| near(*c, srgba(&held))).unwrap_or_else(|| srgba(&held));
     let shown = match kept(d) {
-        Some(values) => PickedColor::in_model(srgb(p.rgb), values),
-        None => PickedColor::rgb(srgb(p.rgb)),
+        Some(values) => PickedColor::in_model(color, values),
+        None => PickedColor::rgb(color),
     };
     let component = PickComp::from_key(&d.s("component")).key();
     let before = AREA_MODES.iter().find(|(key, _)| *key == component).map_or(AreaMode::Red, |(_, mode)| *mode);
     let mut mode = before;
     let replaced = Color::from_hex(&d.s("old")).map_or([0.0; 3], |c| c.to_rgb_uncalibrated());
-    let models: [&dyn ColorModel; 4] = [&HsbModel, &RgbModel, &LabModel, &WorkingCmyk];
+    // A click on the replaced colour brings back that very colour, not what the screen shows of it.
+    let replaced = PickedColor::rgb(srgb(replaced));
+    let replaced = serde_json::from_value(opened).ok().map(|c| picked_color(&c)).filter(|c| c.color.same_rgb8(replaced.color)).unwrap_or(replaced);
+    let models = DocumentModel::all(color, held);
     // The colour space the area shows, named over it as in InDesign: Lab while a Lab component is chosen, else RGB.
     let space = if matches!(component, "l" | "la" | "lb") { "Lab Color Space View" } else { "RGB Color Space View" };
     Text::new(tr(app, space)).show(ui);
     let alert = draft_color(d).and_then(|c| crate::color_entry::gamut_alert(&c));
-    let warning = alert.map(|a| ColorWarning::new(tr(app, "Out of gamut for printing"), crate::color_entry::srgba(&a.nearest)));
+    let warning = alert.map(|a| ColorWarning::new(tr(app, "Out of gamut for printing"), srgba(&a.nearest)));
     // The picker shows each channel's own decimals (whole percents too), in the app's number look.
     let out = ColorPicker::new(tr(app, "Color Picker"), Bind::given(shown))
         .layout(ColorPickerLayout::Full)
-        .models(models)
+        .models(models.iter().map(|m| m as &dyn ColorModel))
         .mode(Bind::bound(&mut mode))
-        .compare(Mixed::Same(PickedColor::rgb(srgb(replaced))))
+        .compare(Mixed::Same(replaced))
         .warnings(warning.clone())
         .eyedropper(true)
         .eyedropper_busy(crate::screen_picker::busy(app))
@@ -248,8 +360,8 @@ fn color_picker(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
         match (alert, &warning) {
             // A click on the warning sets its colour, in no model: the printable inks themselves, not their conversion
             // to the screen and back.
-            (Some(a), Some(w)) if color.model.is_none() && color.color == w.nearest() => take_inks(d, a.nearest, p.hsb[0]),
-            _ => take(d, color, p.hsb[0]),
+            (Some(a), Some(w)) if color.model.is_none() && color.color == w.nearest() => take(d, picked_color(&a.nearest)),
+            _ => take(d, color),
         }
     }
     if let Some(gesture) = out.screen_pick {
@@ -260,13 +372,11 @@ fn color_picker(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
             && !out.response.rect.contains(at)
             && let Some(rgb) = crate::canvas::color_at(app, ui.ctx(), at)
         {
-            let hue = picked_of(d).hsb[0];
-            take(d, PickedColor::rgb(srgb(rgb.map(|v| f32::from(v) / 255.0))), hue);
+            take(d, PickedColor::rgb(srgb(rgb.map(|v| f32::from(v) / 255.0))));
         }
     }
     if let Some(color) = crate::screen_picker::take(app, SCREEN_PICK_OWNER) {
-        let hue = picked_of(d).hsb[0];
-        take(d, PickedColor::rgb(color), hue);
+        take(d, PickedColor::rgb(color));
     }
     if mode != before
         && let Some((key, _)) = AREA_MODES.iter().find(|(_, m)| *m == mode)
@@ -274,8 +384,7 @@ fn color_picker(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
         d.fields.insert("component".into(), json!(key));
         app.ui.color_picker_component = (*key).to_owned();
     }
-    // Add CMYK Swatch keeps the inks the fields show, Add Lab Swatch the Lab values; Add RGB Swatch keeps the colour's
-    // red, green and blue unconverted (a colour sampled off the screen).
+    // Each button keeps what the fields of its model show: the inks, the document's red, green and blue, the Lab values.
     let added = tr(app, "Added swatch");
     let shown = Row::new().id_salt("color_picker_add_swatches").show(ui, |ui, _| {
         let cmyk = Button::new(tr(app, "Add CMYK Swatch")).id_salt("color_picker_add_swatch").show(ui).clicked();
@@ -285,18 +394,15 @@ fn color_picker(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
     });
     let (cmyk, rgb, lab) = shown.inner.unwrap_or_default();
     let color = if lab {
-        let entered = draft_color(d).filter(|c| matches!(c, Color::Lab { .. }));
-        entered.map(|c| json!(c)).or_else(|| {
-            let [l, a, b] = picked_of(d).lab;
-            Some(json!(Color::lab(l.clamp(0.0, 100.0), a.clamp(-128.0, 127.0), b.clamp(-128.0, 127.0))))
-        })
+        let [l, a, b, _] = EntryMode::Lab.values(&held_color(d)).map(|v| v as f32);
+        Some(json!(Color::lab(l, a, b)))
     } else if rgb {
-        let [r, g, b] = picked_of(d).rgb.map(|v| f64::from(v.clamp(0.0, 1.0)));
-        Some(json!({"model": "rgb", "r": r, "g": g, "b": b}))
+        let [r, g, b, _] = EntryMode::Rgb.values(&held_color(d)).map(|v| (v / 255.0) as f32);
+        Some(json!(Color::rgb(r, g, b)))
     } else if cmyk {
         // The inks the fields show: as typed or given, else the colour converted.
-        let inks = nums::<4>(d, "cmyk").unwrap_or_else(|| working_cmyk(picked_of(d).rgb).map(f64::from));
-        let [c, m, y, k] = inks.map(f64::round);
+        let shown = nums::<4>(d, "cmyk").unwrap_or_else(|| EntryMode::Cmyk.values(&held_color(d)));
+        let [c, m, y, k] = shown.map(f64::round);
         Some(json!({"c": c, "m": m, "y": y, "k": k}))
     } else {
         None
@@ -798,6 +904,56 @@ mod tests {
         for ink in ["c", "m", "y", "k"] {
             assert!((applied[ink].as_f64().unwrap() - nearest[ink].as_f64().unwrap()).abs() < 1e-4, "{ink}: {applied} for {nearest}");
         }
+    }
+
+    /// In a document whose RGB isn't sRGB the fields hold the document's own numbers: a value typed is stored as typed and
+    /// the others stay. A colour picked on the area, sampled or given as hex digits is a colour of the screen, and what is
+    /// stored shows as that colour. Add RGB Swatch keeps the same numbers.
+    #[test]
+    fn the_color_picker_keeps_the_documents_rgb_numbers_in_a_wide_gamut_document() {
+        let _settings = designcraft_engine::colormgmt::lock_settings();
+        let mut app = app();
+        app.run("color.assignProfiles", json!({"rgb": designcraft_color::cms::ADOBE_RGB})).unwrap();
+        let id = app.run("frame.create", json!({"rect": [72, 72, 200, 200], "shape": "rectangle"})).unwrap()["id"].as_u64().unwrap();
+        let before = Color::rgb(0.8, 0.4, 0.2);
+        app.run("object.color", json!({"color": before, "target": "fill"})).unwrap();
+        let open = |color: Color| Dialog::new("colorPicker", crate::panels::swatches::picker_fields(Some(color), false));
+        app.ui.dialog = Some(open(before));
+        let mut w = Window::new(app);
+        let red = w.named(Role::SpinButton, "Red").1.center();
+        w.retype_at(red, "58");
+        let near = |c: Color, want: [f32; 3]| matches!(c, Color::Rgb { r, g, b } if [r, g, b].iter().zip(want).all(|(a, b)| (a - b).abs() < 2e-3));
+        let typed = [58.0 / 255.0, 0.4, 0.2];
+        w.click(Role::Button, "Add RGB Swatch");
+        let added = match &doc(&w).swatches.iter().rfind(|s| !s.hidden).unwrap().value {
+            designcraft_color::SwatchValue::Color { color, .. } => *color,
+            other => panic!("{other:?}"),
+        };
+        assert!(near(added, typed), "the swatch: {added:?}");
+        w.click(Role::Button, "OK");
+        let item = doc(&w).item(designcraft_doc::ItemId(id)).unwrap();
+        let applied = doc(&w).resolve_color(&item.fill.swatch, 1.0).unwrap();
+        assert!(near(applied, typed), "the fill: {applied:?}");
+
+        // The area under Red: green up and blue across, at its top left corner full green and no blue.
+        w.app.ui.dialog = Some(open(applied));
+        w.idle();
+        let [r, ..] = applied.to_rgb();
+        let area = {
+            let nodes = &w.ax.as_ref().unwrap().nodes;
+            let named = nodes.iter().filter(|(_, n)| n.label() == Some("Blue and green")).filter_map(|(_, n)| n.bounds());
+            named.max_by(|a, b| a.area().total_cmp(&b.area())).expect("the colour area")
+        };
+        w.click_at(egui::pos2(area.x0 as f32 + 1.0, area.y0 as f32 + 1.0));
+        let [r2, g2, b2] = draft_color(w.draft()).unwrap().to_rgb();
+        assert!((r2 - r).abs() < 0.02 && g2 > 0.97 && b2 < 0.03, "picked at {:?}, stored as {:?}", [r, 1.0, 0.0], [r2, g2, b2]);
+
+        let sample = Srgba::rgb(0.2, 0.4, 0.8);
+        let mut d = open(before);
+        take(&mut d, PickedColor::rgb(sample));
+        let stored = draft_color(&d).unwrap();
+        assert!(super::near(srgba(&stored), sample), "sampled {sample:?}, stored {stored:?}");
+        assert!(!near(stored, [0.2, 0.4, 0.8]), "the document's numbers for it are others");
     }
 
     #[test]
