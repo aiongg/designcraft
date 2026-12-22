@@ -93,6 +93,7 @@ pub(crate) fn undo_once(s: &mut Session) -> Result<String> {
     }
     // Pending typing overrides belong to the current edit state, not a restored snapshot.
     s.typing_format = None;
+    s.drop_stale_caption();
     Ok(label)
 }
 
@@ -133,6 +134,7 @@ pub(crate) fn redo_once(s: &mut Session) -> Result<String> {
         s.free_transform_frame();
     }
     s.typing_format = None;
+    s.drop_stale_caption();
     Ok(label)
 }
 

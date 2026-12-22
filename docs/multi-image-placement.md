@@ -7,6 +7,7 @@ Choose **File > Place** (Cmd+D on macOS) and select several images, or drop a se
 - Click an existing graphic frame to replace its contents.
 - A PDF of several pages (or an Illustrator file of several artboards) shows "p 1/12" beside its first page, which a click places. Hold Option (macOS) or Alt and click to place every page at that point, one over the other, each in a frame of its own size with the first page at the back.
 - While drawing, Right/Left add/remove columns and Up/Down add/remove rows; hold Cmd (macOS) or Ctrl (Windows/Linux) with Right/Left or Up/Down to adjust the column or row gap (add Shift for 10× steps). Release to place a grid in row order with 6-point default gutters. Extra images remain in the cursor; unused grid cells create no empty frames. A drag too small for the grid's cells shows and places one frame instead, as an ordinary drag does.
+- Hold Shift+Cmd (macOS) or Shift+Ctrl (Windows/Linux) while drawing to give every loaded image a cell: the columns and rows are chosen to suit the area, and the drawing shows them. With one image loaded the keys do nothing.
 - Press Escape to drop the current image and load the next one; Escape on the last image ends placing. Selecting another tool cancels the remaining placement.
 - When no drag is in progress, Right/Down and Left/Up cycle the loaded images: the next or previous one becomes the current one.
 - Switching to or opening a document, or closing the active one, also cancels it, and goes back to the Selection tool.
@@ -20,9 +21,9 @@ A single file fills the one frame you have selected, empty or with a picture. A 
 **File > Place Options** keeps the choices for the next Place, between sessions. They belong to the application, not to the document.
 
 - **Replace Selected Item** (on by default): off, the selected frame is left alone and the picture loads the place cursor. A file dropped on a frame, or placed with a frame's own Replace Image or Import Image button, goes into that frame either way.
-- **Create Static Captions** (off by default).
+- **Create Static Captions** (off by default): after each picture you place, the next click or drag places its caption (Enter places it at the pointer; Escape skips it, and so does choosing another tool or another Place). A click makes a frame as wide as the picture. The caption holds the file name as ordinary text. A grid or a contact sheet gets its captions at once, below the pictures, in the same undo step; the status line says when they overlap the next pictures. A picture placed into a table cell gets none.
 
-`place.options {replaceSelected?, createStaticCaptions?, showImportOptions?}` sets and reads them in the running app. Engine commands don't read them: `file.place` takes `replace`.
+`place.options {replaceSelected?, createStaticCaptions?, showImportOptions?}` sets and reads them in the running app. Engine commands don't read them: `file.place` takes `replace` and `caption`.
 
 ## Dropping files
 
@@ -45,6 +46,7 @@ All placement behavior is available through the engine, CLI, control channel and
 {"command":"place.load","params":{"files":[{"path":"/images/three.png"}],"append":true}}
 {"command":"place.grid","params":{"rect":[36,36,576,756],"columns":3,"rows":4,"gutter":6}}
 {"command":"place.grid","params":{"rect":[36,36,576,756],"columns":3,"rows":4,"columnGutter":12,"rowGutter":4}}
+{"command":"place.grid","params":{"rect":[36,36,576,756],"fitAll":true,"caption":true}}
 {"command":"place.contactSheet","params":{"columns":3,"rows":4,"gutter":6,"margin":36}}
 {"command":"place.drop","params":{"x":36,"y":36,"allPages":true}}
 {"command":"place.skip","params":{}}
@@ -53,5 +55,7 @@ All placement behavior is available through the engine, CLI, control channel and
 ```
 
 `place.cancel` clears every loaded image at once.
+
+`caption: true` (or `{text, position, offset, height, style}`, as `object.caption` takes them) in `file.place`, `place.drop`, `place.grid` and `place.contactSheet` makes the captions with the pictures and answers their `captionIds`. `caption: "click"`, or `caption: true` in `place.load`, leaves each one for `place.caption {x, y}` (or `rect`); `place.cancelCaption` skips it.
 
 Each source can instead supply `base64` and `name`, including on the web. `append` queues the images after those already loaded instead of replacing them. `place.grid` consumes only the images that fit; `place.contactSheet` consumes the entire queue. Undo removes placed frames/pages together, while the cursor remains at its current position in the queue: Undo does not put a placed image back on the cursor. The UI command `app.placeDialog` takes `paths` for a File > Place of several files without the dialog.

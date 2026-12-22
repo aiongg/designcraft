@@ -89,6 +89,7 @@ impl Session {
         if id != "placeGun" {
             self.loaded = None;
             self.loaded_queue.clear();
+            self.pending_caption = None;
         }
         // Leaving a Type tool keeps the text frame selected; the Eyedropper keeps the text
         // selection so clicking text or an image applies formatting or colour to it.
@@ -179,6 +180,7 @@ impl Session {
     pub(crate) fn unload_place_cursor(&mut self) {
         self.loaded = None;
         self.loaded_queue.clear();
+        self.pending_caption = None;
         if self.tool_id() == "placeGun" {
             self.set_tool("selection");
         }

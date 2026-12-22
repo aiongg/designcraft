@@ -466,10 +466,11 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         let icon = crate::cursors::show(ui.ctx(), &mut app.cursors, c, p);
         ui.ctx().set_cursor_icon(icon);
         draw_cursor_badge(&painter, p, c);
-        if c == Cursor::LoadedGraphic {
+        if matches!(c, Cursor::LoadedGraphic | Cursor::LoadedText) {
             place_cursor::draw(app, ui.ctx(), &painter, p);
         }
     }
+    place_cursor::announce_caption(app, ui.ctx());
     table_cursor::draw(app, &painter, &xf);
     // A second viewport has no panels, dialogs or Quick Apply after its canvas: observe here,
     // once, as the end of its pass. The root viewport observes at the end of `DesignApp::ui`.

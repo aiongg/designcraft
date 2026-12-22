@@ -39,6 +39,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Place Options", "Placeringsalternativ"),
     ("Replace Selected Item", "Ersätt markerat objekt"),
     ("Create Static Captions", "Skapa statiska bildtexter"),
+    ("Place Caption", "Placera bildtext"),
     ("Cut", "Klipp ut"),
     ("Copy", "Kopiera"),
     ("Paste", "Klistra in"),

@@ -10,6 +10,7 @@ use designcraft_color::cms::{self, Policy};
 use designcraft_doc::{ImageColor, ImageProfile};
 use designcraft_images::colour::ImageKind;
 
+use super::place_captions::{Caption, add_beside, offer, overlap_note};
 use super::place_pages::{drop_all, page_count};
 use crate::cmd::imagecolor;
 use crate::cmd::links::{FileLink, flat_raster, give_placed};
@@ -44,6 +45,8 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     {
         return Err(bad("file.place", "the frame is locked"));
     }
+    // Another Place gives up a caption still waiting for its click.
+    s.end_caption();
     // Image Color Settings given with the place; refused for anything but a raster image.
     let color = imagecolor::place_color(&bytes, str_param(p, "colorProfile"), str_param(p, "renderingIntent")).map_err(|e| bad("file.place", e))?;
     if color.is_some() && p.get("loadCursor").and_then(Value::as_bool) == Some(true) {
@@ -152,6 +155,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     let append = p.get("append").and_then(Value::as_bool) == Some(true);
     let positioned = ["x", "y", "spread", "width"].iter().any(|key| p.get(*key).is_some_and(|value| !value.is_null()));
     let named = crate::cmd::id_param(p, "frame");
+    let caption = Caption::param(s, p, Caption::None, "file.place")?;
     let to_selection = named.is_none() && replace && !positioned && !(load_cursor_param && append);
     let target_frame = if to_selection { replaceable_frame(s) } else { named };
     let note = (to_selection && target_frame.is_none()).then_some(SELECT_ONE_FRAME);
@@ -171,11 +175,12 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     let px = p.get("x").and_then(Value::as_f64);
     let py = p.get("y").and_then(Value::as_f64);
     if target_frame.is_none() && px.is_none() && py.is_none() && load_cursor_param {
-        let r = load_cursor(s, asset, (bw, bh), pages, append)?;
+        let r = load_cursor(s, asset, (bw, bh), (pages, caption.wanted()), append)?;
         prepare_placed(s, pending);
         return Ok(with_outcome(r));
     }
     let loaded = loaded_assets(s);
+    let (caption, caption_on_click) = caption.split();
     let (r, showed) = s.edit(|d, sel| {
         let fresh = AssetId(d.alloc());
         let aid = d.add_asset(Asset { id: fresh, ..asset });
@@ -201,14 +206,25 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
             validate_placement((bw, bh), r, xf, "file.place")?;
             insert_graphic(d, spread, lid, r, new_graphic(aid, (bw, bh), xf, color))?
         };
+        let mut r = json!({"id": id.0, "asset": aid.0});
+        if let Some(setup) = &caption {
+            r["captionIds"] = json!(raw(&add_beside(d, &[id], setup, lid, "file.place")?));
+        }
         *sel = Selection::items(vec![id]);
-        Ok((json!({"id": id.0, "asset": aid.0}), showed))
+        Ok((r, showed))
     })?;
     if showed {
         s.step_label = Some(STEP_REPLACE);
     }
     prepare_placed(s, pending);
+    if caption_on_click && let Some(id) = crate::cmd::id_param(&r, "id") {
+        offer(s, id);
+    }
     Ok(with_outcome(r))
+}
+
+fn raw(ids: &[ItemId]) -> Vec<u64> {
+    ids.iter().map(|id| id.0).collect()
 }
 
 /// The switch `key` of `p`, `default` when absent; anything but true or false is refused.
@@ -616,6 +632,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     let append = p.get("append").and_then(Value::as_bool) == Some(true);
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
     let document = document_of(s);
+    let caption = Caption::param(s, p, Caption::None, "place.load")?.wanted();
     s.step_label = Some(STEP_LOAD);
     if p.get("files").is_none() {
         let source = read_source(p)?;
@@ -630,7 +647,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         };
         let pages = page_count(&asset, bytes);
         let pending = source.give(&mut asset, document.as_deref());
-        let r = load_cursor(s, asset, natural, pages, append)?;
+        let r = load_cursor(s, asset, natural, (pages, caption), append)?;
         prepare_placed(s, pending);
         return Ok(r);
     }
@@ -664,11 +681,12 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         for (mut asset, size, pages) in images {
             asset.id = AssetId(d.alloc());
             let page = asset.page;
-            queue.push_back(crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset: d.add_asset(asset), size, page, pages }));
+            queue.push_back(crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset: d.add_asset(asset), size, page, pages, caption }));
         }
         Ok(queue)
     })?;
     prepare_placed(s, pending);
+    s.end_caption();
     if append && s.loaded.is_some() {
         s.loaded_queue.extend(queue);
     } else {
@@ -698,7 +716,7 @@ fn loaded_count(s: &Session) -> usize {
 
 /// Add a decoded asset with a fresh id, replacing the previous placement queue (or, with
 /// `append` and an image already loaded, queued after it).
-fn load_cursor(s: &mut Session, mut asset: Asset, size: (f64, f64), pages: u32, append: bool) -> Result<Value> {
+fn load_cursor(s: &mut Session, mut asset: Asset, size: (f64, f64), (pages, caption): (u32, bool), append: bool) -> Result<Value> {
     check_cursor_room(s, 1, append, "place.load")?;
     let name = asset.name.clone();
     let (pw, ph) = asset.pixels.unwrap_or_default();
@@ -707,7 +725,8 @@ fn load_cursor(s: &mut Session, mut asset: Asset, size: (f64, f64), pages: u32, 
         asset.id = AssetId(d.alloc());
         Ok(d.add_asset(asset))
     })?;
-    let image = crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset: aid, size, page, pages });
+    let image = crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset: aid, size, page, pages, caption });
+    s.end_caption();
     if append && s.loaded.is_some() {
         s.loaded_queue.push_back(image);
     } else {
@@ -739,18 +758,25 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     s.step_label = Some(STEP_PLACE);
     let loaded = s.loaded.as_ref().and_then(crate::LoadedPlace::as_graphic).ok_or_else(|| bad("place.drop", "nothing loaded in the place cursor"))?;
     let crate::LoadedGraphic { asset: aid, size: (nw, nh), .. } = loaded;
+    let caption = Caption::param(s, p, if loaded.caption { Caption::OnClick } else { Caption::None }, "place.drop")?;
     if switch(p, "allPages", false, "place.drop")? {
         if ["rect", "story", "table", "row", "col"].iter().any(|key| p.get(*key).is_some_and(|v| !v.is_null())) {
             return Err(bad("place.drop", "`allPages` places at x and y, not in a rect or a cell"));
         }
         let (spread, layer) = (crate::cmd::spread_param(p, "place.drop")?, s.doc()?.active_layer);
         let at = designcraft_geom::Point::new(crate::cmd::f64_or(p, "x", 0.0), crate::cmd::f64_or(p, "y", 0.0));
-        let r = drop_all(s, loaded, spread, layer, at)?;
-        advance_place_cursor(s);
-        return Ok(r);
+        let (now, on_click) = caption.split();
+        let (first, r) = drop_all(s, loaded, spread, layer, at, now.as_ref())?;
+        return Ok(finish_drop(s, first, on_click, r));
     }
     if let Some(cell) = cell_target(p)? {
-        let r = drop_into_cell(s, p, cell, aid, (nw, nh))?;
+        let mut r = drop_into_cell(s, p, cell, aid, (nw, nh))?;
+        if caption.wanted() {
+            const NO_CAPTION: &str = "A picture in a table cell gets no caption.";
+            s.place_note = Some(NO_CAPTION);
+            r["note"] = json!(NO_CAPTION);
+        }
+        s.pending_caption = None;
         advance_place_cursor(s);
         return Ok(r);
     }
@@ -759,20 +785,20 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     let frame = crate::cmd::id_param(p, "frame");
     let rect = crate::cmd::rect_param(p, "rect");
     let (x, y) = (crate::cmd::f64_or(p, "x", 0.0), crate::cmd::f64_or(p, "y", 0.0));
+    let (caption, caption_on_click) = caption.split();
     let d = &s.doc()?.doc;
     if let Some(fid) = frame {
         let color = asset_policy_color(d, aid);
         let loaded = loaded_assets(s);
-        let showed = s.edit(|d, sel| {
+        let (showed, r) = s.edit(|d, sel| {
             let showed = fill_frame(d, fid, (aid, (nw, nh)), color, &loaded, "place.drop")?;
             *sel = Selection::items(vec![fid]);
-            Ok(showed)
+            Ok((showed, dropped(d, fid, caption.as_ref(), lid)?))
         })?;
         if showed {
             s.step_label = Some(STEP_REPLACE);
         }
-        advance_place_cursor(s);
-        return Ok(json!({"id": fid.0}));
+        return Ok(finish_drop(s, fid, caption_on_click, r));
     }
     if d.spread(sr).is_none() {
         return Err(bad("place.drop", "no such spread"));
@@ -788,13 +814,36 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     let xf = Affine::translate((frame_rect.x0, frame_rect.y0)) * Affine::scale(k);
     validate_placement((nw, nh), frame_rect, xf, "place.drop")?;
     let color = asset_policy_color(d, aid);
-    let r = s.edit(|d, sel| {
+    let (id, r) = s.edit(|d, sel| {
         let id = insert_graphic(d, sr, lid, frame_rect, new_graphic(aid, (nw, nh), xf, color))?;
         *sel = Selection::items(vec![id]);
-        Ok(json!({"id": id.0}))
+        Ok((id, dropped(d, id, caption.as_ref(), lid)?))
     })?;
-    advance_place_cursor(s);
+    Ok(finish_drop(s, id, caption_on_click, r))
+}
+
+/// `place.drop`'s result for picture `id`, captioned with `caption`.
+fn dropped(
+    d: &mut designcraft_doc::Document,
+    id: ItemId,
+    caption: Option<&crate::cmd::captions::Setup>,
+    layer: designcraft_doc::LayerId,
+) -> Result<Value> {
+    let mut r = json!({"id": id.0});
+    if let Some(setup) = caption {
+        r["captionIds"] = json!(raw(&add_beside(d, &[id], setup, layer, "place.drop")?));
+    }
     Ok(r)
+}
+
+/// Picture `id` is placed: the next click places its caption, or the next file loads.
+fn finish_drop(s: &mut Session, id: ItemId, caption_on_click: bool, r: Value) -> Value {
+    s.pending_caption = None;
+    if caption_on_click {
+        offer(s, id);
+    }
+    advance_place_cursor(s);
+    r
 }
 
 /// `{story, table, row, col}` of `place.drop`: all four name a cell, none a page point.
@@ -906,7 +955,7 @@ fn cell_frame_locked(s: &Session, sid: designcraft_doc::StoryId, at: designcraft
 /// Advance in file order, returning to selection when the queue is exhausted.
 fn advance_place_cursor(s: &mut Session) {
     s.loaded = s.loaded_queue.pop_front();
-    if s.loaded.is_none() {
+    if s.loaded.is_none() && s.waiting_caption().is_none() {
         s.set_tool("selection");
     }
 }
@@ -1015,13 +1064,44 @@ fn loaded_graphics(s: &Session, most: usize, command: &str) -> Result<Vec<crate:
     items.map(|item| item.as_graphic().ok_or_else(|| bad(command, "only pictures go into a grid; place or skip the others first"))).collect()
 }
 
+/// The caption `p` asks for each picture of a grid; without a word on it, the one some of `images` were loaded with.
+fn grid_captions(s: &Session, p: &Value, images: &[crate::LoadedGraphic], command: &str) -> Result<Option<crate::cmd::captions::Setup>> {
+    let absent = if images.iter().any(|image| image.caption) { Caption::OnClick } else { Caption::None };
+    Ok(Caption::param(s, p, absent, command)?.at_once(&s.doc()?.doc))
+}
+
+/// The pictures of a grid are placed: `r` says what captions they got, and the files after them load.
+fn finish_grid(s: &mut Session, ids: &[ItemId], captions: Option<Vec<ItemId>>, r: &mut Value) -> Result<()> {
+    if let Some(captions) = captions {
+        r["captionIds"] = json!(raw(&captions));
+        if let Some(note) = overlap_note(&s.doc()?.doc, ids, &captions) {
+            s.place_note = Some(note);
+            r["note"] = json!(note);
+        }
+    }
+    s.pending_caption = None;
+    for _ in ids {
+        advance_place_cursor(s);
+    }
+    Ok(())
+}
+
 /// Place a row-major grid as one undoable edit.
 pub(super) fn place_grid(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "place.grid";
     validate_place_cursor(s, ID)?;
     s.step_label = Some(STEP_PLACE);
-    let (columns, rows, column_gutter, row_gutter) = grid_dimensions(p, ID, 1, 1)?;
+    let (mut columns, mut rows, column_gutter, row_gutter) = grid_dimensions(p, ID, 1, 1)?;
     let rect = crate::cmd::rect_param(p, "rect").ok_or_else(|| bad(ID, "missing rect"))?;
+    if switch(p, "fitAll", false, ID)? {
+        let count = loaded_count(s);
+        match (p.get("columns").is_some(), p.get("rows").is_some()) {
+            (true, true) => {}
+            (true, false) => rows = count.div_ceil(columns).clamp(1, 100),
+            (false, true) => columns = count.div_ceil(rows).clamp(1, 100),
+            (false, false) => (columns, rows) = designcraft_tools::fit_grid(count, rect.width(), rect.height()),
+        }
+    }
     let cells = grid_cells(rect, columns, rows, column_gutter, row_gutter, ID)?;
     let images = loaded_graphics(s, cells.len(), ID)?;
     if images.is_empty() {
@@ -1029,18 +1109,20 @@ pub(super) fn place_grid(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let layer = s.doc()?.active_layer;
     let spread = crate::cmd::spread_param(p, ID)?;
-    let ids = s.edit(|d, sel| {
+    let caption = grid_captions(s, p, &images, ID)?;
+    let (ids, captions) = s.edit(|d, sel| {
         let mut ids = Vec::with_capacity(images.len());
         for (image, rect) in images.iter().zip(cells) {
             ids.push(insert_grid_image(d, spread, layer, *image, rect, ID)?);
         }
+        let captions = caption.as_ref().map(|setup| add_beside(d, &ids, setup, layer, ID)).transpose()?;
         *sel = Selection::items(ids.clone());
-        Ok(ids)
+        Ok((ids, captions))
     })?;
-    for _ in &ids {
-        advance_place_cursor(s);
-    }
-    Ok(json!({"ids": ids.iter().map(|id| id.0).collect::<Vec<_>>(), "remaining": loaded_count(s)}))
+    let mut r = json!({"ids": raw(&ids)});
+    finish_grid(s, &ids, captions, &mut r)?;
+    r["remaining"] = json!(loaded_count(s));
+    Ok(r)
 }
 
 /// Place all queued images on new pages as one undoable edit.
@@ -1059,7 +1141,8 @@ pub(super) fn place_contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     let layer = s.doc()?.active_layer;
     let per_page = columns.saturating_mul(rows).max(1);
     let count = images.len().div_ceil(per_page);
-    let ids = s.edit(|d, sel| {
+    let caption = grid_captions(s, p, &images, ID)?;
+    let (ids, captions) = s.edit(|d, sel| {
         let after = d.page_count().saturating_sub(1);
         d.insert_pages(Some(after), count, None)?;
         let mut ids = Vec::with_capacity(images.len());
@@ -1073,13 +1156,13 @@ pub(super) fn place_contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
                 ids.push(insert_grid_image(d, designcraft_doc::SpreadRef::Doc(si), layer, *image, rect, ID)?);
             }
         }
+        let captions = caption.as_ref().map(|setup| add_beside(d, &ids, setup, layer, ID)).transpose()?;
         *sel = Selection::items(ids.clone());
-        Ok(ids)
+        Ok((ids, captions))
     })?;
-    for _ in &ids {
-        advance_place_cursor(s);
-    }
-    Ok(json!({"pages": count, "images": ids.len()}))
+    let mut r = json!({"pages": count, "images": ids.len()});
+    finish_grid(s, &ids, captions, &mut r)?;
+    Ok(r)
 }
 
 /// File › Place of an IDML or DesignCraft document: the objects of one page (`layoutPage`,

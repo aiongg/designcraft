@@ -191,6 +191,9 @@ impl DesignApp {
                 self.session.reset_find_scope();
             }
         }
+        if let Some(note) = self.session.place_note.take() {
+            self.status_announced(crate::i18n::tr(&self.ui.language, note));
+        }
         canvas::apply_view_shifts(self);
         // New documents get a fitted view.
         if let Some(st) = self.session.active() {

@@ -17,7 +17,7 @@ mod frame;
 mod gradient;
 pub mod layout;
 mod nav;
-pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN};
+pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN, fit_grid};
 mod pen;
 mod pencil;
 pub mod select;
@@ -226,7 +226,7 @@ pub struct LoadedCursor {
     pub kind: LoadedKind,
     /// The natural size of the item a click places, in points.
     pub size: (f64, f64),
-    /// How many items wait, this one included.
+    /// How many files wait to be placed, this one included.
     pub count: usize,
 }
 
@@ -234,6 +234,8 @@ pub struct LoadedCursor {
 pub enum LoadedKind {
     /// A graphic of a file with this many pages to place.
     Graphic { pages: u32 },
+    /// The caption of the picture placed last; `size` is the frame a click makes.
+    Caption,
 }
 
 impl LoadedCursor {

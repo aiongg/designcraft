@@ -57,6 +57,13 @@ impl PlaceOptions {
     }
 }
 
+impl PlaceOptions {
+    /// The `caption` a `file.place` or `place.load` of the window's gets.
+    pub(crate) fn caption(self) -> Value {
+        if self.create_static_captions { json!("click") } else { json!(false) }
+    }
+}
+
 /// `place.options {…}`: sets the options given, a refused call none, and answers all of them.
 pub(crate) fn run(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     app.ui.place_options = app.ui.place_options.with(p)?;

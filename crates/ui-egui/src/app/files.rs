@@ -185,7 +185,8 @@ impl DesignApp {
     /// `place.load` of `files` (`{path}` or `{name, base64}` each), queued after the images
     /// already loaded when `append`. An image that can't be read gets an alert, as a placed one does.
     fn load_place_cursor(&mut self, files: Vec<Value>, append: bool) -> Result<Value, String> {
-        self.open_named_file("place.load", json!({"files": files, "append": append}), String::new())
+        let caption = self.ui.place_options.caption();
+        self.open_named_file("place.load", json!({"files": files, "append": append, "caption": caption}), String::new())
     }
 
     /// Load Styles: ask the host for a document whose styles to load; `kind` is `paragraph`, `character`, `object`,
@@ -635,7 +636,7 @@ impl DesignApp {
         } else if file.request.purpose == "place" {
             self.place_file(json!({"name": file.name, "base64": b64, "append": append, "frame": file.request.frame}))
         } else if place {
-            self.open_file("file.place", json!({"name": file.name, "base64": b64}))
+            self.open_file("file.place", json!({"name": file.name, "base64": b64, "caption": self.ui.place_options.caption()}))
         } else {
             self.open_file("file.openBytes", json!({"name": file.name, "base64": b64}))
         }
@@ -716,7 +717,8 @@ impl DesignApp {
         let is_text = designcraft_textimport::is_text_file(path);
         let frame = if *frame_free && !is_text { canvas::drop_frame(self, pointer) } else { None };
         if let Some(frame) = frame {
-            let placed = self.open_file("file.place", json!({"path": path, "frame": frame.0}));
+            let caption = self.ui.place_options.caption();
+            let placed = self.open_file("file.place", json!({"path": path, "frame": frame.0, "caption": caption}));
             if placed.is_ok() {
                 *frame_free = false;
             }
@@ -726,9 +728,9 @@ impl DesignApp {
         // already holds images: it then queues after them. Several images load the cursor in
         // `open_dropped_batch`.
         if is_cursor_image(path) && self.session.loaded.is_some() {
-            return self.open_file("place.load", json!({"path": path, "append": true}));
+            return self.open_file("place.load", json!({"path": path, "append": true, "caption": self.ui.place_options.caption()}));
         }
-        let mut params = json!({"path": path});
+        let mut params = json!({"path": path, "caption": self.ui.place_options.caption()});
         if let (Some((sr, at)), Some(o)) = (canvas::drop_point(self, pointer), params.as_object_mut()) {
             o.insert("spread".into(), serde_json::to_value(sr).unwrap_or(Value::Null));
             o.insert("x".into(), json!(at.x));
@@ -769,6 +771,7 @@ impl DesignApp {
         if let Some(o) = params.as_object_mut() {
             o.insert("loadCursor".into(), json!(true));
             o.insert("replace".into(), json!(self.ui.place_options.replace_selected));
+            o.insert("caption".into(), self.ui.place_options.caption());
         }
         let locked = crate::i18n::tr(&self.ui.language, FRAME_LOCKED).to_owned();
         let placed = self.open_file("file.place", params)?;

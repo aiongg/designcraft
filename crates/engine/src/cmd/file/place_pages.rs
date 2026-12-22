@@ -1,11 +1,13 @@
 //! Every page of the PDF in the place cursor placed at one point, one over the other.
 
-use designcraft_doc::{Asset, AssetId, LayerId, PdfCrop, Selection, SpreadRef};
+use designcraft_doc::{Asset, AssetId, ItemId, LayerId, PdfCrop, Selection, SpreadRef};
 use designcraft_geom::{Affine, Point, Rect};
 use serde_json::{Value, json};
 
 use super::bad;
 use super::place::{MAX_LOADED_IMAGES, crop_pdf_from, insert_graphic, new_graphic, validate_placement};
+use super::place_captions::add_beside;
+use crate::cmd::captions::Setup;
 use crate::{LoadedGraphic, Result, Session};
 
 const ID: &str = "place.drop";
@@ -21,7 +23,15 @@ pub(super) fn page_count(asset: &Asset, bytes: &[u8]) -> u32 {
 
 /// `place.drop {allPages: true}`: a frame for each page of `loaded`, all with their top left at `at`, each as large as
 /// its page (or the box of it the graphic was loaded with), the first page at the back. One edit; they are selected.
-pub(super) fn drop_all(s: &mut Session, loaded: LoadedGraphic, spread: SpreadRef, layer: LayerId, at: Point) -> Result<Value> {
+/// The file gets one `caption`, beside its first page. That page's frame, and the result.
+pub(super) fn drop_all(
+    s: &mut Session,
+    loaded: LoadedGraphic,
+    spread: SpreadRef,
+    layer: LayerId,
+    at: Point,
+    caption: Option<&Setup>,
+) -> Result<(ItemId, Value)> {
     if loaded.pages < 2 {
         return Err(bad(ID, "this file has one page"));
     }
@@ -60,7 +70,7 @@ pub(super) fn drop_all(s: &mut Session, loaded: LoadedGraphic, spread: SpreadRef
         validate_placement(size, frame, Affine::translate(at.to_vec2()), ID)?;
         pages.push((asset, size, frame));
     }
-    let ids = s.edit(|d, sel| {
+    let (ids, captions) = s.edit(|d, sel| {
         let mut ids = Vec::with_capacity(pages.len());
         for (asset, size, frame) in pages {
             let asset = match asset {
@@ -72,8 +82,15 @@ pub(super) fn drop_all(s: &mut Session, loaded: LoadedGraphic, spread: SpreadRef
             };
             ids.push(insert_graphic(d, spread, layer, frame, new_graphic(asset, size, Affine::translate(at.to_vec2()), None))?);
         }
+        let first = ids.get(..1).unwrap_or_default();
+        let captions = caption.map(|setup| add_beside(d, first, setup, layer, ID)).transpose()?;
         *sel = Selection::items(ids.clone());
-        Ok(ids)
+        Ok((ids, captions))
     })?;
-    Ok(json!({"ids": ids.iter().map(|id| id.0).collect::<Vec<_>>(), "pages": ids.len()}))
+    let mut r = json!({"ids": ids.iter().map(|id| id.0).collect::<Vec<_>>(), "pages": ids.len()});
+    if let Some(captions) = captions {
+        r["captionIds"] = json!(captions.iter().map(|id| id.0).collect::<Vec<_>>());
+    }
+    let first = *ids.first().ok_or_else(unreadable)?;
+    Ok((first, r))
 }

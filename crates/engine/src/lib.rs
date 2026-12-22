@@ -71,7 +71,7 @@ impl From<designcraft_doc::DocError> for EngineError {
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 
-pub use place_cursor::{LoadedGraphic, LoadedPlace, NAMED_STEPS, STEP_PLACE, STEP_REPLACE};
+pub use place_cursor::{LoadedGraphic, LoadedPlace, NAMED_STEPS, PendingCaption, STEP_PLACE, STEP_REPLACE};
 
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
@@ -891,6 +891,10 @@ pub struct Session {
     pub loaded: Option<LoadedPlace>,
     /// The items after it, in the order the files were chosen.
     pub loaded_queue: std::collections::VecDeque<LoadedPlace>,
+    /// The caption the next click places ([`Session::waiting_caption`]).
+    pub(crate) pending_caption: Option<PendingCaption>,
+    /// Something to say about the last place from the cursor, whose result nobody reads; the UI takes it.
+    pub place_note: Option<&'static str>,
     pub(crate) untitled: u32,
     /// Transforms applied to the current selection, oldest first (Transform Again / Sequence
     /// Again), with the selection they were applied to and whether the last one came from a
@@ -997,6 +1001,8 @@ impl Session {
             view_shifts: Vec::new(),
             loaded: None,
             loaded_queue: Default::default(),
+            pending_caption: None,
+            place_note: None,
             transforms: Default::default(),
             text_drag: false,
             text_unit: None,

@@ -35,6 +35,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Place Options", "אפשרויות מיקום"),
     ("Replace Selected Item", "החלפת הפריט הנבחר"),
     ("Create Static Captions", "יצירת כיתובים סטטיים"),
+    ("Place Caption", "מיקום כיתוב"),
     ("Cut", "גזירה"),
     ("Copy", "העתקה"),
     ("Paste", "הדבקה"),

@@ -1,7 +1,7 @@
 //! What the place cursor holds between File › Place and the click that places it, and the names
 //! of the undo steps Place makes.
 
-use designcraft_doc::{AssetId, Document};
+use designcraft_doc::{AssetId, Document, ItemId};
 use designcraft_tools::{LoadedCursor, LoadedKind};
 
 /// The undo step of a graphic put in a new frame, an empty frame or a grid.
@@ -26,6 +26,20 @@ pub struct LoadedGraphic {
     /// How many pages there are to place with Alt-click: the file's, or 1 when it has one page or
     /// one was chosen.
     pub pages: u32,
+    /// Placing it asks for a caption: Create Static Captions was on when it was loaded.
+    pub caption: bool,
+}
+
+/// A caption the next click places, before the file after its picture. The picture is placed already.
+#[derive(Clone, Debug)]
+pub struct PendingCaption {
+    /// The document the picture is in ([`crate::DocState::uid`]).
+    pub doc: u64,
+    pub item: ItemId,
+    /// The picture's file name.
+    pub name: String,
+    /// The frame a click makes: as wide as the picture.
+    pub size: (f64, f64),
 }
 
 /// An item waiting in the place cursor.
@@ -70,6 +84,33 @@ impl LoadedPlace {
 impl crate::Session {
     /// What the place cursor holds, as its tool sees it.
     pub fn loaded_cursor(&self) -> Option<LoadedCursor> {
-        self.loaded.as_ref().map(|item| item.cursor(self.loaded_queue.len().saturating_add(1)))
+        let count = self.loaded_queue.len().saturating_add(usize::from(self.loaded.is_some()));
+        match self.waiting_caption() {
+            Some(caption) => Some(LoadedCursor { kind: LoadedKind::Caption, size: caption.size, count }),
+            None => self.loaded.as_ref().map(|item| item.cursor(count)),
+        }
+    }
+
+    /// The caption the next click places, while its picture is still in the active document.
+    pub fn waiting_caption(&self) -> Option<&PendingCaption> {
+        let st = self.active()?;
+        self.pending_caption.as_ref().filter(|c| c.doc == st.uid && st.doc.item(c.item).is_some())
+    }
+
+    /// The caption is placed or given up: on to the next file, or back to the Selection tool.
+    pub(crate) fn end_caption(&mut self) {
+        if self.pending_caption.take().is_none() {
+            return;
+        }
+        if self.loaded.is_none() && self.tool_id() == "placeGun" {
+            self.set_tool("selection");
+        }
+    }
+
+    /// Undo and Redo may take the picture of a waiting caption away.
+    pub(crate) fn drop_stale_caption(&mut self) {
+        if self.pending_caption.is_some() && self.waiting_caption().is_none() {
+            self.end_caption();
+        }
     }
 }

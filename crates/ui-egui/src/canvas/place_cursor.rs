@@ -11,6 +11,12 @@ const THUMB: f32 = 128.0;
 /// Draws the item a click at `p` places. While Alt is held over a file of several pages, the badge is a stack and the
 /// status line says what Alt-click does.
 pub(super) fn draw(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, p: Pos2) {
+    if let Some(caption) = app.session.waiting_caption() {
+        // The caption icon is the cursor's own badge (`draw_cursor_badge`); this names the picture beside it.
+        let label = crate::i18n::tr(&app.ui.language, "Caption: {name}").replace("{name}", &caption.name);
+        draw_text(painter, p + vec2(38.0, 20.0), label);
+        return;
+    }
     match app.session.loaded.clone() {
         Some(LoadedPlace::Graphic(graphic)) => {
             let all_pages = graphic.pages > 1 && ctx.input(|i| i.modifiers.alt);
@@ -25,6 +31,22 @@ pub(super) fn draw(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Pai
         }
         None => {}
     }
+}
+
+/// Says once, in the status line and aloud, that the next click places a caption.
+pub(super) fn announce_caption(app: &mut DesignApp, ctx: &egui::Context) {
+    let said = egui::Id::unique("place_caption_announced");
+    let Some(caption) = app.session.waiting_caption() else {
+        ctx.data_mut(|d| d.remove::<(u64, u64)>(said));
+        return;
+    };
+    let this = (caption.doc, caption.item.0);
+    if ctx.data(|d| d.get_temp::<(u64, u64)>(said)) == Some(this) {
+        return;
+    }
+    let text = crate::i18n::tr(&app.ui.language, "Click or drag to place the caption for {name}. Esc skips it.").replace("{name}", &caption.name);
+    ctx.data_mut(|d| d.insert_temp(said, this));
+    app.status_announced(text);
 }
 
 /// The graphic, at most [`THUMB`] on its longer side, hanging from the pointer, with an image badge in its corner and
@@ -67,11 +89,14 @@ fn draw_image_badge(painter: &egui::Painter, badge: Rect, stack: bool) {
     ));
 }
 
-/// How many items wait and which page of how many this is, beside `badge`: navy with a white rim, so it reads over any
-/// picture.
+/// How many items wait and which page of how many this is, beside `badge`.
 fn draw_label(app: &DesignApp, painter: &egui::Painter, badge: Rect, graphic: LoadedGraphic) {
     let Some(label) = loaded_label(app.session.loaded_queue.len().saturating_add(1), graphic.page, graphic.pages) else { return };
-    let at: Pos2 = pos2(badge.max.x + 10.0, badge.center().y);
+    draw_text(painter, pos2(badge.max.x + 10.0, badge.center().y), label);
+}
+
+/// Navy with a white rim, so it reads over any picture and page.
+fn draw_text(painter: &egui::Painter, at: Pos2, label: String) {
     let font = crate::theme::semibold(15.0);
     for d in [vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)] {
         painter.text(at + d, egui::Align2::LEFT_CENTER, &label, font.clone(), Color32::WHITE);
