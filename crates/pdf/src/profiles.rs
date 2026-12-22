@@ -26,11 +26,12 @@ use designcraft_color::cms::Cms;
 
 use crate::default_cmyk::{Attached, Defaults, Model, Reuse, apply_defaults, profile_stream, uses_device};
 use crate::export::{SRGB_ICC, icc_for_pdf17};
-use crate::{ColorConversion, OutputSettings, PdfError, PdfOptions, Result, Standard};
+use crate::{ColorConversion, PdfError, PdfOptions, Result, Standard};
 
 /// A profile inclusion policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Policy {
+pub enum ProfilePolicy {
+    /// Images keep the profile they carry, every other colour is a device colour.
     None,
     All,
     RgbAndTaggedCmyk,
@@ -38,17 +39,33 @@ enum Policy {
     Destination,
 }
 
-impl Policy {
-    /// By id, so that a value craft-pdf adds under the name of one of these has its rules here.
-    fn parse(id: &str) -> Option<Self> {
-        Some(match id {
-            "none" => Self::None,
-            "all" => Self::All,
-            "rgbAndTaggedCmyk" => Self::RgbAndTaggedCmyk,
-            "taggedSource" => Self::TaggedSource,
-            "destination" => Self::Destination,
-            _ => return None,
-        })
+impl ProfilePolicy {
+    /// Every policy, in the order a list shows them.
+    pub const ALL: [Self; 5] = [Self::None, Self::All, Self::RgbAndTaggedCmyk, Self::TaggedSource, Self::Destination];
+
+    /// The value of `output.profiles`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::All => "all",
+            Self::RgbAndTaggedCmyk => "rgbAndTaggedCmyk",
+            Self::TaggedSource => "taggedSource",
+            Self::Destination => "destination",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    /// Whether the policy goes with `conversion`: `destination` needs one, and after one the others
+    /// but `none` have no colour left in its source space.
+    pub fn fits(self, conversion: ColorConversion) -> bool {
+        match self {
+            Self::None => true,
+            Self::Destination => conversion != ColorConversion::None,
+            Self::All | Self::RgbAndTaggedCmyk | Self::TaggedSource => conversion == ColorConversion::None,
+        }
     }
 
     /// The policy that decides what `opts` writes: `None` when `output.profiles` is unset, or the
@@ -57,7 +74,7 @@ impl Policy {
         if !matches!(opts.standard, Standard::None | Standard::PdfX4) {
             return None;
         }
-        opts.output.profiles.and_then(|p| Self::parse(p.id()))
+        opts.profiles
     }
 
     /// Whether CMYK images keep a profile of their own whatever their format.
@@ -75,31 +92,22 @@ impl Policy {
     }
 }
 
-/// Refuse a policy that doesn't go with the conversion: `destination` needs one, the others but
-/// `none` have no colour left in its source space.
-pub(crate) fn check(o: &OutputSettings) -> Result<()> {
-    let Some(asked) = o.profiles else { return Ok(()) };
-    let id = asked.id();
-    let converts = o.conversion != ColorConversion::None;
-    let why = match Policy::parse(id) {
-        Some(Policy::All | Policy::RgbAndTaggedCmyk | Policy::TaggedSource) if converts => "needs conversion none",
-        Some(Policy::Destination) if !converts => "needs a conversion",
-        Some(_) => return Ok(()),
-        None => "can't be written: use none, all, taggedSource or destination",
-    };
-    Err(PdfError::Unsupported(format!("`output.profiles` `{id}` {why}")))
+/// Refuse a policy that doesn't go with the conversion ([`ProfilePolicy::fits`]).
+pub fn check_profiles(policy: Option<ProfilePolicy>, conversion: ColorConversion) -> Result<()> {
+    let Some(policy) = policy.filter(|p| !p.fits(conversion)) else { return Ok(()) };
+    let needs = if conversion == ColorConversion::None { "a conversion" } else { "conversion none" };
+    Err(PdfError::Unsupported(format!("`output.profiles` `{}` needs {needs}", policy.id())))
 }
 
 /// The warning for a policy the standard leaves no room for.
 pub(crate) fn overridden(opts: &PdfOptions) -> Option<String> {
-    let asked = opts.output.profiles?;
+    let asked = opts.profiles.filter(|p| *p != ProfilePolicy::None)?;
     let why = match opts.standard {
         Standard::PdfX1a | Standard::PdfX3 => "its colours are device colours",
         Standard::PdfA2b => "its profiles follow the standard",
         _ => return None,
     };
-    (Policy::parse(asked.id()) != Some(Policy::None))
-        .then(|| format!("{}: `output.profiles` `{}` was left out ({why})", opts.standard.label(), asked.id()))
+    Some(format!("{}: `output.profiles` `{}` was left out ({why})", opts.standard.label(), asked.id()))
 }
 
 /// Whether the export converts colours into a CMYK destination.
@@ -109,18 +117,18 @@ fn converts_to_cmyk(opts: &PdfOptions) -> bool {
 
 /// Whether a CMYK TIFF or Photoshop file is tagged with the profile it carries, as a CMYK JPEG is.
 pub(crate) fn tags_cmyk_images(opts: &PdfOptions) -> bool {
-    Policy::in_effect(opts).is_some_and(Policy::tags_cmyk)
+    ProfilePolicy::in_effect(opts).is_some_and(ProfilePolicy::tags_cmyk)
 }
 
 /// Whether an RGB image without a profile of its own is left untagged in a document whose RGB
 /// profile isn't sRGB. Not when it is converted, which reads it with that profile.
 pub(crate) fn untags_document_rgb(opts: &PdfOptions) -> bool {
-    opts.standard == Standard::None && !converts_to_cmyk(opts) && matches!(Policy::in_effect(opts), Some(Policy::None | Policy::TaggedSource))
+    opts.standard == Standard::None && !converts_to_cmyk(opts) && matches!(ProfilePolicy::in_effect(opts), Some(ProfilePolicy::None | ProfilePolicy::TaggedSource))
 }
 
 /// Whether CMYK images leave out their own profile: their preserved numbers are the destination's.
 pub(crate) fn untags_cmyk(opts: &PdfOptions) -> bool {
-    Policy::in_effect(opts) == Some(Policy::Destination) && opts.output.conversion == ColorConversion::PreserveNumbers && converts_to_cmyk(opts)
+    ProfilePolicy::in_effect(opts) == Some(ProfilePolicy::Destination) && opts.output.conversion == ColorConversion::PreserveNumbers && converts_to_cmyk(opts)
 }
 
 /// The document's RGB profile, as a PDF takes it.
@@ -150,7 +158,7 @@ pub(crate) fn attach(
     opts: &PdfOptions,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<u8>> {
-    let Some(policy) = Policy::in_effect(opts) else {
+    let Some(policy) = ProfilePolicy::in_effect(opts) else {
         return crate::default_cmyk::attach(bytes, print_icc, document, opts.standard, warnings);
     };
     let x4 = opts.standard == Standard::PdfX4;
@@ -158,7 +166,7 @@ pub(crate) fn attach(
     let (rgb, cmyk) = policy.documents();
 
     let cmyk = match policy {
-        Policy::Destination if !into_srgb => Some(written),
+        ProfilePolicy::Destination if !into_srgb => Some(written),
         _ => cmyk.then_some(document),
     };
     let cmyk = match cmyk {
@@ -173,8 +181,8 @@ pub(crate) fn attach(
     };
 
     let device_rgb = uses_device(&bytes, Model::Rgb)?;
-    let to_srgb = policy == Policy::Destination && into_srgb;
-    if x4 && !rgb && (device_rgb || (policy != Policy::Destination && carries_srgb(&bytes))) {
+    let to_srgb = policy == ProfilePolicy::Destination && into_srgb;
+    if x4 && !rgb && (device_rgb || (policy != ProfilePolicy::Destination && carries_srgb(&bytes))) {
         warnings.push(
             "PDF/X-4: RGB colours without a profile of their own were given one, whatever `output.profiles` says: PDF/X needs them characterized"
                 .into(),
@@ -201,32 +209,24 @@ pub(crate) fn attach(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ProfileInclusion;
-
-    /// Every policy goes with some conversion and is refused, by its name, with the others.
-    #[test]
-    fn a_policy_is_refused_with_a_conversion_it_does_not_go_with() {
-        let output = |conversion, profiles| OutputSettings { conversion, profiles: Some(profiles), ..Default::default() };
-        for conversion in [ColorConversion::Destination, ColorConversion::PreserveNumbers] {
-            for source in [ProfileInclusion::All, ProfileInclusion::TaggedSource] {
-                assert!(check(&output(ColorConversion::None, source)).is_ok());
-                let refused = check(&output(conversion, source)).unwrap_err().to_string();
-                assert!(refused.contains(source.id()) && refused.contains("needs conversion none"), "{refused}");
-            }
-            assert!(check(&output(conversion, ProfileInclusion::Destination)).is_ok());
-            assert!(check(&output(conversion, ProfileInclusion::None)).is_ok());
-        }
-        assert!(check(&output(ColorConversion::None, ProfileInclusion::None)).is_ok());
-        let refused = check(&output(ColorConversion::None, ProfileInclusion::Destination)).unwrap_err().to_string();
-        assert!(refused.contains("destination") && refused.contains("needs a conversion"), "{refused}");
-    }
 
     /// RGB and Tagged CMYK lies between Tagged Source and All: the document's profile on RGB, CMYK
     /// only where an image brings one.
     #[test]
     fn rgb_and_tagged_cmyk_takes_the_documents_rgb_only() {
-        let policy = Policy::parse("rgbAndTaggedCmyk").unwrap();
+        let policy = ProfilePolicy::RgbAndTaggedCmyk;
         assert_eq!(policy.documents(), (true, false));
         assert!(policy.tags_cmyk());
+    }
+
+    /// Every policy goes with some conversion and is refused, by its name, with the others.
+    #[test]
+    fn a_policy_is_refused_with_a_conversion_it_does_not_go_with() {
+        let conversions = [ColorConversion::None, ColorConversion::Destination, ColorConversion::PreserveNumbers];
+        for policy in ProfilePolicy::ALL {
+            let refused: Vec<String> = conversions.iter().filter_map(|c| check_profiles(Some(policy), *c).err()).map(|e| e.to_string()).collect();
+            assert!(refused.len() < conversions.len() && refused.iter().all(|e| e.contains(policy.id())), "{policy:?}: {refused:?}");
+            assert_eq!(refused.is_empty(), policy == ProfilePolicy::None, "{policy:?}");
+        }
     }
 }
