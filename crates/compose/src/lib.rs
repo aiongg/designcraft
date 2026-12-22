@@ -298,7 +298,7 @@ pub struct Deco {
     pub path: Option<designcraft_geom::BezPath>,
     /// Shown on screen only (not printed or exported).
     pub nonprinting: bool,
-    /// Set to overprint (paragraph shading or border).
+    /// Set to overprint (a paragraph rule, shading or border, or the gaps of a rule or border).
     pub overprint: bool,
     /// The paragraphs (story indices, as [`Line::para`]) a rule, shading or border belongs to;
     /// `None` for the frame's own (column rules, the footnote separator).
@@ -8161,7 +8161,7 @@ fn rule_decos(doc: &Document, r: &designcraft_doc::Rule, rect: Rect, (color, tin
     let mut out = Vec::new();
     if !matches!(kind, StrokeType::Solid) && r.gap_color != designcraft_color::swatch::NONE && w > 0.0 && len > 0.0 {
         let gap = if r.gap_color == designcraft_doc::TEXT_COLOR { text.0.clone() } else { r.gap_color.clone() };
-        out.push(Deco { rect, color: gap, tint: r.gap_tint, ..Deco::default() });
+        out.push(Deco { rect, color: gap, tint: r.gap_tint, overprint: r.gap_overprint, ..Deco::default() });
     }
     let y = rect.center().y;
     let mut line = designcraft_geom::BezPath::new();
@@ -8195,7 +8195,7 @@ fn rule_decos(doc: &Document, r: &designcraft_doc::Rule, rect: Rect, (color, tin
         }
         (k, _) => k.outline(&line, w, 0.05),
     };
-    out.push(Deco { rect, color, tint, path, ..Deco::default() });
+    out.push(Deco { rect, color, tint, path, overprint: r.overprint, ..Deco::default() });
     out
 }
 

@@ -357,9 +357,9 @@ impl<'r> Importer<'r> {
         // A style or range can set some of a rule's settings (such as only its colour); the others
         // come from its paragraph style chain, so the rule is whole.
         let fields = ["", "LineWeight", "Color", "Tint", "Width", "Offset", "LeftIndent", "RightIndent"];
-        // Any of them, or of the type, gap and Keep In Frame settings, makes it an override (the
+        // Any of them, or of the type, gap, overprint and Keep In Frame settings, makes it an override (the
         // rest then come from the style chain, or the defaults: off, 1 pt).
-        let more = ["Type", "GapColor", "GapTint"];
+        let more = ["Type", "GapColor", "GapTint", "Overprint", "GapOverprint"];
         let own = fields.iter().chain(&more).any(|f| e.prop(&format!("{k}{f}")).is_some())
             || (k == "RuleAbove" && e.prop("KeepRuleAboveInFrame").is_some());
         if !own {
@@ -393,6 +393,9 @@ impl<'r> Importer<'r> {
         if let Some(t) = tint(self.para_setting(e, &format!("{k}GapTint")).and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite())) {
             r.gap_tint = t;
         }
+        let flag = |name: &str| self.para_setting(e, &format!("{k}{name}")).is_some_and(|v| v.trim() == "true");
+        r.overprint = flag("Overprint");
+        r.gap_overprint = flag("GapOverprint");
         if k == "RuleAbove" {
             r.keep_in_frame = self.para_setting(e, "KeepRuleAboveInFrame").is_some_and(|v| v.trim() == "true");
         }

@@ -241,11 +241,33 @@ impl ParaAttrs {
         let mut merged = serde_json::to_value(rule).map_err(|e| format!("{key}: {e}"))?;
         let serde_json::Value::Object(fields) = &mut merged else { return Err(format!("{key}: not an object")) };
         // Every field, those at their defaults (left out of the JSON) included.
-        const RULE_FIELDS: [&str; 12] =
-            ["on", "weight", "color", "tint", "columnWidth", "offset", "leftIndent", "rightIndent", "type", "gapColor", "gapTint", "keepInFrame"];
+        const RULE_FIELDS: [&str; 14] = [
+            "on",
+            "weight",
+            "color",
+            "tint",
+            "columnWidth",
+            "offset",
+            "leftIndent",
+            "rightIndent",
+            "type",
+            "gapColor",
+            "gapTint",
+            "keepInFrame",
+            "overprint",
+            "gapOverprint",
+        ];
         for (k, v) in patch {
             if !RULE_FIELDS.contains(&k.as_str()) {
                 return Err(format!("{key}: unknown rule field `{k}`"));
+            }
+            if matches!(k.as_str(), "on" | "columnWidth" | "keepInFrame" | "overprint" | "gapOverprint") && !v.is_boolean() {
+                return Err(format!("`{key}.{k}` must be true or false"));
+            }
+            // Only a weight being set is checked: a heavier rule from a file keeps its weight
+            // while its other fields change.
+            if k == "weight" && !v.as_f64().is_some_and(|w| (0.0..=super::MAX_RULE_WEIGHT).contains(&w)) {
+                return Err(format!("`{key}.weight` must be 0 to {} pt", super::MAX_RULE_WEIGHT));
             }
             fields.insert(k.clone(), v.clone());
         }
