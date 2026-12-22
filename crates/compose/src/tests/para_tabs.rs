@@ -18,7 +18,7 @@ fn after_tabs(text: &str, para: ParaAttrs, revision: u32, unit: Unit) -> Vec<(Ra
     d.settings.composition_revision = revision;
     d.settings.horizontal_units = unit;
     let cs = compose_story(&d, sid, &ComposeOptions::default());
-    let starts = |l: &Line| {
+    let starts = |l: &Line| -> Vec<f64> {
         let shown = |from: usize, to: usize| l.glyphs.iter().filter(move |g| g.visible && g.adv > 0.0 && (from..to).contains(&g.byte));
         let tabs = text[l.range.clone()].match_indices('\t').map(|(i, _)| l.range.start + i + 1);
         tabs.filter_map(|from| {
