@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use designcraft_compose::Cache;
 use designcraft_doc::{Document, Item, ItemId, Spread, SpreadRef};
-use designcraft_geom::Affine;
+use designcraft_geom::{Affine, Rect};
 use serde::{Deserialize, Serialize};
 
 use super::{Issue, overset_location};
@@ -89,8 +89,13 @@ fn walk(scope: Scope, sp: &Spread, it: &Item, parent: Affine, inside: bool, out:
 }
 
 fn touches_page(sp: &Spread, it: &Item, parent: Affine) -> bool {
-    let b = parent.transform_rect_bbox(it.bounds());
-    sp.pages.iter().map(designcraft_doc::Page::bounds).any(|p| b.x1 > p.x0 && b.x0 < p.x1 && b.y1 > p.y0 && b.y0 < p.y1)
+    let bounds = parent.transform_rect_bbox(it.bounds());
+    sp.pages.iter().any(|page| overlap(bounds, page.bounds()))
+}
+
+/// Whether `a` reaches into `page`. A line, whose bounds have no height or no width, does too.
+pub(super) fn overlap(a: Rect, page: Rect) -> bool {
+    a.x1 > page.x0 && a.x0 < page.x1 && a.y1 > page.y0 && a.y0 < page.y1
 }
 
 /// The parent pages (parent spread, page of it) whose objects no page shows because every page

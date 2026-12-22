@@ -73,6 +73,8 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     const MAX_USER: usize = 500;
     /// Presets of this kind may be kept in a document.
     const TRAVELS: bool = false;
+    /// A document keeps at most one preset of this kind. One that already has more keeps them.
+    const ONE_IN_DOCUMENT: bool = false;
     /// A user preset may take a built-in's name and shadow it.
     const BUILTIN_OVERRIDE: bool = false;
     /// The built-in presets, in the order lists show them.

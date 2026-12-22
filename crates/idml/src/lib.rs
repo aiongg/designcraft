@@ -95,6 +95,8 @@ pub struct Unwritten {
     pub removed_words: usize,
     /// Compose Using is other than both lists: not written, so the package composes with both.
     pub compose_using: bool,
+    /// Named presets kept in the document (a preflight profile): not written.
+    pub presets: usize,
 }
 
 impl Unwritten {
@@ -106,8 +108,8 @@ impl Unwritten {
 
 /// What [`export_idml`] leaves out of `d`. Editorial notes and endnotes are anchored only in
 /// stories (not in table cells or footnotes), so the stories are all there is to count;
-/// hyphenation exceptions, colour profiles, stored output settings, removed words and Compose
-/// Using belong to the document.
+/// hyphenation exceptions, colour profiles, stored output settings, removed words, Compose
+/// Using and presets belong to the document.
 pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
     let document_default = || {
         d.placed_items()
@@ -125,6 +127,7 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         ink_settings: unwritten_ink_settings(d),
         removed_words: d.removed_words.len(),
         compose_using: !d.settings.compose_using.is_both(),
+        presets: d.presets.0.values().map(Vec::len).sum(),
         ..Unwritten::default()
     };
     d.stories.values().fold(all, |u, st| Unwritten {

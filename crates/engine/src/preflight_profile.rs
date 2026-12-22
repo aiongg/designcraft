@@ -537,6 +537,7 @@ impl PresetKind for PreflightProfile {
     const LABEL: &'static str = "Preflight Profiles";
     const MAX_USER: usize = 200;
     const TRAVELS: bool = true;
+    const ONE_IN_DOCUMENT: bool = true;
 
     fn builtins() -> Vec<(String, Self)> {
         let mut print = Self::default();
