@@ -119,6 +119,8 @@ pub(super) struct RasterMode {
     /// output intent, RGB must be colour-managed. Below PDF 1.7 in any standard: the writer drops
     /// more profiles there, and one it drops needs its pixels converted.
     pub(super) tag_rgb: bool,
+    /// No image carries a profile, its own or sRGB's. Never with `tag_rgb`.
+    pub(super) bare: bool,
     /// The version written, which limits the ICC profiles.
     pub(super) version: PdfVersion,
 }
@@ -178,7 +180,7 @@ pub(crate) fn icc_for_pdf17(icc: Arc<Vec<u8>>) -> Arc<Vec<u8>> {
 
 /// Whether `icc` is a readable RGB profile whose colours differ from sRGB (e.g. Display P3 or
 /// Adobe RGB), so tagging raw pixels with `SRGB_ICC` without converting them would shift colour.
-fn needs_srgb_conversion(icc: &[u8]) -> bool {
+pub(super) fn needs_srgb_conversion(icc: &[u8]) -> bool {
     is_rgb_icc(icc)
         && icc.len() <= designcraft_images::colour::MAX_ICC_BYTES
         && craft_cms::Profile::parse(icc)
@@ -195,12 +197,15 @@ pub(super) fn is_grey(data: &[u8]) -> bool {
     })
 }
 
-/// A JPEG, passed through. With `tag_rgb`, a JPEG keeps its own profile when the PDF version accepts it
+/// A JPEG, passed through; untagged with `bare`. With `tag_rgb`, a JPEG keeps its own profile when the PDF version accepts it
 /// and its colour space matches the JPEG's channels; an RGB JPEG whose profile it drops is
 /// tagged with sRGB (after converting pixels to sRGB if the profile isn't sRGB), and an untagged
 /// RGB JPEG gets sRGB. Grey and CMYK JPEGs without an accepted matching profile stay DeviceGray
 /// or DeviceCMYK.
 pub(super) fn jpeg(data: krilla::Data, icc: impl FnOnce() -> Option<Vec<u8>>, mode: RasterMode) -> Option<Image> {
+    if mode.bare {
+        return Image::from_jpeg_with_icc(data, None, mode.interpolate).ok();
+    }
     if !mode.tag_rgb {
         return Image::from_jpeg(data, mode.interpolate).ok();
     }
@@ -731,7 +736,7 @@ fn encoded_jpeg(buf: Vec<u8>, icc: Option<Vec<u8>>, mode: RasterMode) -> Option<
 
 /// `img` as PNG with `icc`: a downsampled image kept lossless goes in through [`lossless`] as a
 /// PNG of the source's channels would.
-fn encode_png(img: &image::DynamicImage, grey: bool, icc: Option<Vec<u8>>) -> Option<Vec<u8>> {
+pub(super) fn encode_png(img: &image::DynamicImage, grey: bool, icc: Option<Vec<u8>>) -> Option<Vec<u8>> {
     use craft_image_codecs::ChannelLayout as L;
     let (layout, samples) = if grey { (L::GrayA, img.to_luma_alpha8().into_raw()) } else { (L::Rgba, img.to_rgba8().into_raw()) };
     let raw = craft_image_codecs::Image::from_raw(img.width(), img.height(), layout, craft_image_codecs::SampleType::U8, samples).ok()?;
@@ -1197,9 +1202,15 @@ pub(super) fn with_own_profile(
                 return (img.map(|image| OrientedImage::part(image, crop)), true);
             }
             let quality = class_quality(&c.settings.color, c.legacy_jpeg, is_jpeg);
-            let srgb_image = |rgba: image::RgbaImage| SrgbImage::new(rgba).and_then(|i| Image::from_custom(i, mode.interpolate).ok());
+            let srgb_image = |rgba: image::RgbaImage| {
+                if mode.bare {
+                    let (w, h) = rgba.dimensions();
+                    return Some(Image::from_rgba8(rgba.into_raw(), w, h));
+                }
+                SrgbImage::new(rgba).and_then(|i| Image::from_custom(i, mode.interpolate).ok())
+            };
             let converted_srgb = |(rgba, crop): (image::RgbaImage, Option<Crop>)| {
-                rgb_jpeg_or(rgba, Some(SRGB_ICC), quality, mode, srgb_image).map(|image| OrientedImage::part(image, crop))
+                rgb_jpeg_or(rgba, (!mode.bare).then_some(SRGB_ICC), quality, mode, srgb_image).map(|image| OrientedImage::part(image, crop))
             };
             // CMYK into RGB-only output: no RGB image can carry its CMYK profile, so it goes in
             // as sRGB, converted from the chosen profile with the image's intent.
@@ -1493,6 +1504,7 @@ mod image_content_cache_tests {
             outputs: HashMap::new(),
             not_found: Vec::new(),
             images_by_content: ImageContentCache::default(),
+            bare: HashMap::new(),
             placed_widths: HashMap::new(),
             visible: HashMap::new(),
             image_conversions: 0,
@@ -1932,7 +1944,7 @@ mod recompress_tests {
     /// A raster past the RGBA budget is refused before `raster` decodes it to recompress (#1586).
     #[test]
     fn a_raster_past_the_budget_is_not_decoded() {
-        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, bare: false, version: PdfVersion::Pdf16 };
         let settings = crate::CompressionSettings::default();
         let jpeg = Compression {
             settings: &settings,
@@ -1992,7 +2004,7 @@ mod recompress_tests {
         assert!(designcraft_images::decode_rgba(&jpg).is_none());
         let color = crate::ImageCompression { downsample: crate::Downsample::Bicubic, ppi: 72.0, above_ppi: 72.0, ..Default::default() };
         let settings = crate::CompressionSettings { color, ..Default::default() };
-        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, bare: false, version: PdfVersion::Pdf16 };
         // 8 px over 4 pt: 144 ppi.
         let c = compression(&settings, 4.0);
         assert!(raster(&Arc::new(jpg), Some(craft_image_codecs::Format::Jpeg), mode, &c).is_some());
@@ -2017,7 +2029,7 @@ mod recompress_tests {
         let c = compression(&settings, 1_600.0);
         assert!(c.sized_plan(Class::Gray, px, true).1, "Gray would skip downsampling");
         let colour = ImageColour { own: OwnProfile::Untagged, intent: None };
-        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, bare: false, version: PdfVersion::Pdf16 };
         let (img, _) = with_own_profile(&Arc::new(jpg), mode, &c, &colour, &designcraft_color::cms::Cms::default());
         assert!(img.is_some(), "passed through");
         assert!(!c.downsample_skipped.get(), "no warning for the grey class");
@@ -2041,7 +2053,7 @@ mod recompress_tests {
     /// its class; one a class would downsample is decoded.
     #[test]
     fn a_jpeg_no_class_changes_is_not_decoded_to_classify() {
-        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, bare: false, version: PdfVersion::Pdf16 };
         let img = image::RgbImage::from_fn(8, 8, |x, y| image::Rgb([(x * 30) as u8, (y * 30) as u8, 128]));
         let mut jpg = Vec::new();
         img.write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg).unwrap();
@@ -2116,7 +2128,7 @@ mod recompress_tests {
         bad_scan.truncate(sos + 2 + sos_len);
         assert!(designcraft_images::decode_rgba(&bad_scan).is_none());
 
-        let mode = RasterMode { interpolate: false, tag_rgb: true, version: PdfVersion::Pdf16 };
+        let mode = RasterMode { interpolate: false, tag_rgb: true, bare: false, version: PdfVersion::Pdf16 };
         let p3 = craft_cms::Builtin::DisplayP3.profile().clone().with_encoded_bytes().to_bytes().to_vec();
         assert!(jpeg(bad_scan.clone().into(), || Some(p3), mode).is_none());
 
@@ -2179,7 +2191,7 @@ mod recompress_tests {
         let data = Arc::new(craft_image_codecs::jpeg_inks::jpeg_with_icc(&encode_cmyk_jpeg(&r, 90).unwrap(), &icc).unwrap());
         let fmt = Some(craft_image_codecs::Format::Jpeg);
         for tag_rgb in [false, true] {
-            let mode = RasterMode { interpolate: false, tag_rgb, version: PdfVersion::Pdf16 };
+            let mode = RasterMode { interpolate: false, tag_rgb, bare: false, version: PdfVersion::Pdf16 };
             let unchanged = crate::CompressionSettings::default();
             let kept = written_space(raster(&data, fmt, mode, &compression(&unchanged, 16.0)).unwrap().image);
             assert_eq!(kept, "ICCBased CMYK", "tag_rgb {tag_rgb}");
@@ -2254,7 +2266,7 @@ mod recompress_tests {
             downsample_skipped: Default::default(),
             mono_codec_unused: Default::default(),
         };
-        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, bare: false, version: PdfVersion::Pdf16 };
         let inks = |data: Vec<u8>| {
             let image = raster(&Arc::new(data), Some(craft_image_codecs::Format::Jpeg), mode, &c).unwrap().image;
             super::image_content_cache_tests::image_color_samples(image).1[..4].to_vec()
@@ -2275,7 +2287,7 @@ mod recompress_tests {
         assert!(craft_image_codecs::inspect_raster(&webp).ok().flatten().is_none(), "the case this covers");
         let color = crate::ImageCompression { compression: crate::ImageCodec::Jpeg, ..Default::default() };
         let settings = crate::CompressionSettings { color, ..Default::default() };
-        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, bare: false, version: PdfVersion::Pdf16 };
         let image = raster(&Arc::new(webp), Some(craft_image_codecs::Format::WebP), mode, &compression(&settings, 8.0)).unwrap().image;
         assert_eq!(written_space(image), "ICCBased RGB");
     }
@@ -2285,7 +2297,7 @@ mod recompress_tests {
     #[test]
     fn a_recompressed_grey_psd_keeps_its_profile() {
         let data = Arc::new(crate::tests::grey_psd_with_profile(&[40; 8]));
-        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, bare: false, version: PdfVersion::Pdf16 };
         let fmt = craft_image_codecs::detect(&data);
         let unchanged = crate::CompressionSettings::default();
         let kept = written_space(raster(&data, fmt, mode, &compression(&unchanged, 8.0)).unwrap().image);

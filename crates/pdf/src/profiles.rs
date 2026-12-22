@@ -9,15 +9,16 @@
 //! | Policy | Colours and images without a profile | CMYK images with one |
 //! |---|---|---|
 //! | unset | CMYK: the document's or the destination's profile, in CMYK print output or when used | a JPEG's |
-//! | `none` | device colours | a JPEG's |
+//! | `none` | device colours | none |
 //! | `taggedSource` | device colours | every one's |
 //! | `rgbAndTaggedCmyk` | RGB: the document's profile | every one's |
 //! | `all` | the document's RGB and CMYK profiles | every one's |
 //! | `destination` | the destination's profile, on its model | the destination's, when numbers are preserved |
 //!
-//! RGB and grey images keep a profile of their own, and placed PDFs the colour spaces they bring.
+//! RGB and grey images keep a profile of their own, except under `none`, which writes every placed
+//! picture without one ([`leaves_out`]); placed PDFs and SVGs keep the colour spaces they bring.
 //! PDF/X-1a (device colours) and PDF/A (its own rules) write the same whatever is asked. PDF/X-4
-//! lets RGB in only when it is characterized, so RGB always carries a profile there.
+//! lets RGB in only when it is characterized, so RGB always carries a profile there, an image its own.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -31,7 +32,7 @@ use crate::{ColorConversion, PdfError, PdfOptions, Result, Standard};
 /// A profile inclusion policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfilePolicy {
-    /// Images keep the profile they carry, every other colour is a device colour.
+    /// Every colour is a device colour, those of images that carry a profile too.
     None,
     All,
     RgbAndTaggedCmyk,
@@ -120,12 +121,16 @@ pub(crate) fn tags_cmyk_images(opts: &PdfOptions) -> bool {
     ProfilePolicy::in_effect(opts).is_some_and(ProfilePolicy::tags_cmyk)
 }
 
+/// Whether placed pictures go in without the profile they carry. RGB ones keep it in PDF/X-4.
+pub(crate) fn leaves_out(opts: &PdfOptions) -> bool {
+    ProfilePolicy::in_effect(opts) == Some(ProfilePolicy::None)
+}
+
 /// Whether an RGB image without a profile of its own is left untagged in a document whose RGB
-/// profile isn't sRGB. Not when it is converted, which reads it with that profile.
+/// profile isn't sRGB. Not when it is converted, which reads it with that profile. Without any
+/// profile ([`leaves_out`]) that is settled with the pictures' own.
 pub(crate) fn untags_document_rgb(opts: &PdfOptions) -> bool {
-    opts.standard == Standard::None
-        && !converts_to_cmyk(opts)
-        && matches!(ProfilePolicy::in_effect(opts), Some(ProfilePolicy::None | ProfilePolicy::TaggedSource))
+    opts.standard == Standard::None && !converts_to_cmyk(opts) && ProfilePolicy::in_effect(opts) == Some(ProfilePolicy::TaggedSource)
 }
 
 /// Whether CMYK images leave out their own profile: their preserved numbers are the destination's.

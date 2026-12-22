@@ -203,6 +203,8 @@ impl Exporter<'_> {
         } else {
             source
         };
+        let (data, colour) = self.without_profile(id, data, colour);
+        let as_stored = colour.key() == 0;
         let placed = self.placed_widths.get(&id).copied();
         let visible = self.visible.get(&id).copied();
         let key = (data, placed.map(f64::to_bits), colour.key(), visible.map(Visible::key));
@@ -222,7 +224,7 @@ impl Exporter<'_> {
             self.image_conversions += 1;
         }
         let mut warnings = Vec::new();
-        let mode = RasterMode::for_file(self.opts.standard, self.version);
+        let mode = RasterMode::for_file(self.opts, self.version);
         let compression = Compression {
             settings: self.opts.compression_of(asset.role),
             legacy_jpeg: self.opts.compress_images,
@@ -238,8 +240,8 @@ impl Exporter<'_> {
         let img = match fmt {
             // An image past the decoding budget can't take its Image Color Settings. The stored
             // path below can't read it either, so it is skipped with a warning.
-            _ if !stored && !designcraft_images::too_large_to_decode(data) => {
-                let (img, converted) = with_own_profile(data, mode, &compression, colour, &self.cms);
+            _ if !as_stored && !designcraft_images::too_large_to_decode(data) => {
+                let (img, converted) = with_own_profile(data, mode, &compression, &colour, &self.cms);
                 if img.is_some() && colour.intent.is_some() && !converted {
                     self.count_own_intent();
                 }
@@ -634,7 +636,7 @@ impl Exporter<'_> {
         }
         let Some(coverage) = CoverageImage::new(&rgba).and_then(|c| c.resampled(&plan)) else { return false };
         drop(rgba);
-        let interpolate = RasterMode::for_file(self.opts.standard, self.version).interpolate;
+        let interpolate = RasterMode::for_file(self.opts, self.version).interpolate;
         let mask = match plan.quality {
             Some(q) if tone == designcraft_images::Tone::Gray => coverage.jpeg(q, interpolate),
             _ => None,

@@ -10,7 +10,7 @@ use designcraft_compose::Cache;
 use designcraft_doc::{Asset, AssetData, AssetId, Content, Document, Fill, Graphic, Item, ItemId, Shape, SpreadRef, build::NewDocument};
 use designcraft_geom::{Affine, Rect, shapes};
 use designcraft_pdf::{
-    ColorConversion, ExportReport, OutputSettings, PdfOptions, ProfilePolicy, Standard, check_output, check_pdfx1a, check_pdfx4,
+    ColorConversion, Compatibility, ExportReport, OutputSettings, PdfOptions, ProfilePolicy, Standard, check_output, check_pdfx1a, check_pdfx4,
     export_pdf_with_report,
 };
 
@@ -126,9 +126,9 @@ fn each_policy_writes_its_own_profiles() {
         let bytes = export_policy(&d, Standard::None, converting(ColorConversion::None), Some(profiles_asked)).bytes;
         (profiles(&bytes), defaults(&bytes))
     };
-    // The tagged RGB image keeps its profile under every policy; Tagged Source adds the CMYK
-    // image's, RGB and Tagged CMYK the document's RGB too, and All the document's two.
-    assert_eq!(written(ProfilePolicy::None), ((1, 0), (false, false)));
+    // Tagged Source keeps the images' own profiles, RGB and Tagged CMYK adds the document's RGB, and
+    // All the document's two.
+    assert_eq!(written(ProfilePolicy::None), ((0, 0), (false, false)));
     assert_eq!(written(ProfilePolicy::TaggedSource), ((1, 1), (false, false)));
     assert_eq!(written(ProfilePolicy::RgbAndTaggedCmyk), ((2, 1), (true, false)));
     assert_eq!(written(ProfilePolicy::All), ((2, 2), (true, true)));
@@ -143,6 +143,66 @@ fn each_policy_writes_its_own_profiles() {
     let output = OutputSettings { destination: cms::SRGB.into(), ..converting(ColorConversion::Destination) };
     let bytes = export_policy(&d, Standard::None, output, Some(ProfilePolicy::Destination)).bytes;
     assert_eq!((profiles(&bytes), defaults(&bytes)), ((2, 0), (true, false)));
+}
+
+/// Don't Include Profiles leaves out the profile of every placed picture, whatever its file, its
+/// colours and the way it goes in, and one warning counts those that look different for it.
+#[test]
+fn dont_include_profiles_leaves_out_those_of_the_pictures() {
+    let dot_gain = || craft_cms::Builtin::DotGain20Compat.profile().to_bytes().to_vec();
+    let srgb = || marked(&cms::profile_icc(cms::SRGB).unwrap().to_bytes(), 4);
+    // Large enough for a class to downsample.
+    let file = |layout, pixel: &[u8], icc, format| {
+        let img = Image::from_u8(16, 16, layout, pixel.repeat(256)).unwrap().with_icc(Some(icc));
+        craft_image_codecs::encode(&img, format, &Default::default()).unwrap()
+    };
+    let rgb = |icc, format| file(ChannelLayout::Rgb, &[200, 60, 30], icc, format);
+    let mut d = fills();
+    place(&mut d, 36.0, "wide.png", rgb(adobe_rgb(), Format::Png));
+    place(&mut d, 96.0, "wide.jpg", rgb(adobe_rgb(), Format::Jpeg));
+    place(&mut d, 156.0, "wide.tif", rgb(adobe_rgb(), Format::Tiff));
+    place(&mut d, 216.0, "dots.png", file(ChannelLayout::Gray, &[120], dot_gain(), Format::Png));
+    let differing = 4;
+    place(&mut d, 276.0, "screen.png", rgb(srgb(), Format::Png));
+    place(&mut d, 336.0, "plain.png", image(ChannelLayout::Rgb, &[30, 60, 200], None, Format::Png));
+
+    let streams = |bytes: &[u8]| {
+        let icc = |data: &[u8]| data.get(36..40) == Some(b"acsp".as_slice());
+        Pdf::new(bytes.to_vec()).unwrap().objects().into_iter().filter_map(Object::into_stream).filter(|s| s.decoded().is_ok_and(|b| icc(&b))).count()
+    };
+    let counted = |warnings: &[String]| {
+        let told: Vec<&String> = warnings.iter().filter(|w| w.contains("Don't Include Profiles")).collect();
+        assert!(told.len() < 2, "{told:?}");
+        told.first().map_or(0, |w| w.split(' ').next().unwrap().parse::<usize>().unwrap())
+    };
+    let small =
+        designcraft_pdf::ImageCompression { downsample: designcraft_pdf::Downsample::Average, ppi: 9.0, above_ppi: 9.0, ..Default::default() };
+    let class = designcraft_pdf::CompressionSettings { color: small.clone(), gray: small, ..Default::default() };
+    for compatibility in [Compatibility::Pdf17, Compatibility::Pdf14] {
+        for compression in [Default::default(), class.clone()] {
+            let run = |profiles| {
+                let opts = PdfOptions { profiles, compatibility: Some(compatibility), compression: compression.clone(), ..Default::default() };
+                export_pdf_with_report(&d, &Cache::new(), &opts).unwrap()
+            };
+            let bare = run(Some(ProfilePolicy::None));
+            assert_eq!((streams(&bare.bytes), counted(&bare.warnings)), (0, differing), "{compatibility:?}: {:?}", bare.warnings);
+            let kept = run(Some(ProfilePolicy::TaggedSource));
+            assert!(streams(&kept.bytes) > 0 && counted(&kept.warnings) == 0, "{compatibility:?}: {:?}", kept.warnings);
+        }
+    }
+
+    // A conversion into sRGB gives the wide pictures' colours sRGB numbers, so only the gray one
+    // still looks different; kept numbers do for all.
+    for (conversion, told) in [(ColorConversion::Destination, 1), (ColorConversion::PreserveNumbers, differing)] {
+        let output = OutputSettings { destination: cms::SRGB.into(), ..converting(conversion) };
+        let r = export_policy(&d, Standard::None, output, Some(ProfilePolicy::None));
+        assert_eq!((streams(&r.bytes), counted(&r.warnings)), (0, told), "{conversion:?}: {:?}", r.warnings);
+    }
+    // Into CMYK the profile is what the colours are converted from.
+    let r = export_policy(&d, Standard::None, converting(ColorConversion::Destination), Some(ProfilePolicy::None));
+    assert_eq!((streams(&r.bytes), counted(&r.warnings)), (0, 1), "{:?}", r.warnings);
+    let plain = export_policy(&d, Standard::None, converting(ColorConversion::Destination), None);
+    assert!(streams(&plain.bytes) > 0);
 }
 
 /// PDF/X-4 takes no RGB without a profile, whatever the policy says, and the export says what it
