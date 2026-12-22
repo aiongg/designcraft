@@ -428,7 +428,9 @@ pub(super) fn set_row_open(ctx: &egui::Context, key: &RowKey, open: bool) {
     match key {
         RowKey::Swatch { .. } => {}
         RowKey::Group(name) => set_group_open(ctx, name, open),
-        RowKey::MixedGroup(name) => ctx.data_mut(|d| d.insert_temp(mixed_open_id(name), open)),
+        RowKey::MixedGroup(name) => {
+            ctx.data_mut(|d| d.insert_temp(mixed_open_id(name), open));
+        }
     }
 }
 
