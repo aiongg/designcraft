@@ -1506,6 +1506,16 @@ fn clicks_in_a_row_edit_and_select_text() {
     let a = t.pointer(&cx, &press(2));
     assert_eq!(a.first(), Some(&Action::SwitchTool("type".into())));
     assert!(matches!(&a[1], Action::Exec(id, p) if id == "text.placeCaret" && p["frame"] == fid.0), "{a:?}");
+    // With Alt it opens the frame's options, and the tool stays.
+    for tool in ["selection", "directSelection"] {
+        let mut t = create(tool);
+        let alt = Mods { alt: true, ..Default::default() };
+        t.pointer(&cx, &PointerEvent { mods: alt, ..press(1) });
+        t.pointer(&cx, &PointerEvent::new(PointerKind::Up, x, y));
+        let a = t.pointer(&cx, &PointerEvent { mods: alt, ..press(2) });
+        assert!(matches!(&a[0], Action::Exec(id, p) if id == "selection.set" && p["ids"][0] == fid.0), "{tool}: {a:?}");
+        assert!(matches!(&a[1], Action::Dialog(id, _) if id == "textFrameOptions"), "{tool}: {a:?}");
+    }
     // Type tool: word, line, paragraph, then the story.
     let mut t = create("type");
     let unit = |a: Vec<Action>| match a.as_slice() {

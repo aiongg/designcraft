@@ -4,7 +4,7 @@
 //! Storing a spread's items in a shallow B-tree (`BRANCH_FACTOR = 64`) keeps cloning O(1) and
 //! appending/editing O(log N) instead of copying a flat `Vec<Arc<Item>>` on every command, while
 //! per-node summary flags let post-edit passes skip spreads and subtrees that hold no flex
-//! containers, alpha-channel wraps, live captions or auto-size text frames.
+//! containers, alpha-channel wraps, live captions, auto-size text frames or columns with a width.
 
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::item::{AutoSize, Item};
+use crate::item::{AutoSize, ColumnsKind, Item};
 
 /// Maximum items per leaf and maximum children per branch node.
 const BRANCH_FACTOR: usize = 64;
@@ -35,8 +35,11 @@ impl ItemFlags {
     pub const LIVE_CAPTION: u8 = 1 << 2;
     /// Item (or a descendant) is a text frame with Auto-Size enabled.
     pub const AUTO_SIZE: u8 = 1 << 3;
+    /// Item (or a descendant) is a text frame whose size gives its column count (Fixed Width or
+    /// Flexible Width columns).
+    pub const COLUMN_WIDTH: u8 = 1 << 4;
     /// Union of all defined feature bits.
-    pub const ALL: u8 = Self::FLEX | Self::ALPHA_WRAP | Self::LIVE_CAPTION | Self::AUTO_SIZE;
+    pub const ALL: u8 = Self::FLEX | Self::ALPHA_WRAP | Self::LIVE_CAPTION | Self::AUTO_SIZE | Self::COLUMN_WIDTH;
 }
 
 fn item_own_flags(it: &Item) -> u8 {
@@ -56,6 +59,11 @@ fn item_own_flags(it: &Item) -> u8 {
         && tf.options.auto_size != AutoSize::Off
     {
         f |= ItemFlags::AUTO_SIZE;
+    }
+    if let Some(tf) = it.text_frame()
+        && tf.options.columns_kind != ColumnsKind::FixedNumber
+    {
+        f |= ItemFlags::COLUMN_WIDTH;
     }
     f
 }
@@ -1084,8 +1092,8 @@ mod tests {
 
         // Nested items inside a group contribute to flags.
         let mut auto = Item::new(ItemId(500), LayerId(1), Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 10.0, 10.0)));
-        auto.content =
-            Content::Text(TextFrame { story: StoryId(1), options: TextFrameOptions { auto_size: AutoSize::HeightOnly, ..Default::default() } });
+        let options = TextFrameOptions { auto_size: AutoSize::HeightOnly, columns_kind: ColumnsKind::FixedWidth, ..Default::default() };
+        auto.content = Content::Text(TextFrame { story: StoryId(1), options });
         let mut alpha = Item::new(ItemId(501), LayerId(1), Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 10.0, 10.0)));
         alpha.content = Content::Graphic(Graphic {
             transparency: Default::default(),

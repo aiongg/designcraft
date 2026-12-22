@@ -92,6 +92,7 @@ pub(super) fn text_frame_options(prefs: &[&El]) -> TextFrameOptions {
     {
         o.column_width = v;
     }
+    column_extras(&mut o, &Prefs(prefs));
     o.balance_columns = e.balance_columns;
     if let Some(inset) = e.inset {
         o.inset = inset;
@@ -139,6 +140,20 @@ pub(super) fn text_frame_options(prefs: &[&El]) -> TextFrameOptions {
         }
     }
     o
+}
+
+/// The column options `craft_idml`'s model has no fields for: the widest Flexible Width column and
+/// the type and overprint of the column rules.
+fn column_extras(o: &mut TextFrameOptions, prefs: &Prefs) {
+    if o.columns_kind == ColumnsKind::FlexibleWidth
+        && let Some(v) = prefs.prop("TextColumnMaxWidth").and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite())
+    {
+        o.column_max_width = v.clamp(0.0, 15552.0);
+    }
+    if let Some(v) = prefs.prop("ColumnRuleStrokeType") {
+        o.column_rule_type = names::column_rule_type_in(v.trim());
+    }
+    o.column_rule_overprint = prefs.prop("ColumnRuleOverprintOverride").is_some_and(|v| v.trim() == "true");
 }
 
 /// Property lookup over preference levels: the nearest level wins, attributes before children.

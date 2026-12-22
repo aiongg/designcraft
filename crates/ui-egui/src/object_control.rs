@@ -444,9 +444,18 @@ pub(crate) mod framework {
                 .session
                 .active()
                 .and_then(|st| st.selection.items.iter().find_map(|id| st.doc.item(*id)?.text_frame().map(|tf| tf.options.gutter)));
+            // The frame's size gives the number of Flexible Width columns.
+            let counted = selected_frame_option(app, |o| o.columns_kind).flatten() == Some(designcraft_doc::ColumnsKind::FlexibleWidth);
             group(ui, "columns", 80.0, |ui, rect| {
-                cell(ui, rect, 0.0, 0, 16.0, true, |ui, at| kit::icon_tip(ui, at, "text-columns", &columns_label, true));
-                if let Some(v) = cell(ui, rect, 20.0, 0, 60.0, true, |ui, at| {
+                // Alt-click on the icon opens Text Frame Options.
+                let options = cell(ui, rect, 0.0, 0, 16.0, true, |ui, at| {
+                    kit::icon_tip(ui, at, "text-columns", &columns_label, true);
+                    ui.rect_contains_pointer(at) && ui.input(|i| i.modifiers.alt && i.pointer.primary_clicked())
+                });
+                if options {
+                    crate::menus::activate(app, "object.textFrameOptions", &serde_json::Value::Null);
+                }
+                if let Some(v) = cell(ui, rect, 20.0, 0, 60.0, !counted, |ui, at| {
                     number(
                         ui,
                         at,
@@ -454,6 +463,7 @@ pub(crate) mod framework {
                         Number::new(&columns_label, Some(columns as f64), Quantity::Plain { decimals: 0 })
                             .range(1.0, 40.0)
                             .step(1.0)
+                            .enabled(!counted)
                             .edit_target(object_target),
                     )
                 }) {

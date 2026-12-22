@@ -224,14 +224,23 @@ fn text_frame_param(
             o.insert("inset".into(), json!([n, n, n, n]));
         }
     }
-    let tf = group_param(cmd, &p, "textFrame", base.unwrap_or(&designcraft_doc::TextFrameOptions::default()), &[])?;
+    let tf = group_param(cmd, &p, "textFrame", base.unwrap_or(&designcraft_doc::TextFrameOptions::default()), &["columnMaxWidth"])?;
     if let Some(Some(o)) = &tf {
         // Only the values given in this call are checked.
         let given = |k: &str| p.get("textFrame").is_some_and(|t| t.get(k).is_some());
         if given("columns") && !(1..=40).contains(&o.columns) {
             return Err(bad(cmd, "text frame columns must be 1–40"));
         }
-        let lengths = [("gutter", o.gutter), ("columnWidth", o.column_width), ("vjParagraphSpacingLimit", o.vj_paragraph_spacing_limit)];
+        // The model brings a width outside the range into it, so the one given is checked.
+        let widest = p.get("textFrame").and_then(|t| t.get("columnMaxWidth")).map_or(0.0, |v| v.as_f64().unwrap_or(-1.0));
+        if ["columnsKind", "columnWidth", "columnMaxWidth"].iter().any(|k| given(k))
+            && o.columns_kind == designcraft_doc::ColumnsKind::FlexibleWidth
+            && o.column_max_width > 0.0
+            && o.column_max_width < o.column_width
+        {
+            return Err(bad(cmd, "a text frame's columnMaxWidth must be at least its columnWidth"));
+        }
+        let lengths = [("gutter", o.gutter), ("columnWidth", o.column_width), ("columnMaxWidth", widest), ("vjParagraphSpacingLimit", o.vj_paragraph_spacing_limit)];
         let mut lengths = lengths.into_iter().filter(|(k, _)| given(k)).map(|(_, v)| v).chain(o.inset.into_iter().filter(|_| given("inset")));
         if !lengths.all(|v| v.is_finite() && (0.0..=15552.0).contains(&v)) {
             return Err(bad(cmd, "a text frame's gutter, widths and insets must be 0–15552 pt"));

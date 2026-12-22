@@ -18,7 +18,9 @@ use craft_ui_widgets::display::{Divider, Shade, Text};
 use craft_ui_widgets::form::{Field, FieldGroup};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::{ReferencePoint, Select};
+use craft_ui_widgets::runtime::focus::{self, FocusTarget};
 use craft_ui_widgets::text::{NumberField, StepArrows, TextField, link_toggle};
+use designcraft_doc::{ColumnsKind, TextFrameOptions};
 use designcraft_geom::{format_measure, units::parse_measure};
 use egui::Ui;
 use serde_json::{Value, json};
@@ -78,6 +80,10 @@ pub(super) fn text_chars_named(
         .limit(None::<usize>)
         .enabled(enabled)
         .show(ui);
+    // A measuring run moves no focus, so the request stays until a run takes it.
+    if d.fields.get(FOCUS).and_then(Value::as_str) == Some(key) && focus::request(ui.ctx(), FocusTarget::Id(out.response.id)) {
+        d.fields.remove(FOCUS);
+    }
     if let Some(next) = out.events.landed().filter(|next| **next != d.s(key)).cloned() {
         d.fields.insert(key.into(), json!(next));
     }
@@ -139,10 +145,12 @@ pub(super) fn number(ui: &mut Ui, d: &Dialog, key: &str, label: &str, range: (f6
     (Some(value) != d.n(key)).then_some(value)
 }
 
-/// A check box over the draft flag `key`.
+/// A check box over the draft flag `key`; a null one shows as mixed.
 pub(super) fn check(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, enabled: bool) {
-    let out = Checkbox::new(Bind::given(d.b(key))).label(label.to_owned()).id_salt(("frame_form_check", key)).enabled(enabled).show(ui);
-    if let Some(on) = out.events.committed().copied().filter(|on| *on != d.b(key)) {
+    let mixed = d.fields.get(key).is_some_and(Value::is_null);
+    let value = if mixed { Mixed::Mixed } else { Mixed::Same(d.b(key)) };
+    let out = Checkbox::new(Bind::given(value)).label(label.to_owned()).id_salt(("frame_form_check", key)).enabled(enabled).show(ui);
+    if let Some(on) = out.events.committed().copied().filter(|on| mixed || *on != d.b(key)) {
         d.fields.insert(key.into(), json!(on));
     }
 }
@@ -187,13 +195,18 @@ fn text_frame_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Optio
         d.fields.insert("section".into(), json!("general"));
     }
     text_frame_body(app, ui, d);
+    // The preview clears the status line; a refusal of this pass stays, to be announced in the next.
+    let refusal = if d.announce_status { d.fields.get("status").cloned() } else { None };
     super::text_frame_preview(app, d);
+    if let Some(refusal) = refusal {
+        d.fields.insert("status".into(), refusal);
+    }
     None
 }
 
 /// The least height of the Text Frame Options pages, as the native dialog's fixed height (one more row for a
 /// non-rectangular frame's Inset): the pages keep the tallest page's height on top of it.
-const TEXT_FRAME_PAGE_HEIGHT: f32 = 330.0;
+const TEXT_FRAME_PAGE_HEIGHT: f32 = 370.0;
 /// The most a page's measured height counts for: a run in a room narrower than the dialog's, where the text wraps, does
 /// not stretch the pages.
 const TEXT_FRAME_PAGE_MOST: f32 = 560.0;
@@ -271,18 +284,28 @@ pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let number_caption = crate::i18n::tr_context(lang, "Number:", "count").to_string();
-    let kinds = captioned(lang, &[("fixedNumber", "Fixed Number"), ("fixedWidth", "Fixed Width")]);
+    let kinds = captioned(lang, &[("fixedNumber", "Fixed Number"), ("fixedWidth", "Fixed Width"), ("flexibleWidth", "Flexible Width")]);
     let justifications = captioned(lang, &[("top", "Top"), ("center", "Center"), ("bottom", "Bottom"), ("justify", "Justify")]);
     Stack::new().id_salt("frame_general").fill_width().show(ui, |ui, _| {
         GroupBox::new(tr("Columns"), None).id_salt("frame_general_columns_box").show(ui, |ui, _| {
             FieldGroup::new(tr("Columns")).id_salt("frame_general_columns_kind").show(ui, |ui, _| {
-                field(ui, &tr("Columns:"), "columns_kind", |ui| select(ui, d, "columnsKind", &tr("Columns:"), &kinds, true));
+                field(ui, &tr("Columns:"), "columns_kind", |ui| {
+                    let was = d.s("columnsKind");
+                    select(ui, d, "columnsKind", &tr("Columns:"), &kinds, true);
+                    if d.s("columnsKind") != was {
+                        change_columns_kind(d, &was);
+                    }
+                });
             });
             // Number and Gutter on the left, Width and Maximum on the right, as InDesign lays them out.
             Row::new().id_salt("frame_general_columns_grid").fill_width().show(ui, |ui, _| {
                 FieldGroup::new(tr("Columns")).id_salt("frame_general_columns_count").show(ui, |ui, _| {
                     field(ui, &number_caption, "columns", |ui| {
-                        if let Some(columns) = number(ui, d, "columns", &number_caption, (1.0, 40.0), true, None) {
+                        // The frame's size gives the number of Flexible Width columns.
+                        if d.s("columnsKind") == "flexibleWidth" {
+                            let count = shown_column_count(d);
+                            TextField::new(number_caption.clone(), Bind::given(count)).id_salt("frame_form_auto_number").enabled(false).show(ui);
+                        } else if let Some(columns) = number(ui, d, "columns", &number_caption, (1.0, 40.0), true, None) {
                             d.fields.insert("columns".into(), json!(columns.round().to_string()));
                         }
                     });
@@ -291,28 +314,8 @@ pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                     });
                 });
                 FieldGroup::new(tr("Columns")).id_salt("frame_general_columns_size").show(ui, |ui, _| {
-                    field(ui, &tr("Width:"), "column_width", |ui| {
-                        if d.s("columnsKind") == "fixedWidth" {
-                            measure(ui, d, "columnWidth", &tr("Width:"), true);
-                        } else {
-                            // Fixed Number: each column's width, from the frame, the insets and the gutter.
-                            let frame = d.fields.get("_frameWidth").and_then(Value::as_f64);
-                            let n = d.n("columns").unwrap_or(1.0).max(1.0);
-                            // A non-rectangular frame keeps its sides until its one Inset is changed.
-                            let (left, right) =
-                                if d.b("_shaped") && super::edited(d, "inset") { ("inset", "inset") } else { ("insetLeft", "insetRight") };
-                            let width = frame.map(|w| {
-                                let inner = w - d.m(left).unwrap_or(0.0) - d.m(right).unwrap_or(0.0);
-                                ((inner - d.m("gutter").unwrap_or(0.0) * (n - 1.0)) / n).max(0.0)
-                            });
-                            let shown = width.map(|w| format_measure(w, d.unit)).unwrap_or_default();
-                            TextField::new(tr("Width:"), Bind::given(shown)).id_salt("frame_form_auto_width").enabled(false).show(ui);
-                        }
-                    });
-                    // Maximum is for Flexible Width columns, which aren't in the document model yet.
-                    field(ui, &tr("Maximum:"), "maximum", |ui| {
-                        TextField::new(tr("Maximum:"), Bind::given(String::new())).id_salt("frame_form_maximum").enabled(false).show(ui);
-                    });
+                    field(ui, &tr("Width:"), "column_width", |ui| column_width(ui, d, &tr("Width:")));
+                    field(ui, &tr("Maximum:"), "maximum", |ui| maximum_width(ui, d, &tr("Maximum:")));
                 });
             });
             check(ui, d, "balanceColumns", &tr("Balance Columns"), true);
@@ -373,7 +376,134 @@ fn inset_side(ui: &mut Ui, d: &mut Dialog, label: &str, key: &str, shaped: bool)
     }
 }
 
-/// Text Frame Options › Column Rules.
+/// The refusal of a Maximum below Width.
+const MAXIMUM_BELOW_WIDTH: &str = "Maximum cannot be less than Width.";
+/// The draft key whose value is the key of the field to focus.
+const FOCUS: &str = "_focus";
+
+/// The columns the draft describes; `None` while the kind, the number or the gutter is blank (the frames differ).
+fn draft_columns(d: &Dialog) -> Option<TextFrameOptions> {
+    Some(TextFrameOptions {
+        columns_kind: serde_json::from_value(json!(d.s("columnsKind"))).ok()?,
+        columns: d.n("columns")?.clamp(1.0, 216.0) as u32,
+        gutter: d.m("gutter")?,
+        column_width: d.m("columnWidth").unwrap_or(0.0),
+        column_max_width: d.m("columnMaxWidth").unwrap_or(0.0),
+        ..Default::default()
+    })
+}
+
+/// How long the draft's text area is across the columns; `None` without a frame (an object style) or when the frames
+/// differ.
+fn draft_measure(d: &Dialog) -> Option<f64> {
+    let frame = d.fields.get("_frameLength").and_then(Value::as_f64)?;
+    // A non-rectangular frame keeps its sides until its one Inset is changed.
+    let sides = if d.b("_shaped") && super::edited(d, "inset") {
+        ["inset"; 2]
+    } else if d.b("_vertical") {
+        ["insetTop", "insetBottom"]
+    } else {
+        ["insetLeft", "insetRight"]
+    };
+    Some((frame - d.m(sides[0])? - d.m(sides[1])?).max(0.0))
+}
+
+/// The number of Flexible Width columns: the frame's own until something it follows from is edited.
+fn shown_column_count(d: &Dialog) -> String {
+    let followed = ["columnsKind", "columnWidth", "columnMaxWidth", "gutter", "inset", SIDES[0], SIDES[1], SIDES[2], SIDES[3]];
+    let count = || draft_columns(d)?.column_count_for(draft_measure(d)?);
+    let count = if followed.iter().any(|key| super::edited(d, key)) { count() } else { None };
+    count.map_or_else(|| d.s("columns"), |n| n.to_string())
+}
+
+/// After the kind of the columns changed from `was`: Fixed Number columns that get a width take the one they have, and
+/// Flexible Width a maximum of twice its width; Fixed Number keeps the number of columns that were shown.
+fn change_columns_kind(d: &mut Dialog, was: &str) {
+    let now = d.s("columnsKind");
+    let from_number = was == "fixedNumber";
+    if was == "flexibleWidth" {
+        d.fields.insert("columnsKind".into(), json!(was));
+        let count = shown_column_count(d).parse::<u32>().ok();
+        d.fields.insert("columnsKind".into(), json!(now));
+        if let Some(count) = count.filter(|n| *n <= 40) {
+            d.fields.insert("columns".into(), json!(count.to_string()));
+        }
+    }
+    if now == "fixedNumber" {
+        return;
+    }
+    if from_number
+        && let Some(columns) = draft_columns(d)
+        && let Some(measure) = draft_measure(d)
+    {
+        let width = TextFrameOptions { columns_kind: ColumnsKind::FixedNumber, ..columns }.column_width_in(measure);
+        if width > 0.0 {
+            d.set_measure("columnWidth", width);
+        }
+    }
+    let width = d.m("columnWidth").unwrap_or(0.0);
+    if now == "flexibleWidth" && width > 0.0 && (from_number || d.m("columnMaxWidth").is_none_or(|most| most < width)) {
+        d.set_measure("columnMaxWidth", (width * 2.0).min(MEASURE_RANGE.1));
+    }
+    d.fields.remove(KEPT_WIDTH);
+}
+
+/// The draft key of the last Width above nothing.
+const KEPT_WIDTH: &str = "_columnWidthKept";
+
+/// General › Width: the width of Fixed Width columns, the least of Flexible Width ones; for Fixed Number the one the
+/// frame, the insets and the gutter give, to read. A width of nothing goes back to the one before.
+fn column_width(ui: &mut Ui, d: &mut Dialog, label: &str) {
+    let kind = d.s("columnsKind");
+    if !matches!(kind.as_str(), "fixedWidth" | "flexibleWidth") {
+        let width = draft_columns(d).filter(|o| o.columns_kind == ColumnsKind::FixedNumber).zip(draft_measure(d));
+        let shown = width.map(|(columns, measure)| format_measure(columns.column_width_in(measure), d.unit)).unwrap_or_default();
+        TextField::new(label.to_owned(), Bind::given(shown)).id_salt("frame_form_auto_width").enabled(false).show(ui);
+        return;
+    }
+    if !d.fields.contains_key(KEPT_WIDTH) {
+        let width = d.s("columnWidth");
+        d.fields.insert(KEPT_WIDTH.into(), json!(width));
+    }
+    if measure(ui, d, "columnWidth", label, true).is_none() {
+        return;
+    }
+    if d.m("columnWidth").is_some_and(|width| width > 0.0) {
+        let width = d.s("columnWidth");
+        d.fields.insert(KEPT_WIDTH.into(), json!(width));
+        if kind == "flexibleWidth" {
+            hold_maximum(d);
+        }
+    } else {
+        let width = d.s(KEPT_WIDTH);
+        d.fields.insert("columnWidth".into(), json!(width));
+    }
+}
+
+/// General › Maximum: the widest Flexible Width column.
+fn maximum_width(ui: &mut Ui, d: &mut Dialog, label: &str) {
+    if d.s("columnsKind") != "flexibleWidth" {
+        TextField::new(label.to_owned(), Bind::given(String::new())).id_salt("frame_form_maximum").enabled(false).show(ui);
+    } else if measure(ui, d, "columnMaxWidth", label, true).is_some() && !hold_maximum(d) {
+        d.fields.insert(FOCUS.into(), json!("columnMaxWidth"));
+    }
+}
+
+/// Brings a Maximum below Width up to it and says so; whether it was in order.
+fn hold_maximum(d: &mut Dialog) -> bool {
+    let (Some(width), Some(most)) = (d.m("columnWidth"), d.m("columnMaxWidth")) else { return true };
+    let in_order = most >= width;
+    if !in_order {
+        d.set_measure("columnMaxWidth", width);
+        d.fields.insert("status".into(), json!(MAXIMUM_BELOW_WIDTH));
+        d.announce_status = true;
+    } else if d.s("status") == MAXIMUM_BELOW_WIDTH {
+        d.fields.remove("status");
+    }
+    in_order
+}
+
+/// Text Frame Options › Column Rules. Its controls are off without rules to set, and all of it in a frame of one column.
 fn column_rules_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
@@ -389,13 +519,22 @@ fn column_rules_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 .collect()
         })
         .unwrap_or_default();
+    let lengths = captioned(lang, &[("text", "Text"), ("column", "Column")]);
+    let type_caption = crate::i18n::tr_context(lang, "Type", "kind").to_string();
+    let types = captioned(lang, &[("solid", "Solid"), ("dashed", "Dashed"), ("dotted", "Dotted")]);
+    let columns = if d.s("columnsKind") == "flexibleWidth" { shown_column_count(d) } else { d.s("columns") };
+    let single = columns.trim() == "1";
     Stack::new().id_salt("frame_rules").fill_width().show(ui, |ui, _| {
-        check(ui, d, "columnRule", &tr("Insert Column Rule"), true);
+        check(ui, d, "columnRule", &tr("Insert Column Rule"), !single);
+        // Null: some of the frames have rules.
+        let on = !single && (d.b("columnRule") || d.fields.get("columnRule").is_some_and(Value::is_null));
         FieldGroup::new(tr("Column Rules")).id_salt("frame_rules_fields").show(ui, |ui, _| {
+            field(ui, &tr("Length"), "rule_length", |ui| select(ui, d, "columnRuleLength", &tr("Length"), &lengths, on));
             field(ui, &tr("Weight"), "rule_weight", |ui| {
-                text(ui, d, "columnRuleWeight", &tr("Weight"), true);
+                text(ui, d, "columnRuleWeight", &tr("Weight"), on);
             });
-            field(ui, &tr("Color"), "rule_color", |ui| select(ui, d, "columnRuleColor", &tr("Color"), &colors, true));
+            field(ui, &type_caption, "rule_type", |ui| select(ui, d, "columnRuleType", &type_caption, &types, on));
+            field(ui, &tr("Color"), "rule_color", |ui| select(ui, d, "columnRuleColor", &tr("Color"), &colors, on));
             for (caption, key) in [
                 ("Tint %", "columnRuleTint"),
                 ("Top Inset", "columnRuleTopInset"),
@@ -403,10 +542,21 @@ fn column_rules_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 ("Horizontal Offset", "columnRuleOffset"),
             ] {
                 field(ui, &tr(caption), key, |ui| {
-                    text(ui, d, key, &tr(caption), true);
+                    let ended = text(ui, d, key, &tr(caption), on);
+                    // A rule ends inside its column: an inset typed below 0 goes back to the one before.
+                    if key != "columnRuleOffset"
+                        && let Some((Some(before), after)) = ended
+                        && parse_measure(&after, d.unit).is_ok_and(|inset| inset < 0.0)
+                    {
+                        d.fields.insert(key.into(), json!(before));
+                    }
                 });
             }
         });
+        check(ui, d, "columnRuleOverprint", &tr("Overprint Stroke"), on);
+        if single {
+            message(ui, &tr("Columns are 1; rules appear with two or more."));
+        }
     });
 }
 
@@ -763,6 +913,9 @@ mod tests {
     #[test]
     fn text_frame_options_pages_edit_one_draft_and_ok_is_one_command_and_undo_step() {
         let (mut app, id) = app_with_text_frame();
+        // Column rules need two columns.
+        app.run("object.textFrameOptions", json!({"columns": 2})).unwrap();
+        app.session.journal.clear();
         crate::menus::activate(&mut app, "object.textFrameOptions", &Value::Null);
         assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("textFrameOptions"));
         let mut h = harness(app);
@@ -812,6 +965,74 @@ mod tests {
         h.state_mut().run("edit.undo", json!({})).unwrap();
         let o = frame_options(&h, id);
         assert_eq!((o.column_rule, o.inset), (false, [0.0; 4]), "Undo takes the whole dialog back");
+    }
+
+    fn shown_number(h: &Harness<'_, DesignApp>) -> Option<String> {
+        h.get_by_role_and_label(Role::TextInput, "Number:").value()
+    }
+
+    /// Flexible Width takes a Width and a Maximum. A Maximum below Width goes back to Width, which the dialog says, and a
+    /// Width of nothing goes back to the one before. The number to read is the one OK gives the frame.
+    #[test]
+    fn flexible_width_takes_a_maximum_no_less_than_its_width() {
+        let (mut app, id) = app_with_text_frame();
+        crate::menus::activate(&mut app, "object.textFrameOptions", &Value::Null);
+        let mut h = harness(app);
+        let undo = undo_steps(&h);
+        pick(&mut h, "Columns:", "Flexible Width");
+        assert!(dialog(&h).m("columnMaxWidth") > dialog(&h).m("columnWidth"), "a first maximum");
+        type_in(&mut h, Role::TextInput, "Width:", "80 pt");
+        type_in(&mut h, Role::TextInput, "Maximum:", "60 pt");
+        assert_eq!(dialog(&h).m("columnMaxWidth"), Some(80.0));
+        assert_eq!(dialog(&h).s("status"), MAXIMUM_BELOW_WIDTH);
+        assert!(h.get_by_role_and_label(Role::TextInput, "Maximum:").is_focused(), "the field has the focus again");
+        type_in(&mut h, Role::TextInput, "Maximum:", "120 pt");
+        assert_eq!(dialog(&h).s("status"), "");
+        type_in(&mut h, Role::TextInput, "Width:", "0");
+        assert_eq!(dialog(&h).m("columnWidth"), Some(80.0));
+        let number = shown_number(&h);
+        click(&mut h, Role::Button, "OK");
+        assert!(h.state().ui.dialog.is_none(), "OK closes the dialog");
+        let o = frame_options(&h, id);
+        assert_eq!((o.columns_kind, o.column_width, o.column_max_width), (ColumnsKind::FlexibleWidth, 80.0, 120.0));
+        assert!(o.columns > 1);
+        assert_eq!(number, Some(o.columns.to_string()));
+        assert_eq!(undo_steps(&h), undo + 1);
+    }
+
+    /// Fields in which the selected frames differ are blank, and each frame keeps its own value of those left alone.
+    #[test]
+    fn fields_in_which_the_frames_differ_stay_each_frames_own() {
+        let (mut app, a) = app_with_text_frame();
+        let b = app.run("frame.create", json!({"rect": [36, 300, 336, 500], "content": "text", "text": "Hello"})).unwrap()["id"].as_u64().unwrap();
+        app.run("object.textFrameOptions", json!({"ids": [a.0], "columns": 2, "gutter": 10, "balanceColumns": true, "columnRuleType": "dashed"}))
+            .unwrap();
+        app.run("object.textFrameOptions", json!({"ids": [b], "columns": 3, "gutter": 10, "inset": 4})).unwrap();
+        app.run("selection.set", json!({"ids": [a.0, b]})).unwrap();
+        let b = designcraft_doc::ItemId(b);
+        crate::menus::activate(&mut app, "object.textFrameOptions", &Value::Null);
+        let mut h = harness(app);
+        let before = [frame_options(&h, a), frame_options(&h, b)];
+        let undo = undo_steps(&h);
+        assert_eq!((dialog(&h).s("columns"), dialog(&h).m("gutter")), (String::new(), Some(10.0)));
+        assert!(dialog(&h).fields["balanceColumns"].is_null(), "neither on nor off");
+        type_in(&mut h, Role::TextInput, "Gutter:", "18 pt");
+        click(&mut h, Role::Button, "OK");
+        for (id, was) in [a, b].into_iter().zip(before) {
+            assert_eq!(frame_options(&h, id), TextFrameOptions { gutter: 18.0, ..was });
+        }
+        assert_eq!(undo_steps(&h), undo + 1);
+    }
+
+    /// Without a text frame in the selection the dialog stays closed, and the status line says what to select.
+    #[test]
+    fn text_frame_options_without_a_text_frame_say_what_to_select() {
+        let (mut app, _) = app_with_text_frame();
+        let shape = app.run("frame.create", json!({"rect": [36, 300, 136, 400]})).unwrap()["id"].clone();
+        app.run("selection.set", json!({"ids": [shape]})).unwrap();
+        crate::menus::activate(&mut app, "object.textFrameOptions", &Value::Null);
+        assert!(app.ui.dialog.is_none());
+        assert_eq!(app.ui.status, "Select a text frame.");
     }
 
     /// Regression: with Preview on the page shows the draft, and Cancel puts the frame back without an undo step.

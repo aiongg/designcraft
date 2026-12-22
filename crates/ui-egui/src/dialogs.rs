@@ -2513,22 +2513,46 @@ mod pdf_preset_tests {
     }
 }
 
-/// The first frame Text Frame Options changes: the first selected item, the frame that shows the
-/// caret, or the first frame holding selected text.
-fn options_frame(app: &DesignApp) -> Option<designcraft_doc::ItemId> {
-    designcraft_engine::cmd::text_frame_options_frames(&app.session).first().copied()
+/// The text frames Text Frame Options shows and changes: the selected ones, the frame that shows the
+/// caret, or every frame holding selected text.
+fn options_frames(app: &DesignApp) -> Vec<&designcraft_doc::Item> {
+    let Some(st) = app.session.active() else { return Vec::new() };
+    let ids = designcraft_engine::cmd::text_frame_options_frames(&app.session);
+    ids.iter().filter_map(|id| st.doc.item(*id)).filter(|item| item.is_text_frame()).collect()
 }
 
-/// The selected text frame's width (its own, before rotation).
-fn selected_frame_width(app: &DesignApp) -> Option<f64> {
-    let st = app.session.active()?;
-    Some(st.doc.item(options_frame(app)?)?.inner_bounds().width())
+/// How long the shown frames are across their columns, insets included (their height in vertical
+/// text), and whether their text is vertical; `None` when they differ.
+fn options_frames_length(app: &DesignApp) -> Option<(f64, bool)> {
+    let doc = &app.session.active()?.doc;
+    let mut lengths = options_frames(app).into_iter().map(|item| {
+        let vertical = doc.frame_vertical(item);
+        let r = item.inner_bounds();
+        let length = if vertical { r.height() } else { r.width() };
+        (length - 2.0 * item.stroke_inside(), vertical)
+    });
+    let first = lengths.next()?;
+    lengths.all(|(length, vertical)| vertical == first.1 && (length - first.0).abs() < 1e-6).then_some(first)
 }
 
-/// The options of the frame Text Frame Options shows.
-fn selected_frame_options(app: &DesignApp) -> Option<designcraft_doc::TextFrameOptions> {
-    let st = app.session.active()?;
-    st.doc.item(options_frame(app)?)?.text_frame().map(|t| t.options.clone())
+/// The fields of the text frames Text Frame Options shows. A field in which they differ is blank
+/// (a flag is null, which its check box shows as mixed): left so, each frame keeps its own value.
+fn options_frames_fields(app: &DesignApp, units: Unit) -> Value {
+    let grid = document_grid(app);
+    let fields = |item: &designcraft_doc::Item| -> Option<Value> {
+        let vertical = app.session.active()?.doc.frame_vertical(item);
+        Some(text_frame_fields(&item.text_frame()?.options, units, Some(item.column_measure(vertical)), &grid))
+    };
+    let mut all = options_frames(app).into_iter().filter_map(fields);
+    let Some(mut shown) = all.next() else { return text_frame_fields(&Default::default(), units, None, &grid) };
+    for other in all {
+        if let Value::Object(shown) = &mut shown {
+            for (_, value) in shown.iter_mut().filter(|(key, value)| other.get(key.as_str()) != Some(&**value)) {
+                *value = if matches!(value, Value::Bool(_) | Value::Null) { Value::Null } else { json!("") };
+            }
+        }
+    }
+    shown
 }
 
 /// True when every text frame the dialog changes has the same inset on all four sides: the
@@ -2567,16 +2591,16 @@ fn seed_text_frame_options(app: &DesignApp, d: &mut Dialog) {
     if d.fields.contains_key("_shown") {
         return;
     }
-    let o = selected_frame_options(app).unwrap_or_default();
     let units = doc_unit(app);
     // The spinner fields show their measures in it and a bare number typed is in it (#2739):
     // kept from when the dialog opened, as the Rectangle dialog keeps its units.
     d.unit = units;
-    let mut shown = text_frame_fields(&o, units, selected_frame_width(app), &document_grid(app));
+    let mut shown = options_frames_fields(app, units);
     // A non-rectangular frame shows one Inset (its top inset, the one kept from the outline).
     let shaped = selected_frame_is_shaped(app);
     if shaped && let Value::Object(m) = &mut shown {
-        m.insert("inset".into(), json!(format_measure(o.inset[0], units)));
+        let top = m.get("insetTop").cloned().unwrap_or_default();
+        m.insert("inset".into(), top);
     }
     d.fields.insert("_shaped".into(), json!(shaped));
     if let Some(targets) = typing_frame_ids(app) {
@@ -2592,9 +2616,10 @@ fn seed_text_frame_options(app: &DesignApp, d: &mut Dialog) {
     }
     // Linked only when no selected frame has uneven sides, so a typed side cannot overwrite them.
     d.fields.entry("insetLinked".to_string()).or_insert_with(|| json!(selected_frames_have_even_insets(app)));
-    // The frame's width: Fixed Number shows each column's width from it as the fields change.
-    if let Some(w) = selected_frame_width(app) {
-        d.fields.insert("_frameWidth".into(), json!(w));
+    // The frame's length across its columns: their width or number follows from it as the fields change.
+    if let Some((length, vertical)) = options_frames_length(app) {
+        d.fields.insert("_frameLength".into(), json!(length));
+        d.fields.insert("_vertical".into(), json!(vertical));
     }
     // Typing in a frame: the frames taken when the dialog opens, so a preview that reflows the
     // text into another frame does not change which frames the options apply to.
@@ -2615,22 +2640,22 @@ pub(crate) fn document_grid(app: &DesignApp) -> designcraft_doc::BaselineGrid {
 }
 
 /// Text frame options `o` as the Text Frame Options dialog's fields, measures in `units`; with the
-/// frame's width, a Fixed Number column shows the width it gets. Without a custom baseline grid of
-/// its own, the frame shows `doc_grid`'s start and increment.
+/// length `measure` of the frame's text area across the columns, a Fixed Number column shows the
+/// width it gets. Without a custom baseline grid of its own, the frame shows `doc_grid`'s start and
+/// increment.
 pub(crate) fn text_frame_fields(
     o: &designcraft_doc::TextFrameOptions,
     units: Unit,
-    frame_width: Option<f64>,
+    measure: Option<f64>,
     doc_grid: &designcraft_doc::BaselineGrid,
 ) -> Value {
     let fm = |v: f64| json!(format_measure(v, units));
-    // Fixed Number: the width each column gets in the frame (shown, as in InDesign).
-    let inner = frame_width.map(|w| w - o.inset[1] - o.inset[3]).unwrap_or(0.0);
-    let n = o.columns.max(1) as f64;
+    // Fixed Number: the width each column gets in the frame.
     let width = match o.columns_kind {
-        designcraft_doc::ColumnsKind::FixedWidth if o.column_width > 0.0 => o.column_width,
-        _ => ((inner - o.gutter * (n - 1.0)) / n).max(0.0),
+        designcraft_doc::ColumnsKind::FlexibleWidth if o.column_width > 0.0 => o.column_width,
+        _ => o.column_width_in(measure.unwrap_or(0.0)),
     };
+    let widest = if o.column_max_width > 0.0 { format_measure(o.column_max_width, units) } else { String::new() };
     let kind = |v: Value| v.as_str().unwrap_or_default().to_string();
     // A frame without a custom baseline grid shows the document grid's start and increment.
     let grid = o.baseline_grid.unwrap_or_else(|| {
@@ -2644,6 +2669,7 @@ pub(crate) fn text_frame_fields(
     json!({
         "columns": o.columns, "gutter": fm(o.gutter),
         "columnsKind": kind(serde_json::to_value(o.columns_kind).unwrap_or_default()), "columnWidth": fm(width),
+        "columnMaxWidth": widest,
         "balanceColumns": o.balance_columns, "ignoreWrap": o.ignore_wrap,
         "firstBaseline": kind(serde_json::to_value(o.first_baseline).unwrap_or_default()), "firstBaselineMin": fm(o.first_baseline_min),
         "insetTop": fm(o.inset[0]), "insetLeft": fm(o.inset[1]), "insetBottom": fm(o.inset[2]), "insetRight": fm(o.inset[3]),
@@ -2652,6 +2678,8 @@ pub(crate) fn text_frame_fields(
         "columnRule": o.column_rule, "columnRuleWeight": format_measure(o.column_rule_weight, Unit::Points), "columnRuleColor": o.column_rule_color,
         "columnRuleTint": percent(o.column_rule_tint), "columnRuleTopInset": fm(o.column_rule_top_inset),
         "columnRuleBottomInset": fm(o.column_rule_bottom_inset), "columnRuleOffset": fm(o.column_rule_offset),
+        "columnRuleLength": serde_json::to_value(o.column_rule_length).unwrap_or_default(),
+        "columnRuleType": serde_json::to_value(o.column_rule_type).unwrap_or_default(), "columnRuleOverprint": o.column_rule_overprint,
         "autoSize": serde_json::to_value(o.auto_size).unwrap_or(Value::Null),
         "autoSizeReference": designcraft_engine::autosize::REFERENCES.get(usize::from(o.auto_size_ref)).copied().unwrap_or("topCenter"),
         "useMinimumHeight": o.auto_size_use_min_height, "minimumHeight": fm(o.auto_size_min_height),
@@ -2987,18 +3015,20 @@ fn text_frame_baseline_grid(d: &Dialog, bad: &dyn Fn(&str) -> String) -> Result<
     if !d.b("customGrid") {
         return Ok(Some(Value::Null));
     }
+    // One left blank, where the frames differ, stays each frame's.
     let all = edited(d, "customGrid");
+    let given = |key: &str| edited(d, key) || (all && !d.s(key).is_empty());
     let mut g = Map::new();
-    if all || edited(d, "gridStart") {
+    if given("gridStart") {
         g.insert("start".into(), json!(d.m("gridStart").ok_or_else(|| bad("the baseline grid start is not a measure"))?));
     }
-    if all || edited(d, "gridIncrement") {
+    if given("gridIncrement") {
         g.insert(
             "increment".into(),
             json!(d.m("gridIncrement").filter(|v| *v > 0.0).ok_or_else(|| bad("the baseline grid increment must be a measure greater than zero"))?),
         );
     }
-    if all || edited(d, "gridRelativeTo") {
+    if given("gridRelativeTo") {
         g.insert("relativeTo".into(), json!(d.s("gridRelativeTo")));
     }
     Ok(Some(Value::Object(g)))
@@ -3018,54 +3048,42 @@ fn confirm_text_frame_options(app: &mut DesignApp, d: &mut Dialog) -> Result<Val
     app.run("object.textFrameOptions", Value::Object(p))
 }
 
-/// The `object.textFrameOptions` params of what the dialog changed.
-fn text_frame_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, String> {
+/// The `object.textFrameOptions` params of the columns the dialog changed.
+fn column_params(d: &Dialog, bad: &dyn Fn(&str) -> String) -> Result<Map<String, Value>, String> {
     let mut p = Map::new();
-    let bad = |what: &str| format!("Text Frame Options: {what}");
-    if edited(d, "columns") {
+    // The frame's size gives the number of Flexible Width columns.
+    if edited(d, "columns") && d.s("columnsKind") != "flexibleWidth" {
         p.insert("columns".into(), json!(d.n("columns").ok_or_else(|| bad("the number of columns is not a number"))?.max(1.0) as u64));
     }
     if edited(d, "gutter") {
         p.insert("gutter".into(), json!(d.m("gutter").ok_or_else(|| bad("the gutter is not a measure"))?));
     }
-    let sides = ["insetTop", "insetLeft", "insetBottom", "insetRight"];
-    if edited(d, "inset") {
-        p.insert("inset".into(), json!(d.m("inset").ok_or_else(|| bad("the inset is not a measure"))?));
-    } else if sides.iter().any(|k| edited(d, k)) {
-        // Sides left as shown are null: each selected frame keeps its own.
-        let mut inset = [None; 4];
-        for (v, k) in inset.iter_mut().zip(sides) {
-            if edited(d, k) {
-                *v = Some(d.m(k).ok_or_else(|| bad("an inset is not a measure"))?);
-            }
-        }
-        p.insert("inset".into(), json!(inset));
-    }
-    if edited(d, "balanceColumns") {
-        p.insert("balanceColumns".into(), json!(d.b("balanceColumns")));
-    }
-    if edited(d, "verticalJustification") {
-        p.insert("verticalJustification".into(), json!(d.s("verticalJustification")));
-    }
-    for key in ["columnsKind", "firstBaseline"] {
-        if edited(d, key) {
-            p.insert(key.into(), json!(d.s(key)));
+    // Fixed Number only shows the width. One left blank, where the frames differ, stays each frame's.
+    let widths: &[(&str, &str)] = match d.s("columnsKind").as_str() {
+        "fixedWidth" => &[("columnWidth", "the column width is not a measure")],
+        "flexibleWidth" => &[("columnWidth", "the column width is not a measure"), ("columnMaxWidth", "the maximum column width is not a measure")],
+        _ => &[],
+    };
+    for (key, what) in widths {
+        if edited(d, key) || (edited(d, "columnsKind") && !d.s(key).is_empty()) {
+            p.insert((*key).into(), json!(d.m(key).ok_or_else(|| bad(*what))?));
         }
     }
-    // The width counts only for Fixed Width columns (Fixed Number shows it).
-    if d.s("columnsKind") == "fixedWidth" && (edited(d, "columnWidth") || edited(d, "columnsKind")) {
-        p.insert("columnWidth".into(), json!(d.m("columnWidth").ok_or_else(|| bad("the column width is not a measure"))?));
-    }
-    if edited(d, "firstBaselineMin") {
-        p.insert("firstBaselineMin".into(), json!(d.m("firstBaselineMin").ok_or_else(|| bad("the first baseline minimum is not a measure"))?));
-    }
-    for key in ["balanceColumns", "ignoreWrap"] {
+    Ok(p)
+}
+
+/// The `object.textFrameOptions` params of the column rules the dialog changed.
+fn column_rule_params(d: &Dialog, bad: &dyn Fn(&str) -> String) -> Result<Map<String, Value>, String> {
+    let mut p = Map::new();
+    for key in ["columnRule", "columnRuleOverprint"] {
         if edited(d, key) {
             p.insert(key.into(), json!(d.b(key)));
         }
     }
-    if edited(d, "columnRule") {
-        p.insert("columnRule".into(), json!(d.b("columnRule")));
+    for key in ["columnRuleLength", "columnRuleType"] {
+        if edited(d, key) {
+            p.insert(key.into(), json!(d.s(key)));
+        }
     }
     if edited(d, "columnRuleWeight") {
         p.insert("columnRuleWeight".into(), json!(d.pt("columnRuleWeight").ok_or_else(|| bad("the column rule weight is not a measure"))?));
@@ -3083,6 +3101,43 @@ fn text_frame_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, 
     ] {
         if edited(d, key) {
             p.insert(key.into(), json!(d.m(key).ok_or_else(|| bad(what))?));
+        }
+    }
+    Ok(p)
+}
+
+/// The `object.textFrameOptions` params of what the dialog changed.
+fn text_frame_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, String> {
+    let bad = |what: &str| format!("Text Frame Options: {what}");
+    let mut p = column_params(d, &bad)?;
+    p.append(&mut column_rule_params(d, &bad)?);
+    let sides = ["insetTop", "insetLeft", "insetBottom", "insetRight"];
+    if edited(d, "inset") {
+        p.insert("inset".into(), json!(d.m("inset").ok_or_else(|| bad("the inset is not a measure"))?));
+    } else if sides.iter().any(|k| edited(d, k)) {
+        // Sides left as shown are null: each selected frame keeps its own.
+        let mut inset = [None; 4];
+        for (v, k) in inset.iter_mut().zip(sides) {
+            if edited(d, k) {
+                *v = Some(d.m(k).ok_or_else(|| bad("an inset is not a measure"))?);
+            }
+        }
+        p.insert("inset".into(), json!(inset));
+    }
+    if edited(d, "verticalJustification") {
+        p.insert("verticalJustification".into(), json!(d.s("verticalJustification")));
+    }
+    for key in ["columnsKind", "firstBaseline"] {
+        if edited(d, key) {
+            p.insert(key.into(), json!(d.s(key)));
+        }
+    }
+    if edited(d, "firstBaselineMin") {
+        p.insert("firstBaselineMin".into(), json!(d.m("firstBaselineMin").ok_or_else(|| bad("the first baseline minimum is not a measure"))?));
+    }
+    for key in ["balanceColumns", "ignoreWrap"] {
+        if edited(d, key) {
+            p.insert(key.into(), json!(d.b(key)));
         }
     }
     for key in ["autoSize", "autoSizeReference"] {

@@ -1,7 +1,6 @@
 use designcraft_doc::StyleKind;
 
 use super::common::{bool_s, color_percent, p, pkg_root, tint_value, with_props};
-use super::item::text_frame_pref;
 use super::story::with_list_tab;
 use super::{CHAR_BUILTINS, El, Ex, NO_PARA_ID, Node, OBJECT_BUILTINS, PARA_BUILTINS, Rule, TOC_STYLE_ID, TOC_STYLE_NAME, document, names, num, st};
 
@@ -150,7 +149,7 @@ impl<'a> Ex<'a> {
                 el.push(self.object_style_transparency(&os.name, e));
             }
             if let Some(tf) = &os.text_frame {
-                el.push(text_frame_pref(tf, &self.sw(&tf.column_rule_color)));
+                el.push(self.text_frame_pref(tf));
             }
             // Effects: a style with effects sets the drop shadow and feather, never blending.
             let has_fx = os.effects.is_some();

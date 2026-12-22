@@ -1969,12 +1969,12 @@ impl Tool for SelectionTool {
             return vec![Action::Exec("object.fit".into(), params)];
         }
         let cycling = steps_behind(self.direct, ev);
-        // The second press of a double click on a text frame: edit its text.
+        // The second press of a double click on a text frame: edit its text, or with Alt open its options.
         if !cycling
             && !self.free
             && matches!(ev.kind, PointerKind::Down | PointerKind::DoubleClick)
             && ev.click_count() == 2
-            && let Some(actions) = edit_text_at(cx, p)
+            && let Some(actions) = open_text_frame(cx, p, ev.mods.alt)
         {
             self.drag = Drag::None;
             return actions;
@@ -2356,11 +2356,15 @@ fn own_handle_cursor(r: Rect, m: Affine, h: usize) -> Cursor {
     }
 }
 
-/// Switch to the Type tool with the caret at `p` when it is over a text frame.
-fn edit_text_at(cx: &ToolContext, p: Point) -> Option<Vec<Action>> {
+/// When `p` is over a text frame: switch to the Type tool with the caret at `p`, or with `options`
+/// select the frame and open Text Frame Options.
+fn open_text_frame(cx: &ToolContext, p: Point, options: bool) -> Option<Vec<Action>> {
     let (_, id) = cx.pick(p)?;
     if !cx.doc.item(id).is_some_and(|i| i.is_text_frame()) {
         return None;
+    }
+    if options {
+        return Some(vec![Action::Exec("selection.set".into(), json!({"ids": [id.0]})), Action::Dialog("textFrameOptions".into(), json!({}))]);
     }
     let (_, sp) = cx.layout.spread_at(p).unwrap_or((SpreadRef::Doc(0), p));
     Some(vec![Action::SwitchTool("type".into()), Action::Exec("text.placeCaret".into(), json!({"frame": id.0, "point": [sp.x, sp.y]}))])

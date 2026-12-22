@@ -222,7 +222,7 @@ mod framework {
                     let _ = app.run(id, params);
                 }
                 Ask::Hide => app.ui.task_bar = false,
-                Ask::Dialog(id) => app.ui.dialog = Some(crate::dialogs::Dialog::new(id, json!({}))),
+                Ask::Dialog(id) => crate::dialogs::replace_dialog(app, crate::dialogs::Dialog::new(id, json!({}))),
                 Ask::Font(f) => panels::apply_font(app, &f),
             }
         }

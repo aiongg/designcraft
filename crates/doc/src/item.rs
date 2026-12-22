@@ -12,6 +12,7 @@ use crate::ids::{AssetId, ItemId, LayerId, StoryId};
 mod button;
 mod content;
 mod effects;
+mod frame_columns;
 mod graphic;
 mod paint;
 mod text_frame;
@@ -35,8 +36,8 @@ pub use paint::{
     path_length_bound,
 };
 pub use text_frame::{
-    AutoSize, ColumnsKind, ContourType, DEFAULT_ALPHA_THRESHOLD, FirstBaseline, FrameBaselineGrid, FrameGridRelative, PathAlign, PathType, TextFrame,
-    TextFrameOptions, TextWrap, VerticalJustification, WrapMode, WrapSide, vertical_text_xf,
+    AutoSize, ColumnRuleLength, ColumnRuleType, ColumnsKind, ContourType, DEFAULT_ALPHA_THRESHOLD, FirstBaseline, FrameBaselineGrid, FrameGridRelative,
+    PathAlign, PathType, TextFrame, TextFrameOptions, TextWrap, VerticalJustification, WrapMode, WrapSide, vertical_text_xf,
 };
 pub use transparency::{Level, Levels, Transparency};
 

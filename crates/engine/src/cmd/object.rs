@@ -13,6 +13,7 @@ use designcraft_doc::{
 use designcraft_geom::{Affine, Point, Rect, Vec2, shapes};
 use serde_json::{Value, json};
 
+use super::frame_columns::{self, ColumnEdits};
 use super::{
     CommandSpec, bad, bool_or, cmd, f64_or, has_doc, has_selection, has_selection_or_guides, has_text_or_selection, ok, point_param, rect_param,
     spread_param, str_param, targets,
@@ -777,8 +778,8 @@ pub fn specs() -> Vec<CommandSpec> {
             "Text Frame Options…",
             ["Object"],
             Some("Cmd+B"),
-            "{columns? (1..40), gutter? (pt, 0..15552), inset?: number|[t,l,b,r] (pt, each 0..15552; a list has four sides, null keeps that side), verticalJustification?: top|center|bottom|justify, paragraphSpacingLimit? (pt: Justify adds at most this between paragraphs, the rest between lines), columnsKind?: fixedNumber|fixedWidth|flexibleWidth, columnWidth? (pt, Fixed Width), firstBaseline?: ascent|capHeight|leading|xHeight|emboxHeight|fixed, firstBaselineMin? (pt), autoSize?: off|heightOnly|widthOnly|heightAndWidth|heightAndWidthProportionally, autoSizeReference?: topLeft|topCenter|topRight|leftCenter|center|rightCenter|bottomLeft|bottomCenter|bottomRight (the point that stays put), useMinimumHeight?: bool, minimumHeight? (pt), useMinimumWidth?: bool, minimumWidth? (pt), noLineBreaks?: bool, ignoreWrap?, balanceColumns?, columnRule?: bool, columnRuleWeight? (pt), columnRuleColor? (swatch name), columnRuleTint? (0..1), columnRuleOffset? (pt, horizontal), columnRuleTopInset? (pt), columnRuleBottomInset? (pt), baselineGrid?: {start? (pt), increment? (pt), relativeTo?: page|margin|frame|inset} (the frame's custom baseline grid; fields not given keep the frame's, or come from the document grid; null turns it off), vertical?: bool (sets the story direction of the frames' stories, as Type ▸ Story Direction), ids? (without ids or selected objects: the frame showing the text caret, or every frame holding part of the selected text)}",
-            has_selection_or_text,
+            "{columns? (1..40), gutter? (pt, 0..15552), inset?: number|[t,l,b,r] (pt, each 0..15552; a list has four sides, null keeps that side), verticalJustification?: top|center|bottom|justify, paragraphSpacingLimit? (pt: Justify adds at most this between paragraphs, the rest between lines), columnsKind?: fixedNumber|fixedWidth|flexibleWidth, columnWidth? (pt: the width of Fixed Width columns, the narrowest of Flexible Width ones), columnMaxWidth? (pt, at least columnWidth: the widest Flexible Width column), firstBaseline?: ascent|capHeight|leading|xHeight|emboxHeight|fixed, firstBaselineMin? (pt), autoSize?: off|heightOnly|widthOnly|heightAndWidth|heightAndWidthProportionally, autoSizeReference?: topLeft|topCenter|topRight|leftCenter|center|rightCenter|bottomLeft|bottomCenter|bottomRight (the point that stays put), useMinimumHeight?: bool, minimumHeight? (pt), useMinimumWidth?: bool, minimumWidth? (pt), noLineBreaks?: bool, ignoreWrap?, balanceColumns?, columnRule?: bool, columnRuleWeight? (pt), columnRuleColor? (swatch name), columnRuleTint? (0..1), columnRuleOffset? (pt, horizontal), columnRuleTopInset? (pt), columnRuleBottomInset? (pt), columnRuleLength?: text|column (down the text, or the whole column), columnRuleType?: solid|dashed|dotted, columnRuleOverprint?: bool, baselineGrid?: {start? (pt), increment? (pt), relativeTo?: page|margin|frame|inset} (the frame's custom baseline grid; fields not given keep the frame's, or come from the document grid; null turns it off), vertical?: bool (sets the story direction of the frames' stories, as Type ▸ Story Direction), ids? (without ids or selected objects: the frame showing the text caret, or every frame holding part of the selected text)} → {changed, columns: [each text frame's column count]}. Fixed Width sizes the frame to its columns; Flexible Width counts the columns that fit the frame, whatever `columns` says",
+            has_text_frame_or_text,
             text_frame_options
         ),
         cmd!(
@@ -2286,7 +2287,8 @@ fn scale_object(d: &mut Document, id: ItemId, m: Affine, k: f64, strokes: bool) 
 /// path takes the scale, so it shows 100%, and the text is set larger or smaller. The point size,
 /// leading, baseline shift, text stroke and underline weights follow the vertical scale, the
 /// horizontal scale takes the difference between the two axes, and the indents and paragraph
-/// spacing follow their own axes. False (the frame is then transformed as a whole) for a story that
+/// spacing follow their own axes. Columns with a width grow or shrink with the frame's text area, so
+/// it keeps as many of them. False (the frame is then transformed as a whole) for a story that
 /// runs through other frames, vertical text, text on a path, and a scale that flips or isn't along
 /// the frame's own axes.
 fn scale_text_frame(d: &mut Document, id: ItemId, m: Affine, k: f64, strokes: bool) -> bool {
@@ -2375,10 +2377,12 @@ fn scale_text_frame(d: &mut Document, id: ItemId, m: Affine, k: f64, strokes: bo
         });
     }
     let Some(it) = d.item_mut(id) else { return false };
+    let before = it.column_measure(false);
     bake(it, inner);
     if strokes {
         it.stroke.weight *= k;
     }
+    frame_columns::scale(it, before);
     true
 }
 
@@ -4046,6 +4050,13 @@ fn has_selection_or_text(s: &Session) -> std::result::Result<(), String> {
     has_selection(s)
 }
 
+/// [`has_selection_or_text`], and selected objects hold at least one text frame.
+fn has_text_frame_or_text(s: &Session) -> std::result::Result<(), String> {
+    has_selection_or_text(s)?;
+    let framed = |doc: &Document| text_frame_options_frames(s).iter().any(|id| doc.item(*id).is_some_and(Item::is_text_frame));
+    if s.active().is_some_and(|st| framed(&st.doc)) { Ok(()) } else { Err(super::NO_TEXT_FRAME_SELECTED.into()) }
+}
+
 fn text_frame_options(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "object.textFrameOptions";
     let st = s.doc()?;
@@ -4156,6 +4167,7 @@ fn text_frame_options(s: &mut Session, p: &Value) -> Result<Value> {
         };
         designcraft_doc::FrameBaselineGrid { start: g.start, increment: g.increment, relative_to }
     };
+    let column_edits = ColumnEdits::parse(p)?;
     let rule_color = match p.get("columnRuleColor") {
         None | Some(Value::Null) => None,
         Some(Value::String(c)) if st.doc.swatch(c).is_some() => Some(c.clone()),
@@ -4165,9 +4177,11 @@ fn text_frame_options(s: &mut Session, p: &Value) -> Result<Value> {
     let find = s.find_context.take();
     let p = p.clone();
     let edited = s.edit(|d, _| {
+        let kinds: Vec<_> = ids.iter().map(|id| frame_columns::kind(d, *id)).collect();
         for id in &ids {
             let Some(tf) = d.item_mut(*id).and_then(Item::text_frame_mut) else { continue };
             let o = &mut tf.options;
+            column_edits.apply(o);
             if let Some(v) = columns {
                 o.columns = v;
             }
@@ -4244,26 +4258,18 @@ fn text_frame_options(s: &mut Session, p: &Value) -> Result<Value> {
                 o.column_rule_bottom_inset = v;
             }
             apply_custom_frame_grid(o, custom_grid, doc_grid);
-            // Fixed Width columns set the frame's width: n columns, the gutters between them and
-            // the left and right insets.
-            let fixed_width = o.columns_kind == designcraft_doc::ColumnsKind::FixedWidth && o.column_width > 0.0;
-            let width = f64::from(o.columns.max(1)) * o.column_width + f64::from(o.columns.max(1) - 1) * o.gutter + o.inset[1] + o.inset[3];
-            if fixed_width
-                && ["columnsKind", "columnWidth", "columns", "gutter", "inset"].iter().any(|k| p.get(*k).is_some())
-                && let Some(r) = d.item(*id).map(Item::inner_bounds)
-                && ((r.width() - width).abs() >= 1e-9 || !width.is_finite())
-            {
-                let r = super::finite_rect("object.textFrameOptions", Rect::new(r.x0, r.y0, r.x0 + width, r.y1))?;
-                crate::autosize::resize(d, *id, r);
-            }
         }
         // Story direction belongs to the story: every frame of the thread turns.
         if let Some(v) = vertical {
             let stories: Vec<StoryId> = ids.iter().filter_map(|id| d.item(*id).and_then(Item::text_frame).map(|t| t.story)).collect();
             super::text::set_story_direction(d, &stories, v);
         }
-        Ok(json!({"changed": ids.len()}))
+        for (id, was) in ids.iter().zip(kinds) {
+            frame_columns::settle(d, *id, &p, was)?;
+        }
+        Ok(ids.len())
     });
+    let counts = |d: &Document| -> Vec<u32> { ids.iter().filter_map(|id| Some(d.item(*id)?.text_frame()?.options.columns)).collect() };
     let changed = match edited {
         Ok(v) => v,
         Err(e) => {
@@ -4281,10 +4287,11 @@ fn text_frame_options(s: &mut Session, p: &Value) -> Result<Value> {
     if same {
         st.doc = before;
         st.revision = revision;
+        let columns = counts(&st.doc);
         s.find_context = find;
-        return Ok(json!({"changed": 0}));
+        return Ok(json!({"changed": 0, "columns": columns}));
     }
-    Ok(changed)
+    Ok(json!({"changed": changed, "columns": counts(&st.doc)}))
 }
 
 /// The frames Text Frame Options acts on from the Type tool: the frame that shows the caret, or
@@ -4371,7 +4378,7 @@ fn frame_inset_param(p: &Value) -> Result<Option<[Option<f64>; 4]>> {
 }
 
 /// An `object.textFrameOptions` choice: absent or null leaves it, a name outside `names` is an error.
-fn frame_choice_param<T: serde::de::DeserializeOwned>(p: &Value, key: &str, names: &str) -> Result<Option<T>> {
+pub(super) fn frame_choice_param<T: serde::de::DeserializeOwned>(p: &Value, key: &str, names: &str) -> Result<Option<T>> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => {
