@@ -25,7 +25,7 @@ mod tests;
 pub(crate) use options::{AdjustMode, AdjustOptions, Adjusted, FontBasis};
 pub(super) use options::{adjust_mode, adjust_options, adjustment_command, parse_bool_param, with_report};
 
-use lines::{AxisMap, AxisRule, Line, LineKind, Near, ON_PAGE_EDGE, PageAxis, SAME, Side, on_page_edge};
+use lines::{AxisMap, AxisRule, Line, LineKind, Near, PageAxis, SAME, Side, Span, on_page_edge};
 use place::{Held, Placement, clear_of, keeps_proportions, transform_item, visible_extent};
 
 /// Position and size changes smaller than this, in points, are not reported; see [`noticeable`].
@@ -269,9 +269,11 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             let from = it.bounds() - carried;
             let neighbours = spreads.get(&page.old.spread).map(Vec::as_slice).unwrap_or_default();
             let edges = [(from.x0, Side::Low), (from.x1, Side::High)].map(|(x, side)| page_under(x, side, page, neighbours, &pages));
+            let refill = refilled(from, page, neighbours, &pages);
             // A change of any page an edge lies over moves that edge, whichever page has the centre,
             // and so does a page between them that pushes the pages apart.
-            let changed = page.changed || edges.iter().any(|p| p.changed || (p.shift() - page.shift()).hypot() > SAME);
+            let changed =
+                page.changed || edges.iter().any(|p| p.changed) || pushed_apart(from, page, edges, neighbours, &pages) || refill.is_some();
             if !changed || held.holds(it) {
                 if changed {
                     report.kept_hidden += usize::from(held.hides(it));
@@ -281,7 +283,11 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
                 continue;
             }
             report.kept_locked += locked_members(it, &held);
-            let place = placement(from, page, edges, &guides, opts, opts.allow_resize || it.is_text_frame());
+            let resize = opts.allow_resize || it.is_text_frame();
+            let mut place = placement(from, page, edges, &guides, opts, resize);
+            if let Some((lo, hi)) = refill {
+                place.x = Span { lo, hi: if resize { hi } else { lo + from.width() }, held: (true, true) };
+            }
             let m = place.transform(from, keeps_proportions(it));
             if !m.is_finite() {
                 moves.push((i, follow, follow));
@@ -369,25 +375,61 @@ fn locked_members(it: &Item, held: &Held) -> usize {
 /// The page an upright edge at `x` of an object of `page` goes by. An edge over another page of the
 /// spread keeps to that page's lines, so a picture across both pages goes on filling them, as long
 /// as the pages stay together. An edge on an edge of its own page is not over the next page, though
-/// a rounded page size can put it there by a hair.
+/// a rounded page size can put it there by a hair. The page of the left edge, the object's own and
+/// that of the right edge stand in this order before and after; an edge whose page would break it,
+/// as when two pages change places, goes by the object's own page.
 fn page_under<'a>(x: f64, side: Side, page: &'a PageChange<'a>, neighbours: &[&PageBox], pages: &'a Pages<'a>) -> &'a PageChange<'a> {
     let (own, bleed) = (page.old.bounds, page.old.bleed);
     if on_page_edge(x, own.x0) || on_page_edge(x, own.x1) || (x >= bleed.x0 - SAME && x <= bleed.x1 + SAME) {
         return page;
     }
     let other = page_at_edge(neighbours, x, side).and_then(|p| pages.get(&p.id));
-    other.filter(|p| p.new.spread == page.new.spread).unwrap_or(page)
+    let in_order = |p: &&PageChange<'_>| {
+        let (old, new) = (p.old.bounds.x0 - page.old.bounds.x0, p.new.bounds.x0 - page.new.bounds.x0);
+        if side == Side::Low { old <= 0.0 && new <= 0.0 } else { old >= 0.0 && new >= 0.0 }
+    };
+    other.filter(|p| p.new.spread == page.new.spread).filter(in_order).unwrap_or(page)
 }
 
-/// The page that ends or goes on at an edge of an object, on the object's side of it: where two
-/// pages meet, a right edge is on the left one and a left edge on the right one. Past the outer
-/// pages, as in their bleed, it is the outer page.
+/// Whether a changed page under an object moved the pages of its edges away from its own.
+fn pushed_apart(from: Rect, page: &PageChange<'_>, edges: [&PageChange<'_>; 2], neighbours: &[&PageBox], pages: &Pages<'_>) -> bool {
+    let under = |p: &&&PageBox| p.bounds.x0 < from.x1 && p.bounds.x1 > from.x0;
+    edges.iter().any(|p| (p.shift() - page.shift()).hypot() > SAME)
+        && neighbours.iter().filter(under).any(|p| pages.get(&p.id).is_some_and(|p| p.changed))
+}
+
+/// The left and right edge of an object that filled pages side by side, or them and the bleed
+/// beside them, when those pages now stand in another order: it goes on filling them.
+fn refilled(from: Rect, page: &PageChange<'_>, neighbours: &[&PageBox], pages: &Pages<'_>) -> Option<(f64, f64)> {
+    let mut run: Vec<&PageChange<'_>> = neighbours.iter().filter_map(|p| pages.get(&p.id)).collect();
+    run.sort_by(|a, b| a.old.bounds.x0.total_cmp(&b.old.bounds.x0));
+    let first = run.iter().position(|p| on_page_edge(from.x0, p.old.bounds.x0));
+    let last = run.iter().rposition(|p| on_page_edge(from.x1, p.old.bounds.x1));
+    // Only the outer pages have a bleed that isn't over another page.
+    let bleeds_low = first.is_none() && run.first().is_some_and(|p| on_page_edge(from.x0, p.old.bleed.x0));
+    let bleeds_high = last.is_none() && run.last().is_some_and(|p| on_page_edge(from.x1, p.old.bleed.x1));
+    let first = if bleeds_low { 0 } else { first? };
+    let last = if bleeds_high { run.len() - 1 } else { last? };
+    let run = run.get(first..=last)?;
+    if run.iter().any(|p| !p.adjusted || p.new.spread != page.new.spread) || run.iter().map(|p| p.new.bounds.x0).is_sorted() {
+        return None;
+    }
+    let left = run.iter().min_by(|a, b| a.new.bounds.x0.total_cmp(&b.new.bounds.x0))?;
+    let right = run.iter().max_by(|a, b| a.new.bounds.x0.total_cmp(&b.new.bounds.x0))?;
+    let (old_left, old_right) = (run.first()?.old, run.last()?.old);
+    let lo = if bleeds_low { left.new.bleed.x0 - old_left.bleed.x0 } else { left.new.bounds.x0 - old_left.bounds.x0 };
+    let hi = if bleeds_high { right.new.bleed.x1 - old_right.bleed.x1 } else { right.new.bounds.x1 - old_right.bounds.x1 };
+    Some((from.x0 + lo, from.x1 + hi))
+}
+
+/// The page an edge of an object is over, or the nearest one. Where two pages touch, it is the one
+/// on the object's side: a right edge is on the left page and a left edge on the right one.
 fn page_at_edge<'a>(pages: &[&'a PageBox], x: f64, side: Side) -> Option<&'a PageBox> {
-    let by_left = |a: &&PageBox, b: &&PageBox| a.bounds.x0.total_cmp(&b.bounds.x0);
-    let all = pages.iter().copied();
-    match side {
-        Side::High => all.clone().filter(|p| p.bounds.x0 < x - ON_PAGE_EDGE).max_by(by_left).or_else(|| all.min_by(by_left)),
-        Side::Low => all.clone().filter(|p| p.bounds.x1 > x + ON_PAGE_EDGE).min_by(by_left).or_else(|| all.max_by(by_left)),
+    let ends = pages.iter().copied().find(|p| on_page_edge(x, p.bounds.x1));
+    let starts = pages.iter().copied().find(|p| on_page_edge(x, p.bounds.x0));
+    match (ends, starts) {
+        (Some(left), Some(right)) if on_page_edge(left.bounds.x1, right.bounds.x0) => Some(if side == Side::High { left } else { right }),
+        _ => page_for_x(pages, x),
     }
 }
 
@@ -539,14 +581,7 @@ fn adjust_guides(d: &mut Document, before: &[PageBox], pages: &Pages<'_>, opts: 
                     continue;
                 }
                 let line = Line { kind: LineKind::RulerGuide, side: None, old: was, new: now };
-                if upright && g.spread {
-                    // It crosses the whole spread: an edge of an object that ends where the guide's
-                    // page starts is on it too.
-                    let beside = |p: &&&PageBox| pages.get(&p.id).is_some_and(|p| p.new.spread == owner.new.spread);
-                    for p in old_pages.iter().filter(beside) {
-                        lines.entry(p.id).or_default().0.push(line);
-                    }
-                } else if upright {
+                if upright {
                     lines.entry(owner.old.id).or_default().0.push(line);
                 } else if g.spread {
                     for p in old_pages {

@@ -328,9 +328,9 @@ fn documents_with_variables() -> Session {
         d.text_variables.push(TextVariable::new("Chapter", header));
         let at = |name: &str| d.text_variables.iter().position(|v| v.name == name).and_then(var_char).unwrap();
         let text = format!("Folio {}{}", at("Edition"), at("Chapter"));
+        let note = format!("Note {}", at("Edition"));
         let layer = d.default_layer();
         let (_, story) = d.add_text_frame(SpreadRef::Doc(1), Rect::new(72.0, 500.0, 300.0, 600.0), layer, &text, ParaFormat::default())?;
-        let note = format!("Note {}", at("Edition"));
         d.story_mut(story).unwrap().insert_note(0, &note, ParaFormat::default());
         Ok(())
     })

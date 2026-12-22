@@ -6,7 +6,7 @@ pub(crate) const SAME: f64 = 1e-6;
 
 /// An edge or a guide this near a page edge, in points, is on it. Page sizes are rounded: A4 is
 /// 595.276 pt wide in the list of sizes, 210 mm are 595.2756 pt.
-pub(crate) const ON_PAGE_EDGE: f64 = 0.01;
+const ON_PAGE_EDGE: f64 = 0.01;
 
 /// Whether an edge or a guide at `x` is on the page edge at `edge`.
 pub(crate) fn on_page_edge(x: f64, edge: f64) -> bool {
