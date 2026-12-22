@@ -75,7 +75,8 @@ fn alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if let Some(issues) = crate::preflight_worker::current(app) {
             let errors = counts(&issues).0;
             // A click or key in this frame may be Cancel, which goes first.
-            let answered = ui.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
+            let answered =
+                ui.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
             match errors {
                 0 if !answered => return go_on(d),
                 0 => ui.ctx().request_repaint(),

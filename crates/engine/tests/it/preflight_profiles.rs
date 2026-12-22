@@ -670,3 +670,75 @@ fn an_embedded_profile_counts_as_lost_in_idml() {
     run(&mut s, "preflight.embed", json!({"name": "Proof"}));
     assert_eq!(lost(&mut s), 1);
 }
+
+/// How many issues of `kind` a check with the profile "Rule" lists.
+fn count(s: &mut Session, mut params: Value, kind: &str) -> usize {
+    params["profile"] = json!("Rule");
+    kinds(s, params).iter().filter(|k| *k == kind).count()
+}
+
+/// A frame on `spread` turned into a line from `a` to `b`.
+fn line(s: &mut Session, spread: usize, a: (f64, f64), b: (f64, f64), swatch: &str, weight: f64) {
+    let id = ItemId(run(s, "frame.create", json!({"spread": spread, "rect": [50, 50, 150, 90]}))["id"].as_u64().unwrap());
+    edit(s, |d| {
+        let it = d.item_mut(id).unwrap();
+        it.xf = designcraft_geom::Affine::IDENTITY;
+        it.path = designcraft_geom::shapes::line(a.into(), b.into());
+        (it.stroke.swatch, it.stroke.weight) = (swatch.into(), weight);
+    });
+}
+
+/// Data merge copies a story with its table ids, so the records' tables share one: each still has a graphic
+/// of its own on a page of its own.
+#[test]
+fn the_cell_graphic_of_every_merged_record_is_checked() {
+    let mut s = new(json!({"width": 400, "height": 600, "facingPages": false}));
+    profile(&mut s, "Rule", &json!({"images": {"highResolution": {"on": true, "maxPpi": 200}}}));
+    let text = run(&mut s, "frame.create", json!({"rect": [50, 50, 350, 350], "content": "text", "text": "Hello "}));
+    let story = StoryId(text["story"].as_u64().unwrap());
+    run(&mut s, "data.source.select", json!({"bytes": base64_encode(b"Name\nAda\nGrace\n"), "name": "people.csv"}));
+    run(&mut s, "text.select", json!({"story": story.0, "anchor": 6, "focus": 6}));
+    run(&mut s, "data.placeholder.add", json!({"field": "Name"}));
+    run(&mut s, "selection.set", json!({"ids": []}));
+    let png = designcraft_render::Rendered { width: 400, height: 400, pixels: vec![200; 400 * 400 * 4] }.to_png();
+    let placed = run(&mut s, "file.place", json!({"base64": base64_encode(&png), "name": "photo.png", "x": 60, "y": 400, "width": 36}));
+    let image = ItemId(placed["id"].as_u64().unwrap());
+    edit(&mut s, |d| {
+        let graphic = d.item(image).unwrap().graphic().unwrap().clone();
+        d.spreads.iter_mut().for_each(|sp| Arc::make_mut(sp).items.retain(|i| i.id != image));
+        let mut table = Table::new(d.alloc(), 1, 1, 0, 0, 200.0);
+        table.cells[0].graphic = Some(graphic);
+        let st = d.story_mut(story).unwrap();
+        let end = st.text.len();
+        st.insert_table(end, table);
+    });
+    assert_eq!(count(&mut s, json!({}), "highResolution"), 1, "the template");
+    run(&mut s, "data.merge", json!({}));
+    assert_eq!(s.doc().unwrap().doc.page_count(), 2);
+    assert_eq!(count(&mut s, json!({}), "highResolution"), 2, "one for each record");
+    assert_eq!(count(&mut s, json!({"pages": "2"}), "highResolution"), 1, "page 2");
+}
+
+/// A line along the top of a spread is on both of its pages.
+#[test]
+fn a_line_along_the_top_of_a_spread_is_listed_for_both_pages() {
+    let mut s = new(json!({"facingPages": true, "pages": 4, "width": 612, "height": 792}));
+    profile(&mut s, "Rule", &json!({"objects": {"strokeWeight": {"on": true, "minPt": 5}}}));
+    line(&mut s, 1, (0.0, 0.0), (1224.0, 0.0), "[Black]", 4.0);
+    let found = ["1", "2", "3", "4"].map(|page| count(&mut s, json!({"pages": page}), "thinStroke"));
+    assert_eq!(found, [0, 1, 1, 0]);
+}
+
+/// Strokes that reach into the page do so in a group too.
+#[test]
+fn a_grouped_object_whose_stroke_reaches_the_page_is_in_scope() {
+    let mut s = new(json!({"width": 400, "height": 600, "facingPages": false}));
+    profile(&mut s, "Rule", &json!({"objects": {"strokeWeight": {"on": true, "minPt": 5}}}));
+    for y in [50.0, 150.0] {
+        line(&mut s, 0, (401.0, y), (401.0, y + 40.0), "[Black]", 4.0);
+    }
+    assert_eq!(count(&mut s, json!({}), "thinStroke"), 2, "on their own");
+    let ids: Vec<u64> = s.doc().unwrap().doc.spreads[0].items.iter().map(|i| i.id.0).collect();
+    run(&mut s, "object.group", json!({"ids": ids}));
+    assert_eq!(count(&mut s, json!({}), "thinStroke"), 2, "grouped");
+}

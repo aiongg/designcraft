@@ -56,7 +56,9 @@ pub(super) fn walk(d: &Document, cache: &Cache, f: &mut dyn FnMut(&Item, &Place)
         for pi in (0..sp.pages.len()).rev() {
             let page = Some(first + pi);
             let shown = shown_parent_items(d, si, pi).into_iter().rev();
-            stack.extend(shown.map(|(parent, it)| (Node::Item(it.clone()), Place { page, on_parent: true, spread: None, sheet: Some(si), parent, composed: page })));
+            stack.extend(shown.map(|(parent, it)| {
+                (Node::Item(it.clone()), Place { page, on_parent: true, spread: None, sheet: Some(si), parent, composed: page })
+            }));
         }
         let own = Place { page: None, on_parent: false, spread: Some(si), sheet: Some(si), parent: Affine::IDENTITY, composed: None };
         let exported = sp.items.iter().rev().filter(|it| d.layer(it.layer).is_some_and(layer_exported));

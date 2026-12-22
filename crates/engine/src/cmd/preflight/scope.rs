@@ -9,9 +9,9 @@ use designcraft_geom::{Affine, Rect};
 use designcraft_pdf::{drawn_children, item_exported};
 use serde::{Deserialize, Serialize};
 
-use super::Issue;
 use super::objects::{Object, walk_objects};
 use super::rules::scales;
+use super::{Issue, drawn};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,8 +100,13 @@ fn touches_page(sp: &Spread, it: &Item, parent: Affine) -> bool {
     sp.pages.iter().map(designcraft_doc::Page::bounds).any(|p| b.x1 >= p.x0 && b.x0 <= p.x1 && b.y1 >= p.y0 && b.y0 <= p.y1)
 }
 
-/// The bounds of the object with its stroke, in the space `parent` takes it to.
+/// The bounds of the object with its stroke, in the space `parent` takes it to; of a group, which draws
+/// none itself, those of its objects.
 pub(super) fn with_stroke(it: &Item, parent: Affine) -> Rect {
+    if !drawn::paints_itself(it) {
+        let objects = it.children().iter().map(|c| with_stroke(c, parent * it.xf));
+        return objects.reduce(|a, b| a.union(b)).unwrap_or_default();
+    }
     let reach = (it.stroke_outset() * scales(parent * it.xf).1).max(0.0);
     parent.transform_rect_bbox(it.bounds()).inflate(reach, reach)
 }
@@ -116,8 +121,14 @@ pub(super) fn reaches_output(d: &Document, sp: &Spread, it: &Item, parent: Affin
     sp.pages.iter().map(designcraft_doc::Page::bounds).chain(bleed).any(|area| overlap(bounds, area))
 }
 
+/// Whether an object with bounds `a` is on `page`, one of a spread's pages side by side: against its top
+/// or bottom edge counts, against the side only does not, as that is the next page's edge too.
+pub(super) fn is_on(a: Rect, page: Rect) -> bool {
+    a.x1 > page.x0 && a.x0 < page.x1 && a.y1 >= page.y0 && a.y0 <= page.y1
+}
+
 /// Whether `a` reaches into `page`. A line, whose bounds have no height or no width, does too.
-pub(super) fn overlap(a: Rect, page: Rect) -> bool {
+fn overlap(a: Rect, page: Rect) -> bool {
     a.x1 > page.x0 && a.x0 < page.x1 && a.y1 > page.y0 && a.y0 < page.y1
 }
 
