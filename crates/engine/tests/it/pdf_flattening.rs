@@ -812,6 +812,29 @@ fn every_object_that_can_be_the_overprinting_art_is_named() {
     assert_eq!(listed.iter().map(|o| &o["id"]).collect::<Vec<_>>(), [&json!(around), &json!(over), &json!(faded), &json!(group)]);
 }
 
+/// A picture on a page of more spot colors than are separated can be painted in process color, where
+/// black doesn't replace the right ink either: it is named beside the object around it, also when no
+/// spot color of the picture is one of those that converted.
+#[test]
+fn black_in_a_picture_on_a_page_of_too_many_spots_is_named() {
+    let mut s = page();
+    let on = json!({"kind": "doc", "index": 0});
+    let names = spots(&mut s, 33);
+    for (i, name) in names.iter().enumerate() {
+        let x = 10.0 + 6.0 * i as f64;
+        filled(&mut s, [x, 200.0, x + 4.0, 204.0], name);
+    }
+    let black = filled(&mut s, [85.0, 85.0, 105.0, 105.0], "[Black]");
+    let over = half_cyan(&mut s, on, [80.0, 80.0, 110.0, 110.0]);
+    let glass = filled(&mut s, [70.0, 70.0, 170.0, 170.0], &names[0]);
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    let picture = json!({"rasterVectorBalance": 0, "lineArtPpi": 72, "gradientPpi": 72});
+    let (listed, _) = wrong_overprints(&mut s, json!({"compatibility": "1.3", "flatten": picture}));
+    let mut ids: Vec<u64> = listed.iter().filter_map(|o| o["id"].as_u64()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [black, over], "{listed:?}");
+}
+
 /// PDF/X-1a converts the overlap of more than 8 spot colors on a page it flattens, and names what
 /// overprints it.
 #[test]

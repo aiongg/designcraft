@@ -11,8 +11,9 @@ use serde_json::Value;
 
 use super::report::Drawn;
 
-/// How far, in points, a box read back from the page can be from the object's own.
-const SLACK: f64 = 0.5;
+/// How far, in points, a box read back from the page can be from the object's own: craft-prepress
+/// moves the box of art up to a point outside the page or a clip to its edge.
+const SLACK: f64 = 1.5;
 
 /// How deep text frames anchored in text are followed.
 const NESTING: usize = 64;
@@ -96,7 +97,7 @@ pub(super) fn converted_overprints(doc: &Document, si: usize, stack: &[Drawn<'_>
     }
     let mut listed: HashMap<(usize, ItemId), usize> = HashMap::new();
     for (area, page) in pages {
-        let least = if page.converted_spots.len() > craft_prepress::MAX_SPOT_INKS { Overprint::SolidBlack } else { Overprint::Yes };
+        let least = if page.many_spots { Overprint::SolidBlack } else { Overprint::Yes };
         for rect in &page.overprints {
             let rect = *rect + area.origin().to_vec2();
             let (page, label) = page_at(doc, si, *area, rect);

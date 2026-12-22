@@ -48,7 +48,7 @@ pub(crate) fn flatten_x1a(
 ) -> crate::Result<(Vec<u8>, Vec<crate::PageFlattening>)> {
     let file = craft_prepress::pdfx1a::flatten_x1a_pages(pdf, opts, pages, &mut |_, _| {}).map_err(PdfError::Write)?;
     warnings.extend(file.warnings);
-    Ok((file.bytes, crate::flatten::x1a_flattenings(&file.report)))
+    Ok((file.bytes, crate::flatten::x1a_flattenings(&file.report, pdf)))
 }
 
 #[cfg(test)]

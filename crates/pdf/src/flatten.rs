@@ -110,6 +110,10 @@ pub struct PageFlattening {
     /// print a wrong amount of ink because spot inks under it, or its own, became process colour. In
     /// painting order; also on a page without transparency, which PDF/X-1a writes anew.
     pub overprints: Vec<Rect>,
+    /// `overprints` isn't empty and the file names more spot inks than are separated, on whatever
+    /// page. A picture can then be painted in process colour from the start, where also opaque
+    /// overprinting art at 100 % of a process ink can print a wrong amount.
+    pub many_spots: bool,
 }
 
 /// The printing condition RGB, Lab and ICC colours convert into on a page without an output intent:
@@ -159,20 +163,23 @@ pub fn analyze_page(pdf: &[u8], page: usize, settings: &FlattenerSettings) -> Re
     // conversion no ink converts, so `converted_spots` and `overprints` are empty here.
     let opts = page_options(&all, PdfVersion::Pdf17, None, false);
     let report = analyze_pages(pdf, &opts, &mut |_, _| {}).map_err(|e| flatten_error(e).1)?;
-    let (_, flattening) = page_flattenings(&report).pop().ok_or("it is missing from the report")?;
+    let (_, flattening) = page_flattenings(&report, pdf).pop().ok_or("it is missing from the report")?;
     flattening
 }
 
-/// What `report` says of each page (from 0); an error for one with a picture that can't be read,
-/// which the flattener would leave out.
-fn page_flattenings(report: &FlattenDocumentReport) -> Vec<(usize, Result<PageFlattening, String>)> {
+/// What `report` says of each page (from 0) of `pdf`, the file before flattening; an error for one
+/// with a picture that can't be read, which the flattener would leave out.
+fn page_flattenings(report: &FlattenDocumentReport, pdf: &[u8]) -> Vec<(usize, Result<PageFlattening, String>)> {
+    let many = report.regions.iter().any(|(_, r)| !r.overprints.is_empty())
+        && replace::open(pdf.to_vec()).map_or(true, |doc| replace::more_spots_than(&doc, craft_prepress::MAX_SPOT_INKS));
     let of = |(page, regions): &(usize, PageRegions), transparent: bool, unreadable: usize| {
         if transparent && unreadable > 0 {
             return (*page, Err("a picture on it can't be read".to_string()));
         }
         let regions_of = regions.regions.iter().map(page_region).collect();
-        let overprints = regions.overprints.iter().map(|o| o.rect).collect();
-        (*page, Ok(PageFlattening { transparent, regions: regions_of, converted_spots: regions.spots.names.clone(), overprints }))
+        let overprints: Vec<Rect> = regions.overprints.iter().map(|o| o.rect).collect();
+        let many_spots = many && !overprints.is_empty();
+        (*page, Ok(PageFlattening { transparent, regions: regions_of, converted_spots: regions.spots.names.clone(), overprints, many_spots }))
     };
     // One entry each per page, in the same order.
     let pages = report.pages.iter().zip(&report.regions);
@@ -273,7 +280,7 @@ pub(crate) fn flatten_pages(
     let mut done = vec![PageFlattening::default(); settings.len()];
     let mut settings = settings.to_vec();
     let Some(found) = run.retry(&mut settings, warnings, |opts| analyze_pages(&pdf, opts, &mut |_, _| {}))? else { return Ok((pdf, done)) };
-    for (page, flattening) in page_flattenings(&found) {
+    for (page, flattening) in page_flattenings(&found, &pdf) {
         match flattening {
             Ok(f) if f.transparent => {}
             Ok(_) => {
@@ -289,7 +296,7 @@ pub(crate) fn flatten_pages(
             .map(|(file, report)| (file, report, opts.pages.clone().unwrap_or_default()))
     })?;
     let Some((file, report, pages)) = flattened else { return Ok((pdf, done)) };
-    for (page, flattening) in page_flattenings(&report) {
+    for (page, flattening) in page_flattenings(&report, &pdf) {
         if let (Some(slot), Ok(f)) = (done.get_mut(page), flattening) {
             *slot = f;
         }
@@ -345,9 +352,9 @@ pub(crate) fn x1a_options(settings: &[Option<FlattenerSettings>], opts: &PdfOpti
     FlattenPagesOptions { pages: None, settings: plain, ..of_pages }
 }
 
-/// What `report` says of each page of a PDF/X-1a file.
-pub(crate) fn x1a_flattenings(report: &FlattenDocumentReport) -> Vec<PageFlattening> {
-    page_flattenings(report).into_iter().map(|(_, f)| f.unwrap_or_default()).collect()
+/// What `report` says of each page of the PDF/X-1a file made from `pdf`.
+pub(crate) fn x1a_flattenings(report: &FlattenDocumentReport, pdf: &[u8]) -> Vec<PageFlattening> {
+    page_flattenings(report, pdf).into_iter().map(|(_, f)| f.unwrap_or_default()).collect()
 }
 
 /// The page (from 0) `e` is about, if it is about one, and what is wrong.
