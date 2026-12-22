@@ -648,7 +648,7 @@ fn held(pdf: &[u8]) -> Held {
     let streams = pdf.objects().into_iter().filter_map(|o| o.into_stream());
     for image in streams.filter(|s| s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n| n.as_str() == "Image")) {
         held.pictures.extend(image.dict().get::<Name<'_>>(b"ColorSpace").map(|n| n.as_str().to_owned()));
-        held.neutral &= image.decoded().unwrap().chunks_exact(3).all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2]);
+        held.neutral &= image.decoded().unwrap().as_chunks::<3>().0.iter().all(|[r, g, b]| r == g && g == b);
     }
     held
 }
