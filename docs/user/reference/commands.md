@@ -35,6 +35,7 @@ How to read an entry:
 - [document](#document)
 - [edit](#edit)
 - [endnote](#endnote)
+- [eyedropper](#eyedropper)
 - [file](#file)
 - [find](#find)
 - [flex](#flex)
@@ -629,7 +630,7 @@ How to read an entry:
 **Sample Color (Eyedropper)**
 
 ```text
-{at: [x,y] (spread coords), spread?, target?: fill|stroke, ids?, matchFrom?: id} → {color: "#rrggbb", swatch, from: image id} — the Eyedropper on a placed image: the colour the page shows at the point as the canvas draws it in Normal view (an unnamed colour; Preview mode and Proof Colors are not followed, so non-printing objects over the image are sampled too) fills the selected text, else the selected objects. With no opaque image pixel there, `matchFrom` gives the object whose attributes apply instead (object.matchAttributes)
+{at: [x,y] (spread coords), spread?, target?: fill|stroke, ids?, matchFrom?: id} → {color: "#rrggbb", swatch, from: graphic id} — the Eyedropper on a placed graphic (raster image, SVG or PDF): the colour the page shows at the point as the canvas draws it in Normal view (an unnamed colour; Preview mode and Proof Colors are not followed, so non-printing objects over the graphic are sampled too) fills the selected text, else the selected objects. With no opaque graphic pixel there, `matchFrom` gives the object whose attributes apply instead (object.matchAttributes)
 ```
 
 ### `color.settings`
@@ -1100,6 +1101,48 @@ How to read an entry:
 
 ```text
 {style?: arabic|upperRoman|lowerRoman|upperLetters|lowerLetters|kanji, startAt?, prefix?, suffix?, heading?, headingStyle?, paraStyle?, separator?} → the options
+```
+
+## eyedropper
+
+### `eyedropper.apply`
+
+**Eyedropper**
+
+```text
+{to?: id | [ids] | {frame, point} (the paragraph there) | {frame, point, end, endFrame?} (the text between two points) | {at, spread?, id} (as id), target?: fill|stroke (the colour `shift` means, default fill), shift?: bool (only that colour, or of type attributes only the paragraph's), onSource?: pickUp (on the very object or text the attributes came from: load it again and apply it to the selection)} → {applied: n} — gives the loaded attributes to `to`, which becomes the selection, or without `to` to the selection
+```
+
+### `eyedropper.clear`
+
+**Empty the Eyedropper**
+
+```text
+{} — empties the Eyedropper
+```
+
+### `eyedropper.pickUp`
+
+**Load Eyedropper**
+
+```text
+{from: id | {frame, point} (the text there) | {at: [x,y] (spread coords), spread?, id?} (the colour of the placed graphic there, with the attributes of its frame; where none shows, the attributes of object `id`), doc?: index of the open document `from` is in, target?: fill|stroke (which colour `shift` and a sampled colour mean, default fill), shift?: bool (only that colour, or of text only the paragraph attributes), apply?: bool (to the selection; with nothing selected, to new objects; default: when the Eyedropper is empty)} → {loaded: {object, text, colour}, applied: n} — loads the Eyedropper with the attributes chosen in tool.eyedropperSettings
+```
+
+### `eyedropper.selectText`
+
+**Select Text**
+
+```text
+{frame, point, end, endFrame?} — selects the text between two points, as a drag with the loaded Eyedropper does; with the points in different stories the selection stays
+```
+
+### `eyedropper.state`
+
+**Eyedropper State**
+
+```text
+{} → {loaded: bool, source: {doc: index of the open document (null once closed), kind: object|text|graphic}, object: [attribute], text: [attribute], colour: fill|stroke|null (loaded with only that colour)}
 ```
 
 ## file
@@ -2987,7 +3030,7 @@ How to read an entry:
 **Apply Attributes (Eyedropper)**
 
 ```text
-{from: id, ids?, target?: fill|stroke} — copy fill, stroke, corners, opacity, effects, wrap; with text selected, no ids or id and no objects selected, the text takes from's fill colour (its stroke colour with target stroke)
+{from: id, ids?, target?: fill|stroke} — copy fill, stroke, corners, opacity, blend mode and effects; with text selected, no ids or id and no objects selected, the text takes from's fill colour (its stroke colour with target stroke)
 ```
 
 ### `object.opacity`
@@ -5062,6 +5105,14 @@ How to read an entry:
 
 ## tool
 
+### `tool.eyedropperSettings`
+
+**Eyedropper Options…**
+
+```text
+{set?: {<attribute>: bool}, reset?: true} → {<attribute>: bool} — which attributes the Eyedropper copies: fill.color, stroke.weight, character.font, paragraph.tabs, object.dropShadow… (the result lists all of them); `reset` puts back the defaults first
+```
+
 ### `tool.list`
 
 **List Tools**
@@ -5375,7 +5426,7 @@ How to read an entry:
 **Apply Text Attributes (Eyedropper)**
 
 ```text
-{frame, point} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text
+{frame, point, paragraphOnly?: bool (leaves the characters' formatting)} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text
 ```
 
 ### `type.romanWordBreak`

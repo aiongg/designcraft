@@ -568,6 +568,9 @@ fn interface_strings() -> HashSet<&'static str> {
     keys.extend(crate::new_document::NEW_DOCUMENT_UNITS.map(|unit| unit.label()));
     // The Mojikumi Set menu passes each built-in set's name to `tr`.
     keys.extend(crate::dialogs::style_cjk::BUILT_IN_MOJIKUMI.iter().map(|(_, name)| *name));
+    // Eyedropper Options lists the engine's attributes.
+    keys.extend(designcraft_engine::cmd::eyedropper::AttributeSet::ALL.iter().map(|set| set.label()));
+    keys.extend(designcraft_engine::cmd::eyedropper::ATTRIBUTES.iter().map(|attribute| attribute.label));
     // UI labels passed to `tr` that no other catalog has yet.
     // The text context menu's spelling rows.
     keys.extend([crate::menus::spelling::NO_SUGGESTIONS, crate::menus::spelling::UNCHECKED]);
@@ -673,6 +676,37 @@ fn interface_strings() -> HashSet<&'static str> {
         "Scale margins with the page size",
         "Scale text with the page size",
         "The document the dialog opened on is no longer the active one",
+        // Eyedropper Options.
+        "Default options restored",
+        "Eyedropper Options",
+        "Reset to Defaults",
+        "{} attributes",
+        // What the Eyedropper holds, did or refused.
+        "Applied to 1 object",
+        "Applied to the text",
+        "Applied to {} objects",
+        "EPS graphics can't be sampled. Place a PDF or SVG instead.",
+        "Eyedropper empty",
+        "Eyedropper loaded",
+        "Eyedropper: empty",
+        "Eyedropper: loaded with {}",
+        "New objects take its fill and stroke",
+        "No attributes are chosen in Eyedropper Options",
+        "Select within one story",
+        "That object has no fill color",
+        "That object has no stroke color",
+        "That object is locked",
+        "That text is locked",
+        "The Eyedropper is empty. Click an object or text to load it.",
+        "The fill swatch `{}` is not in the document",
+        "The gap swatch `{}` is not in the document",
+        "The loaded attributes are type attributes. Click or drag over text.",
+        "The stroke swatch `{}` is not in the document",
+        "character",
+        "fill",
+        "object",
+        "paragraph",
+        "stroke",
         // Status-bar messages.
         "Alternate layout",
         "Couldn't write recovery data: {error}",

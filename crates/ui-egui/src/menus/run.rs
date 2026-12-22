@@ -607,6 +607,10 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::Dialog::new("userDictionary", json!({"word": ""})));
             Ok(Value::Null)
         }
+        "app.eyedropperOptions" => {
+            app.ui.dialog = Some(crate::dialogs::eyedropper_form::dialog(app, json!({})));
+            Ok(Value::Null)
+        }
         "app.qrCode" => {
             app.ui.dialog = Some(crate::dialogs::Dialog::new("qrCode", json!({})));
             Ok(Value::Null)

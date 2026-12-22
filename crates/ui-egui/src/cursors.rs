@@ -1,7 +1,8 @@
 //! Tool cursors drawn in code: black glyphs with a white halo, so they read on any page colour.
 //! The Selection tool's filled arrow, Direct Selection's hollow arrow, the pen nib with a badge for
-//! what a click does (add, delete, close, convert, continue), a curved double arrow for rotating,
-//! and eight directional solid arrows for table row, column, and table selection.
+//! what a click does (add, delete, close, convert, continue), the eyedropper (empty, full, and full
+//! with a T over text), a curved double arrow for rotating, and eight directional solid arrows for
+//! table row, column, and table selection.
 //! Cursors without a glyph stay system cursors.
 //!
 //! Linux (X11) and Windows show the glyphs as OS cursors ([`Images`]): the system moves them itself,
@@ -167,6 +168,19 @@ fn pen(ink: &mut Ink, o: Pos2, badge: Badge) {
     }
 }
 
+/// The eyedropper, tip at `o` (bottom left), its glass `full` or empty; with `text`, a T below right.
+fn eyedropper(ink: &mut Ink, o: Pos2, full: bool, text: bool) {
+    // Points as (distance from the tip, offset to the right of the axis), the axis pointing up and to the right.
+    let along = |pts: &[(f32, f32)]| -> Vec<Pos2> { pts.iter().map(|&(s, t)| o + vec2(s + t, t - s) * std::f32::consts::FRAC_1_SQRT_2).collect() };
+    ink.poly(along(&[(0.0, 0.0), (3.5, 2.6), (12.5, 2.6), (12.5, -2.6), (3.5, -2.6)]), if full { INK } else { HALO });
+    ink.poly(along(&[(12.5, 4.4), (14.5, 4.4), (14.5, -4.4), (12.5, -4.4)]), INK);
+    ink.poly(along(&[(14.5, 2.6), (19.0, 2.6), (21.0, 1.2), (21.0, -1.2), (19.0, -2.6), (14.5, -2.6)]), INK);
+    if text {
+        ink.line(o + vec2(8.0, 1.0), o + vec2(15.0, 1.0));
+        ink.line(o + vec2(11.5, 1.0), o + vec2(11.5, 9.0));
+    }
+}
+
 /// A curved double arrow over the hotspot: an arc bowing up, an arrowhead at each end pointing on
 /// along the arc.
 fn rotate(ink: &mut Ink, o: Pos2) {
@@ -210,6 +224,9 @@ fn glyph(c: Cursor, p: Pos2) -> Option<Vec<Shape>> {
         Cursor::PenClose => pen(&mut ink, p, Badge::Close),
         Cursor::PenConvert => pen(&mut ink, p, Badge::Convert),
         Cursor::PenContinue => pen(&mut ink, p, Badge::Continue),
+        Cursor::Eyedropper => eyedropper(&mut ink, p, false, false),
+        Cursor::EyedropperLoaded => eyedropper(&mut ink, p, true, false),
+        Cursor::EyedropperLoadedText => eyedropper(&mut ink, p, true, true),
         Cursor::Rotate => rotate(&mut ink, p),
         Cursor::TableSelectE => table_select_arrow(&mut ink, p, 0.0),
         Cursor::TableSelectSe => table_select_arrow(&mut ink, p, FRAC_PI_4),
@@ -345,6 +362,8 @@ pub fn system(c: Cursor) -> egui::CursorIcon {
         Cursor::ZoomIn => C::ZoomIn,
         Cursor::ZoomOut => C::ZoomOut,
         Cursor::Eyedropper => C::Crosshair,
+        Cursor::EyedropperLoaded => C::Copy,
+        Cursor::EyedropperLoadedText => C::Text,
         Cursor::LoadedText | Cursor::LoadedGraphic => C::Copy,
         Cursor::ThreadLink => C::Alias,
         Cursor::Unthread => C::NoDrop,
@@ -558,7 +577,7 @@ mod tests {
     }
 
     /// Every cursor with a glyph.
-    const GLYPHS: [Cursor; 17] = [
+    const GLYPHS: [Cursor; 20] = [
         Cursor::Arrow,
         Cursor::ArrowHollow,
         Cursor::Pen,
@@ -567,6 +586,9 @@ mod tests {
         Cursor::PenClose,
         Cursor::PenConvert,
         Cursor::PenContinue,
+        Cursor::Eyedropper,
+        Cursor::EyedropperLoaded,
+        Cursor::EyedropperLoadedText,
         Cursor::Rotate,
         Cursor::TableSelectE,
         Cursor::TableSelectSe,
