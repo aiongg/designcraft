@@ -30,6 +30,9 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "app.exportBookPdf" {
         return Some(app.session.book.is_some());
     }
+    if matches!(id, "app.preflightBook" | "app.openBookMemberWithErrors") {
+        return Some(app.session.book.as_ref().is_some_and(|b| !b.documents.is_empty()));
+    }
     if id == "app.inkManager" {
         return Some(app.session.active().is_some());
     }
@@ -230,6 +233,7 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         },
         "edit.dynamicSpelling" => app.ui.dynamic_spelling,
         "app.preflightForAll" => app.session.prefs.preflight.enable_for_all,
+        "app.preflightBeforeOutput" => app.session.prefs.preflight.check_before_output,
         "app.language" => app.ui.language == params.get("lang").and_then(Value::as_str).unwrap_or(""),
         "app.flattener" => app.ui.pdf_export.resolved_flatten(&app.ui.flattener) == params.get("preset").and_then(Value::as_str).unwrap_or(""),
         "window.taskBar" => app.ui.task_bar,

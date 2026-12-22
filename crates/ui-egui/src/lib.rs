@@ -19,6 +19,7 @@ pub mod about;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod agents;
 pub mod appearance;
+mod book_preflight;
 pub mod canvas;
 pub mod channel;
 pub mod chrome;
@@ -46,6 +47,7 @@ mod page_history;
 mod panel_docking;
 pub mod panels;
 mod preflight_options_dialog;
+mod preflight_output;
 mod preflight_profile_dialog;
 mod preflight_worker;
 mod prefs;
@@ -254,6 +256,7 @@ pub struct DesignApp {
     pub(crate) find_missing: Option<Box<dialogs::find_missing::FindMissing>>,
     /// Live preflight: the issues last found for the active document.
     pub(crate) preflight: preflight_worker::State,
+    pub(crate) book_preflight: book_preflight::State,
     pub canvas_rect: Option<egui::Rect>,
     /// The Color Picker eyedropper's screen pick: one at a time, ticked and shown once per pass.
     pub(crate) screen_pick: screen_picker::Picks,

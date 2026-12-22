@@ -152,6 +152,195 @@ fn registration_is_reported_once_per_object_but_for_thin_strokes() {
     assert_eq!(items(&mut s), expect(&[&filled, &text["id"], &parent]));
 }
 
+/// The document one case of [`registration_is_found_wherever_it_paints`] changes: a text frame of
+/// two columns and a dashed object.
+struct Paint<'a> {
+    d: &'a mut designcraft_doc::Document,
+    frame: designcraft_doc::ItemId,
+    dashed: designcraft_doc::ItemId,
+    story: designcraft_doc::StoryId,
+    /// The swatch to paint with.
+    swatch: String,
+}
+
+impl Paint<'_> {
+    fn chars(&mut self, f: impl Fn(&mut designcraft_doc::CharAttrs, &str)) {
+        let swatch = self.swatch.clone();
+        let story = self.d.story_mut(self.story).unwrap();
+        story.format_chars(0..5, |run| f(&mut run.over, &swatch));
+    }
+    fn para(&mut self, f: impl FnOnce(&mut designcraft_doc::ParaAttrs, &str)) {
+        let swatch = self.swatch.clone();
+        f(&mut self.d.story_mut(self.story).unwrap().paras[0].para, &swatch);
+    }
+    fn dashed(&mut self, f: impl FnOnce(&mut designcraft_doc::Item, &str)) {
+        let swatch = self.swatch.clone();
+        f(self.d.item_mut(self.dashed).unwrap(), &swatch);
+    }
+    /// Puts a table of two rows and columns, changed by `f`, in the text.
+    fn table(&mut self, f: impl FnOnce(&mut designcraft_doc::Table, &str)) {
+        let mut table = designcraft_doc::Table::new(1, 2, 2, 0, 0, 100.0);
+        f(&mut table, &self.swatch);
+        self.d.story_mut(self.story).unwrap().insert_table(0, table);
+    }
+    fn cell_stroke(&self) -> designcraft_doc::CellStroke {
+        designcraft_doc::CellStroke { weight: 2.0, color: self.swatch.clone(), ..Default::default() }
+    }
+}
+
+/// Each place a swatch name can paint, with what the message says of it.
+const PAINTS: &[(&str, &str, fn(&mut Paint))] = &[
+    ("fill", "fill", |p| p.dashed(|it, s| it.fill = designcraft_doc::Fill::swatch(s))),
+    ("stroke", "stroke", |p| p.dashed(|it, s| it.stroke.swatch = s.into())),
+    ("stroke gap", "stroke gap", |p| p.dashed(|it, s| it.stroke.gap_swatch = s.into())),
+    ("drop shadow", "effect colour", |p| {
+        p.dashed(|it, s| {
+            it.effects.drop_shadow.on = true;
+            it.effects.drop_shadow.color = s.into();
+        });
+    }),
+    ("bevel shadow", "effect colour", |p| {
+        p.dashed(|it, s| {
+            it.effects.bevel.on = true;
+            it.effects.bevel.shadow = s.into();
+        });
+    }),
+    ("column rule", "rule, shading or border", |p| {
+        let swatch = p.swatch.clone();
+        let options = &mut p.d.item_mut(p.frame).unwrap().text_frame_mut().unwrap().options;
+        options.column_rule = true;
+        options.column_rule_color = swatch;
+    }),
+    ("text stroke", "text colour", |p| p.chars(|c, s| c.stroke = Some(s.into()))),
+    ("underline", "underline or strikethrough", |p| {
+        p.chars(|c, s| (c.underline, c.underline_color) = (Some(true), Some(s.into())));
+    }),
+    ("strikethrough", "underline or strikethrough", |p| {
+        p.chars(|c, s| (c.strikethrough, c.strikethrough_color) = (Some(true), Some(s.into())));
+    }),
+    ("ruby", "ruby colour", |p| p.chars(|c, s| (c.ruby, c.ruby_fill) = (Some("ruby".into()), Some(s.into())))),
+    ("kenten", "kenten colour", |p| p.chars(|c, s| (c.kenten, c.kenten_fill) = (Some(true), Some(s.into())))),
+    ("rule above", "rule, shading or border", |p| {
+        p.para(|a, s| a.rule_above = Some(designcraft_doc::Rule { on: true, weight: 2.0, color: s.into(), ..Default::default() }));
+    }),
+    ("shading", "rule, shading or border", |p| {
+        p.para(|a, s| (a.shading_on, a.shading_color) = (Some(true), Some(s.into())));
+    }),
+    ("border", "rule, shading or border", |p| p.para(|a, s| (a.border_on, a.border_color) = (Some(true), Some(s.into())))),
+    ("bullet style", "text colour", |p| {
+        let mut style = p.d.styles.character[0].clone();
+        (style.name, style.chars.fill) = ("Marks".into(), Some(p.swatch.clone()));
+        p.d.styles_mut().character.push(style);
+        p.para(|a, _| (a.list_type, a.bullet_char_style) = (Some(designcraft_doc::ListType::Bullets), Some("Marks".into())));
+    }),
+    ("cell fill", "table cell fill", |p| p.table(|t, s| t.cells[0].fill = s.into())),
+    ("alternating fill", "table cell fill", |p| {
+        p.table(|t, s| {
+            let fills = designcraft_doc::AltFills { first: 1, first_color: s.into(), first_tint: 1.0, next: 1, ..Default::default() };
+            t.options.alt_rows = Some(fills);
+        });
+    }),
+    ("cell stroke", "table stroke", |p| {
+        let stroke = p.cell_stroke();
+        p.table(|t, _| t.cells[0].strokes = std::array::from_fn(|_| stroke.clone()));
+    }),
+    ("table border", "table stroke", |p| {
+        let stroke = p.cell_stroke();
+        p.table(|t, _| t.options.border = stroke);
+    }),
+    ("text of a nested table", "text colour", |p| {
+        let swatch = p.swatch.clone();
+        p.table(|t, _| {
+            let mut inner = designcraft_doc::Table::new(2, 1, 1, 0, 0, 40.0);
+            inner.cells[0].text.insert(0, "Cell");
+            inner.cells[0].text.format_chars(0..4, |run| run.over.fill = Some(swatch.clone()));
+            t.cells[0].text.insert_table(0, inner);
+        });
+    }),
+    ("footnote text", "text colour", |p| {
+        let swatch = p.swatch.clone();
+        let story = p.d.story_mut(p.story).unwrap();
+        story.insert_note(5, "Note", designcraft_doc::ParaFormat::default());
+        let note = std::sync::Arc::make_mut(&mut story.notes[0]);
+        let end = note.text.len();
+        note.text.format_chars(0..end, |run| run.over.fill = Some(swatch.clone()));
+    }),
+    ("footnote rule", "rule, shading or border", |p| {
+        p.d.footnote_options.rule.color = p.swatch.clone();
+        p.d.story_mut(p.story).unwrap().insert_note(5, "Note", designcraft_doc::ParaFormat::default());
+    }),
+];
+
+/// The messages of the [Registration] issues once `paint` has changed the document. `swatches` are
+/// added to it, and the last one, or [Registration] without any, is painted with.
+fn painted(swatches: &[designcraft_doc::color::Swatch], paint: fn(&mut Paint)) -> Vec<String> {
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({"pages": 1}));
+    let dashed = run(&mut s, "frame.create", json!({"rect": [72, 500, 172, 600]}))["id"].clone();
+    run(&mut s, "object.stroke", json!({"swatch": "[Black]", "weight": 4, "type": {"kind": "dashed", "pattern": [6, 6]}, "ids": [dashed]}));
+    // Long enough to reach the second column.
+    let text = "Words that run on. ".repeat(60);
+    let frame = run(&mut s, "frame.create", json!({"rect": [72, 72, 472, 372], "content": "text", "text": text}));
+    let id = |v: &Value| designcraft_doc::ItemId(v.as_u64().unwrap());
+    let st = s.doc_mut().unwrap();
+    let d = std::sync::Arc::make_mut(&mut st.doc);
+    d.item_mut(id(&frame["id"])).unwrap().text_frame_mut().unwrap().options.columns = 2;
+    d.swatches.extend(swatches.iter().cloned());
+    let swatch = swatches.last().map_or_else(|| "[Registration]".into(), |s| s.name.clone());
+    let story = designcraft_doc::StoryId(frame["story"].as_u64().unwrap());
+    paint(&mut Paint { d, frame: id(&frame["id"]), dashed: id(&dashed), story, swatch });
+    st.bump_revision();
+    let r = run(&mut s, "preflight.run", json!({}));
+    of_kind(&r, "registrationUsed").iter().map(|i| i["message"].as_str().unwrap().to_owned()).collect()
+}
+
+/// Every place a swatch can paint is looked at, and [Registration] counts through a tint and a
+/// gradient stop too.
+#[test]
+fn registration_is_found_wherever_it_paints() {
+    use designcraft_doc::color::{Color, Gradient, GradientStop, Swatch, SwatchValue};
+    for (case, part, paint) in PAINTS {
+        let found = painted(&[], *paint);
+        assert!(found.len() == 1 && found[0].contains(&format!("as the {part} of")), "{case}: {found:?}");
+    }
+    let swatch = |name: &str, value| Swatch { value, ..Swatch::color(name, Color::BLACK) };
+    let tint = swatch("Light marks", SwatchValue::Tint { base: "[Registration]".into(), tint: 0.5 });
+    let stop = |name: &str| GradientStop { swatch: Some(name.into()), ..GradientStop::new(1.0, Color::BLACK) };
+    let gradient = |name: &str| {
+        let gradient = Gradient { stops: vec![GradientStop::new(0.0, Color::WHITE), stop(name)], ..Gradient::default() };
+        swatch("Fade", SwatchValue::Gradient { gradient })
+    };
+    let (_, _, fill) = PAINTS[0];
+    assert_eq!(painted(std::slice::from_ref(&tint), fill).len(), 1, "a tint");
+    assert_eq!(painted(&[gradient("[Registration]")], fill).len(), 1, "a gradient stop");
+    assert_eq!(painted(&[tint, gradient("Light marks")], fill).len(), 1, "a gradient stop in a tint");
+    assert!(painted(&[gradient("[Black]")], fill).is_empty(), "a gradient without it");
+}
+
+/// A swatch that is named but not painted with is no issue: an effect or a bar that is off, the gap
+/// of a solid stroke, a colour in a style nothing uses.
+#[test]
+fn registration_that_paints_nothing_is_not_reported() {
+    let unused: &[(&str, fn(&mut Paint))] = &[
+        ("effect off", |p| p.dashed(|it, s| it.effects.drop_shadow.color = s.into())),
+        ("no underline", |p| p.chars(|c, s| c.underline_color = Some(s.into()))),
+        ("gap of a solid stroke", |p| {
+            p.dashed(|it, s| {
+                it.stroke.kind = designcraft_doc::StrokeType::Solid;
+                it.stroke.gap_swatch = s.into();
+            });
+        }),
+        ("unused style", |p| {
+            let mut style = p.d.styles.character[0].clone();
+            (style.name, style.chars.fill) = ("Marks".into(), Some(p.swatch.clone()));
+            p.d.styles_mut().character.push(style);
+        }),
+    ];
+    for (case, paint) in unused {
+        assert_eq!(painted(&[], *paint), Vec::<String>::new(), "{case}");
+    }
+}
+
 #[test]
 fn a_report_has_every_issue_and_the_help_once_per_kind() {
     let mut s = Session::new();
