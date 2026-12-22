@@ -368,11 +368,8 @@ impl FillStrokeProxy {
             PairWell::paint(stroke_name, shown(true, &self.wells.stroke)).mixed_mark(MixedMark::Question).ring(true),
         ];
         let active = if self.stroke_front { Well::Secondary } else { Well::Primary };
-        let mut pair = SwatchPair::new(t("Fill and Stroke"), boxes, Bind::given(active))
-            .drags(drags)
-            .id(self.id)
-            .description(self.description())
-            .popover(false);
+        let mut pair =
+            SwatchPair::new(t("Fill and Stroke"), boxes, Bind::given(active)).drags(drags).id(self.id).description(self.description()).popover(false);
         if self.toolbox {
             pair = pair.default_button(t("Default Fill and Stroke (D)")).swap_button(t("Swap Fill and Stroke (Shift+X)"));
         }

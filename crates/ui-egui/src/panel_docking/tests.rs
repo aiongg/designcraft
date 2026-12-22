@@ -1646,10 +1646,8 @@ fn a_document_dropped_on_the_swatches_panel_is_imported_from() {
     let mut h = harness(app, vec2(1400.0, 900.0));
     let ctx = h.ctx.clone();
     h.state_mut().egui_ctx = Some(ctx);
-    let black = |label: &str| crate::panels::swatches::names_swatch(label, "[Black]");
-    let mut rows = h.query_all_by(|node| node.role() == Role::TreeItem && node.label().is_some_and(|label| black(&label))).map(|node| node.rect());
-    let on_panel = rows.next().expect("the panel lists [Black]").center();
-    drop(rows);
+    // The footer is in view at any height of the panel; a row can be scrolled away.
+    let on_panel = h.get_by_role_and_label(Role::Button, "New Swatch").rect().center();
     let ctx = h.ctx.clone();
     let place = format!("{on_panel:?} on {:?}, panel {:?}", ctx.layer_id_at(on_panel), crate::app::swatch_files::noted_panel(&ctx));
     let state = |h: &Harness<'static, DesignApp>| (h.state().ui.dialog.as_ref().map(|d| d.id.clone()), h.state().session.documents().len());
@@ -2118,7 +2116,7 @@ fn the_swatches_footer_stays_in_view_in_the_shortest_docked_group() {
     assert_eq!(find(&h, Role::Button, "New Swatch"), Some(new), "and the footer stays where it was");
 
     let menus = h.query_all_by_role_and_label(Role::Button, "Swatches").map(|node| node.rect());
-    let menu = menus.filter(|rect| rect.y_range().contains(new.center().y)).last().expect("the footer's menu button");
+    let menu = menus.filter(|rect| rect.y_range().contains(new.center().y)).next_back().expect("the footer's menu button");
     click(&mut h, menu.center(), PointerButton::Primary);
     assert!(shown(&h, "New Color Swatch…"), "a click on the menu button opens the panel menu");
 }

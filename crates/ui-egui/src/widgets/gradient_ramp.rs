@@ -78,9 +78,9 @@ impl Gesture {
 /// of egui's input, so only the pass's own events still show them.
 fn erase_pressed(ctx: &egui::Context) -> bool {
     use egui::{Event, Key};
-    keys::pass_events(ctx).iter().any(|(_, event)| {
-        matches!(event, Event::Key { key: Key::Delete | Key::Backspace, pressed: true, modifiers, .. } if modifiers.is_none())
-    })
+    keys::pass_events(ctx)
+        .iter()
+        .any(|(_, event)| matches!(event, Event::Key { key: Key::Delete | Key::Backspace, pressed: true, modifiers, .. } if modifiers.is_none()))
 }
 
 /// The ramp with its stops and midpoints: `GradientRamp { .. }.show(ui)`.
