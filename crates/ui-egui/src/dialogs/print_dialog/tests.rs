@@ -53,7 +53,7 @@ fn print_edits_the_draft_and_shows_a_refusal() {
     kit::click(&mut h, CHECK, "Reverse Order", 0);
     go(&mut h, "Setup");
     kit::pick_named_like(&mut h, "Two-sided", 0, "Short edge");
-    kit::pick_named_like(&mut h, "Scaling", 0, "Actual Size");
+    kit::click(&mut h, RADIO, "Scale:", 0);
     go(&mut h, "Marks and Bleed");
     kit::click(&mut h, CHECK, "Include document bleed", 0);
     kit::click(&mut h, CHECK, "Crop Marks", 0);
@@ -173,7 +173,7 @@ fn print_refuses_a_mark_weight_that_is_not_a_measure() {
 
 /// Clicks the control named `label` of `role` and collects all live-region announcements emitted during the click
 /// and its settle frames.
-fn click_announcements(h: &mut egui_kittest::Harness<'_, DesignApp>, role: Role, label: &str) -> Vec<String> {
+pub(super) fn click_announcements(h: &mut egui_kittest::Harness<'_, DesignApp>, role: Role, label: &str) -> Vec<String> {
     let _ = craft_ui::runtime::frame::take_output(&h.ctx);
     let at = h.get_by_role_and_label(role, label).rect().center();
     let mut out = Vec::new();

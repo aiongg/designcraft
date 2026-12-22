@@ -1,0 +1,209 @@
+//! Print › Setup: what its rows do to each other, the numbers it shows, and the parameters its fields stand for.
+
+use super::super::table_layout_kit as kit;
+use super::tests::click_announcements;
+use super::{print_params, print_seed, refusal, settings::stored_form};
+use crate::DesignApp;
+use crate::dialogs::Dialog;
+use egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use serde_json::{Value, json};
+
+type Harness = egui_kittest::Harness<'static, DesignApp>;
+
+const CHECK: &[Role] = &[Role::CheckBox];
+
+/// The dialog open on Setup, over `pages` pages.
+fn open(pages: u64) -> Harness {
+    let mut app = kit::app(pages, false);
+    crate::dialogs::open_print(&mut app);
+    app.ui.dialog.as_mut().unwrap().fields.insert("section".into(), json!("setup"));
+    let mut h = kit::harness(app);
+    kit::steps(&mut h, 3);
+    h
+}
+
+fn set(h: &mut Harness, key: &str, value: Value) {
+    h.state_mut().ui.dialog.as_mut().unwrap().set_field(key, value);
+    kit::steps(h, 4);
+}
+
+fn params(h: &Harness) -> Value {
+    print_params(kit::draft(h))
+}
+
+fn says(h: &Harness, text: &str) -> bool {
+    let has = |node: &egui_kittest::Node<'_>| {
+        let node = node.accesskit_node();
+        node.label().is_some_and(|name| name.contains(text)) || node.value().is_some_and(|value| value.contains(text))
+    };
+    h.query_all(egui_kittest::kittest::By::new()).any(|node| has(&node))
+}
+
+/// The announcements made after the field `key` is set to `value`, frame by frame.
+fn heard(h: &mut Harness, key: &str, value: Value) -> Vec<String> {
+    let _ = craft_ui::runtime::frame::take_output(&h.ctx);
+    h.state_mut().ui.dialog.as_mut().unwrap().set_field(key, value);
+    let mut out = Vec::new();
+    for _ in 0..6 {
+        kit::steps(h, 1);
+        out.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
+    }
+    out
+}
+
+/// Scale To Fit, tiles and thumbnails turn each other off and say so, so no two of them reach the engine together.
+#[test]
+fn fit_tiles_and_thumbnails_exclude_each_other() {
+    let mut h = open(3);
+    set(&mut h, "paperSize", json!("paper:a5"));
+    assert_eq!((&params(&h)["scaling"], &params(&h)["paper"]), (&json!("shrinkToFit"), &json!({"size": "a5"})));
+    kit::pick_named_like(&mut h, "Tile", 0, "Auto");
+    let p = params(&h);
+    assert_eq!((&p["scaling"], &p["tile"]["mode"]), (&json!("exact"), &json!("auto")), "{p}");
+    assert!(says(&h, "Page Position doesn't apply"));
+
+    h.get_by_role_and_label(Role::CheckBox, "Thumbnails").scroll_to_me();
+    kit::steps(&mut h, 2);
+    let said = click_announcements(&mut h, Role::CheckBox, "Thumbnails");
+    assert!(said.iter().any(|text| text == "Tile turned off for thumbnails"), "{said:?}");
+    let p = params(&h);
+    assert_eq!((&p["thumbnails"], &p["tile"], &p["scaling"]), (&json!({"perSheet": 4}), &Value::Null, &json!("shrinkToFit")), "{p}");
+
+    kit::pick_named_like(&mut h, "Tile", 0, "Auto Justified");
+    let p = params(&h);
+    assert_eq!((&p["thumbnails"], &p["tile"]["mode"]), (&Value::Null, &json!("autoJustified")), "{p}");
+    assert!(refusal(kit::draft(&h)).is_none());
+    // The control channel can set what the rows don't allow: the draft settles it.
+    set(&mut h, "scaling", json!("shrinkToFit"));
+    assert_eq!(params(&h)["scaling"], "exact");
+}
+
+/// With Constrain Proportions one percentage follows the other; full size in both directions is sent as Actual Size was.
+#[test]
+fn one_percentage_follows_the_other() {
+    let mut h = open(1);
+    kit::click(&mut h, &[Role::RadioButton], "Scale:", 0);
+    assert_eq!((&params(&h)["scaling"], &params(&h)["scale"]), (&json!("exact"), &Value::Null));
+    kit::type_and_commit_named_like(&mut h, "Width", 0, "80");
+    let sides = |h: &Harness| ["width", "height"].map(|side| params(h)["scale"][side].as_f64().unwrap());
+    assert_eq!(sides(&h), [80.0, 80.0]);
+    assert!(params(&h).get("scaling").is_none(), "one key names the scale");
+    kit::click(&mut h, CHECK, "Constrain Proportions", 0);
+    kit::type_and_commit_named_like(&mut h, "Height", 0, "50");
+    assert_eq!(sides(&h), [80.0, 50.0]);
+}
+
+/// The percentage of Scale To Fit and the number of sheets are those of the layout, and follow the settings.
+#[test]
+fn the_numbers_follow_the_layout() {
+    let mut h = open(5);
+    set(&mut h, "marksCrop", json!(true));
+    set(&mut h, "paperSize", json!("paper:letter"));
+    assert!(says(&h, "Scale To Fit (") && !says(&h, "Scale To Fit (100%)"));
+    assert!(says(&h, "5 sheets"));
+    set(&mut h, "paperSize", json!("paper:tabloid"));
+    assert!(says(&h, "Scale To Fit (100%)"));
+    let said = heard(&mut h, "thumbnails", json!(true));
+    assert!(says(&h, "2 sheets"));
+    assert!(said.iter().any(|text| text.contains("2 sheets")), "{said:?}");
+}
+
+/// Manual shows where the rulers have their zero, and sends what stands in its fields.
+#[test]
+fn manual_starts_from_the_rulers_zero() {
+    let mut app = kit::app(1, false);
+    app.session
+        .edit(|d, _| {
+            d.settings.zero_point = [200.0, 300.0];
+            Ok(())
+        })
+        .unwrap();
+    crate::dialogs::open_print(&mut app);
+    app.ui.dialog.as_mut().unwrap().fields.insert("section".into(), json!("setup"));
+    let mut h = kit::harness(app);
+    set(&mut h, "paperSize", json!("paper:a6"));
+    set(&mut h, "tile", json!("manual"));
+    let zero = |h: &Harness| [0, 1].map(|axis| params(h)["tileZeroPoint"][axis].as_f64().unwrap());
+    let near = |a: [f64; 2], b: [f64; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.05);
+    assert!(near(zero(&h), [200.0, 300.0]), "{:?}", zero(&h));
+    set(&mut h, "tileX", json!("500 pt"));
+    assert!(near(zero(&h), [500.0, 300.0]), "{:?}", zero(&h));
+    let settings = &h.state().session.doc().unwrap().doc.settings;
+    assert_eq!(settings.zero_point, [200.0, 300.0], "the document keeps its own");
+    assert!(stored_form(&params(&h)).get("tileZeroPoint").is_none());
+}
+
+/// A measure that can't be read, and sizes the engine refuses, keep the dialog open on Setup.
+#[test]
+fn wrong_measures_are_refused_in_the_dialog() {
+    let draft = |fields: Value| {
+        let mut d = Dialog::new("print", super::defaults());
+        d.fields.extend(fields.as_object().unwrap().clone());
+        refusal(&d).map(|(section, why)| (section.id, why))
+    };
+    assert_eq!(draft(json!({})), None);
+    assert_eq!(draft(json!({"paperSize": "custom"})), None, "both sides are automatic");
+    assert_eq!(draft(json!({"paperSize": "custom", "paperWidth": "auto", "paperHeight": "300 pt"})), None);
+    for (fields, says) in [
+        (json!({"paperSize": "custom", "paperWidth": "wide"}), "paper width as a measure"),
+        (json!({"paperSize": "custom", "paperWidth": "5 pt"}), "between 7.2 and 14400 pt"),
+        (json!({"paperSize": "paper:foolscap"}), "unknown paper `foolscap`"),
+        (json!({"tile": "auto", "overlap": "much"}), "tile overlap as a measure"),
+        (json!({"tile": "manual", "tileX": "left"}), "zero point as measures"),
+    ] {
+        let (section, why) = draft(fields.clone()).unwrap_or_else(|| panic!("{fields} is refused"));
+        assert!(section == "setup" && why.contains(says), "{fields}: {section}: {why}");
+    }
+}
+
+/// What a document keeps of the paper comes back out of the dialog as it went in, in every unit.
+#[test]
+fn stored_paper_settings_survive_the_dialog() {
+    let papers = [
+        Value::Null,
+        json!({"size": "legal-half"}),
+        json!({"size": "custom"}),
+        json!({"size": "custom", "width": 300.25, "height": 1000.0 / 3.0, "offset": 7.77, "gap": 12.5, "transverse": true}),
+    ];
+    let ways = [
+        json!({"scaling": "shrinkToFit"}),
+        json!({"scaling": "exact"}),
+        json!({"scale": {"width": 80, "height": 80}}),
+        json!({"scale": {"width": 33.25, "height": 210}, "tile": {"mode": "auto", "overlap": 14.2}}),
+        json!({"scaling": "exact", "tile": {"mode": "autoJustified", "overlap": 0.0}}),
+        json!({"scaling": "exact", "tile": {"mode": "manual"}}),
+        json!({"scaling": "shrinkToFit", "thumbnails": {"perSheet": 16}}),
+    ];
+    let stands = [json!({}), json!({"orientation": "reverseLandscape", "position": "topLeft"}), json!({"position": "centerVertically"})];
+    for (round, unit) in designcraft_geom::Unit::ALL.into_iter().cycle().take(84).enumerate() {
+        let mut given = json!({});
+        if let Some(paper) = papers.get(round % papers.len()).filter(|paper| paper.is_object()) {
+            given["paper"] = paper.clone();
+        }
+        for part in [&ways[round / 4 % ways.len()], &stands[round % stands.len()]] {
+            given.as_object_mut().unwrap().extend(part.as_object().unwrap().clone());
+        }
+        let mut d = Dialog::new("print", super::defaults());
+        d.unit = unit;
+        print_seed(&mut d, &given);
+        let back = stored_form(&print_params(&d));
+        for key in ["paper", "orientation", "position", "scaling", "scale", "tile", "thumbnails"] {
+            assert_eq!(back.get(key), given.get(key), "`{key}` in {unit:?} of {given}");
+        }
+    }
+}
+
+/// A paper of the queue's own goes with the job as its key, never into the document, and is forgotten with the queue.
+#[test]
+fn a_queues_own_paper_is_its_key() {
+    let mut d = Dialog::new("print", super::defaults());
+    d.fields.insert("paperSize".into(), json!("printer:A4.Borderless"));
+    assert_eq!((&print_params(&d)["media"], print_params(&d).get("paper")), (&json!("A4.Borderless"), None));
+    assert!(stored_form(&print_params(&d)).get("media").is_none());
+    d.set_field("printer", json!("Another"));
+    assert_eq!(print_params(&d)["media"], Value::Null);
+    d.fields.insert("paperSize".into(), json!("paper:a4"));
+    d.set_field("printer", json!("A third"));
+    assert_eq!(print_params(&d)["paper"], json!({"size": "a4"}), "a named size is every printer's");
+}

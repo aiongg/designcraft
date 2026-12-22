@@ -425,16 +425,16 @@ fn rows(lang: &str, layout: &Value, paper_name: &str, mode: &str, unit: Unit) ->
     let sheet = &layout["sheets"][0];
     let (scale, tall) = (number(&sheet["scale"]), number(&sheet["scaleHeight"]));
     let [x, y, width, height] = xywh(&sheet["trim"]).unwrap_or_default();
+    // On a sheet turned by an odd number of quarters the page's width runs down.
+    let quarters = whole(&sheet["turned"]) / 90 % 4;
+    let (across, down) = if quarters % 2 == 1 { (tall, scale) } else { (scale, tall) };
     // How far a rectangle reaches past the page on each side.
     let reach = |r: &Value| {
         let [left, top, w, h] = xywh(r)?;
-        let sides = [
-            ("Top", (y - top) / tall),
-            ("Bottom", (top + h - y - height) / tall),
-            ("Left", (x - left) / scale),
-            ("Right", (left + w - x - width) / scale),
-        ];
-        let sides = sides.map(|(side, points)| (tr(lang, side), measure(points)));
+        // Clockwise from the top of the sheet; the page's own sides are turned with it.
+        let around = [(y - top) / down, (left + w - x - width) / across, (top + h - y - height) / down, (x - left) / across];
+        let sides = [("Top", 0), ("Bottom", 2), ("Left", 3), ("Right", 1)];
+        let sides = sides.map(|(side, at)| (tr(lang, side), measure(around[(at + quarters) % 4])));
         let first = &sides[0].1;
         if *first == measure(0.0) && sides.iter().all(|(_, reach)| reach == first) {
             return None;
@@ -459,7 +459,8 @@ fn rows(lang: &str, layout: &Value, paper_name: &str, mode: &str, unit: Unit) ->
     if let Some(cells) = sheet["thumbnails"].as_array() {
         rows.push(("Thumbnails", cells.len().to_string()));
     } else {
-        rows.push(("Page", size(width / scale, height / tall)));
+        let (width, height) = (width / across, height / down);
+        rows.push(("Page", if quarters % 2 == 1 { size(height, width) } else { size(width, height) }));
         rows.push(("Bleed", reach(&sheet["bleed"]).unwrap_or_else(none)));
         rows.push(("Marks", reach(&sheet["marks"]).unwrap_or_else(none)));
     }

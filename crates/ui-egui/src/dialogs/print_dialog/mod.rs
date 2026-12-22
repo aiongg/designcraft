@@ -26,6 +26,8 @@ pub(super) mod setup;
 mod summary;
 mod textures;
 #[cfg(test)]
+mod setup_tests;
+#[cfg(test)]
 mod tests;
 
 /// The dialog's id.
