@@ -25,6 +25,7 @@ pub(crate) mod link_open;
 pub(crate) mod opening;
 mod quit;
 mod screenshot;
+pub(crate) mod swatch_files;
 mod view;
 
 #[cfg(test)]

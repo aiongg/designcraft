@@ -27,6 +27,7 @@ pub(crate) mod frame_forms;
 pub(crate) mod framework;
 mod gradient_form;
 pub(crate) mod import_forms;
+pub(crate) mod import_swatches;
 mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
