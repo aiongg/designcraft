@@ -390,3 +390,20 @@ fn a_page_rule_and_an_anchor_place_an_object_of_the_page_that_is_in_a_gap() {
         assert!((past - want).abs() < 1e-6, "scale {scale}: {past} past the page's edge");
     }
 }
+
+/// A member of a group is on the page the group's transform puts it on.
+#[test]
+fn a_member_of_a_moved_group_is_on_the_page_it_is_drawn_on() {
+    let mut s = session(3);
+    let w = s.doc().unwrap().doc.spreads[1].pages[0].width;
+    let mut frame =
+        |x: f64| s.execute("frame.create", &json!({"spread": 1, "rect": [x, 100.0, x + 50.0, 150.0]})).unwrap()["id"].as_u64().unwrap();
+    let (a, b) = (frame(100.0), frame(200.0));
+    let group = s.execute("object.group", &json!({"ids": [a, b]})).unwrap()["id"].as_u64().unwrap();
+    s.execute("transform.move", &json!({"ids": [group], "dx": w, "dy": 0})).unwrap();
+    let d = &s.doc().unwrap().doc;
+    assert_eq!(d.page_of_item(ItemId(group)), Some(2), "the group is on page 3");
+    let members = std::collections::HashSet::from([ItemId(a)]);
+    assert_eq!(d.page_of_item(ItemId(a)), Some(2), "page_of_item");
+    assert_eq!(d.pages_of_items(&members).get(&ItemId(a)), Some(&2), "pages_of_items");
+}

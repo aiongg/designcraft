@@ -389,8 +389,7 @@ pub fn collect(d: &Document, entries: &[TocEntry], skip: &[StoryId]) -> Vec<Foun
             }
             let Some(loc) = d.find(ft.frame) else { continue };
             let SpreadRef::Doc(si) = loc.spread else { continue };
-            let Some(item) = d.item(ft.frame) else { continue };
-            let b = item.bounds();
+            let Some(b) = d.spread_bounds(&loc) else { continue };
             let in_spread = d.spreads[si].page_at_x(b.center().x).unwrap_or(0);
             let abs = d.first_page_of_spread(si) + in_spread;
             out.push(Found {
