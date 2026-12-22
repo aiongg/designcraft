@@ -138,7 +138,7 @@ pub(super) fn carry_out(app: &mut DesignApp, events: Vec<PdfPresetEvent>, before
 
 /// The section with the row of the option a refusal of the export names.
 fn section_of(refusal: &str) -> &'static str {
-    let named = [("output.", "output"), ("compression.", "compression"), ("marks", "marks"), ("security", "security"), ("flatten", "advanced")];
+    let named = [("output", "output"), ("compression", "compression"), ("marks", "marks"), ("security", "security"), ("flatten", "advanced")];
     named.iter().find(|(key, _)| refusal.contains(&format!("`{key}"))).map_or("general", |(_, section)| section)
 }
 

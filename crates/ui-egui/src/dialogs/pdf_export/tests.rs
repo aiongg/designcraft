@@ -186,11 +186,15 @@ fn automation_gets_the_engines_version_for_a_standard() {
 #[test]
 fn a_value_the_writer_does_not_have_is_refused_not_replaced() {
     let (_dir, app, _) = app_with_folder();
-    for (key, value) in [("colorCompression", "jpeg2000"), ("compatibility", "2.0"), ("profiles", "destination")] {
+    for (key, value, option) in [
+        ("colorCompression", "jpeg2000", "compression.color"),
+        ("compatibility", "2.0", "`compatibility`"),
+        ("profiles", "destination", "`output.profiles`"),
+    ] {
         let mut d = Dialog::new(ID, json!({}));
         d.fields.insert(key.into(), json!(value));
         let e = designcraft_engine::cmd::check_export_pdf(&app.session, &pdf_export_params(&d)).unwrap_err().to_string();
-        assert!(e.contains(value), "{key}: {e}");
+        assert!(e.contains(option), "{key}: {e}");
     }
 }
 
