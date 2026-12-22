@@ -321,7 +321,9 @@ fn print_with_backend(
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
-    let (mut titles, mut warnings) = (Vec::new(), Vec::<String>::new());
+    let mut titles = Vec::new();
+    // Once, for every job.
+    let (doc, mut warnings) = super::with_picture_layers(d);
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     for (title, pages) in jobs {
@@ -333,7 +335,7 @@ fn print_with_backend(
         if let (Some(pages), Some(o)) = (&resolved_pages, params.as_object_mut()) {
             o.insert("pages".into(), json!(pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>()));
         }
-        let mut pdf = super::export::pdf_export(s, &params)?;
+        let mut pdf = super::export::pdf_report(&doc, &s.cache, &params)?;
         if job.grayscale && !dry {
             pdf.bytes = grayscale::convert(&pdf.bytes, &title).map_err(|error| bad("file.print", error.to_string()))?;
             // The pages are neutral now: the driver's grayscale request must not make the job refuse.

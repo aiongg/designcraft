@@ -74,10 +74,11 @@ pub(super) fn export_png(app: &mut DesignApp, p: &Value) -> Result<Value, String
         return ask_then_export(app, &name, q, export_png);
     };
     let scale = p.get("scale").and_then(Value::as_f64).unwrap_or(2.0);
+    let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&st.doc);
     let mut r = designcraft_render::Renderer::new();
     let img = r
         .render_page(
-            &st.doc,
+            &doc,
             &app.session.cache,
             page,
             scale,
@@ -86,10 +87,12 @@ pub(super) fn export_png(app: &mut DesignApp, p: &Value) -> Result<Value, String
         )
         .ok_or("no such page")?;
     let png = img.to_png();
-    match app.services.write.as_mut() {
-        Some(w) => w(&path, &png).map(|_| json!({"path": path, "width": img.width, "height": img.height})),
-        None => Err("no writer".into()),
-    }
+    drop(doc);
+    let write = app.services.write.as_mut().ok_or("no writer")?;
+    write(&path, &png)?;
+    let out = json!({"path": path, "width": img.width, "height": img.height, "warnings": warnings});
+    show_export_warnings(app, &path, &out);
+    Ok(out)
 }
 
 /// File › Export Images…: pages or spreads as image files through `file.exportPng` or

@@ -395,9 +395,8 @@ fn pdf_params(v: &ExportVersion, pages: &[usize], title: &str) -> Value {
     })
 }
 
-/// The bytes of one planned file.
-fn render(s: &Session, v: &ExportVersion, f: &Planned) -> Result<(Vec<u8>, Vec<String>)> {
-    let d = &s.doc()?.doc;
+/// The bytes of one planned file of `d`, the document of `s` as exports show it.
+fn render(s: &Session, d: &designcraft_doc::Document, v: &ExportVersion, f: &Planned) -> Result<(Vec<u8>, Vec<String>)> {
     match v.format {
         ExportFormat::Pdf => {
             let mut r = super::export::pdf_report(d, &s.cache, &pdf_params(v, &f.pages, &d.title))?;
@@ -457,7 +456,9 @@ fn export_batch(s: &mut Session, p: &Value) -> Result<Value> {
     let planned = plan(s, &job, &date)?;
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut files = Vec::with_capacity(planned.len());
-    let mut warnings: Vec<String> = Vec::new();
+    let d = &s.doc()?.doc;
+    // Once, for every file.
+    let (doc, mut warnings) = if dry { (std::borrow::Cow::Borrowed(&**d), Vec::new()) } else { super::with_picture_layers(d) };
     let mut inline = 0usize;
     for f in &planned {
         let v = job.versions.get(f.version).ok_or_else(|| bad(ID, "no such version"))?;
@@ -468,7 +469,7 @@ fn export_batch(s: &mut Session, p: &Value) -> Result<Value> {
             "pages": f.pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>(),
         });
         if !dry {
-            let (bytes, w) = render(s, v, f).map_err(|e| partly(e, &f.path, files.len(), dir.is_some()))?;
+            let (bytes, w) = render(s, &doc, v, f).map_err(|e| partly(e, &f.path, files.len(), dir.is_some()))?;
             for w in w {
                 let w = format!("{}: {w}", f.path);
                 if !warnings.contains(&w) {

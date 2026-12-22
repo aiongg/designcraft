@@ -22,6 +22,9 @@ pub(super) const DPI: f32 = 72.0;
 /// spread, with the highest total in it and its place on the spread in points.
 pub(super) fn check(d: &Document, cache: &Cache, limit: f32) -> Result<Vec<Issue>> {
     let mut out = Vec::new();
+    // Once, for every spread.
+    let (pictured, _) = crate::cmd::with_picture_layers(d);
+    let d: &Document = &pictured;
     for si in 0..d.spreads.len() {
         let Some(sp) = d.spreads.get(si) else { continue };
         let sheet = separate(d, cache, si, DPI, &Print::default())?;
