@@ -104,6 +104,21 @@ fn pick_row(h: &mut Harness<'_, State>, name: &str) {
     assert_eq!(picked(h).as_deref(), Some(name));
 }
 
+/// Selects a row alone (Shift+Alt+Cmd) or beside those selected (Cmd), without applying its swatch, so nothing uses it.
+fn select_row(h: &mut Harness<'_, State>, name: &str, add: bool) {
+    let rect = h.get_by(|node| node.label().is_some_and(|label| names_swatch(&label, name))).rect();
+    let pos = egui::pos2(rect.left() + 10.0, rect.center().y);
+    let modifiers = if add { Modifiers::COMMAND } else { Modifiers::COMMAND | Modifiers::SHIFT | Modifiers::ALT };
+    event(h, Event::ModifiersChanged(modifiers));
+    event(h, Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        event(h, Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers });
+    }
+    event(h, Event::ModifiersChanged(Modifiers::NONE));
+    steps(h, 2);
+    assert_eq!(picked(h).as_deref(), Some(name));
+}
+
 fn picked(h: &Harness<'_, State>) -> Option<String> {
     picked_swatch(&h.state().app)
 }
@@ -137,9 +152,12 @@ fn undo_once(h: &mut Harness<'_, State>) {
 }
 
 #[test]
-fn installed_new_swatch_uses_real_row_fill_or_stroke_and_one_undo_without_replay() {
-    let mut h = harness(app_with_swatches());
-    pick_row(&mut h, "Port Fill");
+fn installed_new_swatch_with_no_row_selected_uses_the_fill_or_stroke_in_one_undo_without_replay() {
+    let mut app = app_with_swatches();
+    app.run("object.fill", json!({"swatch": "Port Fill"})).unwrap();
+    app.run("object.stroke", json!({"swatch": "Port Stroke"})).unwrap();
+    let mut h = harness(app);
+    assert!(picked(&h).is_none());
     let before = h.state().app.session.active().unwrap().doc.swatches.clone();
     let undo = undo_len(&h);
     let journal = h.state().app.session.journal.len();
@@ -148,6 +166,7 @@ fn installed_new_swatch_uses_real_row_fill_or_stroke_and_one_undo_without_replay
     assert_eq!(doc.swatch("Port Fill copy").unwrap().value, doc.swatch("Port Fill").unwrap().value);
     assert_eq!(calls(&h, journal, "swatch.new"), [json!({"target": "fill"})]);
     assert_eq!(undo_len(&h), undo + 1);
+    assert_eq!(picked(&h).as_deref(), Some("Port Fill copy"), "the new swatch is the selection");
     steps(&mut h, 3);
     assert_eq!(calls(&h, journal, "swatch.new").len(), 1);
     undo_once(&mut h);
@@ -155,7 +174,7 @@ fn installed_new_swatch_uses_real_row_fill_or_stroke_and_one_undo_without_replay
     let stroke = h.get_by_label("Stroke").rect();
     click_at(&mut h, stroke.center());
     assert!(h.state().app.ui.stroke_front);
-    pick_row(&mut h, "Port Stroke");
+    assert!(picked(&h).is_none(), "Undo took the new swatch and with it the selection");
     let before = h.state().app.session.active().unwrap().doc.swatches.clone();
     let undo = undo_len(&h);
     let journal = h.state().app.session.journal.len();
@@ -167,6 +186,37 @@ fn installed_new_swatch_uses_real_row_fill_or_stroke_and_one_undo_without_replay
     assert_eq!(undo_len(&h), undo + 1);
     undo_once(&mut h);
     assert_eq!(h.state().app.session.active().unwrap().doc.swatches, before);
+}
+
+/// With swatch rows selected New Swatch copies them, each after its source, in one undo step; the copies are then the
+/// selection. With Alt and Ctrl (Option+Command on macOS) the copy is a spot colour.
+#[test]
+fn installed_new_swatch_copies_the_selected_rows_and_as_spot_with_alt_and_command() {
+    let mut h = harness(app_with_swatches());
+    select_row(&mut h, "Port Fill", false);
+    select_row(&mut h, "Port Stroke", true);
+    let before = h.state().app.session.active().unwrap().doc.swatches.clone();
+    let undo = undo_len(&h);
+    let journal = h.state().app.session.journal.len();
+    click_toolbar(&mut h, "New Swatch");
+    assert_eq!(calls(&h, journal, "swatch.duplicate"), [json!({"names": ["Port Fill", "Port Stroke"]})]);
+    assert!(calls(&h, journal, "swatch.new").is_empty());
+    assert_eq!(undo_len(&h), undo + 1);
+    assert_eq!(super::list::selected_swatches(&h.state().app), ["Port Fill copy", "Port Stroke copy"]);
+    undo_once(&mut h);
+    assert_eq!(h.state().app.session.active().unwrap().doc.swatches, before);
+    select_row(&mut h, "Port Fill", false);
+    let pos = toolbar(&h, "New Swatch").rect.center();
+    let modifiers = Modifiers::COMMAND | Modifiers::ALT;
+    event(&mut h, Event::ModifiersChanged(modifiers));
+    event(&mut h, Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        event(&mut h, Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers });
+    }
+    event(&mut h, Event::ModifiersChanged(Modifiers::NONE));
+    let kind = |name: &str| h.state().app.session.active().unwrap().doc.swatch(name).map(|w| w.kind());
+    assert_eq!(kind("Port Fill copy"), Some(designcraft_color::SwatchKind::Spot));
+    assert_eq!(kind("Port Fill"), Some(designcraft_color::SwatchKind::Process), "the source stays process");
 }
 
 #[test]
@@ -205,7 +255,7 @@ fn installed_delete_uses_the_picked_row_and_only_success_clears_it() {
     assert!(calls(&h, journal, "swatch.delete").is_empty());
     assert_eq!(undo_len(&h), undo);
     assert!(picked(&h).is_none());
-    pick_row(&mut h, "Port Stroke");
+    select_row(&mut h, "Port Stroke", false);
     let before = h.state().app.session.active().unwrap().doc.swatches.clone();
     let undo = undo_len(&h);
     let journal = h.state().app.session.journal.len();
@@ -243,14 +293,14 @@ fn installed_locked_and_absent_picks_stay_gated_and_new_swatch_refusal_is_inert(
     let undo = undo_len(&h);
     let status = h.state().app.ui.status.clone();
     click_toolbar(&mut h, "New Swatch");
-    assert!(calls(&h, journal, "swatch.new").is_empty(), "the real engine refuses copying [None]");
+    assert!(calls(&h, journal, "swatch.duplicate").is_empty(), "the real engine refuses copying [None]");
     assert!(Arc::ptr_eq(&h.state().app.session.active().unwrap().doc, &doc));
     assert_eq!(undo_len(&h), undo);
     assert_ne!(h.state().app.ui.status, status, "the original app.run error still reaches the status bar");
     assert!(h.state().app.ui.status.contains("[None]"));
     assert_eq!(picked(&h).as_deref(), Some("[None]"));
     pick_row(&mut h, "Port Fill");
-    h.state_mut().app.run("swatch.delete", json!({"name": "Port Fill"})).unwrap();
+    h.state_mut().app.run("swatch.delete", json!({"name": "Port Fill", "unnamed": true})).unwrap();
     steps(&mut h, 2);
     let journal = h.state().app.session.journal.len();
     let undo = undo_len(&h);
@@ -270,7 +320,7 @@ fn installed_held_footer_actions_cannot_cross_documents_with_identically_named_s
     app.session.set_active(0);
     let mut h = harness(app);
     pick_row(&mut h, "Port Fill");
-    for (label, command) in [("Delete Swatch", "swatch.delete"), ("New Swatch", "swatch.new"), ("New Color Group", "swatch.newColorGroup")] {
+    for (label, command) in [("Delete Swatch", "swatch.delete"), ("New Swatch", "swatch.duplicate"), ("New Color Group", "swatch.newColorGroup")] {
         h.state_mut().app.session.set_active(0);
         steps(&mut h, 2);
         let journal = h.state().app.session.journal.len();

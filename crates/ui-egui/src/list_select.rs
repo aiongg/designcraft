@@ -504,12 +504,13 @@ pub fn applies(ctx: &egui::Context) -> bool {
     !(mods.shift || mods.cmd)
 }
 
-/// The text-style rows' two Shift gestures that act although Shift is held (see [`style_gesture`]).
+/// The rows' two Shift gestures that act although Shift is held (see [`style_gesture`]). The Swatches rows take only
+/// [`StyleGesture::OptionsOnly`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleGesture {
     /// Alt+Shift: apply the style and clear overrides.
     ClearOverrides,
-    /// Cmd+Shift+Alt: apply nothing; a double click opens the style's options.
+    /// Cmd+Shift+Alt: apply nothing; a double click opens the row's options.
     OptionsOnly,
 }
 

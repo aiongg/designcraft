@@ -23,7 +23,7 @@ struct Rig {
     visible: bool,
     height: f32,
     viewport: egui::Rect,
-    offset: egui::Vec2,
+    scrolled: bool,
     outside: egui::Rect,
 }
 struct Snapshot {
@@ -84,7 +84,7 @@ fn reveal(h: &mut Harness<'_, Rig>, name: &str) -> egui::Pos2 {
         if rect.height() >= 16.0 && viewport.contains_rect(rect) {
             break;
         }
-        let before_offset = h.state().offset;
+        let before = rect;
         frame(h, Some(Event::PointerMoved(viewport.center())));
         let delta_y = if rect.height() < 1.0 {
             if rect.center().y >= viewport.center().y { -viewport.height() * 0.5 } else { viewport.height() * 0.5 }
@@ -106,8 +106,8 @@ fn reveal(h: &mut Harness<'_, Rig>, name: &str) -> egui::Pos2 {
         }
         idle(h, 2);
         rect = row(h, name);
-        if (h.state().offset - before_offset).length() < 0.5 {
-            break;
+        if rect != before {
+            h.state_mut().scrolled = true;
         }
     }
     // The middle of the row is in the name's column whichever way the row reads; the ends hold the chip and the marks.
@@ -258,13 +258,13 @@ fn harness(mut app: DesignApp) -> Harness<'static, Rig> {
                 ui.add_enabled_ui(state.enabled, |ui| {
                     state.controls = record(ui, egui::Id::unique("swatches-rename-apply-workflow"), |ui| {
                         egui::Frame::NONE.inner_margin(egui::Margin::same(8)).show(ui, |ui| {
-                            let output = egui::ScrollArea::vertical()
-                                .id_salt(("shared-panel-body", "swatches"))
-                                .max_height(state.height)
-                                .auto_shrink([false, true])
-                                .show(ui, |ui| crate::dock::panel_body(&mut state.app, ui, "swatches"));
-                            state.viewport = output.inner_rect;
-                            state.offset = output.state.clamped_offset();
+                            // The panel scrolls its own list in the room the dock gives it.
+                            let size = vec2(ui.available_width(), state.height);
+                            state.viewport = egui::Rect::from_min_size(ui.cursor().min, size);
+                            ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.set_min_size(size);
+                                crate::dock::panel_body(&mut state.app, ui, "swatches");
+                            });
                         });
                     })
                     .1;
@@ -280,7 +280,7 @@ fn harness(mut app: DesignApp) -> Harness<'static, Rig> {
             visible: true,
             height: 600.0,
             viewport: egui::Rect::NOTHING,
-            offset: egui::Vec2::ZERO,
+            scrolled: false,
             outside: egui::Rect::NOTHING,
         },
     );
@@ -512,7 +512,7 @@ fn installed_held_editor_input_retires_after_observed_hidden_locked_removed_or_e
         press(&mut h, at, true);
         match change {
             "removed" => {
-                h.state_mut().app.run("swatch.delete", json!({"name":"Brand"})).unwrap();
+                h.state_mut().app.run("swatch.delete", json!({"name":"Brand","unnamed":true})).unwrap();
             }
             "renamed" => {
                 h.state_mut().app.run("swatch.options", json!({"name":"Brand","to":"External"})).unwrap();
@@ -674,8 +674,9 @@ fn installed_real_scroll_host_and_full_unicode_names_have_no_sdk_default_length_
         let mut h = harness(app);
         h.state_mut().height = 220.0;
         idle(&mut h, 3);
+        assert!(row(&h, "Brand").height() < 16.0, "the grouped row starts out of the short list's view");
         open(&mut h, "Brand");
-        assert!(h.state().offset.y > 0.0, "real wheel revealed the grouped row");
+        assert!(h.state().scrolled, "real wheel revealed the grouped row");
         let before = snapshot(&h);
         let full = format!("{} & α آخر", "Long名".repeat(230));
         assert!(full.chars().count() > 1024);

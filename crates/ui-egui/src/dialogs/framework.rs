@@ -45,6 +45,8 @@ pub(crate) struct Form {
     /// The dialog keeps its content size in a window of its own: a short message or a yes/no prompt, which has nothing
     /// that more room would show.
     pub(crate) fixed_size: bool,
+    /// What the dialog asks, for its accessible description.
+    pub(crate) description: Option<fn(&DesignApp, &Dialog) -> String>,
 }
 
 impl Form {
@@ -59,6 +61,7 @@ impl Form {
             actions: &[],
             initial_focus: None,
             fixed_size: false,
+            description: None,
         }
     }
 
@@ -94,6 +97,11 @@ impl Form {
 
     pub(crate) const fn fixed_size(mut self) -> Self {
         self.fixed_size = true;
+        self
+    }
+
+    pub(crate) const fn description(mut self, description: fn(&DesignApp, &Dialog) -> String) -> Self {
+        self.description = Some(description);
         self
     }
 }
@@ -314,6 +322,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::table_forms::INSERT_ROWS_ID | super::table_forms::INSERT_COLUMNS_ID => Some(super::table_forms::INSERT_TRACKS),
         super::table_sort_form::ID => Some(super::table_sort_form::FORM),
         "colorPicker" => Some(super::color_forms::COLOR_PICKER),
+        super::delete_swatch::ID => Some(super::delete_swatch::FORM),
         "swatchOptions" => Some(super::color_forms::SWATCH_OPTIONS),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),
@@ -367,6 +376,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     for (label, _) in form.extra.iter().chain(form.actions) {
         buttons.push(FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true));
     }
+    let description = form.description.map(|describe| describe(app, &d));
     let mut opened = true;
     let mut from_form = None;
     let opening = opening(ctx, &dialog_id);
@@ -402,6 +412,10 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         let dialog = in_own_window(dialog, own, !form.fixed_size);
         let dialog = match least {
             Some(least) => dialog.least_width(least),
+            None => dialog,
+        };
+        let dialog = match description {
+            Some(description) => dialog.description(description),
             None => dialog,
         };
         let dialog = match form.initial_focus {

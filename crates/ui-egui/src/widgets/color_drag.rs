@@ -1,5 +1,6 @@
 //! The paint every colour drag carries: a swatch row, a Fill or Stroke box, the Gradient panel's thumbnail and box, or a
-//! single colour. The canvas, the Swatches list and the gradient ramp take it.
+//! single colour. The canvas, the Swatches list and the gradient ramp take it. Rows of the Swatches list also carry their
+//! document and the names of every row dragged, which another document's tab takes as a copy.
 
 use designcraft_color::{Color, Gradient, GradientKind, SwatchValue};
 use designcraft_doc::{Document, Fill};
@@ -7,6 +8,9 @@ use egui::{Rect, Stroke, StrokeKind, vec2};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
+use crate::i18n::tr;
+use crate::list_select::DocKey;
+use crate::panels::swatches::RowKey;
 
 /// What a colour drag gives the object it is dropped on. Start one with this payload and every target of the app takes
 /// it; [`paint_chip_at_pointer`] draws the chip that follows the pointer.
@@ -15,6 +19,14 @@ pub struct ColorDrag {
     pub paint: DragPaint,
     /// 0 to 1.
     pub tint: f32,
+    rows: Option<SwatchRows>,
+}
+
+/// The rows of a Swatches list a drag carries.
+#[derive(Clone, Debug, PartialEq)]
+struct SwatchRows {
+    doc: DocKey,
+    names: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,14 +52,35 @@ pub fn shown_angle(fill: &Fill) -> Option<f64> {
 }
 
 impl ColorDrag {
-    /// The swatch `name` at full tint, as a row of the Swatches list drags it.
+    /// The swatch `name` at full tint.
     pub fn swatch(name: impl Into<String>) -> Self {
-        ColorDrag { paint: DragPaint::Swatch(name.into()), tint: 1.0 }
+        ColorDrag { paint: DragPaint::Swatch(name.into()), tint: 1.0, rows: None }
+    }
+
+    /// The swatches `names` dragged from the Swatches list of `doc`, held by the row of `grabbed`: the one swatch a target
+    /// that takes a single paint gets, at full tint.
+    pub fn rows(doc: DocKey, grabbed: &str, names: Vec<String>) -> Self {
+        ColorDrag { rows: Some(SwatchRows { doc, names }), ..ColorDrag::swatch(grabbed) }
+    }
+
+    /// The swatches dragged, when the drag started in the Swatches list of `doc`.
+    pub fn rows_of(&self, doc: DocKey) -> Option<&[String]> {
+        self.rows.as_ref().filter(|rows| rows.doc == doc).map(|rows| rows.names.as_slice())
+    }
+
+    /// The document whose Swatches list the drag started in; `None` for a drag from anywhere else.
+    pub fn source(&self) -> Option<DocKey> {
+        self.rows.as_ref().map(|rows| rows.doc)
+    }
+
+    /// Whether the drag carries swatch rows of another document than `doc`: their names mean nothing in `doc`.
+    pub fn is_foreign_to(&self, doc: Option<DocKey>) -> bool {
+        self.source().is_some_and(|source| Some(source) != doc)
     }
 
     /// `color` at full tint.
     pub fn colour(color: Color) -> Self {
-        ColorDrag { paint: DragPaint::Colour(color), tint: 1.0 }
+        ColorDrag { paint: DragPaint::Colour(color), tint: 1.0, rows: None }
     }
 
     /// The paint of a fill or stroke of `doc` that shows `swatch` at `tint`, a gradient at `angle` (see
@@ -64,7 +97,7 @@ impl ColorDrag {
                 _ => DragPaint::Swatch(swatch.to_owned()),
             }
         };
-        ColorDrag { paint, tint }
+        ColorDrag { paint, tint, rows: None }
     }
 
     /// The `paint` of `object.applyPaint`.
@@ -118,21 +151,99 @@ fn gradient_param(gradient: &Gradient) -> Value {
     json!({"kind": if gradient.kind == GradientKind::Radial { "radial" } else { "linear" }, "stops": stops})
 }
 
+/// The active document, as drags name it.
+fn active_document(app: &DesignApp) -> Option<DocKey> {
+    app.session.active().map(|st| (st.uid, st.identity_epoch))
+}
+
+/// Refuses swatch rows of a document that isn't the active one, which the status line says. Whether it did.
+pub fn refuse_foreign(app: &mut DesignApp, drag: &ColorDrag) -> bool {
+    let foreign = drag.is_foreign_to(active_document(app));
+    if foreign {
+        let text = tr(&app.ui.language, "Those swatches belong to a document that isn't in front").to_owned();
+        app.status_announced(text);
+    }
+    foreign
+}
+
+/// The swatch rows of `drag`, dropped on the open document `to`: they are copied there (`swatch.copy`) and selected in
+/// its Swatches list, and the status line says what came.
+pub fn copy_rows(app: &mut DesignApp, drag: &ColorDrag, to: DocKey) {
+    // `swatch.copy` copies from the active document.
+    if refuse_foreign(app, drag) {
+        return;
+    }
+    let Some(rows) = &drag.rows else { return };
+    let text = match app.run("swatch.copy", json!({"names": rows.names, "to": [to.0, to.1]})) {
+        Ok(done) => {
+            select_copied(app, to, &done);
+            copied_text(app, to, &done)
+        }
+        Err(e) => e,
+    };
+    app.status_announced(text);
+}
+
+/// The names a `swatch.copy` result lists under `key`.
+fn listed(done: &Value, key: &str) -> Vec<String> {
+    done[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+/// Selects the swatches a `swatch.copy` brought or found in `to`; one that brought and found none leaves the selection.
+fn select_copied(app: &mut DesignApp, to: DocKey, done: &Value) {
+    let Some(st) = app.session.documents().iter().find(|st| (st.uid, st.identity_epoch) == to) else { return };
+    let row = |name: String| {
+        // A swatch the copied ones are made from may be hidden there.
+        st.doc.swatch(&name).filter(|w| !w.hidden)?;
+        let group = st.doc.color_groups.iter().find(|g| g.swatches.contains(&name)).map(|g| g.name.clone());
+        Some(RowKey::Swatch { group, name })
+    };
+    let rows: Vec<RowKey> = listed(done, "added").into_iter().chain(listed(done, "reused")).filter_map(row).collect();
+    if !rows.is_empty() {
+        app.ui.lists.swatches.of(to).set(rows);
+    }
+}
+
+/// What the status line says after a `swatch.copy` into `to`: how many swatches came, and each one's new name where it
+/// got one.
+fn copied_text(app: &DesignApp, to: DocKey, done: &Value) -> String {
+    let lang = &app.ui.language;
+    let title = app.session.documents().iter().find(|st| (st.uid, st.identity_epoch) == to).map(|st| crate::rtl::isolate(&st.title()));
+    let title = title.unwrap_or_default();
+    let added = listed(done, "added").len();
+    let text = match added {
+        0 if listed(done, "reused").is_empty() => tr(lang, "No swatches to copy: every document has the special ones"),
+        0 => tr(lang, "{document} has these swatches already"),
+        1 => tr(lang, "Copied 1 swatch to {document}"),
+        _ => tr(lang, "Copied {n} swatches to {document}"),
+    };
+    let mut text = text.replace("{n}", &added.to_string()).replace("{document}", &title);
+    for (name, new) in done["renamed"].as_object().into_iter().flatten() {
+        let new = crate::rtl::isolate(new.as_str().unwrap_or_default());
+        text.push_str("; ");
+        text.push_str(&tr(lang, "{name} is named {new} there").replace("{name}", &crate::rtl::isolate(name)).replace("{new}", &new));
+    }
+    text
+}
+
 /// A colour drag dropped on the Swatches list: an unnamed colour or gradient becomes a swatch there, and a paint that is
 /// a listed swatch already is left alone, which the status line says.
 pub fn add_to_swatches(app: &mut DesignApp, drag: &ColorDrag) {
+    if refuse_foreign(app, drag) {
+        return;
+    }
     let Some(doc) = app.session.active().map(|st| st.doc.clone()) else { return };
     let (command, params) = match (drag.swatch_in(&doc), &drag.paint) {
         (Some(w), _) if w.hidden => ("swatch.new", json!({ "swatch": w.name })),
         (Some(_), _) => {
-            let text = crate::i18n::tr(&app.ui.language, "That swatch is already in the list").to_owned();
+            let text = tr(&app.ui.language, "That swatch is already in the list").to_owned();
             app.status_announced(text);
             return;
         }
         (None, DragPaint::Colour(color)) => ("swatch.create", json!({ "color": color })),
         (None, DragPaint::Gradient { gradient, .. }) => ("swatch.create", json!({ "gradient": gradient_param(gradient) })),
         (None, DragPaint::Swatch(_)) => {
-            let text = crate::i18n::tr(&app.ui.language, "That swatch is no longer in the document.").to_owned();
+            let text = tr(&app.ui.language, "That swatch is no longer in the document.").to_owned();
             app.status_announced(text);
             return;
         }
@@ -145,7 +256,9 @@ pub fn add_to_swatches(app: &mut DesignApp, drag: &ColorDrag) {
 /// While a colour drag runs, a chip of its paint beside the pointer, over every panel.
 pub fn paint_chip_at_pointer(app: &DesignApp, ctx: &egui::Context) {
     let Some((drag, at)) = craft_ui_widgets::runtime::drag::dragging::<ColorDrag>(ctx) else { return };
-    let Some(st) = app.session.active() else { return };
+    // The swatch's name belongs to the document it was dragged from.
+    let source = drag.source().or_else(|| active_document(app));
+    let Some(st) = app.session.documents().iter().find(|st| Some((st.uid, st.identity_epoch)) == source) else { return };
     let color32 = |c: Color| {
         let [r, g, b, _] = c.to_rgba8(1.0);
         egui::Color32::from_rgb(r, g, b)

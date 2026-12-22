@@ -25,7 +25,7 @@ use super::shared::{GRAD_SEL, RampSel, color_json, color32, set_stop, set_stop_c
 use crate::DesignApp;
 use crate::i18n::tr;
 use crate::theme::Tokens;
-use crate::widgets::color_drag::{ColorDrag, DragPaint, shown_angle};
+use crate::widgets::color_drag::{ColorDrag, DragPaint, refuse_foreign, shown_angle};
 use crate::widgets::fill_stroke::paint_gradient;
 
 /// The gradient across `ramp`, sampled in bands.
@@ -628,7 +628,7 @@ pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
         None => {}
     }
     // A swatch or colour dropped on a stop colours that stop, elsewhere on the ramp it's a new stop there.
-    if let Some((drag, at, o)) = &ramp.dropped {
+    if let Some((drag, at, o)) = ramp.dropped.as_ref().filter(|(drag, ..)| !refuse_foreign(app, drag)) {
         let color = app.session.active().and_then(|st| match &drag.paint {
             DragPaint::Swatch(name) if name != NONE && resolve_gradient(&st.doc.swatches, name).is_none() => {
                 let color = st.doc.resolve_color(name, drag.tint)?;
