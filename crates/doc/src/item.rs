@@ -621,7 +621,7 @@ mod tests {
             ("gradientFeather", |e| &mut e.gradient_feather.angle),
         ];
         // One turn and a half either way, in tenths of a degree.
-        for tenths in -5400..=5400 {
+        for tenths in -5400_i32..=5400 {
             let given = f64::from(tenths) / 10.0;
             let want = wrap_angle(given);
             if (-1799..=1800).contains(&tenths) {
