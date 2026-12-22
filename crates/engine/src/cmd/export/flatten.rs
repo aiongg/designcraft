@@ -172,52 +172,114 @@ fn level_effects(it: &designcraft_doc::Item) -> bool {
 /// composite over what's behind). Objects in `skip` stay as they are, and so do objects holding a
 /// frame of a threaded story or a printed button or form field (an image has no widget, so the
 /// PDF writer draws such an object, without these effects). Parent items are drawn by the PDF
-/// writer, without these effects. `placed_ppi` limits the resolution of an image that takes in a
-/// placed raster, which would go out at more than that inside it.
+/// writer, without these effects. With `placed`, the compression of placed images, an object that
+/// shows placed rasters and nothing that needs sharp edges ([`Contents`]) is an image at their
+/// target resolution when that is lower.
 pub(super) fn rasterize_effects(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
     skip: &std::collections::HashMap<designcraft_doc::ItemId, designcraft_pdf::ShadowMask>,
-    placed_ppi: Option<f64>,
+    placed: Option<&designcraft_pdf::CompressionSettings>,
 ) -> (Option<designcraft_doc::Document>, usize) {
     const PPI: f64 = 300.0;
-    let ppi = |it: &designcraft_doc::Item| match placed_ppi {
-        Some(limit) if limit < PPI && holds_raster(d, it, 0) => limit,
-        _ => PPI,
-    };
+    let ppi = |it: &designcraft_doc::Item| placed.and_then(|c| Contents::of(d, cache, c, it).placed_ppi()).map_or(PPI, |ppi| ppi.min(PPI));
     rasterize_where_with_links(d, cache, ppi, true, true, |it| effects_image(d, skip, it))
 }
 
-/// Whether drawing `it` draws a placed raster: its own, or one in it, in its text or in a table
-/// there. An object nested too deeply to tell counts.
-fn holds_raster(d: &designcraft_doc::Document, it: &designcraft_doc::Item, depth: usize) -> bool {
-    if it.hidden || it.nonprinting {
-        return false;
+/// What an object shows, at any depth, as far as it decides the resolution of an image of it.
+struct Contents<'a> {
+    d: &'a designcraft_doc::Document,
+    cache: &'a designcraft_compose::Cache,
+    placed: &'a designcraft_pdf::CompressionSettings,
+    /// The highest target resolution of the placed rasters found.
+    raster: Option<f64>,
+    /// Text that shows, a placed PDF or SVG, or a picture the export made of one.
+    sharp: bool,
+}
+
+impl<'a> Contents<'a> {
+    fn of(
+        d: &'a designcraft_doc::Document,
+        cache: &'a designcraft_compose::Cache,
+        placed: &'a designcraft_pdf::CompressionSettings,
+        it: &designcraft_doc::Item,
+    ) -> Self {
+        let mut found = Self { d, cache, placed, raster: None, sharp: false };
+        found.item(it, 0);
+        found
     }
-    depth > MAX_STAND_IN_DEPTH
-        || it.drawn_graphic(&d.assets).is_some_and(|g| raster_graphic(d, &g))
-        || printed_children(it).any(|c| holds_raster(d, c, depth + 1))
-        || it.text_frame().and_then(|t| d.story(t.story)).is_some_and(|st| story_holds_raster(d, st, depth + 1))
-}
 
-fn story_holds_raster(d: &designcraft_doc::Document, st: &designcraft_doc::Story, depth: usize) -> bool {
-    depth > MAX_STAND_IN_DEPTH
-        || st.objects.iter().any(|o| holds_raster(d, &o.item, depth + 1))
-        || st.notes.iter().chain(&st.endnotes).any(|n| story_holds_raster(d, &n.text, depth + 1))
-        || st.tables.values().flat_map(|t| &t.cells).any(|c| match &c.graphic {
-            Some(g) => raster_graphic(d, g),
-            None => story_holds_raster(d, &c.text, depth + 1),
-        })
-}
+    /// The resolution its placed rasters go out at, when it shows some and nothing sharp.
+    fn placed_ppi(&self) -> Option<f64> {
+        self.raster.filter(|_| !self.sharp)
+    }
 
-/// Whether `g` shows the pixels of a placed file: not a placed PDF or SVG, a video frame or a
-/// picture the export made itself.
-fn raster_graphic(d: &designcraft_doc::Document, g: &designcraft_doc::Graphic) -> bool {
-    d.assets.get(&g.asset).is_some_and(|a| {
-        a.role == designcraft_doc::AssetRole::File
-            && !matches!(a.mime.as_str(), "application/pdf" | "image/svg+xml")
-            && designcraft_doc::media_kind(&a.mime).is_none()
-    })
+    fn item(&mut self, it: &designcraft_doc::Item, depth: usize) {
+        if self.sharp || it.hidden || it.nonprinting {
+            return;
+        }
+        if depth > MAX_STAND_IN_DEPTH {
+            // Too deep to tell.
+            self.sharp = true;
+            return;
+        }
+        if let Some(g) = it.drawn_graphic(&self.d.assets) {
+            self.graphic(&g);
+        }
+        for child in printed_children(it) {
+            self.item(child, depth + 1);
+        }
+        if let Some(text) = it.text_frame() {
+            let story = self.cache.get(self.d, text.story, None);
+            if let Some(frame) = story.frame(it.id) {
+                self.text(&story, frame, depth + 1);
+            }
+        }
+    }
+
+    fn text(&mut self, story: &designcraft_compose::ComposedStory, frame: &designcraft_compose::FrameText, depth: usize) {
+        use designcraft_color::swatch::NONE;
+        let painted = |g: &designcraft_compose::PlacedGlyph| {
+            let style = story.styles.get(g.style as usize);
+            let blank = g.rendered_char.is_whitespace() || g.rendered_char == designcraft_doc::OBJECT_MARK;
+            g.visible && !blank && style.is_none_or(|st| st.fill != NONE || st.stroke != NONE && st.stroke_weight > 0.0)
+        };
+        if self.sharp || depth > MAX_STAND_IN_DEPTH || frame.lines.iter().flat_map(|line| &line.glyphs).any(painted) {
+            self.sharp = true;
+            return;
+        }
+        for object in &frame.objects {
+            self.item(&object.object.item, depth + 1);
+        }
+        for note in &frame.notes {
+            if let Some(text) = note.text.frames.first() {
+                self.text(&note.text, text, depth + 1);
+            }
+        }
+        for cell in frame.tables.iter().flat_map(|t| &t.cells) {
+            match (&cell.graphic, cell.text.frames.first()) {
+                (Some(g), _) => self.graphic(g),
+                (None, Some(text)) => self.text(&cell.text, text, depth + 1),
+                (None, None) => {}
+            }
+        }
+    }
+
+    fn graphic(&mut self, g: &designcraft_doc::Graphic) {
+        let Some(asset) = self.d.assets.get(&g.asset) else { return };
+        let raster = asset.role == designcraft_doc::AssetRole::File
+            && !matches!(asset.mime.as_str(), "application/pdf" | "image/svg+xml")
+            && designcraft_doc::media_kind(&asset.mime).is_none();
+        if !raster {
+            self.sharp = true;
+            return;
+        }
+        let tones = self.placed.color.ppi.max(self.placed.gray.ppi);
+        let art = self.placed.mono.ppi;
+        // Telling black-and-white art may decode the file, so only where it makes a difference.
+        let ppi = if art > tones && asset.data.load().is_ok_and(|b| designcraft_pdf::is_monochrome(&b)) { art } else { tones };
+        self.raster = Some(self.raster.map_or(ppi, |have| have.max(ppi)));
+    }
 }
 
 fn effects_image(

@@ -844,8 +844,10 @@ fn visit_item(
                     visit_item(doc, composed, object, transform, page, clip, stack, f);
                 }
             }
-            for (g, transform) in cell_graphics(ft, text_xf) {
-                f(Drawn::Cell(g, transform));
+            for (g, transform, shown) in cell_graphics(ft, text_xf) {
+                if shown.intersect(clip).area() > 0.0 {
+                    f(Drawn::Cell(g, transform));
+                }
             }
         }
     }
@@ -870,7 +872,12 @@ pub fn drawn_graphics(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Resul
 /// entirely, as they hide a nested table's object outside its container cell: the export leaves
 /// it out.
 fn hidden_by_cells(clips: &[BezPath]) -> bool {
-    clips.iter().map(|p| p.bounding_box()).reduce(|a, b| a.intersect(b)).is_some_and(|r| r.area() <= 0.0)
+    common_box(clips).is_some_and(|r| r.area() <= 0.0)
+}
+
+/// The box all of `clips` have in common.
+fn common_box(clips: &[BezPath]) -> Option<Rect> {
+    clips.iter().map(|p| p.bounding_box()).reduce(|a, b| a.intersect(b))
 }
 
 /// The top-level items the export draws on spread `si`, back to front, each with its parent's
@@ -918,10 +925,10 @@ fn record_width(g: &designcraft_doc::Graphic, xf: Affine, out: &mut HashMap<Asse
 }
 
 /// The graphic cells of `ft` and of its footnotes' and cells' text, each with its transform (`xf`:
-/// `ft`'s text space → spread; translated to the cell's inset box as `table_cell` draws it). A
-/// graphic cell doesn't draw its text, so nothing in that counts, and neither does a graphic
-/// outside the cells that hold its table, which clip it.
-fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&designcraft_doc::Graphic, Affine)> {
+/// `ft`'s text space → spread; translated to the cell's inset box as `table_cell` draws it)
+/// and the box (spread space) of the part the cells around it let show. A graphic cell doesn't draw
+/// its text, so nothing in that counts, and neither does a graphic those cells hide.
+fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&designcraft_doc::Graphic, Affine, Rect)> {
     let mut out = Vec::new();
     let mut pending: Vec<(&designcraft_compose::FrameText, Affine, Vec<BezPath>)> = vec![(ft, xf, Vec::new())];
     while let Some((frame, transform, clips)) = pending.pop() {
@@ -934,8 +941,8 @@ fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&desig
                     clips.push(outline);
                 }
                 clips.push(placed * g.xf * Rect::new(0.0, 0.0, g.size.0, g.size.1).to_path(0.1));
-                if !hidden_by_cells(&clips) {
-                    out.push((g, placed));
+                if let Some(shown) = common_box(&clips).filter(|shown| shown.area() > 0.0) {
+                    out.push((g, placed, shown));
                 }
             } else if let Some(frame) = cell.text.frames.first() {
                 // The tables nested in the cell show only inside it.

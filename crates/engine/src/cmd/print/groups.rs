@@ -104,17 +104,24 @@ pub(super) fn split(
         .collect()
 }
 
-/// Tells the jobs apart when two would have the same title, as when two sections both start at page 1: every title then
-/// ends in its job's number.
+/// How many characters of a job's title the Windows queue shows.
+#[cfg(not(target_arch = "wasm32"))]
+const SHOWN_TITLE: usize = 100;
+
+/// Tells the jobs apart when a queue would show two with the same title, as when two sections both start at page 1 or a
+/// long title pushes the pages out of view: every title then ends in its job's number, within what the queue shows.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn tell_apart(jobs: &mut [(String, Option<Vec<usize>>)]) {
-    let distinct = jobs.iter().map(|(title, _)| title.as_str()).collect::<std::collections::HashSet<_>>().len();
+    let shown = |title: &str| title.chars().take(SHOWN_TITLE).collect::<String>();
+    let distinct = jobs.iter().map(|(title, _)| shown(title)).collect::<std::collections::HashSet<_>>().len();
     if distinct == jobs.len() {
         return;
     }
     let count = jobs.len();
     for (i, (title, _)) in jobs.iter_mut().enumerate() {
-        title.push_str(&format!(" - job {} of {count}", i + 1));
+        let number = format!(" - job {} of {count}", i + 1);
+        let kept: String = title.chars().take(SHOWN_TITLE.saturating_sub(number.len())).collect();
+        *title = kept.trim_end().to_owned() + &number;
     }
 }
 
@@ -135,6 +142,21 @@ pub(super) fn size_warning(bytes: usize, jobs: usize) -> Option<String> {
 mod tests {
     use super::*;
     use designcraft_doc::build::NewDocument;
+
+    /// The Windows queue shows 100 characters of a title: the job's number is among them, whatever the title's length and
+    /// alphabet, and titles that differ within them stay.
+    #[test]
+    fn jobs_are_told_apart_within_what_a_queue_shows() {
+        for length in [0, 10, 80, 99, 100, 101, 400] {
+            let title = "é".repeat(length);
+            let mut jobs: Vec<_> = (1..=12).map(|page| (format!("{title} (page {page})"), None)).collect();
+            let before = jobs.clone();
+            tell_apart(&mut jobs);
+            let shown: std::collections::HashSet<String> = jobs.iter().map(|(title, _)| title.chars().take(100).collect()).collect();
+            assert_eq!(shown.len(), jobs.len(), "{length}: {jobs:?}");
+            assert!(length > 80 || jobs == before, "{length}");
+        }
+    }
 
     /// Every order and group size against a separate statement of what a split is.
     #[test]
