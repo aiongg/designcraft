@@ -1045,14 +1045,9 @@ impl DesignApp {
                 Ok(v) => {
                     let n = v["relinked"].as_u64().unwrap_or(0);
                     let unsure = v["ambiguous"].as_array().map_or(0, Vec::len);
-                    let unread: Vec<&str> = v["failed"].as_array().map(|f| f.iter().filter_map(|f| f["name"].as_str()).collect()).unwrap_or_default();
-                    if !unread.is_empty() {
-                        // Matching files that couldn't be read: their graphics stay missing.
-                        self.status(
-                            crate::i18n::tr(&self.ui.language, "Relinked {count}; couldn't read {files}")
-                                .replace("{count}", &n.to_string())
-                                .replace("{files}", &unread.join(", ")),
-                        );
+                    if v["failed"].as_array().is_some_and(|f| !f.is_empty()) {
+                        // Matching files that couldn't be used: their graphics stay missing.
+                        self.status(dialogs::relink_forms::relinked_text(self, &v));
                     } else if unsure > 0 {
                         // Files named like graphics they couldn't be told apart for: neither
                         // relinked nor placed.
@@ -1390,6 +1385,10 @@ pub(crate) mod browser_import_tests {
         deliver(&mut app, request, "a.svg", b"not an image".to_vec());
         assert!(!has_data(&app));
         assert!(app.ui.status.contains("couldn't read a.svg"), "{}", app.ui.status);
+        // A HEIC photo isn't damaged: the status says why it is left out.
+        let request = app.import_request("relinkFiles");
+        deliver(&mut app, request, "a.svg", b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".to_vec());
+        assert!(app.ui.status.contains("a.svg: ") && app.ui.status.contains(designcraft_render::HEIF_REASON), "{}", app.ui.status);
     }
 
     fn deliver(app: &mut DesignApp, request: ImportRequest, name: &str, bytes: Vec<u8>) {

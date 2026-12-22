@@ -5,7 +5,7 @@ use super::prefs_store;
 use crate::graphics::{GraphicsState, RecoveryDocument, recovery_documents};
 use designcraft_engine::Session;
 use designcraft_ui_egui::{
-    DesignApp, ImportRequest, ImportedFile, Inbox, PrefsSync, Services, graphic_extensions, next_import_batch, place_extensions,
+    DesignApp, ImportRequest, ImportedFile, Inbox, PrefsSync, Services, graphic_extensions, next_import_batch, place_extensions, relinks_from_folder,
 };
 use wasm_bindgen::JsCast as _;
 
@@ -709,8 +709,7 @@ async fn pick_folder_files(wanted: &[String]) -> Vec<(String, Vec<u8>)> {
     for i in 0..list.length() {
         let Some(file) = list.get(i) else { continue };
         let name = file.name();
-        let graphic = name.rsplit_once('.').is_some_and(|(_, ext)| graphic_extensions().iter().any(|e| e.eq_ignore_ascii_case(ext)));
-        if !graphic || !(wanted.is_empty() || wanted.contains(&name.to_lowercase())) {
+        if !relinks_from_folder(&name) || !(wanted.is_empty() || wanted.contains(&name.to_lowercase())) {
             continue;
         }
         if out.len() >= MAX_FOLDER_FILES || bytes + file.size() > MAX_FOLDER_BYTES {

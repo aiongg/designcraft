@@ -20,7 +20,8 @@ mod wmf;
 pub use craft_ps::read::is_eps;
 pub use eps::{bounding_box as eps_bounding_box, eps_pixel_size, eps_png, eps_proxy, eps_size};
 pub use formats::{
-    HEIF_REASON, PlaceableFormat, damaged_placeable, heif_refusal, is_heif, placeable_by_content, placeable_by_name, placeable_formats,
+    HEIF_REASON, PlaceableFormat, damaged_placeable, heif_refusal, is_heif, is_picture_name, placeable_by_content, placeable_by_name,
+    placeable_formats,
 };
 pub use tone::{Tone, is_bitmap, tone};
 pub use wmf::{WmfBitmap, is_wmf, wmf_bitmap};

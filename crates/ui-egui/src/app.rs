@@ -31,7 +31,7 @@ mod view;
 #[cfg(test)]
 pub(crate) use files::browser_import_tests;
 pub use files::opens_as_document;
-pub use place_formats::{graphic_extensions, place_extensions};
+pub use place_formats::{graphic_extensions, place_extensions, relinks_from_folder};
 
 impl DesignApp {
     /// Installs the craft UI framework's runtime on `ctx`, on every target: the whole UI is the framework's.
