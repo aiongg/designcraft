@@ -109,7 +109,11 @@ fn partners(key: &str, shown: &Value) -> Map<String, Value> {
 
 /// The members of `stored` the command accepts, each judged by itself or with its [`partners`], and the
 /// others with why each was refused. `given_back` says which parameters a draft of some of them has.
-fn usable(s: &Session, stored: &Map<String, Value>, given_back: impl Fn(&Map<String, Value>) -> Value) -> (Map<String, Value>, Vec<(String, String)>) {
+fn usable(
+    s: &Session,
+    stored: &Map<String, Value>,
+    given_back: impl Fn(&Map<String, Value>) -> Value,
+) -> (Map<String, Value>, Vec<(String, String)>) {
     let mut usable = Map::new();
     let mut refused = Vec::new();
     let (paired, alone): (Vec<_>, Vec<_>) = stored.iter().partition(|(key, _)| !judged_with(key).is_empty());
