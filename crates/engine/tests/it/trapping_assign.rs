@@ -152,7 +152,7 @@ fn assignments_follow_their_pages_through_random_edits() {
 fn a_sheet_is_cut_among_its_pages_without_gaps() {
     let mut dice = Dice(7);
     for case in 0..200 {
-        let mut s = document(5, false, &[]);
+        let s = document(5, false, &[]);
         let bleed: [f64; 4] = std::array::from_fn(|_| dice.below(3) as f64 * 9.0);
         let slug: [f64; 4] = std::array::from_fn(|_| dice.below(3) as f64 * 20.0);
         let mut doc = (*s.doc().unwrap().doc).clone();

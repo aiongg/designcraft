@@ -448,9 +448,12 @@ fn show_plates(app: &mut DesignApp, ui: &mut egui::Ui, si: usize) {
             let on = shown.get(id.index()).copied().unwrap_or(true);
             let value = pct(coverage.as_ref().and_then(|c| c.inks.get(id.index()).copied()));
             let (eye, clicked) = draw(ui, PlateRow::Plate(id.index()), Some(on), selected, &[ink_color(ink)], ink.name(), value);
-            if let Some(isolate) = clicked {
-                // With the modifier the plate stays alone; a plain second click shows every ink again.
-                pick = Some(json!({"plate": if selected && !isolate { "all" } else { ink.name() }}));
+            // With the modifier the plate stays alone and no plate stays hidden behind it; a plain second click shows
+            // every ink again.
+            match clicked {
+                Some(true) => pick = Some(json!({"plate": ink.name(), "hide": []})),
+                Some(false) => pick = Some(json!({"plate": if selected { "all" } else { ink.name() }})),
+                None => {}
             }
             eyes.extend(eye);
         }
@@ -1092,10 +1095,10 @@ mod plate_action_tests {
                 Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers },
                 Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers },
             ] {
-                h.input_mut().modifiers = modifiers;
+                h.input_mut().events.push(egui::Event::ModifiersChanged(modifiers));
                 frame(h, Some(event));
             }
-            h.input_mut().modifiers = Modifiers::NONE;
+            h.input_mut().events.push(egui::Event::ModifiersChanged(Modifiers::NONE));
             idle(h, 2);
         };
         for ink in ["Magenta", "Magenta", "Cyan"] {
@@ -1232,7 +1235,10 @@ mod plate_action_tests {
         let mut h = crate::test_window::open(app, egui::vec2(1400.0, 1000.0));
         let ctx = h.ctx.clone();
         h.state_mut().app.install_framework(&ctx);
-        h.state_mut().app.run("window.panel", json!({"panel": "separations"})).unwrap();
+        // Tall enough for every plate row: in a docked group the rows past its height are scrolled out of the pointer's reach.
+        let window = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(320.0, 700.0));
+        let float = json!({"panel": "separations", "x": window.min.x, "y": window.min.y, "width": window.width(), "height": window.height()});
+        h.state_mut().app.run("window.panel.float", float).unwrap();
         h.state_mut().app.run("view.firstPage", json!({})).unwrap();
         h.state_mut().app.run("view.separations", json!({"plate": "all", "inkLimit": null})).unwrap();
         fn step(h: &mut Harness<'_, crate::test_window::Window>, event: Option<Event>) {
@@ -1274,6 +1280,7 @@ mod plate_action_tests {
         assert_eq!(h.get_all_by_role_and_label(egui::accesskit::Role::Button, &label).count(), 1);
         let before = quiet(&h.state().app);
         let pos = h.get_by_role_and_label(egui::accesskit::Role::Button, &label).rect().center();
+        assert!(window.contains(pos), "the row is in view: {pos:?}");
         step(&mut h, Some(Event::PointerMoved(pos)));
         for pressed in [true, false] {
             step(&mut h, Some(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }));

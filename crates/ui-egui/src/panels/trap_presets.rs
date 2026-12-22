@@ -417,7 +417,7 @@ mod tests {
     use egui::accesskit::Role;
     use egui::{Key, Modifiers};
     use egui_kittest::Harness;
-    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+    use egui_kittest::kittest::Queryable as _;
     use serde_json::json;
 
     use crate::DesignApp;
@@ -452,7 +452,7 @@ mod tests {
     }
 
     /// The list row of preset `name`.
-    fn row<'a>(h: &'a Harness<'_, DesignApp>, name: &str) -> egui_kittest::Node<'a> {
+    fn row<'a>(h: &'a Harness<'_, DesignApp>, name: &'a str) -> egui_kittest::Node<'a> {
         let lead = format!("{name}, ");
         h.query_all_by(move |n| {
             matches!(n.role(), Role::ListItem | Role::ListBoxOption) && n.label().is_some_and(|l| l == name || l.starts_with(&lead))

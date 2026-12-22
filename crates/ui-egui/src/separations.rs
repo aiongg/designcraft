@@ -846,6 +846,9 @@ mod tests {
         app.run("swatch.create", json!({"name": "Gold", "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
         let id = app.run("frame.create", json!({"rect": [72, 72, 172, 172]})).unwrap()["id"].clone();
         app.run("object.fill", json!({"swatch": "Gold", "ids": [id]})).unwrap();
+        app.canvas_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0)));
+        app.view_mut().unwrap().zoom = 0.125;
+        crate::canvas::go_to_page(&mut app, 0);
         // Nothing is separated yet: a process plate shows at once, a spot's command waits for the sheet, and another
         // pick takes its place.
         assert_eq!(app.run("view.separationsPlate4", json!({})).unwrap()["plate"], "Black");

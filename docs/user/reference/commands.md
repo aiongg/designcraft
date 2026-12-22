@@ -82,6 +82,7 @@ How to read an entry:
 - [toc](#toc)
 - [tool](#tool)
 - [transform](#transform)
+- [trap](#trap)
 - [type](#type)
 - [variables](#variables)
 - [view](#view)
@@ -375,7 +376,7 @@ How to read an entry:
 **Synchronize Options**
 
 ```text
-{paragraphStyles?: bool, characterStyles?: bool, swatches?: bool} — the kinds book.syncStyles copies from the style source; stored in the book, at least one on (no params: the stored options) → {paragraphStyles, characterStyles, swatches}
+{paragraphStyles?: bool, characterStyles?: bool, swatches?: bool, trapPresets?: bool (off in a new book)} — the kinds book.syncStyles copies from the style source; stored in the book, at least one on (no params: the stored options) → {paragraphStyles, characterStyles, swatches, trapPresets}
 ```
 
 ### `book.syncStyles`
@@ -383,7 +384,7 @@ How to read an entry:
 **Synchronize Book**
 
 ```text
-{allowOutside?: bool} — the kinds book.syncOptions turns on (paragraph styles, character styles, swatches) go from the style source into every document (by name) (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {synced, categories, outsideFolder}
+{allowOutside?: bool} — the kinds book.syncOptions turns on (paragraph styles, character styles, swatches, trap presets) go from the style source into every document (by name; no page is assigned a trap preset) (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {synced, categories, outsideFolder, warnings?: [the trap presets that were left out]}
 ```
 
 ### `book.tocFreshness`
@@ -1315,7 +1316,7 @@ How to read an entry:
 **IDML Losses**
 
 ```text
-{} → {editorialNotes, endnotes, hyphenationExceptions, colorProfiles: bool, outputSettings, inkSettings, removedWords, composeUsing: bool}: what saving the document as IDML would lose (editorial notes, hyphenation exceptions, the document's colour profiles and intents, the print and density settings of inks without a spot swatch, and the document's removed words aren't written; endnotes become plain text in the endnote frame; output settings stored with the document aren't written, outputSettings counting the kinds stored; `composeUsing` is true when Compose Using isn't both lists, which IDML doesn't keep). A `.idml` save refuses while any count is non-zero or a flag is true, unless allowLoss
+{} → {editorialNotes, endnotes, hyphenationExceptions, colorProfiles: bool, outputSettings, inkSettings, removedWords, composeUsing: bool, presets, trapAssignments}: what saving the document as IDML would lose (editorial notes, hyphenation exceptions, the document's colour profiles and intents, the print and density settings of inks without a spot swatch, the document's removed words, the presets embedded in it and its pages' trap preset assignments aren't written; endnotes become plain text in the endnote frame; output settings stored with the document aren't written, outputSettings counting the kinds stored; `composeUsing` is true when Compose Using isn't both lists, which IDML doesn't keep). A `.idml` save refuses while any count is non-zero or a flag is true, unless allowLoss
 ```
 
 ### `file.importXml`
@@ -2263,7 +2264,7 @@ How to read an entry:
 **Move Pages to Document…** · menu: Layout › Pages
 
 ```text
-{pages: [0-based page indices] | 1-based range string ("1-3, 5", "all"), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, graphics, layers and parents those use that the other document lacks (one of the same name there is used as it is; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document
+{pages: [0-based page indices] | 1-based range string ("1-3, 5", "all"), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, graphics, layers, parents and trap presets those use that the other document lacks (one of the same name there is used as it is; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document
 ```
 
 ### `layout.pages.splitSpread`
@@ -3573,7 +3574,7 @@ How to read an entry:
 **Save Preset**
 
 ```text
-{kind, name, settings, replace?: bool = true} → {name}: saves a user preset; `replace: false` refuses a name a user preset has. Built-in names are refused
+{kind, name, settings, replace?: bool = true, into?: user|document = user} → {name}: saves a user preset, or one kept in the active document (kinds that travel; an undo step); `replace: false` refuses a name a preset there has. Built-in names are refused, except in a document whose kind lets it hold its own (`trap`: `[Default]`)
 ```
 
 ### `preset.setDefault`
@@ -5236,6 +5237,104 @@ How to read an entry:
 
 ```text
 {angle (degrees), axis?: horizontal|vertical (default horizontal: points slide sideways), ref?: 0..8 (reference point of the selection bounds, default 4: centre; with one object or group, 4 is the object's own centre, not its bounding box's), origin?: [x, y] (spread coords: the point that stays, overriding ref; the Free Transform tool passes the middle of the edge across from the dragged handle, or the selection's centre with Alt held), own?: bool (the axis and origin are in each object's own space, for a turned object; without origin, ref is a point of each object's own box), ids?}
+```
+
+## trap
+
+### `trap.assign`
+
+**Assign Trap Preset**
+
+```text
+{preset: name, pages?: "all" or a range such as "2-4, 6, 12-" (default "all"), pageNumbering?: section|absolute = section (`section` reads page numbers as the page box shows them, `absolute` as positions)} → {preset, pages: [1-based positions], warnings?}: the pages use that trap preset of the document. `[Default]` takes their assignment away; `[No Trap Preset]` leaves them untrapped. Parent pages have no trap preset
+```
+
+### `trap.assignments`
+
+**Trap Assignments**
+
+```text
+{} → [{page: 1-based position, label: the page's name, preset: the assigned name, or null, effective: the preset used, trapped: bool, missing?: true (the document has no preset of the assigned name), unreadable?: true (it has one that this version can't read), warning?}], one per document page. A page without an assignment, or whose preset is missing or unreadable, uses `[Default]`
+```
+
+### `trap.bookConflicts`
+
+**Trap Preset Conflicts**
+
+```text
+{} → [{name, documents: [paths as the book stores them]}]: the trap presets that documents of the open book hold under one name with different settings, with the documents that hold them. `[Default]` counts where documents have their own settings for it. The documents are read from their files, so save them first
+```
+
+### `trap.presetDelete`
+
+**Delete Trap Presets**
+
+```text
+{names: [string], replacement?: preset name} → {deleted, reassigned: how many pages}: deletes trap presets of the document; pages assigned to them get `replacement`, which a preset in use needs. Nothing is deleted when a name is missing or built-in
+```
+
+### `trap.presetDuplicate`
+
+**Duplicate Trap Preset**
+
+```text
+{name, newName?} → {name, warnings?}: copies a trap preset in the document, named `<name> copy`, `<name> copy 2`… unless `newName` is given; a copy of a built-in is named `Trap Preset 1`, `Trap Preset 2`…
+```
+
+### `trap.presetLoad`
+
+**Load Trap Presets**
+
+```text
+{path?|base64?, name? (the file name; a preset file's stem names its preset), onConflict?: rename|replace|skip = rename, dryRun?: bool} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}], warnings?}: adds the trap presets a DesignCraft document keeps, or the one in a preset file (.json), to the active document. The built-ins aren't loaded: a document's own `[Default]` is skipped, and a warning says so. IDML trap presets aren't read. `dryRun: true` loads nothing and returns {conflicts: [names]}, the names the active document has with other settings
+```
+
+### `trap.presetReset`
+
+**Reset Default Trap Preset**
+
+```text
+{} → {}: `[Default]` has its built-in settings again in the active document
+```
+
+### `trap.presetSave`
+
+**Save Trap Preset**
+
+```text
+{name, settings?: {widthDefault?, widthBlack? (pt, 0–100; 0: no such trap), joinStyle?: miter|round|bevel, endStyle?: miter|overlap, placement?: center|choke|spread|neutralDensity, objectsToImages?, imagesToImages?, imagesInternally?, oneBitImages?: bool, step?, blackColor? (%, 1–100), blackDensity? (0.001–10), slidingTrap?, colorReduction? (%, 0–100)}, newName?, basedOn?: preset name (default `[Default]`), replace?: bool = true} → {name, warnings?}: changes the given settings of a trap preset of the document, and its name with `newName`; pages assigned to it follow. A name the document doesn't have makes a preset with the settings of `basedOn`. `[Default]` takes settings of its own in this document but keeps its name; `[No Trap Preset]` can't be changed. `replace: false` refuses a name that exists
+```
+
+### `trap.presetUnused`
+
+**Unused Trap Presets**
+
+```text
+{} → [names]: the document's trap presets that no page uses; the built-ins are left out
+```
+
+### `trap.presets`
+
+**Trap Presets**
+
+```text
+{} → [{name, source: builtIn|document, overridden?: true (the document has its own settings for `[Default]`), unreadable?: true (it has some that this version can't read, so `settings` are the built-in ones; trap.presetReset removes them), used: how many pages it is assigned to, summary: [text], settings}]: `[Default]`, `[No Trap Preset]`, then the document's trap presets
+```
+
+### `trap.sheet`
+
+**Trap Areas of a Sheet**
+
+```text
+{spread: 0-based index} → [{page: 1-based position, rect: [x, y, width, height] (pt, in the spread), preset: the preset used, trapped: bool, missing?: true, unreadable?: true}]: the parts of the spread's sheet, left to right, that its pages' trap presets govern. Together they cover the pages, the bleed and the slug; two pages meet at the spine
+```
+
+### `trap.status`
+
+**Trapping Status**
+
+```text
+{} → {engine: none|builtIn (what traps separated output: `none` means trap presets are saved but change no output), presets: how many the active document has of its own}
 ```
 
 ## type
