@@ -574,14 +574,14 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
         let path = package_output_path(&dir, &title, "idml")?;
         // The images are in Links/ beside it: link them there, without embedded copies.
         let opts = designcraft_idml::ExportOptions { embed_images: false, ..Default::default() };
-        let (bytes, idml_warnings) = super::interchange::idml_bytes_as_placed(&packed, &opts)?;
-        root.write(&path, &bytes)?;
+        let written = super::interchange::idml_bytes_as_placed(&packed, &opts)?;
+        root.write(&path, &written.bytes)?;
         // The package has the document too, so what its IDML copy lacks is named, not asked about.
         let lost = designcraft_idml::unwritten(&packed);
         if !lost.is_empty() {
             warnings.push(format!("The IDML copy lacks part of the document: {}", super::file::idml_losses_text(&lost)));
         }
-        warnings.extend(idml_warnings);
+        warnings.extend(written.warnings_beside_losses());
         files.push(path);
         if super::interchange::has_applicable_pdf_layer_overrides(&packed) {
             idml_layer_note = "\nPlaced PDF layers\nThe IDML copy links the placed PDFs, so it shows their file defaults. The DesignCraft document keeps each placement's Object Layer Options choice.\n";

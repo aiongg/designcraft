@@ -936,15 +936,17 @@ pub(crate) mod testing {
         }
 
         /// Shows the dialogs asked for (the override answers them) and runs their answers, until
-        /// none is left: what the frames after the asking one do.
+        /// none is left: what the frames after the asking one do. A background export an answer
+        /// started has written its files on return; `poll_exports` then reports how it ended.
         pub(crate) fn settle_dialogs(&mut self) {
             for _ in 0..8 {
                 self.show_file_dialogs(None::<&NoWindow>);
                 self.handle_file_dialog_answers();
                 if !self.file_dialogs.is_open() && self.file_dialogs.queued() == 0 {
-                    return;
+                    break;
                 }
             }
+            self.session.wait_for_exports();
         }
     }
 }

@@ -237,9 +237,10 @@ fn every_writing_command_is_refused_outside_the_write_root() {
         ("swatch.save", "path"),
         ("library.new", "path"),
         ("book.exportPdf", "path"),
+        ("book.exportIdml", "dir"),
+        // After the book exports: the new book, which replaces the open one, has no documents.
         ("book.new", "path"),
         ("file.package", "dir"),
-        ("book.exportIdml", "dir"),
         ("links.copyTo", "dir"),
         ("file.recovery.save", "dir"),
     ];
@@ -288,6 +289,7 @@ fn every_writing_command_is_refused_outside_the_write_root() {
     {
         assert!(base.join("out").join(file).exists(), "{file}");
     }
+    assert!(base.join("out/dir-book.exportIdml/doc.idml").exists());
     assert!(base.join("out/dir-file.package/Instructions.txt").exists() && base.join("out/dir-links.copyTo/pic.png").exists());
     let _ = std::fs::remove_dir_all(base);
 }

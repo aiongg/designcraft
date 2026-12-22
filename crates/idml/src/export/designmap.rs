@@ -20,7 +20,7 @@ impl<'a> Ex<'a> {
         // The IDML spelling of the document's profiles and intents is not confirmed, so they are
         // left out, and said to be.
         if !d.color_profiles.is_empty() {
-            self.warnings.push("the document's colour profiles and intents (Edit › Assign Profiles) are not written to IDML".to_string());
+            self.counted.push("the document's colour profiles and intents (Edit › Assign Profiles) are not written to IDML".to_string());
         }
         // Settings InDesign has no place for, kept as document labels it carries along.
         if let Some(c) = d.footnote_options.custom()
