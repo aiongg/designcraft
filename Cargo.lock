@@ -3071,6 +3071,7 @@ dependencies = [
  "craft-theme-store",
  "craft-ui",
  "craft-ui-panels",
+ "craft-ui-patterns",
  "craft-ui-shell",
  "craft-ui-widgets",
  "craft-update",
