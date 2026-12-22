@@ -26,7 +26,9 @@ use craft_ui_widgets::tabs::{Tab as TabItem, TabKind, TabStrip};
 use craft_ui_widgets::text::TextField;
 use designcraft_color::{Color, cms};
 use designcraft_doc::{Intent as Purpose, ItemId};
-use designcraft_engine::cmd::color_theme::{ColorTheme, THEME_RULES, ThemeConversion, ThemeRow, ThemeRowKind, ThemeVariation, rule_colors, rule_label};
+use designcraft_engine::cmd::color_theme::{
+    ColorTheme, THEME_RULES, ThemeConversion, ThemeRow, ThemeRowKind, ThemeVariation, rule_colors, rule_label,
+};
 use designcraft_geom::Point;
 use designcraft_tools::Mods;
 use designcraft_tools::color_theme::ThemeSlot;
@@ -475,12 +477,7 @@ fn create_tab(app: &mut DesignApp, ui: &mut Ui, lang: &str) -> Option<Ask> {
     let entries: Vec<Entry<usize>> = THEME_RULES.iter().enumerate().map(|(at, r)| Entry::new(at, tr(lang, &rule_label(*r)).to_owned())).collect();
     // "Rule" alone is a line in the catalogs.
     let picked = Field::new(tr(lang, "Harmony rule").to_owned()).id_salt("color-theme-rule-row").show(ui, |ui, _| {
-        Select::new(tr(lang, "Harmony rule").to_owned(), Bind::given(rule), &entries)
-            .id_salt("color-theme-rule")
-            .show(ui)
-            .events
-            .committed()
-            .copied()
+        Select::new(tr(lang, "Harmony rule").to_owned(), Bind::given(rule), &entries).id_salt("color-theme-rule").show(ui).events.committed().copied()
     });
     let rule = picked.inner.flatten().unwrap_or(rule);
     app.ui.color_theme.rule = rule;

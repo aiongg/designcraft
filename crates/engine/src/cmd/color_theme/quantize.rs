@@ -147,9 +147,8 @@ mod tests {
         for case in 0..600u64 {
             // Neighbouring numbers in some cases, whose parts can share a mean.
             let step = [1, 3, 85][(case % 3) as usize];
-            let mut samples: Vec<Sample> = (0..=rng.below(40))
-                .map(|_| (ScreenColor([0; 3].map(|_: u8| (rng.below(4) * step) as u8)), rng.below(1000)))
-                .collect();
+            let mut samples: Vec<Sample> =
+                (0..=rng.below(40)).map(|_| (ScreenColor([0; 3].map(|_: u8| (rng.below(4) * step) as u8)), rng.below(1000))).collect();
             let mut picture: BTreeMap<ScreenColor, u64> = BTreeMap::new();
             for (color, weight) in samples.iter().filter(|(_, weight)| *weight > 0) {
                 *picture.entry(*color).or_default() += weight;

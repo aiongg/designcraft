@@ -145,7 +145,12 @@ impl ColorTheme {
 
     /// The themes the panel lists: this one without a variation, its five variations, and the six rules for its active colour.
     pub fn alternatives(&self) -> Vec<ThemeRow> {
-        let row = |kind, id: &'static str, name: String, colors: Vec<ScreenColor>| ThemeRow { kind, id, name, colors: colors.into_iter().map(|c| c.0).collect() };
+        let row = |kind, id: &'static str, name: String, colors: Vec<ScreenColor>| ThemeRow {
+            kind,
+            id,
+            name,
+            colors: colors.into_iter().map(|c| c.0).collect(),
+        };
         let mut rows = vec![row(ThemeRowKind::Current, "none", "Current".into(), self.base.clone())];
         rows.extend(ThemeVariation::ALL.map(|v| row(ThemeRowKind::Variation, v.id(), v.label().into(), self.varied(Some(v)))));
         if let Some(base) = self.active_color() {
@@ -413,7 +418,9 @@ fn state(s: &Session) -> Value {
             out["convert"] = json!(convert);
             out
         }
-        None => json!({"colors": [], "baseColors": [], "source": null, "rule": null, "base": null, "areas": [], "variation": null, "active": 0, "convert": convert}),
+        None => {
+            json!({"colors": [], "baseColors": [], "source": null, "rule": null, "base": null, "areas": [], "variation": null, "active": 0, "convert": convert})
+        }
     }
 }
 

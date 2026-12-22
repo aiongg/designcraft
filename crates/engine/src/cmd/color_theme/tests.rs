@@ -75,9 +75,8 @@ fn extracts_source_pixels_without_mutating_and_ignores_transparent_padding() {
     let png = designcraft_render::Rendered { width: 3, height: 1, pixels: vec![255, 0, 0, 255, 0, 0, 255, 255, 0, 255, 0, 0] }.to_png();
     let mut s = Session::new();
     s.execute("file.new", &json!({})).unwrap();
-    let placed = s
-        .execute("file.place", &json!({"base64": crate::cmd::base64_encode(&png), "name":"palette.png", "x":36, "y":36, "width":144}))
-        .unwrap();
+    let placed =
+        s.execute("file.place", &json!({"base64": crate::cmd::base64_encode(&png), "name":"palette.png", "x":36, "y":36, "width":144})).unwrap();
     let before = s.doc().unwrap().doc.clone();
     let result = s.execute("color.extractTheme", &json!({"id":placed["id"]})).unwrap();
     assert_eq!(result["colors"], json!(["#0000ff", "#ff0000"]));
@@ -138,7 +137,11 @@ fn flat_art_gives_exactly_its_colours_with_the_largest_first() {
 #[test]
 fn text_and_more_than_five_colours_are_sampled() {
     let mut s = session();
-    exec(&mut s, "frame.create", json!({"rect": [50, 50, 300, 120], "content": "text", "text": "Set in black on white paper, line after line of it"}));
+    exec(
+        &mut s,
+        "frame.create",
+        json!({"rect": [50, 50, 300, 120], "content": "text", "text": "Set in black on white paper, line after line of it"}),
+    );
     let r = exec(&mut s, "colorTheme.sample", json!({"rect": [50, 50, 300, 90]}));
     let colors: Vec<[u8; 4]> =
         r["colors"].as_array().unwrap().iter().map(|c| designcraft_color::Color::from_hex(c.as_str().unwrap()).unwrap().to_rgba8(1.0)).collect();

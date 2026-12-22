@@ -295,7 +295,12 @@ impl Session {
 
     /// What a click with the Color Theme tool at canvas point `p` would colour: `None` where it does nothing, while it picks
     /// a theme instead, and with another tool.
-    pub fn color_theme_target(&mut self, p: designcraft_geom::Point, mods: Mods, view: ViewInfo) -> Option<designcraft_tools::color_theme::ThemeTarget> {
+    pub fn color_theme_target(
+        &mut self,
+        p: designcraft_geom::Point,
+        mods: Mods,
+        view: ViewInfo,
+    ) -> Option<designcraft_tools::color_theme::ThemeTarget> {
         if self.tool_id() != "colorTheme" || mods.alt || self.color_theme_to_apply().is_none_or(|t| t.picking) {
             return None;
         }
