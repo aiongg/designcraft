@@ -1,7 +1,7 @@
 //! Separations Preview: the plates the print PDF puts on film, read back from that PDF.
 //!
 //! A spread is exported as Export PDF writes it (one PDF page for the spread, with the
-//! document bleed) into memory, and `craft_prepress::plates` separates that page: one 8-bit
+//! document bleed) into memory, and `craft_prepress::plates_with` separates that page: one 8-bit
 //! plane per ink, the four process inks and every spot ink the page paints, after the Ink
 //! Manager's aliases and spots to process. The preview shows those plates, so it shows what
 //! the PDF prints, not what the document model intends.
@@ -97,7 +97,7 @@ pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Prin
     let asked = dpi;
     let dpi = if dpi.is_finite() { dpi.clamp(MIN_DPI, MAX_DPI) } else { MIN_DPI };
     let (fallback, cms) = printing_condition();
-    let plates = craft_prepress::plates(&report.bytes, 0, dpi, &Options { overprint: true, fallback })
+    let plates = craft_prepress::plates_with(&report.bytes, 0, dpi, &Options { overprint: true, fallback }, designcraft_pdf::BLENDING)
         .map_err(|e| EngineError::Other(format!("separations: {e}")))?;
     let mut warnings = report.warnings;
     // Total-ink checks depend on resolution (a thin rich-black rule averages under the limit at a

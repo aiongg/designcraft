@@ -14,7 +14,7 @@ use craft_prepress::flatten::{
     ComplexReason, FlattenDocumentError, FlattenDocumentReport, FlattenOptions, FlattenPagesOptions, FlattenSettings, FlattenTotals, ImageSpace,
     Item, OverLimit, PageRegions, Paint, RasterRegion, SpotOverlaps, analyze_pages,
 };
-use craft_prepress::{Fallback, InkColor, InkId};
+use craft_prepress::{Blending, Fallback, InkColor, InkId};
 use designcraft_doc::FlattenerSettings;
 use designcraft_geom::kurbo::Shape as _;
 use designcraft_geom::{Affine, BezPath, Rect};
@@ -22,6 +22,10 @@ use designcraft_geom::{Affine, BezPath, Rect};
 use crate::{PdfError, PdfOptions};
 
 mod replace;
+
+/// What transparent objects blend with, on flattened pages and in Separations Preview alike, so that
+/// a flattened page prints as the preview of the live one shows it: each other, and not the paper.
+pub const BLENDING: Blending = Blending::PageGroup;
 
 /// What a flattened region is in the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +127,7 @@ fn page_settings(s: &FlattenerSettings, version: PdfVersion, spots_to_process: b
         // Up to PDF 1.4 a colour takes 8 inks, which a few overlapping spots can pass; the 32 of later
         // versions are the most that are separated at all, and passing them is an error.
         over_limit: if max_colorants(version) < max_colorants(PdfVersion::Pdf17) { OverLimit::ToProcess } else { OverLimit::Fail },
+        blending: BLENDING,
     }
 }
 
@@ -308,6 +313,7 @@ pub(crate) fn x1a_options(settings: &[Option<FlattenerSettings>], opts: &PdfOpti
         // The page's mesh and function shadings are sampled at it too.
         gradient_dpi: Some(opts.flatten_dpi),
         over_limit: OverLimit::ToProcess,
+        blending: BLENDING,
         ..FlattenSettings::default()
     };
     let of_pages = page_options(settings, PdfVersion::Pdf14, None, opts.spot_overlaps_to_process);

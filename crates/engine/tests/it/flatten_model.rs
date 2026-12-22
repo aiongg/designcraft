@@ -14,7 +14,9 @@ use std::sync::Arc;
 use craft_pdf::cos::{Dict, Document, Object as Cos};
 use craft_prepress::{Fallback, Options, plates};
 use designcraft_color::BlendMode;
+use designcraft_doc::FlattenerSettings;
 use designcraft_engine::cmd::base64_decode;
+use designcraft_engine::separations::{Print, Sheet, separate};
 use serde_json::{Value, json};
 
 use cases::{CELL, GRID, Object};
@@ -34,12 +36,26 @@ const PIXELS: u32 = 5;
 
 #[test]
 fn flattened_files_print_what_the_transparency_model_gives() {
-    compare(cases::generate);
+    let one: Option<u64> = std::env::var("FLATTEN_MODEL_SEED").ok().map(|v| v.parse().unwrap());
+    let mut failed = Vec::new();
+    for seed in one.map_or(SEEDS, |s| s..=s) {
+        let objects = cases::generate(seed);
+        let problems = check(seed, &objects).unwrap_or_else(|e| vec![e]);
+        if !problems.is_empty() {
+            failed.push(format!("seed {seed}, objects bottom to top:\n{}{}\n", cases::listing(&objects), problems.join("\n")));
+        }
+        if failed.len() == LISTED {
+            break;
+        }
+    }
+    assert!(failed.is_empty(), "the first {} failing case(s):\n\n{}", failed.len(), failed.join("\n"));
 }
 
-/// One case by hand, seed 0 in messages.
+/// One case by hand, seed 0 in messages. Its live page must show in Separations Preview as the
+/// flattened one does.
 fn prints_as_the_model(objects: &[Object]) {
-    let problems = check(0, objects).unwrap_or_else(|e| vec![e]);
+    let mut problems = check(0, objects).unwrap_or_else(|e| vec![e]);
+    problems.extend(live_problems(objects).unwrap_or_else(|e| vec![e]));
     assert!(problems.is_empty(), "objects bottom to top:\n{}{}", cases::listing(objects), problems.join("\n"));
 }
 
@@ -69,29 +85,6 @@ fn difference_and_exclusion_put_no_ink_on_spot_plates() {
 fn overprint_over_a_transparent_object_leaves_its_plates_alone() {
     let inside = vec![Object::rect([2, 2, 12, 12], "Sky").opacity(60), Object::rect([6, 6, 16, 16], "Soot").overprinting()];
     prints_as_the_model(&[Object::group(true, false, inside)]);
-}
-
-/// The same without the cases that need a corrected craft-prepress ([`cases::generate_settled`]),
-/// so that a fault of the export itself doesn't hide behind those.
-#[test]
-fn flattened_files_print_what_the_model_gives_where_the_flattener_follows_it() {
-    compare(cases::generate_settled);
-}
-
-fn compare(generate: fn(u64) -> Vec<Object>) {
-    let one: Option<u64> = std::env::var("FLATTEN_MODEL_SEED").ok().map(|v| v.parse().unwrap());
-    let mut failed = Vec::new();
-    for seed in one.map_or(SEEDS, |s| s..=s) {
-        let objects = generate(seed);
-        let problems = check(seed, &objects).unwrap_or_else(|e| vec![e]);
-        if !problems.is_empty() {
-            failed.push(format!("seed {seed}, objects bottom to top:\n{}{}\n", cases::listing(&objects), problems.join("\n")));
-        }
-        if failed.len() == LISTED {
-            break;
-        }
-    }
-    assert!(failed.is_empty(), "the first {} failing case(s):\n\n{}", failed.len(), failed.join("\n"));
 }
 
 /// Everything wrong with case `seed`; an error when it can't be exported or read.
@@ -153,6 +146,28 @@ fn ink_problems(objects: &[Object], pdf: &[u8]) -> Result<Vec<String>, String> {
     if more > 0 {
         problems.push(format!("and {more} more wrong values"));
     }
+    Ok(problems)
+}
+
+/// Where Separations Preview shows the page with live transparency otherwise than flattened.
+fn live_problems(objects: &[Object]) -> Result<Vec<String>, String> {
+    let (s, _) = cases::build(objects)?;
+    let doc = &s.doc().ok_or("no document")?.doc;
+    let sheet = |flatten| separate(doc, &s.cache, 0, DPI, &Print { flatten, ..Print::default() }).map_err(|e| format!("Separations Preview: {e}"));
+    let (live, flat) = (sheet(None)?, sheet(Some(FlattenerSettings::default()))?);
+    let mut problems = Vec::new();
+    for cell in page_cells() {
+        let [x, y] = cell.map(|c| c.unsigned_abs() * PIXELS + PIXELS / 2);
+        for name in INKS {
+            // An ink the page doesn't have prints nothing.
+            let tint = |s: &Sheet| s.plates.inks.lookup(name).and_then(|id| s.plates.tint(id, x, y)).map_or(0.0, |t| f64::from(t) / 255.0);
+            let (a, b) = (tint(&live), tint(&flat));
+            if (a - b).abs() > TOLERANCE {
+                problems.push(format!("at {:?} pt, {name}: live {:.1} %, flattened {:.1} %", middle(cell), a * 100.0, b * 100.0));
+            }
+        }
+    }
+    problems.truncate(POINTS);
     Ok(problems)
 }
 

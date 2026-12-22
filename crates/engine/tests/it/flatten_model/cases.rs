@@ -179,35 +179,6 @@ pub fn generate(seed: u64) -> Vec<Object> {
     objects
 }
 
-/// The objects of case `seed` without what craft-prepress is known to composite by other rules:
-/// - where the page shows through (on it, or in groups that don't isolate), a blend mode other
-///   than Normal and Multiply, which blends with white paper there;
-/// - Difference and Exclusion, which it applies to spot inks;
-/// - overprint in an isolated group, which it applies over a partly transparent backdrop as over
-///   an opaque one.
-pub fn generate_settled(seed: u64) -> Vec<Object> {
-    let mut objects = generate(seed);
-    settle(&mut objects, true);
-    objects
-}
-
-fn settle(objects: &mut [Object], page_shows: bool) {
-    for o in objects {
-        match o.blend {
-            BlendMode::Normal | BlendMode::Multiply => {}
-            _ if page_shows => o.blend = BlendMode::Multiply,
-            BlendMode::Difference | BlendMode::Exclusion => o.blend = BlendMode::Screen,
-            _ => {}
-        }
-        // The writer isolates an object with opacity or a blend mode.
-        let written_isolated = o.opacity < 100 || o.blend != BlendMode::Normal;
-        match &mut o.kind {
-            Kind::Rect { overprint, .. } => *overprint &= page_shows,
-            Kind::Group { isolate, children, .. } => settle(children, page_shows && !*isolate && !written_isolated),
-        }
-    }
-}
-
 fn object(rng: &mut Rng, depth: u32, placed: &mut Vec<[i32; 4]>) -> Object {
     let kind = if depth < 2 && rng.percent(35) {
         let children = (0..rng.range(2, 3)).map(|_| object(rng, depth + 1, placed)).collect();
