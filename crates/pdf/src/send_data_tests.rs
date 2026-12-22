@@ -105,6 +105,11 @@ fn complete_fonts_hold_more_than_the_text_and_restricted_ones_keep_their_subset(
     // Archiving forbids drawing .notdef and some character codes: every added glyph must pass.
     let archive = PdfOptions { standard: Standard::PdfA2b, ..complete.clone() };
     assert!(export_pdf_with_report(&d, &Cache::new(), &archive).is_ok());
+    // PDF/X-1a is written anew with the glyphs its pages draw: the export says that the fonts aren't whole.
+    let flattened = export(&d, &PdfOptions { standard: Standard::PdfX1a, ..complete.clone() });
+    assert_eq!(flattened.subset_fallbacks.len(), 1, "{:?}", flattened.warnings);
+    assert!(flattened.warnings.iter().any(|w| w.contains("PDF/X-1a") && w.contains(designcraft_fonts::DEFAULT_FAMILY)), "{:?}", flattened.warnings);
+    assert!(embedded_glyphs(&flattened.bytes).iter().all(|&glyphs| glyphs < all));
 
     const FAMILY: &str = "DC Test PDF Restricted";
     let font = designcraft_fonts::testing::font_with(FAMILY, &['a', 'b']).unwrap();
