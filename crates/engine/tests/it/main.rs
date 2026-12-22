@@ -46,6 +46,8 @@ mod paste_levels;
 mod pdf_backend;
 #[cfg(not(target_arch = "wasm32"))]
 mod pdf_flatten_print_regressions;
+#[cfg(not(target_arch = "wasm32"))]
+mod placed_spots;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;
@@ -64,6 +66,8 @@ mod structure;
 mod style_delete;
 mod style_groups;
 mod style_load_save;
+#[cfg(not(target_arch = "wasm32"))]
+mod swatch_files;
 mod swatch_list;
 mod swatch_tints;
 mod table_layout;

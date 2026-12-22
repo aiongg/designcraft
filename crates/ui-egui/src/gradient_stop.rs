@@ -1,14 +1,21 @@
 //! The marker selected on the Gradient panel's ramp, what the panel edits, and the armed stop: a stop picked on the ramp
 //! that the next plain click in the Swatches panel colours, instead of the object.
+//!
+//! An edit belongs to the gradient and the stop it began on. The panel follows its gradient from pass to pass
+//! ([`track`]) and stores its own edits through [`Target::store`]; any other change of the gradient, and another target,
+//! ends what was in progress and disarms the stop.
+
+use std::collections::{HashMap, HashSet};
 
 use designcraft_color::swatch::{StopRefusal, resolve_gradient, stop_color};
-use designcraft_color::{Gradient, GradientKind, GradientStop};
+use designcraft_color::{Gradient, GradientKind, GradientStop, SwatchValue};
 use designcraft_doc::{AnchoredSel, Fill, Item, ItemId, TableSel};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
 use crate::i18n::tr;
-use crate::widgets::stop_color::StopColorState;
+use crate::widgets::gradient_edit::{NEEDS_TWO_STOPS, StopEdits, Tracked, fresh};
+use crate::widgets::stop_color::{StopColorState, StopPaint};
 
 /// What's selected on a ramp: a stop, or the midpoint after a stop.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -52,18 +59,26 @@ impl RampSel {
     }
 }
 
-/// The marker selected on the Gradient panel's ramp, how its stop's colour is entered there, and the target the stop is
-/// armed for.
+/// The marker selected on the Gradient panel's ramp, how its stop's colour is entered there, and whether the stop is armed.
 #[derive(Clone, Debug, Default)]
 pub struct StopSelection {
+    /// By its place in the gradient the panel shows.
     pub marker: RampSel,
     pub(crate) color: StopColorState,
     /// The same for the swatch dialogs' stop.
     pub(crate) dialog_color: StopColorState,
-    armed: Option<TargetKey>,
+    /// The gradient of the swatch dialogs' draft.
+    pub(crate) dialog: Tracked,
+    /// The gradient the panel shows, as [`track`] last found it or the panel's own edit left it.
+    tracked: Tracked,
+    /// What `tracked` is the paint of, and whether that has a gradient yet; `None` while there is nothing to edit.
+    of: Option<(TargetKey, bool)>,
+    /// Another number for each target.
+    target_id: u64,
+    armed: bool,
 }
 
-/// What a gradient edit goes to. An armed stop is disarmed once this changes.
+/// What a gradient edit goes to.
 #[derive(Clone, Debug, PartialEq)]
 struct TargetKey {
     document: (u64, u64),
@@ -128,9 +143,18 @@ impl Target {
         let content = st.selection.content;
         // `swatches`: the paint's swatch on each object or cell edited.
         let target = |paint: Fill, swatches: &[&str], items: Vec<ItemId>, anchored: Option<AnchoredSel>, cells: Option<TableSel>| {
-            let of = |name: &str| resolve_gradient(&st.doc.swatches, name);
-            let first = of(&paint.swatch);
-            let others: Vec<Option<&Gradient>> = swatches.iter().filter(|name| **name != paint.swatch).map(|name| of(name)).collect();
+            let first = resolve_gradient(&st.doc.swatches, &paint.swatch);
+            let others: HashSet<&str> = swatches.iter().copied().filter(|name| *name != paint.swatch).collect();
+            let mut found: HashMap<&str, Option<&Gradient>> = HashMap::new();
+            if !others.is_empty() {
+                for w in st.doc.swatches.iter().filter(|w| others.contains(w.name.as_str())) {
+                    found.entry(w.name.as_str()).or_insert(match &w.value {
+                        SwatchValue::Gradient { gradient } => Some(gradient),
+                        _ => None,
+                    });
+                }
+            }
+            let others: Vec<Option<&Gradient>> = others.iter().map(|name| found.get(name).copied().flatten()).collect();
             let one_gradient = others.iter().all(|g| *g == first);
             let one_kind = others.iter().all(|g| g.map(|g| g.kind) == first.map(|g| g.kind));
             let mut gradient = first.cloned();
@@ -166,20 +190,6 @@ impl Target {
         Ok(target(paint, &swatches, st.selection.items.clone(), anchored, None))
     }
 
-    /// Changes with whatever an edit of the whole gradient would land on: the document, the selection or the box in front.
-    /// The salt of the controls that don't depend on the marker, and of the ramp, where a drag may move a stop past
-    /// another; see [`Target::id`].
-    pub fn paint_id(&self) -> egui::Id {
-        egui::Id::unique(("gradient-target", format!("{:?}", self.key)))
-    }
-
-    /// Changes with whatever an edit of `marker` would land on: the document, the selection, the box in front or the
-    /// marker. Give it to a field as its salt and to a colour entry as its `target`, so that a drag or a typed value in
-    /// progress ends without applying when it does. An edit doesn't change it, so the field keeps the focus.
-    pub fn id(&self, marker: RampSel) -> egui::Id {
-        self.paint_id().with(format!("{marker:?}"))
-    }
-
     pub fn is_stroke(&self) -> bool {
         self.key.stroke
     }
@@ -193,9 +203,68 @@ impl Target {
         app.run("object.gradient", params)
     }
 
-    /// [`Target::edit`] with new stops.
-    pub fn set_stops(&self, app: &mut DesignApp, stops: &[GradientStop]) -> Result<Value, String> {
-        self.edit(app, json!({ "stops": stops_json(stops) }))
+    /// [`Target::edit`] for an edit of the panel's own, after which its gradient is `after`: its stops go on as they were, and
+    /// an armed one stays armed.
+    pub(crate) fn store(&self, app: &mut DesignApp, params: Value, after: &Tracked) -> Result<Value, String> {
+        let done = self.edit(app, params)?;
+        let now = Target::of(app).ok().filter(|now| now.key == self.key).and_then(|now| now.gradient);
+        if let Some(tracked) = now.and_then(|now| after.stored_as(now)) {
+            let selection = &mut app.ui.gradient_stop;
+            (selection.tracked, selection.of) = (tracked, Some((self.key.clone(), true)));
+        }
+        Ok(done)
+    }
+
+    /// [`Target::store`] with the stops of `after`.
+    pub(crate) fn store_stops(&self, app: &mut DesignApp, after: &Tracked) -> Result<Value, String> {
+        self.store(app, json!({ "stops": stops_json(&after.gradient().stops) }), after)
+    }
+}
+
+/// The gradient the panel shows for `target`: its own, else the default one, which the first edit gives it. Where it is
+/// not the one the panel last showed or stored, all its stops are new: what was in progress on the old ones ends without
+/// applying, and none is armed.
+pub(crate) fn track(app: &mut DesignApp, target: Option<&Target>) -> Tracked {
+    let gradient = target.and_then(|t| t.gradient.clone());
+    let of = target.map(|t| (t.key.clone(), gradient.is_some()));
+    let shown = gradient.unwrap_or_else(|| app.session.active().map(|st| st.doc.default_gradient()).unwrap_or_default());
+    let selection = &mut app.ui.gradient_stop;
+    let key = |of: &Option<(TargetKey, bool)>| of.as_ref().map(|(key, _)| key.clone());
+    if selection.target_id == 0 || key(&selection.of) != key(&of) {
+        selection.target_id = fresh();
+    }
+    if selection.of != of {
+        (selection.of, selection.tracked, selection.armed) = (of, Tracked::new(shown), false);
+    } else if selection.tracked.follow(&shown) {
+        selection.armed = false;
+    }
+    selection.tracked.clone()
+}
+
+/// Changes with whatever an edit of the whole gradient would land on: the document, the selection or the box in front. The
+/// salt of the ramp and the buttons, which the gradient's own changes leave the focus.
+pub(crate) fn target_id(app: &DesignApp) -> egui::Id {
+    egui::Id::unique(("gradient-target", app.ui.gradient_stop.target_id))
+}
+
+/// Ends a pass of the panel over `tracked`, whose controls were shown for `marker`: stores what they ask for in one edit,
+/// then selects.
+pub(crate) fn end_pass(app: &mut DesignApp, target: &Target, tracked: &Tracked, marker: RampSel, edits: StopEdits) {
+    let ended = tracked.end_pass(marker, edits);
+    if ended.refused {
+        let refusal = tr(&app.ui.language, NEEDS_TWO_STOPS).to_owned();
+        app.status_announced(refusal);
+    }
+    if !ended.edited && ended.select.is_none() {
+        return;
+    }
+    if !ended.edited || target.store_stops(app, &ended.tracked).is_ok() {
+        app.ui.gradient_stop.marker = ended.marker;
+        if let Some(arm) = ended.arm {
+            set_armed(app, arm);
+        }
+    } else if let Some(clicked) = ended.select.and_then(|mark| tracked.place(mark)) {
+        select(app, clicked);
     }
 }
 
@@ -236,11 +305,16 @@ pub(crate) fn gradient_json(g: &Gradient) -> Value {
 
 /// Selects `marker` on the ramp; a stop of a gradient is armed, a midpoint disarms.
 pub fn select(app: &mut DesignApp, marker: RampSel) {
+    let target = Target::of(app).ok();
+    track(app, target.as_ref());
     app.ui.gradient_stop.marker = marker;
-    app.ui.gradient_stop.armed = match marker {
-        RampSel::Stop(_) => Target::of(app).ok().filter(|t| t.gradient.is_some()).map(|t| t.key),
-        RampSel::Mid(_) => None,
-    };
+    set_armed(app, matches!(marker, RampSel::Stop(_)));
+}
+
+/// Arms the selected stop, if it is one of a gradient, or disarms it.
+fn set_armed(app: &mut DesignApp, armed: bool) {
+    let selection = &mut app.ui.gradient_stop;
+    selection.armed = armed && matches!(selection.of, Some((_, true)));
 }
 
 /// Keeps the selection on its marker, which an edit has moved to `marker`; whether its stop is armed stays.
@@ -268,25 +342,26 @@ pub fn select_command(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
 
 /// A plain click in the Swatches panel colours the object again.
 pub fn disarm(app: &mut DesignApp) {
-    app.ui.gradient_stop.armed = None;
+    app.ui.gradient_stop.armed = false;
 }
 
-/// The armed stop's index and what it is a stop of. None while colour edits go to text.
+/// The armed stop's index and what it is a stop of. None while colour edits go to text, and once the gradient is not the
+/// one the stop was armed on.
 pub fn armed(app: &DesignApp) -> Option<(usize, Target)> {
-    let key = app.ui.gradient_stop.armed.as_ref()?;
-    if crate::panels::colors_affect_text(app) {
+    let selection = &app.ui.gradient_stop;
+    if !selection.armed || crate::panels::colors_affect_text(app) {
         return None;
     }
-    let target = Target::of(app).ok().filter(|t| t.key == *key)?;
-    let stops = target.gradient.as_ref()?.stops.len();
-    let RampSel::Stop(i) = app.ui.gradient_stop.marker.on(stops) else { return None };
+    let target = Target::of(app).ok().filter(|t| selection.of.as_ref().is_some_and(|(key, _)| *key == t.key))?;
+    let gradient = target.gradient.as_ref().filter(|g| *g == selection.tracked.gradient())?;
+    let RampSel::Stop(i) = selection.marker.on(gradient.stops.len()) else { return None };
     Some((i, target))
 }
 
-/// Once a frame: disarms the stop when the selection, the box in front or the paint is no longer the one it was armed
-/// for, so that going back to it doesn't arm the stop again.
+/// Once a frame: disarms the stop when the selection, the box in front or the gradient is no longer the one it was armed
+/// on, so that going back to it doesn't arm the stop again.
 pub fn sync(app: &mut DesignApp) {
-    if app.ui.gradient_stop.armed.is_some() && armed(app).is_none() {
+    if app.ui.gradient_stop.armed && armed(app).is_none() {
         disarm(app);
     }
 }
@@ -315,10 +390,15 @@ fn take(app: &mut DesignApp, name: &str) -> Result<Value, String> {
         return Err(say(SELECT_GRADIENT));
     }
     let target = Target::of(app).map_err(|why| say(why.text()))?;
-    let Some(gradient) = &target.gradient else { return Err(say(SELECT_GRADIENT)) };
-    let mut stops = gradient.stops.clone();
-    let i = app.ui.gradient_stop.marker.on(stops.len()).stop();
-    let Some(stop) = stops.get_mut(i) else { return Err(say(SELECT_GRADIENT)) };
-    (stop.swatch, stop.color) = (Some(name.to_owned()), color);
-    target.set_stops(app, &stops)
+    if target.gradient.is_none() {
+        return Err(say(SELECT_GRADIENT));
+    }
+    color_stop(app, &target, StopPaint { color, swatch: Some(name.to_owned()) })
+}
+
+/// Gives the selected stop of `target`, or the one before the selected midpoint, `paint`.
+pub(crate) fn color_stop(app: &mut DesignApp, target: &Target, paint: StopPaint) -> Result<Value, String> {
+    let tracked = track(app, Some(target));
+    let i = app.ui.gradient_stop.marker.on(tracked.len()).stop();
+    target.store_stops(app, &tracked.painted(i, paint))
 }

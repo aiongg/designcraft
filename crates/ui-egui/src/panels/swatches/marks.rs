@@ -4,11 +4,11 @@
 use craft_ui_widgets::contract::Props as _;
 use craft_ui_widgets::display::Icon;
 use craft_ui_widgets::list::ListRow;
-use craft_ui_widgets::primitives::{Glyph, IconSpec};
+use craft_ui_widgets::primitives::{ContentPainterCx, Glyph, IconSpec};
 use craft_ui_widgets::style::UiTokens;
 use designcraft_color::swatch::FindSwatch;
 use designcraft_color::{ColorType, GradientShape, Swatch, SwatchKind, SwatchMode};
-use egui::{Color32, Rect, pos2, vec2};
+use egui::{Color32, Rect, Vec2, pos2, vec2};
 
 use super::view::SwatchFilter;
 use crate::i18n::tr;
@@ -18,7 +18,7 @@ use crate::theme::Tokens;
 /// What a Swatches panel row marks on its right, as InDesign's columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RowMarks {
-    /// [None], [Registration] and [Black] can't be edited ([Paper] can).
+    /// [None], [Registration] and [Black] can't be edited ([Paper] can), nor can a colour a placed graphic defines.
     pub(super) not_editable: bool,
     pub(super) kind: Option<ColorType>,
     pub(super) mode: Option<RowMode>,
@@ -61,8 +61,9 @@ fn type_label(color_type: ColorType) -> &'static str {
 
 const NOT_EDITABLE_LABEL: &str = "Cannot be edited";
 
-/// The marks of `sw`; a tint has the type and mode of its base in `swatches`.
-pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
+/// The marks of `sw`, which a placed graphic defines when `placed`; a tint has the type and mode of its base in
+/// `swatches`.
+pub(super) fn row_marks(sw: &Swatch, placed: bool, find: FindSwatch<'_, '_>) -> RowMarks {
     let kind = sw.kind();
     let mode = match kind {
         SwatchKind::None => Some(RowMode::None),
@@ -79,7 +80,7 @@ pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
         },
     };
     // Paper's colour can be edited, whatever the swatch is called (as the options dialog allows).
-    RowMarks { not_editable: sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode }
+    RowMarks { not_editable: placed || sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode }
 }
 
 /// A row's accessible name: the swatch's name, then what its marks show (colour type, colour
@@ -421,6 +422,27 @@ pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> L
         Some((glyph, name)) => row.trailing_field(Icon::new(IconSpec::glyph(glyph)).tooltip(tr(lang, name).to_owned()), |_| {}),
         None => row.trailing_space(Icon::new(IconSpec::glyph(&BLANK))),
     })
+}
+
+/// The row of `sw` in a list outside the panel: its chip, its name and its marks. `find` looks up what it is made from;
+/// `inks`: a gradient with a Lab stop blends as a print document's does.
+pub(crate) fn swatch_row<'r>(lang: &str, sw: &Swatch, find: FindSwatch<'_, '_>, inks: bool) -> ListRow<'r> {
+    let (color, gradient) = crate::widgets::swatch_colors_with(find, &sw.name, 1.0, inks);
+    // Editing happens in the panel, so a graphic's claim on the swatch isn't shown here.
+    let marks = row_marks(sw, false, find);
+    let row = ListRow::new(sw.name.clone()).accessible_name(row_label(lang, &sw.name, marks));
+    let row = row.lead_painter(move |cx: &ContentPainterCx<'_>, slot: Rect| {
+        let most = f32::from(Tokens::get(cx.painter.ctx()).swatch_chip_small);
+        let well = Rect::from_center_size(slot.center(), Vec2::splat(slot.width().min(slot.height()).min(most)));
+        crate::widgets::paint_chip(&cx.painter, well, color, gradient);
+    });
+    with_marks(row, lang, marks)
+}
+
+/// The folder row of the colour group `name` with `members` swatches, in a list outside the panel.
+pub(crate) fn group_row<'r>(lang: &str, name: &str, members: usize, open: bool) -> ListRow<'r> {
+    let label = super::groups::row_label(lang, name, members);
+    ListRow::new(name.to_owned()).group(open).icon(IconSpec::glyph(&FOLDER)).accessible_name(label)
 }
 
 /// The colour-mode mark of `mode`, for a list of modes; HSB is entered as RGB and has none of its own.

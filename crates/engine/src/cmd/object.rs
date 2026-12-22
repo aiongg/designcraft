@@ -6043,10 +6043,11 @@ mod gradient_tests {
         let id = ItemId(r["id"].as_u64().unwrap());
         let swatches = |s: &Session| s.doc().unwrap().doc.swatches.len();
         let n = swatches(&s);
-        // The default White→Black gradient, dragged from the left edge to the middle.
+        // The default White→Black gradient, in a print document's inks, dragged from the left edge to the middle.
+        let black = json!({"model": "cmyk", "c": 0.0, "m": 0.0, "y": 0.0, "k": 1.0});
         let r = s.execute("object.gradient", &json!({"from": [100, 150], "to": [200, 150]})).unwrap();
         assert_eq!(r["kind"], "linear");
-        assert_eq!(r["stops"][1]["color"], "#000000");
+        assert_eq!(r["stops"][1]["value"], black);
         assert_eq!(swatches(&s), n + 1, "an unnamed gradient");
         let fill = |s: &Session| s.doc().unwrap().doc.item(id).unwrap().fill.clone();
         assert_eq!(fill(&s).gradient_vector, Some([100.0, 150.0, 200.0, 150.0]));
@@ -6055,7 +6056,7 @@ mod gradient_tests {
         assert_eq!(swatches(&s), n + 1);
         let r = s.execute("object.gradient", &json!({"kind": "radial", "reverse": true})).unwrap();
         assert_eq!(r["kind"], "radial");
-        assert_eq!(r["stops"][0]["color"], "#000000");
+        assert_eq!(r["stops"][0]["value"], black);
         let r = s
             .execute(
                 "object.gradient",

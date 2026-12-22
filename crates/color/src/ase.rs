@@ -1,337 +1,363 @@
-//! Swatch exchange files (`.ase`): read and write colour swatches so they can move between
-//! documents and applications. Big-endian: a signature, version 1.0, a block count, then blocks —
-//! group start/end and colour entries (UTF-16 name, colour model, f32 values, colour type).
+//! Swatch exchange files (`.ase`): the colour swatches and colour groups of one, read and written, so
+//! they can move between documents and applications. Big-endian: a signature, version 1.0, a block
+//! count, then blocks: group starts, group ends and colours (a UTF-16 name, a colour model, f32
+//! values, a colour type). Writing is `craft_cms`'s. Its reader isn't used: it numbers a colour named
+//! like its group and reads NaN as 0 without saying so.
+
+use craft_cms::palette::{Palette, PaletteColor, PaletteFormat, PaletteGroup, PaletteSwatch, write_palette};
 
 use crate::Color;
-use crate::swatch::{ColorType, Swatch, SwatchValue};
+use crate::swatch::{ColorType, Swatch, SwatchValue, value_name};
 
-#[derive(Debug, thiserror::Error, PartialEq)]
+/// What a swatch exchange file holds. Names are as the file has them, without control characters and
+/// spaces around them: they can repeat, and a group's can be empty.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AseFile {
+    /// The colours in no group.
+    pub loose: Vec<Swatch>,
+    pub groups: Vec<AseGroup>,
+    /// Colours left out.
+    pub skipped: Vec<AseSkipped>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AseGroup {
+    pub name: String,
+    pub swatches: Vec<Swatch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AseSkipped {
+    pub name: String,
+    pub reason: AseSkip,
+}
+
+/// Why a colour of a file was left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AseSkip {
+    /// Its colour model isn't CMYK, RGB, Lab or grey.
+    Model,
+    /// A component is NaN or infinite.
+    Value,
+}
+
+#[derive(Clone, Copy, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum AseError {
     #[error("not a swatch exchange file")]
     Signature,
-    #[error("the file ends early")]
+    #[error("the swatch exchange file is cut short")]
     Truncated,
-    #[error("the file holds more than {MAX_COLORS} colors")]
-    TooManyColors,
+    #[error("swatch exchange version {0} isn't supported (only 1)")]
+    Version(u16),
+    #[error("the swatch exchange file holds more than {MAX_ENTRIES} colors and groups")]
+    TooManyEntries,
 }
 
-/// The most colors [`read`] accepts in one file.
-pub const MAX_COLORS: usize = 100_000;
-const COLOR: u16 = 0x0001;
-#[cfg(test)]
+pub const SIGNATURE: &[u8] = b"ASEF";
+/// The most colours and groups together that a file is read with; writing has the same limit.
+pub const MAX_ENTRIES: usize = 100_000;
+/// The longest name read and written, in UTF-16 units. A longer one is cut.
+pub const MAX_NAME: usize = 1024;
+
 const GROUP_START: u16 = 0xC001;
-#[cfg(test)]
 const GROUP_END: u16 = 0xC002;
+const COLOR: u16 = 0x0001;
 
-struct R<'a> {
-    b: &'a [u8],
-    i: usize,
-}
+struct Bytes<'a>(&'a [u8]);
 
-impl R<'_> {
-    fn take(&mut self, n: usize) -> Result<&[u8], AseError> {
-        let end = self.i.checked_add(n).ok_or(AseError::Truncated)?;
-        let s = self.b.get(self.i..end).ok_or(AseError::Truncated)?;
-        self.i = end;
-        Ok(s)
+impl<'a> Bytes<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], AseError> {
+        let (head, rest) = self.0.split_at_checked(n).ok_or(AseError::Truncated)?;
+        self.0 = rest;
+        Ok(head)
+    }
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], AseError> {
+        let (head, rest) = self.0.split_first_chunk::<N>().ok_or(AseError::Truncated)?;
+        self.0 = rest;
+        Ok(*head)
     }
     fn u16(&mut self) -> Result<u16, AseError> {
-        let s = self.take(2)?;
-        Ok(u16::from_be_bytes([s[0], s[1]]))
+        self.array().map(u16::from_be_bytes)
     }
     fn u32(&mut self) -> Result<u32, AseError> {
-        let s = self.take(4)?;
-        Ok(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+        self.array().map(u32::from_be_bytes)
     }
-    fn f32(&mut self) -> Result<f32, AseError> {
-        Ok(f32::from_bits(self.u32()?))
+    fn floats<const N: usize>(&mut self) -> Result<[f32; N], AseError> {
+        let mut out = [0.0; N];
+        for v in &mut out {
+            *v = f32::from_be_bytes(self.array()?);
+        }
+        Ok(out)
     }
     fn name(&mut self) -> Result<String, AseError> {
-        let n = self.u16()? as usize;
-        let mut units = Vec::with_capacity(n);
-        for _ in 0..n {
-            units.push(self.u16()?);
-        }
-        while units.last() == Some(&0) {
-            units.pop();
-        }
-        Ok(String::from_utf16_lossy(&units))
+        let count = usize::from(self.u16()?);
+        let (units, _) = self.take(count * 2)?.as_chunks::<2>();
+        let units: Vec<u16> = units.iter().take(MAX_NAME).map(|u| u16::from_be_bytes(*u)).take_while(|u| *u != 0).collect();
+        let name: String = String::from_utf16_lossy(&units).chars().filter(|c| !c.is_control()).collect();
+        Ok(name.trim().to_string())
     }
 }
 
-/// The colour swatches in an `.ase` file (groups are flattened).
-/// A file with more than [`MAX_COLORS`] colors is an error.
-pub fn read(bytes: &[u8]) -> Result<Vec<Swatch>, AseError> {
-    let mut r = R { b: bytes, i: 0 };
-    if r.take(4)? != b"ASEF" {
-        return Err(AseError::Signature);
+/// The colours and groups in the bytes of an `.ase` file. Groups are one level deep: a group that
+/// starts inside another is a group of its own, and what follows its end is in no group.
+pub fn read(bytes: &[u8]) -> Result<AseFile, AseError> {
+    let mut data = Bytes(bytes.strip_prefix(SIGNATURE).ok_or(AseError::Signature)?);
+    let (major, _minor) = (data.u16()?, data.u16()?);
+    if major != 1 {
+        return Err(AseError::Version(major));
     }
-    r.take(4)?; // version
-    let blocks = r.u32()?;
-    let (mut out, mut colors) = (Vec::new(), 0usize);
-    'blocks: for _ in 0..blocks {
-        let kind = r.u16()?;
-        let len = r.u32()? as usize;
-        let body = r.take(len)?;
-        // Group start/end blocks are skipped: groups are flattened.
-        if kind != COLOR {
-            continue;
-        }
-        colors += 1;
-        if colors > MAX_COLORS {
-            return Err(AseError::TooManyColors);
-        }
-        let mut b = R { b: body, i: 0 };
-        let name = b.name()?;
-        let model = b.take(4)?.to_vec();
-        let n = match &model[..] {
-            b"CMYK" => 4,
-            b"RGB " | b"LAB " => 3,
-            b"Gray" => 1,
-            _ => continue,
-        };
-        // A NaN or infinite component cannot be stored in a document: leave that swatch out.
-        let mut peek = R { b: body, i: b.i };
-        for _ in 0..n {
-            if !peek.f32()?.is_finite() {
-                continue 'blocks;
+    let blocks = data.u32()?;
+    let mut file = AseFile::default();
+    let (mut entries, mut in_group) = (0usize, false);
+    for _ in 0..blocks {
+        let kind = data.u16()?;
+        let length = usize::try_from(data.u32()?).map_err(|_| AseError::Truncated)?;
+        let mut body = Bytes(data.take(length)?);
+        if matches!(kind, GROUP_START | COLOR) {
+            entries += 1;
+            if entries > MAX_ENTRIES {
+                return Err(AseError::TooManyEntries);
             }
         }
-        let color = match &model[..] {
-            b"CMYK" => {
-                Color::Cmyk { c: b.f32()?.clamp(0.0, 1.0), m: b.f32()?.clamp(0.0, 1.0), y: b.f32()?.clamp(0.0, 1.0), k: b.f32()?.clamp(0.0, 1.0) }
+        match kind {
+            GROUP_START => {
+                let name = if body.0.is_empty() { String::new() } else { body.name()? };
+                file.groups.push(AseGroup { name, swatches: Vec::new() });
+                in_group = true;
             }
-            b"RGB " => Color::Rgb { r: b.f32()?.clamp(0.0, 1.0), g: b.f32()?.clamp(0.0, 1.0), b: b.f32()?.clamp(0.0, 1.0) },
-            b"Gray" => Color::Gray { k: (1.0 - b.f32()?).clamp(0.0, 1.0) },
-            b"LAB " => {
-                // The file's L is 0..=1; rounding gives back the L that was divided by 100.
-                let l = ((f64::from(b.f32()?) * 1e6).round() / 1e4) as f32;
-                Color::Lab { l: l.clamp(0.0, 100.0), a: b.f32()?.clamp(-128.0, 127.0), b: b.f32()?.clamp(-128.0, 127.0) }
-            }
-            _ => continue,
-        };
-        let color_type = if b.u16().unwrap_or(2) == 1 { ColorType::Spot } else { ColorType::Process };
-        out.push(Swatch { name, value: SwatchValue::Color { color, color_type }, locked: false, named: true, hidden: false, imported: false });
+            GROUP_END => in_group = false,
+            COLOR => match read_color(&mut body)? {
+                Ok(w) => match file.groups.last_mut().filter(|_| in_group) {
+                    Some(group) => group.swatches.push(w),
+                    None => file.loose.push(w),
+                },
+                Err(skipped) => file.skipped.push(skipped),
+            },
+            _ => {}
+        }
     }
-    Ok(out)
+    Ok(file)
 }
 
-/// An `.ase` file of the colour swatches (special swatches, tints and gradients are left out).
-pub fn write(swatches: &[Swatch]) -> Vec<u8> {
-    let mut blocks: Vec<Vec<u8>> = Vec::new();
-    for s in swatches {
-        let SwatchValue::Color { color, color_type } = &s.value else { continue };
-        if s.locked || s.hidden {
-            continue;
-        }
-        let mut b = Vec::new();
-        // The length field is a u16 that counts the terminating NUL: truncate longer names.
-        let mut units: Vec<u16> = s.name.encode_utf16().take(usize::from(u16::MAX) - 1).collect();
-        // Do not leave half of a surrogate pair at the cut.
-        if units.last().is_some_and(|u| (0xD800..0xDC00).contains(u)) {
-            units.pop();
-        }
-        units.push(0);
-        b.extend(u16::try_from(units.len()).unwrap_or(u16::MAX).to_be_bytes());
-        for u in units {
-            b.extend(u.to_be_bytes());
-        }
-        let (model, vals): (&[u8; 4], Vec<f32>) = match *color {
-            Color::Cmyk { c, m, y, k } => (b"CMYK", vec![c, m, y, k]),
-            Color::Rgb { r, g, b } => (b"RGB ", vec![r, g, b]),
-            Color::Gray { k } => (b"Gray", vec![1.0 - k]),
-            Color::Lab { l, a, b } => (b"LAB ", vec![l / 100.0, a, b]),
-        };
-        b.extend(model);
-        for v in vals {
-            b.extend(v.to_bits().to_be_bytes());
-        }
-        b.extend((if *color_type == ColorType::Spot { 1u16 } else { 2 }).to_be_bytes());
-        blocks.push(b);
+/// The swatch of a colour block, or that it is left out.
+fn read_color(body: &mut Bytes) -> Result<Result<Swatch, AseSkipped>, AseError> {
+    let name = body.name()?;
+    let color = match &body.array::<4>()? {
+        b"CMYK" => finite(body.floats::<4>()?).map(|v| v.map(unit)).map(|[c, m, y, k]| Color::Cmyk { c, m, y, k }),
+        b"RGB " => finite(body.floats::<3>()?).map(|v| v.map(unit)).map(|[r, g, b]| Color::Rgb { r, g, b }),
+        b"LAB " => finite(body.floats::<3>()?).map(|[l, a, b]| Color::Lab { l: lightness(l), a: a.clamp(-128.0, 127.0), b: b.clamp(-128.0, 127.0) }),
+        b"Gray" => finite(body.floats::<1>()?).map(|[v]| Color::Gray { k: ink(v) }),
+        _ => return Ok(Err(AseSkipped { name, reason: AseSkip::Model })),
+    };
+    let Some(color) = color else { return Ok(Err(AseSkipped { name, reason: AseSkip::Value })) };
+    // Some writers leave the colour type out.
+    let color_type = if body.0.len() >= 2 && body.u16()? == 1 { ColorType::Spot } else { ColorType::Process };
+    let named = !name.is_empty();
+    let name = if named { name } else { value_name(color) };
+    Ok(Ok(Swatch { name, value: SwatchValue::Color { color, color_type }, locked: false, named, hidden: false, imported: false }))
+}
+
+fn finite<const N: usize>(v: [f32; N]) -> Option<[f32; N]> {
+    v.iter().all(|x| x.is_finite()).then_some(v)
+}
+
+fn unit(v: f32) -> f32 {
+    v.clamp(0.0, 1.0)
+}
+
+/// L* of a stored lightness: a fraction, rounded so that an L divided by 100 comes back, or from a few
+/// writers L* itself, which only shows above 1.
+fn lightness(v: f32) -> f32 {
+    if v > 1.0 { v.min(100.0) } else { ((f64::from(v.max(0.0)) * 1e6).round() / 1e4) as f32 }
+}
+
+/// The black ink of a stored grey, which is how light it is.
+fn ink(v: f32) -> f32 {
+    1.0 - unit(v)
+}
+
+/// `color` as [`read`] gives it back once [`write`] has stored it: grey and L* are stored as other
+/// numbers, so their last digits can differ.
+pub fn as_stored(color: Color) -> Color {
+    match color {
+        Color::Gray { k } => Color::Gray { k: ink(1.0 - unit(k)) },
+        Color::Lab { l, a, b } => Color::Lab { l: lightness(unit(l / 100.0)), a, b },
+        other => other,
     }
-    let mut out = Vec::new();
-    out.extend(b"ASEF");
-    out.extend(1u16.to_be_bytes());
-    out.extend(0u16.to_be_bytes());
-    out.extend((blocks.len() as u32).to_be_bytes());
-    for b in blocks {
-        out.extend(COLOR.to_be_bytes());
-        out.extend((b.len() as u32).to_be_bytes());
-        out.extend(b);
-    }
-    out
+}
+
+/// The bytes of an `.ase` file of the colour swatches in `file`: the ones in no group, then each group
+/// with its own. Swatches that aren't colours are left out. Fails for more than [`MAX_ENTRIES`].
+pub fn write(file: &AseFile) -> Result<Vec<u8>, String> {
+    let palette = Palette {
+        name: String::new(),
+        swatches: colors(&file.loose),
+        groups: file.groups.iter().map(|g| PaletteGroup { name: g.name.clone(), swatches: colors(&g.swatches) }).collect(),
+    };
+    write_palette(&palette, PaletteFormat::Ase)
+}
+
+fn colors(list: &[Swatch]) -> Vec<PaletteSwatch> {
+    list.iter()
+        .filter_map(|w| {
+            let SwatchValue::Color { color, color_type } = &w.value else { return None };
+            let color = match *color {
+                Color::Cmyk { c, m, y, k } => PaletteColor::cmyk(c, m, y, k),
+                Color::Rgb { r, g, b } => PaletteColor::rgb(r, g, b),
+                Color::Gray { k } => PaletteColor::gray(k),
+                Color::Lab { l, a, b } => PaletteColor::lab(l, a, b),
+            };
+            Some(PaletteSwatch { name: w.name.clone(), color, global: false, spot: *color_type == ColorType::Spot })
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
-    #[test]
-    fn round_trip_and_lab() {
-        let sw = vec![
-            Swatch {
-                name: "Sky".into(),
-                value: SwatchValue::Color { color: Color::Rgb { r: 0.2, g: 0.5, b: 1.0 }, color_type: ColorType::Process },
-                locked: false,
-                named: true,
-                hidden: false,
-                imported: false,
-            },
-            Swatch {
-                name: "PANTONE-ish 1".into(),
-                value: SwatchValue::Color { color: Color::Cmyk { c: 0.0, m: 0.5, y: 1.0, k: 0.0 }, color_type: ColorType::Spot },
-                locked: false,
-                named: true,
-                hidden: false,
-                imported: false,
-            },
-            Swatch {
-                name: "Plum".into(),
-                value: SwatchValue::Color { color: Color::Lab { l: 60.0, a: 40.5, b: -30.0 }, color_type: ColorType::Process },
-                locked: false,
-                named: true,
-                hidden: false,
-                imported: false,
-            },
-            Swatch { name: "[Paper]".into(), value: SwatchValue::Paper { color: Color::WHITE }, locked: true, named: true, hidden: false, imported: false },
-        ];
-        let bytes = write(&sw);
-        let back = read(&bytes).unwrap();
-        assert_eq!(back.len(), 3);
-        assert_eq!(back[0].name, "Sky");
-        assert_eq!(back[0].value, sw[0].value);
-        assert_eq!(back[1].value, sw[1].value);
-        assert_eq!(back[2].value, sw[2].value);
-        assert_eq!(read(b"nope"), Err(AseError::Signature));
-        assert_eq!(read(&bytes[..bytes.len() - 3]), Err(AseError::Truncated));
-        // A group around a Lab colour.
-        let mut f = Vec::new();
-        f.extend(b"ASEF\x00\x01\x00\x00");
-        f.extend(3u32.to_be_bytes());
-        let mut g = Vec::new();
-        g.extend(2u16.to_be_bytes());
-        g.extend([0, b'G', 0, 0]);
-        f.extend(GROUP_START.to_be_bytes());
-        f.extend((g.len() as u32).to_be_bytes());
-        f.extend(&g);
-        let mut c = Vec::new();
-        c.extend(2u16.to_be_bytes());
-        c.extend([0, b'W', 0, 0]);
-        c.extend(b"LAB ");
-        for v in [1.0f32, 0.0, 0.0] {
-            c.extend(v.to_bits().to_be_bytes());
-        }
-        c.extend(2u16.to_be_bytes());
-        f.extend(COLOR.to_be_bytes());
-        f.extend((c.len() as u32).to_be_bytes());
-        f.extend(&c);
-        f.extend(GROUP_END.to_be_bytes());
-        f.extend(0u32.to_be_bytes());
-        let w = read(&f).unwrap();
-        assert_eq!(w.len(), 1);
-        assert_eq!(w[0].name, "W");
-        let SwatchValue::Color { color, .. } = &w[0].value else { panic!() };
-        assert!(color.to_rgb().iter().all(|v| *v > 0.98), "Lab white: {color:?}");
+    /// A colour block with `name`, any model and values, and a colour type.
+    fn color_block(name: &str, model: &[u8; 4], values: &[f32], kind: u16) -> Vec<u8> {
+        let mut body = name_bytes(name);
+        body.extend(model);
+        body.extend(values.iter().flat_map(|v| v.to_be_bytes()));
+        body.extend(kind.to_be_bytes());
+        block(COLOR, &body)
     }
 
-    #[test]
-    fn more_than_max_colors_is_an_error() {
-        let gray = Swatch {
-            name: "G".into(),
-            value: SwatchValue::Color { color: Color::Gray { k: 0.5 }, color_type: ColorType::Process },
+    fn name_bytes(name: &str) -> Vec<u8> {
+        let units: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let count = u16::try_from(units.len()).unwrap();
+        count.to_be_bytes().into_iter().chain(units.into_iter().flat_map(u16::to_be_bytes)).collect()
+    }
+
+    fn block(kind: u16, body: &[u8]) -> Vec<u8> {
+        let length = u32::try_from(body.len()).unwrap();
+        [&kind.to_be_bytes()[..], &length.to_be_bytes(), body].concat()
+    }
+
+    fn file(blocks: &[Vec<u8>]) -> Vec<u8> {
+        let count = u32::try_from(blocks.len()).unwrap();
+        [SIGNATURE, &[0, 1, 0, 0], &count.to_be_bytes(), &blocks.concat()].concat()
+    }
+
+    fn color_of(w: &Swatch) -> Color {
+        let SwatchValue::Color { color, .. } = w.value else { panic!("{w:?}") };
+        color
+    }
+
+    fn swatch() -> impl Strategy<Value = Swatch> {
+        let color = (0u8..4, prop::array::uniform4(0.0f32..=1.0)).prop_map(|(model, [a, b, c, d])| match model {
+            0 => Color::Cmyk { c: a, m: b, y: c, k: d },
+            1 => Color::Rgb { r: a, g: b, b: c },
+            2 => Color::Gray { k: a },
+            _ => Color::Lab { l: a * 100.0, a: b * 255.0 - 128.0, b: c * 255.0 - 128.0 },
+        });
+        ("[ a-cé😀]{0,3}[a-c]", color, any::<bool>()).prop_map(|(name, color, spot)| Swatch {
+            name: name.trim().to_string(),
+            value: SwatchValue::Color { color, color_type: if spot { ColorType::Spot } else { ColorType::Process } },
             locked: false,
             named: true,
             hidden: false,
             imported: false,
-        };
-        let sw = vec![gray; MAX_COLORS + 1];
-        assert_eq!(read(&write(&sw)).err(), Some(AseError::TooManyColors));
-        assert_eq!(read(&write(&sw[1..])).map(|w| w.len()), Ok(MAX_COLORS), "up to the limit");
+        })
     }
 
-    #[test]
-    fn over_long_name_is_truncated_to_fit() {
-        let sw = vec![Swatch {
-            name: "x".repeat(70_000),
-            value: SwatchValue::Color { color: Color::Gray { k: 0.5 }, color_type: ColorType::Process },
-            locked: false,
-            named: true,
-            hidden: false,
-            imported: false,
-        }];
-        let back = read(&write(&sw)).unwrap();
-        assert_eq!(back.len(), 1, "the swatch must survive the round trip");
-        assert_eq!(back[0].name, "x".repeat(usize::from(u16::MAX) - 1));
-        assert_eq!(back[0].value, sw[0].value);
+    fn ase_file() -> impl Strategy<Value = AseFile> {
+        let list = || prop::collection::vec(swatch(), 0..4);
+        let group = ("[a-c]{0,2}", list()).prop_map(|(name, swatches)| AseGroup { name, swatches });
+        (list(), prop::collection::vec(group, 0..4)).prop_map(|(loose, groups)| AseFile { loose, groups, skipped: Vec::new() })
     }
 
-    #[test]
-    fn out_of_range_components_are_clamped() {
-        let mut f = Vec::new();
-        f.extend(b"ASEF\x00\x01\x00\x00");
-        f.extend(3u32.to_be_bytes());
-        let cases: [(&[u8; 4], &[f32]); 3] = [(b"RGB ", &[5.0, -2.0, 0.5]), (b"CMYK", &[2.0, -1.0, 0.5, 9.0]), (b"Gray", &[-1.0])];
-        for (model, vals) in cases {
-            let mut c = Vec::new();
-            c.extend(2u16.to_be_bytes());
-            c.extend([0, b'X', 0, 0]);
-            c.extend(model);
-            for v in vals {
-                c.extend(v.to_bits().to_be_bytes());
+    proptest! {
+        /// A written file reads back with its names (repeated ones too), kinds, models, values and
+        /// groups, and cut anywhere it is refused.
+        #[test]
+        fn a_written_file_reads_back(mut made in ase_file(), cut in any::<prop::sample::Index>()) {
+            let bytes = write(&made).unwrap();
+            for w in made.loose.iter_mut().chain(made.groups.iter_mut().flat_map(|g| &mut g.swatches)) {
+                if let SwatchValue::Color { color, .. } = &mut w.value {
+                    *color = as_stored(*color);
+                }
             }
-            c.extend(2u16.to_be_bytes());
-            f.extend(COLOR.to_be_bytes());
-            f.extend((c.len() as u32).to_be_bytes());
-            f.extend(&c);
+            prop_assert_eq!(read(&bytes), Ok(made));
+            prop_assert!(read(&bytes[..cut.index(bytes.len())]).is_err());
         }
-        let colors: Vec<Color> = read(&f)
-            .unwrap()
-            .into_iter()
-            .filter_map(|s| match s.value {
-                SwatchValue::Color { color, .. } => Some(color),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(colors, [Color::Rgb { r: 1.0, g: 0.0, b: 0.5 }, Color::Cmyk { c: 1.0, m: 0.0, y: 0.5, k: 1.0 }, Color::Gray { k: 1.0 },]);
+
+        /// A damaged file is read or refused, and what is read is a colour a document can hold.
+        #[test]
+        fn a_damaged_file_never_gives_a_broken_color(made in ase_file(), hits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..6)) {
+            let mut bytes = write(&made).unwrap();
+            for (at, value) in hits {
+                let at = at.index(bytes.len());
+                bytes[at] = value;
+            }
+            for w in read(&bytes).into_iter().flat_map(|f| f.loose.into_iter().chain(f.groups.into_iter().flat_map(|g| g.swatches))) {
+                let in_range = match color_of(&w) {
+                    Color::Cmyk { c, m, y, k } => [c, m, y, k].iter().all(|v| (0.0..=1.0).contains(v)),
+                    Color::Rgb { r, g, b } => [r, g, b].iter().all(|v| (0.0..=1.0).contains(v)),
+                    Color::Gray { k } => (0.0..=1.0).contains(&k),
+                    Color::Lab { l, a, b } => (0.0..=100.0).contains(&l) && [a, b].iter().all(|v| (-128.0..=127.0).contains(v)),
+                };
+                prop_assert!(in_range && !w.name.is_empty(), "{w:?}");
+            }
+        }
     }
 
     #[test]
-    fn non_finite_components_are_skipped() {
-        let sw = |name: &str, color: Color| Swatch {
-            name: name.into(),
-            value: SwatchValue::Color { color, color_type: ColorType::Process },
-            locked: false,
-            named: true,
-            hidden: false,
-            imported: false,
-        };
-        let mut list = vec![sw("Ok", Color::Rgb { r: 0.1, g: 0.2, b: 0.3 })];
-        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            list.push(sw("Rgb", Color::Rgb { r: bad, g: 0.0, b: 0.0 }));
-            list.push(sw("Cmyk", Color::Cmyk { c: 0.0, m: 0.0, y: 0.0, k: bad }));
-            list.push(sw("Gray", Color::Gray { k: bad }));
-        }
-        let mut bytes = write(&list);
-        // Append Lab blocks with a non-finite component.
-        let mut extra = 0u32;
-        for bad in [f32::NAN, f32::INFINITY] {
-            let mut c = Vec::new();
-            c.extend(2u16.to_be_bytes());
-            c.extend([0, b'L', 0, 0]);
-            c.extend(b"LAB ");
-            for v in [bad, 0.0, 0.0] {
-                c.extend(v.to_bits().to_be_bytes());
-            }
-            c.extend(2u16.to_be_bytes());
-            bytes.extend(COLOR.to_be_bytes());
-            bytes.extend((c.len() as u32).to_be_bytes());
-            bytes.extend(&c);
-            extra += 1;
-        }
-        let count = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) + extra;
-        bytes[8..12].copy_from_slice(&count.to_be_bytes());
-        let back = read(&bytes).unwrap();
-        let names: Vec<&str> = back.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["Ok"], "non-finite swatches must be left out");
+    fn unreadable_colors_are_reported_and_the_rest_is_kept() {
+        let bytes = file(&[
+            color_block("Ok", b"RGB ", &[0.1, 0.2, 0.3], 2),
+            color_block("Odd", b"XYZ ", &[0.1, 0.2, 0.3], 2),
+            color_block("NaN", b"CMYK", &[0.0, 0.0, 0.0, f32::NAN], 2),
+            color_block("Endless", b"LAB ", &[f32::INFINITY, 0.0, 0.0], 1),
+            color_block("Wide", b"RGB ", &[5.0, -2.0, 0.5], 2),
+            block(0x7777, b"something else"),
+        ]);
+        let read = read(&bytes).unwrap();
+        let names: Vec<&str> = read.loose.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["Ok", "Wide"]);
+        assert_eq!(color_of(&read.loose[1]), Color::Rgb { r: 1.0, g: 0.0, b: 0.5 }, "clamped");
+        let skipped: Vec<(&str, AseSkip)> = read.skipped.iter().map(|s| (s.name.as_str(), s.reason)).collect();
+        assert_eq!(skipped, [("Odd", AseSkip::Model), ("NaN", AseSkip::Value), ("Endless", AseSkip::Value)]);
+    }
+
+    #[test]
+    fn groups_out_of_balance_are_one_level_deep() {
+        let gray = |name: &str| color_block(name, b"Gray", &[0.5], 2);
+        let start = |name: &str| block(GROUP_START, &name_bytes(name));
+        let end = || block(GROUP_END, &[]);
+        let bytes =
+            file(&[end(), gray("a"), start("Outer"), gray("b"), start("Inner"), gray("c"), end(), gray("d"), end(), start("Open"), gray("e")]);
+        let read = read(&bytes).unwrap();
+        let names = |list: &[Swatch]| list.iter().map(|w| w.name.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(names(&read.loose), "a d");
+        let groups: Vec<(&str, String)> = read.groups.iter().map(|g| (g.name.as_str(), names(&g.swatches))).collect();
+        assert_eq!(groups, [("Outer", "b".into()), ("Inner", "c".into()), ("Open", "e".into())]);
+    }
+
+    /// More entries than a file may hold, and a block count no file could have, are refused.
+    #[test]
+    fn the_entry_limit_counts_groups_and_colors() {
+        let gray = color_block("G", b"Gray", &[0.5], 2);
+        let mut blocks = vec![gray; MAX_ENTRIES - 1];
+        blocks.push(block(GROUP_START, &name_bytes("Last")));
+        assert_eq!(read(&file(&blocks)).map(|f| (f.loose.len(), f.groups.len())), Ok((MAX_ENTRIES - 1, 1)), "up to the limit");
+        blocks.push(block(GROUP_START, &name_bytes("One more")));
+        assert_eq!(read(&file(&blocks)), Err(AseError::TooManyEntries));
+
+        let mut endless = file(&blocks[..1]);
+        endless[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(read(&endless), Err(AseError::Truncated));
+    }
+
+    #[test]
+    fn a_long_name_is_cut_and_an_unnamed_color_is_named_by_its_value() {
+        let long = "x".repeat(60_000);
+        let read = read(&file(&[color_block(&long, b"Gray", &[0.5], 2), color_block("", b"CMYK", &[0.1, 0.2, 0.3, 0.4], 2)])).unwrap();
+        assert!(read.loose[0].name.len() < long.len() && long.starts_with(&read.loose[0].name));
+        assert_eq!((read.loose[1].name.as_str(), read.loose[1].named), ("C=10 M=20 Y=30 K=40", false));
     }
 }

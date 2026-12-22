@@ -4374,7 +4374,7 @@ How to read an entry:
 **Load Swatches…**
 
 ```text
-{path?|base64?, replace?: bool} — colour swatches from a swatch exchange (.ase) file; a name the file repeats gets a number ("Red 2") and an unnamed color is named by its value; names already in the document are kept unless `replace` → {added, replaced}
+{path | base64, name?: the file's name, names?: [swatches of the file] (default all), groups?: bool (default true), replace?: bool} — swatches and colour groups from a swatch exchange (.ase) file, a .designcraft, .idml, .indd or .indt document (its listed swatches), or a PDF (its spot colours; an .ai file saved with PDF content too), with the swatches they are made from. One this document defines alike is reused; one it defines differently comes in as "<name> 2" or, with `replace`, gives its definition to the swatch here (except a special swatch, an unnamed colour's name, one that a placed graphic defines, and one that a tint or gradient here could no longer be made from). A name the file repeats gets a number and an unnamed colour is named by its value. A group never joins the one of its name here; it takes the swatches that are in no group yet, and none comes in for swatches that all have one → {added, reused, replaced, renamed: {name in the file: name here}, groups: [made], names: [added], skipped: [{name, reason}] (colours the file holds that can't be read), warnings, file}; no undo step when nothing changes
 ```
 
 ### `swatch.moveToGroup`
@@ -4409,6 +4409,14 @@ How to read an entry:
 {name, to?: new name, nameWithValue?: bool, color?: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, varnish?: bool (spot swatches: a clear coating, as ink.options), tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches), gradient?: {kind?, stops?} (gradient swatches; as swatch.create, a part left out stays)} → {name} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names
 ```
 
+### `swatch.read`
+
+**Swatches in File**
+
+```text
+{path | base64, name?: the file's name} → {kind: ase|document|graphics, file, swatches: [{name, kind: process|spot|tint|gradient, mode?: cmyk|rgb|gray|lab, group?, status: new|same (this document has it)|renamed, as?: the name it has or gets here when that is another, uses?: [the listed swatches it is made from]}], groups: [{name, members}], skipped: [{name, reason}], warnings} — what `swatch.load` can bring from a swatch exchange (.ase) file, a .designcraft, .idml, .indd or .indt document, or a PDF (its spot colours; an .ai file saved with PDF content too), and what loading all of it would do
+```
+
 ### `swatch.renameColorGroup`
 
 **Color Group Options**
@@ -4422,7 +4430,7 @@ How to read an entry:
 **Save Swatches for Exchange…**
 
 ```text
-{path?, names?: [swatch names] (default: all colour swatches)} → {base64} or writes `path` (.ase)
+{path? (.ase is added to a name without an extension), names?: [swatches], groups?: [colour groups, with their swatches], flat?: bool (no groups)} — a swatch exchange (.ase) file of the colour swatches named, or of all of them, each in its colour group → {path, bytes, saved, groups: [written], skipped: [{name, reason}]} or, without `path`, {base64, saved, groups, skipped}; tints and gradients can't be stored in one, and special swatches and unnamed colours are left out
 ```
 
 ### `swatch.ungroupColorGroup`

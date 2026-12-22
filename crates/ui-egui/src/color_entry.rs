@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 
-use craft_behavior::{Codec, DragModifier, DragModifiers, EditEvent, NotAValue};
+use craft_behavior::{Codec, DragModifier, DragModifiers, EditEvent, NotAValue, Value as Bindable};
 use craft_color_ui::ui::{ColorRamp, Gamut, RampKind, RampPick};
 use craft_theme::Srgba;
 use craft_ui_widgets::contract::{Bind, Entry, LeastHeight, Props as _, Show as _, ShowContainer as _, Sizing};
@@ -556,7 +556,27 @@ fn kept_id(salt: &'static str) -> egui::Id {
 
 /// The mode combo: the mode picked this pass.
 pub(crate) fn mode_select(ui: &mut Ui, lang: &str, salt: &'static str, modes: &[EntryMode], mode: EntryMode) -> Option<EntryMode> {
-    let entries: Vec<Entry<EntryMode>> = modes
+    mode_list(ui, lang, salt, &mode_entries(lang, modes), mode)
+}
+
+/// [`mode_select`] with a last entry `other` (a translation key) that picks no mode: `Some(None)`. Only the open list
+/// offers it, so that stepping through the modes doesn't run it.
+pub(crate) fn mode_select_or(
+    ui: &mut Ui,
+    lang: &str,
+    salt: &'static str,
+    modes: &[EntryMode],
+    mode: EntryMode,
+    other: &str,
+) -> Option<Option<EntryMode>> {
+    let mut entries: Vec<Entry<Option<EntryMode>>> = mode_entries(lang, modes).into_iter().map(|entry| entry.map(Some)).collect();
+    entries.push(Entry::separator());
+    entries.push(Entry::new(None, tr(lang, other).to_owned()).stepped(false));
+    mode_list(ui, lang, salt, &entries, Some(mode))
+}
+
+fn mode_entries(lang: &str, modes: &[EntryMode]) -> Vec<Entry<EntryMode>> {
+    modes
         .iter()
         .map(|m| {
             let entry = Entry::new(*m, tr(lang, m.name()).to_owned());
@@ -565,14 +585,17 @@ pub(crate) fn mode_select(ui: &mut Ui, lang: &str, salt: &'static str, modes: &[
                 None => entry,
             }
         })
-        .collect();
-    Select::new(tr(lang, "Color Mode").to_owned(), Bind::given(mode), &entries)
+        .collect()
+}
+
+fn mode_list<T: Bindable>(ui: &mut Ui, lang: &str, salt: &'static str, entries: &[Entry<T>], shown: T) -> Option<T> {
+    Select::new(tr(lang, "Color Mode").to_owned(), Bind::given(shown), entries)
         .id_salt(("color-entry-mode", salt))
         .sizing(Sizing::Content)
         .show(ui)
         .events
         .committed()
-        .copied()
+        .cloned()
 }
 
 /// The least height of the colour bar, a hue by lightness grid: tall enough to pick its tints at the

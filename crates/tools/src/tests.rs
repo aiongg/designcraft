@@ -2481,6 +2481,8 @@ fn eyedropper_samples_a_placed_image_and_matches_other_objects() {
             pdf_box: None,
             pdf_recorded_box: None,
             auto_embedded: false,
+            spots: vec![],
+            spot_notes: vec![],
         }),
     );
     d.insert_item(SpreadRef::Doc(0), it, None).unwrap();

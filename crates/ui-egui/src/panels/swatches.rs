@@ -7,6 +7,7 @@
 
 mod color_panel;
 mod defaults;
+mod files;
 mod footer;
 mod gradient_panel;
 mod groups;
@@ -15,18 +16,20 @@ mod marks;
 mod menu;
 mod rows;
 mod shared;
+mod spots;
 mod view;
 
 pub use color_panel::color_panel;
 pub(crate) use color_panel::{panel_mode, set_mode};
 pub(crate) use defaults::{run_on_shown, shown};
+pub(crate) use files::{present_loaded, selected_names};
 pub use gradient_panel::gradient_panel;
-pub(crate) use groups::{create as create_group, deleted as groups_deleted, rename as rename_group};
+pub(crate) use groups::{counted, create as create_group, deleted as groups_deleted, rename as rename_group};
 pub(crate) use list::picked;
 pub use list::show;
-pub(crate) use marks::mode_icon;
 #[cfg(test)]
 pub(crate) use marks::names_swatch;
+pub(crate) use marks::{group_row, mode_icon, swatch_row};
 pub use rows::RowKey;
 pub(crate) use shared::picker_fields;
 pub use view::{SwatchFilter, SwatchSize, SwatchesView};
@@ -55,9 +58,13 @@ mod gradient_panel_tests;
 mod group_tests;
 #[cfg(test)]
 mod row_mark_tests;
+#[cfg(test)]
+pub(crate) mod spot_tests;
 /// The Gradient panel's Stop Color controls.
 #[cfg(test)]
 mod stop_color_tests;
+#[cfg(test)]
+mod stop_edit_tests;
 #[cfg(test)]
 mod swatches_header_tests;
 #[cfg(test)]

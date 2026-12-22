@@ -33,6 +33,11 @@ pub enum SwatchClash {
     /// This document's definition is used: a copy pasted back into the document it was made in
     /// takes the swatch as it is now. An unnamed colour (a hidden swatch) is numbered all the same.
     Keep,
+    /// This document's listed swatch takes the arriving definition, in its place in the list, and what
+    /// uses it changes with it. Numbered all the same: an unnamed colour's name, a swatch that a tint
+    /// or a gradient stop here could no longer be made from, and one that a placed graphic defines
+    /// ([`Document::placed_spot_swatches`]).
+    Replace,
 }
 
 /// The swatches one paste, copy or load brings in, shared by all its [`Document::adopt_swatches`]
@@ -64,6 +69,8 @@ pub struct AdoptedSwatches {
     pub added: Vec<String>,
     /// This document's own swatch is used.
     pub reused: Vec<String>,
+    /// This document's own swatch has the arriving definition ([`SwatchClash::Replace`]).
+    pub replaced: Vec<String>,
 }
 
 /// Where a swatch is named, for [`Document::map_swatch_refs_at`].
@@ -780,7 +787,7 @@ impl Document {
     ///   added; a listed one shows this document's if that was hidden.
     /// - One this document defines differently follows `op.clash`; a numbered name, of a swatch
     ///   added or of one here already, goes into `op.renamed`, for the caller to give what names
-    ///   the swatch. What the added swatches are made from follows it here.
+    ///   the swatch. What the arriving swatches are made from follows it here.
     ///
     /// Every document has the special swatches, so its own are always used. Names already in
     /// `op.renamed` came in with an earlier call.
@@ -822,6 +829,10 @@ impl Document {
         for name in mine.keys() {
             note_number(&mut numbered, name);
         }
+        let replace = op.clash == SwatchClash::Replace;
+        let made_from = if replace { self.made_from() } else { HashMap::new() };
+        let placed = if replace { self.placed_spot_swatches() } else { BTreeSet::new() };
+        let mut replaced: Vec<(usize, Swatch)> = Vec::new();
         let (mut added, mut reused): (Vec<(usize, Swatch)>, Vec<(usize, String)>) = (Vec::new(), Vec::new());
         let mut shown: HashSet<String> = HashSet::new();
         for (i, w) in order {
@@ -834,6 +845,14 @@ impl Document {
                     continue;
                 }
                 Some(here) if here.same_definition(&w) => Some(w.name.clone()),
+                Some(here)
+                    if replace && !here.hidden && !placed.contains(&w.name) && made_from.get(&w.name).is_none_or(|user| user.takes(&w.value)) =>
+                {
+                    w.hidden = false;
+                    mine.insert(w.name.clone(), w.clone());
+                    replaced.push((i, w));
+                    continue;
+                }
                 Some(_) => {
                     let alike = |n: &&String| mine.get(*n).is_some_and(|here| here.same_definition(&w));
                     let same = numbered.get(&w.name).and_then(|names| names.values().find(alike)).cloned();
@@ -846,7 +865,7 @@ impl Document {
                 }
             };
             if let Some(name) = same {
-                if !w.hidden && op.clash == SwatchClash::Number {
+                if !w.hidden && op.clash != SwatchClash::Keep {
                     shown.insert(name.clone());
                 }
                 reused.push((i, name));
@@ -858,16 +877,43 @@ impl Document {
         }
         added.sort_by_key(|(i, _)| *i);
         reused.sort_by_key(|(i, _)| *i);
-        let mut out = AdoptedSwatches { added: added.iter().map(|(_, w)| w.name.clone()).collect(), reused: Vec::new() };
-        let mut listed: HashSet<String> = out.added.iter().cloned().collect();
+        replaced.sort_by_key(|(i, _)| *i);
+        let mut out = AdoptedSwatches {
+            added: added.iter().map(|(_, w)| w.name.clone()).collect(),
+            reused: Vec::new(),
+            replaced: replaced.iter().map(|(_, w)| w.name.clone()).collect(),
+        };
+        let mut listed: HashSet<String> = out.added.iter().chain(&out.replaced).cloned().collect();
+        let mut replaced: HashMap<String, Swatch> = replaced.into_iter().map(|(_, w)| (w.name.clone(), w)).collect();
+        if !replaced.is_empty() {
+            for here in self.swatches.iter_mut() {
+                if let Some(w) = replaced.remove(&here.name) {
+                    *here = w;
+                }
+            }
+        }
         out.reused.extend(reused.into_iter().map(|(_, name)| name).filter(|name| listed.insert(name.clone())));
         self.swatches.extend(added.into_iter().map(|(_, w)| w));
         for w in self.swatches.iter_mut().filter(|w| shown.contains(&w.name)) {
             w.hidden = false;
         }
-        // An adopted gradient's stops show this document's colour for a swatch it already had.
-        if !out.added.is_empty() {
+        // An adopted gradient's stops show this document's colour for a swatch it already had, and
+        // the stops here the colour of a replaced one.
+        if !out.added.is_empty() || !out.replaced.is_empty() {
             self.refresh_gradient_stops();
+        }
+        out
+    }
+
+    /// The swatches that others here are made from.
+    fn made_from(&self) -> HashMap<String, MadeFrom> {
+        let mut out: HashMap<String, MadeFrom> = HashMap::new();
+        for w in &self.swatches {
+            let user = if matches!(w.value, SwatchValue::Tint { .. }) { MadeFrom::Tint } else { MadeFrom::Stop };
+            for name in w.references() {
+                let by = out.entry(name).or_insert(user);
+                *by = (*by).max(user);
+            }
         }
         out
     }
@@ -899,6 +945,25 @@ impl Document {
             adopted.1.insert(name);
         }
         adopted
+    }
+}
+
+/// What is made from a swatch, the more demanding last.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MadeFrom {
+    /// A gradient's stop, which shows a colour or a tint.
+    Stop,
+    /// A tint, whose base is a colour.
+    Tint,
+}
+
+impl MadeFrom {
+    fn takes(self, value: &SwatchValue) -> bool {
+        match value {
+            SwatchValue::Color { .. } => true,
+            SwatchValue::Tint { .. } => self == MadeFrom::Stop,
+            SwatchValue::Gradient { .. } | SwatchValue::None | SwatchValue::Paper { .. } | SwatchValue::Registration => false,
+        }
     }
 }
 
