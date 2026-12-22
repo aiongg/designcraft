@@ -37,7 +37,8 @@
 //! - Mixed inks, gradient stop opacity, gradient feather stops between the first and last, its
 //!   midpoints and highlight, directional feather angle, noise, choke and shape mode, stroke/fill/content transparency, EPS/PDF/AI placed graphics (imported as images when the data is available),
 //!   clipping paths, compound-path fill rules.
-//! - Placed PDFs: the page (`PageNumber`) and crop choice (`PDFCrop`) round-trip, and
+//! - Placed PDFs: the page (`PageNumber`), crop choice (`PDFCrop`) and paper
+//!   (`TransparentBackground`) round-trip, and
 //!   `GraphicBounds` span the chosen box. Where that box sits on the page needs the PDF parsed,
 //!   which this crate doesn't do: the engine finds it after import (`file.openIdml`), and when the
 //!   PDF's data isn't available the page's crop box fills `GraphicBounds`. For the content crops

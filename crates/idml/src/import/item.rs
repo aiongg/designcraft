@@ -604,13 +604,20 @@ impl<'r> Importer<'r> {
         // space: drawing takes them for the box when they still fit the file.
         let content_crop = matches!(pdf_crop, designcraft_doc::PdfCrop::ContentVisible | designcraft_doc::PdfCrop::ContentAll);
         let pdf_recorded_box = Some([l, t, r, b]).filter(|v| content_crop && v.iter().all(|x| x.is_finite()) && r > l && b > t);
+        // Read off the element: the model has no accessor for it. It sits where the model looks for
+        // `PDFAttribute`, on the graphic or one level down.
+        let pdf_transparent = g
+            .find("PDFAttribute")
+            .or_else(|| g.elements().find_map(|c| c.find("PDFAttribute")))
+            .and_then(|a| a.get("TransparentBackground"))
+            != Some("false");
         let mut read_from = None;
         if data.is_empty()
             && let Some(p) = &uri
         {
-            // Every placement of a linked file with one page and crop (and recorded box) shares
-            // one asset; read the file once.
-            let key = (p.clone(), page, pdf_crop, pdf_recorded_box.map(|b| b.map(f64::to_bits)));
+            // Every placement of a linked file with one page, crop (and recorded box) and paper
+            // shares one asset; read the file once.
+            let key = (p.clone(), page, pdf_crop, pdf_recorded_box.map(|b| b.map(f64::to_bits)), pdf_transparent);
             if let Some(&(id, svg_size)) = self.linked_assets.get(&key) {
                 return graphic(id, svg_size.unwrap_or(size));
             }
@@ -660,7 +667,10 @@ impl<'r> Importer<'r> {
             proxy,
             ..Default::default()
         };
-        if let Some((link, _, _, _)) = &read_from {
+        if !pdf_transparent {
+            asset.set_import(designcraft_doc::ImportOptions { pdf_transparent: false, ..Default::default() });
+        }
+        if let Some((link, ..)) = &read_from {
             (self.link_asset)(link, &mut asset);
         }
         let id = self.asset_index.insert_asset(&mut self.assets, asset);
