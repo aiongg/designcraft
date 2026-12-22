@@ -233,7 +233,7 @@ fn a_colour_with_a_model_is_read_as_fractions_without_guessing() {
     assert!((r - 1.0 / 255.0).abs() < 1e-6 && g == 0.0 && b == 0.0, "got {r} {g} {b}");
     // Out of range or not a model: refused rather than guessed.
     assert!(s.execute("object.color", &json!({"color": {"model": "cmyk", "c": 0, "m": 50, "y": 0, "k": 0}})).is_err());
-    assert!(s.execute("object.color", &json!({"color": {"model": "hsb", "h": 0, "s": 0, "b": 0}})).is_err());
+    assert!(s.execute("object.color", &json!({"color": {"model": "hsl", "h": 0, "s": 0, "l": 0}})).is_err());
 }
 
 #[test]

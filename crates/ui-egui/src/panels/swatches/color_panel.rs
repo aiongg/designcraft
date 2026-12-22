@@ -449,6 +449,7 @@ fn gradient_stop(app: &mut DesignApp, ui: &mut Ui, g: &designcraft_color::Gradie
             let [r, g, b, _] = c.to_rgba8(1.0);
             format!("R={r} G={g} B={b}")
         }
+        Color::Lab { .. } => designcraft_color::swatch::value_name(c),
     };
     Text::new(values).shade(Shade::Muted).show(ui);
     let mut new = channels(ui, "stop", mode, c).map(|(_, c)| c);

@@ -62,6 +62,10 @@ pub(super) fn color_value(c: &Color) -> (&'static str, String) {
             ("RGB", format!("{r} {g} {b}"))
         }
         Color::Gray { k } => ("CMYK", format!("0 0 0 {}", color_percent(k))),
+        Color::Lab { l, a, b } => {
+            let [l, a, b] = [l, a, b].map(|v| color_units(v, 1.0));
+            ("LAB", format!("{l} {a} {b}"))
+        }
     }
 }
 

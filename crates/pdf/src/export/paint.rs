@@ -76,10 +76,19 @@ impl Exporter<'_> {
 
     /// A gradient's stops in device colors: CMYK, RGB or Gray, as one space.
     fn device_gradient_stops(&mut self, g: &designcraft_color::Gradient, swatch: &str) -> Vec<Stop> {
+        let out = self.color_out();
+        // Lab stops take their output colour before midpoints are worked out: a midpoint between a
+        // Lab and a CMYK stop is then ink like both. With an Output conversion every stop becomes
+        // the destination's CMYK below.
+        let mut g = std::borrow::Cow::Borrowed(g);
+        if out.to_cmyk.is_none() && g.stops.iter().any(|s| matches!(s.color, Color::Lab { .. })) {
+            for s in &mut g.to_mut().stops {
+                s.color = out.resolve(&s.color);
+            }
+        }
         let mut expanded = g.expanded_stops();
         // Output conversion first: RGB stops become the destination's CMYK, so the stops stay in
         // one space.
-        let out = self.color_out();
         for (_, c, _) in &mut expanded {
             *c = out.resolve(c);
         }
