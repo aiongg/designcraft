@@ -29,6 +29,7 @@ pub mod dialogs;
 pub mod dock;
 pub mod effects_dialog;
 pub mod export_batch_dialog;
+mod export_jobs;
 pub mod i18n;
 mod icon_data;
 pub mod icons;
