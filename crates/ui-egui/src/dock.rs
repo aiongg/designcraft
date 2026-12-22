@@ -134,7 +134,7 @@ pub fn panel_body(app: &mut DesignApp, ui: &mut egui::Ui, id: &str) {
         "gradient" => panels::swatches::gradient_panel(app, ui),
         "effects" => panels::properties::effects_panel(app, ui),
         "links" => panels::properties::links_panel(app, ui),
-        "preflight" => panels::properties::preflight_panel(app, ui),
+        "preflight" => panels::preflight::preflight_panel(app, ui),
         "attributes" => panels::properties::attributes_panel(app, ui),
         "conditions" => panels::conditions::show(app, ui),
         "notes" => panels::notes::show(app, ui),

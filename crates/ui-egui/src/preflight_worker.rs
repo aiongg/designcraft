@@ -14,12 +14,10 @@ use std::time::{Duration, Instant};
 use designcraft_compose::Cache;
 use designcraft_doc::Document;
 use designcraft_engine::cmd::LinkListChecks;
-use designcraft_engine::cmd::preflight::{Issue, check_document};
+use designcraft_engine::cmd::preflight::{Issue, Scope, check_document_with};
+use designcraft_engine::preflight_profile::PreflightProfile;
 
 use crate::DesignApp;
-
-/// Lowest effective resolution, in pixels per inch, before a placed image is reported.
-pub(crate) const MIN_PPI: f64 = 150.0;
 
 /// Documents whose issues are kept: going back to one shows its issues at once.
 const MAX_DOCUMENTS: usize = 8;
@@ -189,7 +187,14 @@ fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64) -> Option<Arc<V
         return state.found.iter().find(|f| f.of.uid == of.uid).map(|f| Arc::clone(&f.issues));
     }
     let _ = (ctx, now);
-    let issues = Arc::new(check_document(&doc, &cache, of.path.as_deref().map(std::path::Path::new), MIN_PPI, &mut LinkListChecks::default()));
+    let issues = Arc::new(check_document_with(
+        &doc,
+        &cache,
+        of.path.as_deref().map(std::path::Path::new),
+        &PreflightProfile::default(),
+        Scope::default(),
+        &mut LinkListChecks::default(),
+    ));
     #[cfg(test)]
     {
         state.inline_checks += 1;
@@ -450,7 +455,14 @@ fn run_worker(
 #[cfg(not(target_arch = "wasm32"))]
 fn check(own: &mut Option<(u64, Cache)>, links: &mut LinkListChecks, job: Job) -> Found {
     let started = Instant::now();
-    let issues = check_document(&job.doc, reader(own, &job), job.of.path.as_deref().map(std::path::Path::new), MIN_PPI, links);
+    let issues = check_document_with(
+        &job.doc,
+        reader(own, &job),
+        job.of.path.as_deref().map(std::path::Path::new),
+        &PreflightProfile::default(),
+        Scope::default(),
+        links,
+    );
     // The checked state isn't kept alive by its check once the result is sent.
     drop(job.doc);
     Found { of: job.of, issues: Arc::new(issues), took: started.elapsed(), asked_at: 0.0 }

@@ -19,6 +19,7 @@ use designcraft_geom::Affine;
 use designcraft_pdf::{drawn_children, item_exported, layer_exported, shown_parent_items};
 
 use super::{Issue, page_of};
+use crate::preflight_profile::Rule;
 
 /// The issue's `kind`.
 pub(super) const KIND: &str = "whiteOverprint";
@@ -62,14 +63,9 @@ fn list(parts: &[&str]) -> String {
 }
 
 /// The warning for `parts` (paints, or ruby and kenten) of one item; none for no parts.
-pub(super) fn issue(parts: &[&str], item: Option<u64>, page: Option<usize>) -> Option<Issue> {
-    (!parts.is_empty()).then(|| Issue {
-        severity: "warning",
-        kind: KIND,
-        message: format!("White or [Paper] {} set to overprint will not print", list(parts)),
-        item,
-        page,
-    })
+pub(super) fn issue(parts: &[&str], item: Option<ItemId>, page: Option<usize>) -> Option<Issue> {
+    let message = || format!("White or [Paper] {} set to overprint will not print", list(parts));
+    (!parts.is_empty()).then(|| Issue::new(Rule::WhiteOverprint, KIND, message(), item, page))
 }
 
 /// A page item to look at: a spread's or a parent page's (or inside one), or an anchored object.
@@ -180,7 +176,7 @@ fn item_issue(d: &Document, it: &Item, page: Option<usize>) -> Option<Issue> {
     if st.gap_overprint && !st.is_none() && !matches!(d.stroke_kind(&st.kind), StrokeType::Solid) && prints_no_ink(d, &st.gap_swatch, st.gap_tint) {
         parts.push("stroke gap");
     }
-    issue(&parts, Some(it.id.0), page)
+    issue(&parts, Some(it.id), page)
 }
 
 /// Ruby and kenten of a run that are white and set to overprint, with the colours composition

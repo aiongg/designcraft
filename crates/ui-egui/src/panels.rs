@@ -13,6 +13,7 @@ pub mod layers;
 pub mod library;
 pub mod notes;
 pub mod pages;
+pub mod preflight;
 pub mod properties;
 pub mod separations;
 pub mod special_characters;

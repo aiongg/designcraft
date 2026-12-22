@@ -35,6 +35,7 @@ use serde_json::Value;
 
 use crate::cmd::bad;
 use crate::cmd::export_batch::ExportJob;
+use crate::preflight_profile::PreflightProfile;
 use crate::{Result, Session};
 
 pub use transfer::{EntryError, Imported, Incoming, OnConflict, Renamed};
@@ -172,9 +173,15 @@ impl<T> Kind<T> {
 }
 
 #[cfg(not(any(test, feature = "testing")))]
-static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW];
+static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<PreflightProfile>::NEW];
 #[cfg(any(test, feature = "testing"))]
-static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<testing::Travelling>::NEW];
+static KINDS: &[&dyn KindOps] = &[
+    &Kind::<NewDocument>::NEW,
+    &Kind::<ExportJob>::NEW,
+    &Kind::<ColorSettings>::NEW,
+    &Kind::<PreflightProfile>::NEW,
+    &Kind::<testing::Travelling>::NEW,
+];
 
 /// Every registered kind.
 pub fn kinds() -> &'static [&'static dyn KindOps] {
@@ -491,23 +498,24 @@ fn user_name<T: PresetKind>(name: &str) -> std::result::Result<String, String> {
     Ok(name)
 }
 
-/// "document" for "Document Presets": the kind in messages.
+/// "document preset" for "Document Presets": one of the kind in messages.
 fn noun<T: PresetKind>() -> String {
-    T::LABEL.trim_end_matches(" Presets").to_lowercase()
+    let label = T::LABEL.to_lowercase();
+    label.strip_suffix('s').map(str::to_owned).unwrap_or(label)
 }
 
 fn not_found<T: PresetKind>(name: &str) -> String {
-    format!("no {} preset `{}`", noun::<T>(), name.trim())
+    format!("no {} `{}`", noun::<T>(), name.trim())
 }
 
 fn not_in_document<T: PresetKind>(name: &str) -> String {
-    format!("the document has no {} preset `{}`", noun::<T>(), name.trim())
+    format!("the document has no {} `{}`", noun::<T>(), name.trim())
 }
 
 fn folder_error<T: PresetKind>(name: &str, e: PresetFolderError) -> String {
     match e {
         PresetFolderError::BadName => bad_name(name),
-        PresetFolderError::NotFound => format!("no saved {} preset `{}`", noun::<T>(), name.trim()),
+        PresetFolderError::NotFound => format!("no saved {} `{}`", noun::<T>(), name.trim()),
         PresetFolderError::TooLarge => format!("`{}` is larger than a preset may be ({} MB)", name.trim(), MAX_FILE_BYTES >> 20),
         e => format!("`{}`: {e}", name.trim()),
     }
@@ -600,6 +608,13 @@ pub fn get<T: PresetKind>(s: &Session, name: &str) -> Option<T> {
     find::<T>(s, name, None).map(|(_, _, v)| v)
 }
 
+/// [`get`] with the preset's stored name and the list it is in.
+pub fn locate<T: PresetKind>(s: &Session, name: &str) -> Option<(String, Source, T)> {
+    let (name, source, value) = find::<T>(s, name, None)?;
+    let name = if source == Source::User { stored_name::<T>(s, &name) } else { name };
+    Some((name, source, value))
+}
+
 /// Saves `value` as user preset `name`, checked, replacing a user preset of that name (ignoring
 /// case) unless `replace` is false. A user preset of that name that can't be read or fails the
 /// kind's check is never replaced: it may come from a newer DesignCraft. Returns the name as
@@ -617,7 +632,7 @@ pub fn save<T: PresetKind>(s: &mut Session, name: &str, mut value: T, replace: b
         return Err(format!("a preset named `{name}` exists"));
     }
     if !exists && folder.list().len() >= T::MAX_USER {
-        return Err(format!("at most {} saved {} presets", T::MAX_USER, noun::<T>()));
+        return Err(format!("at most {} saved {}", T::MAX_USER, T::LABEL.to_lowercase()));
     }
     folder.save(&name, &value).map_err(|e| folder_error::<T>(&name, e))?;
     s.presets_changed();
@@ -854,8 +869,7 @@ fn rename_user<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, new_name: 
     s.presets_changed();
     renamed.map_err(|e| bad(cmd, folder_error::<T>(&to, e)))?;
     let default_failed = put_default(s, T::ID, Some(to.clone()), |d| d.is_some_and(|d| same_name(d, &from))).err();
-    let mut failures: Vec<String> =
-        default_failed.map(|e| format!("the default {} preset still names `{from}`: {e}", noun::<T>())).into_iter().collect();
+    let mut failures: Vec<String> = default_failed.map(|e| format!("the default {} still names `{from}`: {e}", noun::<T>())).into_iter().collect();
     let moved = edit_kind_entries::<T>(&s.preset_place, &LEGACY_NAMES, |aliases| {
         aliases.values_mut().filter(|stored| same_name(stored, &from)).for_each(|stored| stored.clone_from(&to));
     });
@@ -912,7 +926,7 @@ fn delete_user<T: PresetKind>(s: &mut Session, cmd: &str, names: &[String]) -> R
     }
     let default_failed = put_default(s, T::ID, None, |d| d.is_some_and(|d| deleted.iter().any(|n| same_name(n, d))))
         .err()
-        .map(|e| format!("the default {} preset still names a deleted one: {e}", noun::<T>()));
+        .map(|e| format!("the default {} still names a deleted one: {e}", noun::<T>()));
     let aliases_failed =
         edit_kind_entries::<T>(&s.preset_place, &LEGACY_NAMES, |aliases| aliases.retain(|_, stored| !deleted.iter().any(|n| same_name(n, stored))))
             .err()
