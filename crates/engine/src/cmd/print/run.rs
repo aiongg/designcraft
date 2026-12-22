@@ -202,16 +202,21 @@ pub(super) fn print_with_backend(
 type JobList = Vec<(String, Option<Vec<usize>>)>;
 
 /// [`jobs`] with each one's visible pages in print order, and how many pages were left out because their spread is
-/// hidden. A layout with none left is no job; a print with none left is refused.
+/// hidden. A layout with none left, or none that `sequence` takes, is no job; a print without a job is refused.
 pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<(JobList, usize)> {
     let mut out = Vec::new();
     let mut skipped = 0;
+    let mut unmatched = false;
     for (title, pages) in jobs(d, p)? {
-        let job = order.job_pages(d, pages.as_deref().or(opts.pages.as_deref()))?;
+        let job = order.job_pages(d, pages.as_deref().or(opts.pages.as_deref()));
         skipped += job.skipped;
-        if !job.all_hidden() {
+        unmatched |= job.is_empty() && !job.all_hidden;
+        if !job.is_empty() {
             out.push((title, job.pages));
         }
+    }
+    if out.is_empty() && unmatched {
+        return Err(order.no_match());
     }
     if out.is_empty() && skipped > 0 {
         return Err(bad("file.print", ALL_HIDDEN));

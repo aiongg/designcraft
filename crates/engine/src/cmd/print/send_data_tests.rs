@@ -297,6 +297,46 @@ fn grey_and_bitmap_pictures_have_their_own_resolution() {
     assert!(grey[2] <= 72 && art[2] <= 72, "{grey:?} {art:?}");
 }
 
+/// A text frame over `area` of spread `spread` with a one-row table across it, and `graphic` 72 pt wide in its first cell.
+fn picture_in_cell(
+    d: &mut designcraft_doc::Document,
+    graphic: designcraft_doc::Graphic,
+    spread: usize,
+    area: designcraft_geom::Rect,
+    columns: usize,
+) {
+    let layer = d.default_layer();
+    let (_, story) = d.add_text_frame(designcraft_doc::SpreadRef::Doc(spread), area, layer, "", Default::default()).unwrap();
+    let mut table = designcraft_doc::Table::new(1, 1, columns, 0, 0, area.width() - 10.0);
+    table.rows[0].height = 80.0;
+    table.rows[0].mode = designcraft_doc::RowHeightMode::Exactly;
+    let scale = 72.0 / graphic.size.0;
+    table.cell_mut(0, 0).unwrap().graphic =
+        Some(designcraft_doc::Graphic { xf: designcraft_geom::Affine::scale(scale), auto_fit: Default::default(), ..graphic });
+    d.story_mut(story).unwrap().insert_table(0, table);
+}
+
+/// A table across a spread shows on both pages, a picture in its left cell on one.
+#[test]
+fn a_picture_in_a_cell_counts_on_the_pages_it_shows_on() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 180, "height": 120, "pages": 3, "facingPages": true})).unwrap();
+    let frame = place_red(&mut s, 60);
+    s.edit(|d, _| {
+        let item = d.item_mut(designcraft_doc::ItemId(frame.as_u64().unwrap())).unwrap();
+        item.nonprinting = true;
+        let graphic = item.graphic().unwrap().clone();
+        let left = d.spreads[1].pages[0].x;
+        picture_in_cell(d, graphic, 1, designcraft_geom::Rect::new(left + 10.0, 10.0, left + 350.0, 110.0), 2);
+        Ok(Value::Null)
+    })
+    .unwrap();
+    let mut replaced = |params: Value| printed(&mut s, params).1["graphics"]["replaced"].clone();
+    assert_eq!(replaced(json!({"sendData": "none"})), 1);
+    assert_eq!(replaced(json!({"sendData": "none", "pages": "3"})), 0);
+    assert_eq!(replaced(json!({"sendData": "none", "spreads": true})), 1);
+}
+
 /// The graphic of a table cell is measured where the cell draws it, alone or beside a smaller frame with the same file.
 #[test]
 fn pictures_in_table_cells_follow_send_data() {
@@ -312,16 +352,7 @@ fn pictures_in_table_cells_follow_send_data() {
             if let designcraft_doc::Content::Graphic(g) = &mut item.content {
                 g.xf *= designcraft_geom::Affine::scale(0.25);
             }
-            let layer = d.default_layer();
-            let area = designcraft_geom::Rect::new(20.0, 20.0, 160.0, 110.0);
-            let (_, story) = d.add_text_frame(designcraft_doc::SpreadRef::Doc(0), area, layer, "", Default::default()).unwrap();
-            let mut table = designcraft_doc::Table::new(1, 1, 0, 0, 0, 130.0);
-            table.rows[0].height = 80.0;
-            table.rows[0].mode = designcraft_doc::RowHeightMode::Exactly;
-            let scale = 72.0 / graphic.size.0;
-            table.cell_mut(0, 0).unwrap().graphic =
-                Some(designcraft_doc::Graphic { xf: designcraft_geom::Affine::scale(scale), auto_fit: Default::default(), ..graphic });
-            d.story_mut(story).unwrap().insert_table(0, table);
+            picture_in_cell(d, graphic, 0, designcraft_geom::Rect::new(20.0, 20.0, 160.0, 110.0), 1);
             Ok(Value::Null)
         })
         .unwrap();
@@ -332,24 +363,81 @@ fn pictures_in_table_cells_follow_send_data() {
     }
 }
 
-/// An object with a soft effect is a picture of its own: one that shows a placed image goes out at that image's
-/// resolution, any other keeps its shadow smooth.
+/// Gives `id` a drop shadow, so it goes out as a picture of its own, and says whether Proxy lowers its resolution.
+fn proxy_lowers(s: &mut Session, id: &Value, context: &str) -> bool {
+    s.execute("object.dropShadow", &json!({"ids": [id], "on": true, "distance": 4, "size": 3})).unwrap();
+    let (all, proxy) = (widest(s, json!({})), widest(s, json!({"sendData": "proxy"})));
+    assert!(proxy == all || proxy * 3 < all, "{context}: {proxy} of {all}");
+    proxy < all
+}
+
+/// An object with a soft effect goes out at the resolution of its placed images when it shows some and nothing that needs
+/// sharp edges, however deep: no text, PDF or SVG.
 #[test]
-fn effect_pictures_follow_send_data_when_they_show_a_placed_image() {
-    for photo in [true, false] {
-        let mut s = session(1);
-        let id = if photo {
-            place_red(&mut s, 600)
-        } else {
-            let id = s.execute("frame.create", &json!({"rect": [20, 20, 92, 92]})).unwrap()["id"].clone();
-            s.execute("object.fill", &json!({"ids": [id], "swatch": "C=100 M=0 Y=0 K=0"})).unwrap();
-            id
-        };
-        s.execute("object.dropShadow", &json!({"ids": [id], "on": true, "distance": 4, "size": 3})).unwrap();
-        let (all, proxy) = (widest(&mut s, json!({})), widest(&mut s, json!({"sendData": "proxy"})));
-        assert_eq!(proxy * 3 < all, photo, "{proxy} of {all}");
-        assert!(photo || proxy == all, "{proxy} of {all}");
+fn effect_pictures_follow_send_data_when_they_show_only_placed_images() {
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="8" fill="blue"/></svg>"#;
+    for (what, lowered) in [("a shape", false), ("a picture", true), ("a picture and text", false), ("a picture and an SVG", false)] {
+        for nested in [false, true] {
+            let mut s = session(1);
+            let shape = |s: &mut Session, x: u32| {
+                let id = s.execute("frame.create", &json!({"rect": [x, 60, x + 30, 100]})).unwrap()["id"].clone();
+                s.execute("object.fill", &json!({"ids": [id], "swatch": "C=100 M=0 Y=0 K=0"})).unwrap();
+                id
+            };
+            let mut ids = vec![shape(&mut s, 100), shape(&mut s, 135)];
+            if what.contains("picture") {
+                ids.push(place_red(&mut s, 600));
+            }
+            if what.contains("text") {
+                ids.push(s.execute("frame.create", &json!({"rect": [95, 10, 170, 50], "content": "text", "text": "Sharp"})).unwrap()["id"].clone());
+            }
+            if what.contains("SVG") {
+                ids.push(place_file(&mut s, svg, "art.svg"));
+            }
+            let mut group = s.execute("object.group", &json!({"ids": ids})).unwrap()["id"].clone();
+            if nested {
+                let beside = shape(&mut s, 5);
+                group = s.execute("object.group", &json!({"ids": [group, beside]})).unwrap()["id"].clone();
+            }
+            let context = format!("{what}, nested {nested}");
+            assert_eq!(proxy_lowers(&mut s, &group, &context), lowered, "{context}");
+        }
     }
+    // A picture anchored in a text frame, alone and beside a word.
+    for text in ["", "Word"] {
+        let mut s = session(1);
+        let picture = place_red(&mut s, 600);
+        let frame = s.execute("frame.create", &json!({"rect": [5, 5, 175, 115], "content": "text", "text": text})).unwrap();
+        s.execute("anchored.insert", &json!({"ids": [picture], "story": frame["story"], "pos": 0})).unwrap();
+        assert_eq!(proxy_lowers(&mut s, &frame["id"], text), text.is_empty(), "{text:?}");
+    }
+}
+
+/// 1-bit art keeps its own resolution inside an effect picture.
+#[test]
+fn bitmap_art_with_a_shadow_goes_out_at_the_output_resolution() {
+    let mut s = session(1);
+    let art = place_file(&mut s, &bitmap_file(640), "art.bmp");
+    s.execute("object.dropShadow", &json!({"ids": [art], "on": true, "distance": 4, "size": 3})).unwrap();
+    assert!(widest(&mut s, json!({"sendData": "optimized", "outputResolution": 300})) >= 300);
+}
+
+/// A layout that Odd Pages leaves nothing of makes no job, and the Summary counts the same pages.
+#[test]
+fn a_layout_without_a_page_of_the_sequence_is_no_job() {
+    let mut s = session(1);
+    s.execute("layout.createAlternate", &json!({"name": "Wide", "width": 300, "height": 200})).unwrap();
+    for (sequence, layout) in [("odd", "Layout 1"), ("even", "Wide")] {
+        let params = json!({"layouts": [], "separateJobs": true, "sequence": sequence});
+        let (sent, result) = printed(&mut s, params.clone());
+        let titles = result["jobs"].as_array().unwrap();
+        assert!(sent.len() == 1 && titles.len() == 1 && titles[0].as_str().unwrap().contains(layout), "{result}");
+        let summary = s.execute("file.printSummary", &params).unwrap()["groups"][1]["lines"][0]["value"].clone();
+        assert_eq!(summary.as_str().unwrap().split(' ').next(), Some("1"), "{summary}");
+    }
+    let refused = json!({"layouts": ["Wide"], "separateJobs": true, "sequence": "odd"});
+    let why = print_with(&mut s, &refused, |_, _| panic!("nothing to spool")).unwrap_err().to_string();
+    assert!(why.contains("no pages match"), "{why}");
 }
 
 /// A frame stands in for a picture that can't be decoded, so nothing says it was skipped.

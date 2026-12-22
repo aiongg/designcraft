@@ -74,8 +74,8 @@ mod transitions;
 pub use craft_pages::imposition::Binding;
 pub use export::{
     BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, Face, GrayPage,
-    MAX_BOOKLET_PARTS, RgbPage, drawn_children, drawn_graphics, export_booklet, export_pdf, export_pdf_with_report, gray_pdf, item_exported,
-    layer_exported, merge_pdfs, page_is_blank, plan_booklet, print_color, rgb_pdf, sheet_spreads, shown_parent_items, write_booklet,
+    MAX_BOOKLET_PARTS, RgbPage, drawn_children, drawn_graphics, export_booklet, export_pdf, export_pdf_with_report, gray_pdf, is_monochrome,
+    item_exported, layer_exported, merge_pdfs, page_is_blank, plan_booklet, print_color, rgb_pdf, sheet_spreads, shown_parent_items, write_booklet,
 };
 pub use marks::print_margins;
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};

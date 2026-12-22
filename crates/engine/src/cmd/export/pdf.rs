@@ -368,9 +368,7 @@ pub(crate) fn print_pdf(
     let (layered, layer_count) = if opts.standard == Standard::PdfA2b { rasterize_layered(base)? } else { (None, 0) };
     let base2: &designcraft_doc::Document = layered.as_ref().unwrap_or(base);
     let shadows = if x1a { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
-    // The higher of both classes: an effects image has one resolution for all it shows.
-    let placed_ppi = opts.placed_compression.as_ref().map(|c| c.color.ppi.max(c.gray.ppi));
-    let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows, placed_ppi);
+    let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows, opts.placed_compression.as_ref());
     let interactive_fx = interactive_effects_kept(base2, &shadows);
     let undecodable = if fx_count > 0 { undecodable_in_effects(base2, &shadows) } else { Vec::new() };
     opts.shadows = std::sync::Arc::new(shadows);
