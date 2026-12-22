@@ -11,7 +11,9 @@ use std::sync::Arc;
 use designcraft_doc::{Document, Item, ItemId, LayerId, SpreadRef, StoryId, StrokeType, StyleKind};
 use designcraft_geom::{Point, Rect, Vec2};
 
-use super::load_styles::{Asked, Conflict, Conflicts, cell_stroke_styles, compare, load_styles, named_stroke, no_style, para_stroke_styles, table_stroke_styles};
+use super::load_styles::{
+    Asked, Conflict, Conflicts, cell_stroke_styles, compare, load_styles, named_stroke, no_style, para_stroke_styles, table_stroke_styles,
+};
 use super::{interchange, native_links};
 use crate::Result;
 
@@ -445,7 +447,7 @@ pub fn default_name(s: &crate::Session) -> String {
     name.map(clean).map(|name| name.trim_matches(['.', ' ']).to_string()).filter(|name| !name.is_empty()).unwrap_or_else(|| "Snippet".into())
 }
 
-/// The text frames' stories the copies of a snippet's objects show, and the fonts of theirs that aren't installed.
+/// The font families the text of `stories` is set in that aren't installed.
 pub(crate) fn missing_fonts(d: &Document, stories: impl Iterator<Item = StoryId>) -> Vec<String> {
     let mut used = super::fonts::FontTally::new();
     for story in stories.filter_map(|id| d.story(id)) {
