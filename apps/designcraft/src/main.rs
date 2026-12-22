@@ -756,6 +756,7 @@ fn main() -> std::process::ExitCode {
                 {
                     app.session.set_preset_place(designcraft_engine::presets::Place::Folder(Some(dir)));
                     designcraft_engine::presets::migrate_legacy(&mut app.session);
+                    app.adopt_saved_flattener();
                 }
                 // The theme the Craft apps share; without saved preferences it stays in memory.
                 if !no_prefs() {

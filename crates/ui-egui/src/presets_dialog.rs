@@ -13,10 +13,11 @@ use craft_ui::patterns::presets::{PresetEvent, PresetFns, PresetFooterEvent, Pre
 use craft_ui::runtime::access::{Politeness, announce};
 use craft_ui::runtime::env::{Env, Label};
 use craft_ui_widgets::contract::Entry;
+use designcraft_doc::FlattenerSettings;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::presets::same_name;
 use designcraft_engine::cmd::export_batch::ExportJob;
-use designcraft_engine::presets::{self, KindOps, Listed, Source, unknown_kind};
+use designcraft_engine::presets::{self, KindOps, Listed, PresetKind, Source, unknown_kind};
 use serde_json::{Map, Value, json};
 
 use crate::DesignApp;
@@ -50,7 +51,11 @@ struct Editor {
 const EDITORS: &[(&str, Editor)] = &[
     ("document", Editor { new: new_document_preset, edit: edit_document_preset, copy: copy_document_preset }),
     ("exportJob", Editor { new: new_export_preset, edit: edit_export_preset, copy: copy_export_preset }),
+    (FlattenerSettings::ID, Editor { new: new_flattener_preset, edit: edit_flattener_preset, copy: copy_flattener_preset }),
 ];
+
+/// The kinds whose default preset is chosen here: dialogs start from it and have no control of their own for it.
+const WITH_DEFAULT: &[&str] = &[FlattenerSettings::ID];
 
 fn editor(kind: &str) -> Option<&'static Editor> {
     EDITORS.iter().find(|(id, _)| *id == kind).map(|(_, editor)| editor)
@@ -98,6 +103,28 @@ fn copy_export_preset(app: &mut DesignApp, settings: &Value, name: &str) {
     }
     match serde_json::from_value::<ExportJob>(settings.clone()) {
         Ok(job) => crate::export_batch_dialog::open_copy(app, job, name),
+        Err(e) => report(app, e.to_string()),
+    }
+}
+
+/// From the selected preset's settings, or the default ones.
+pub(crate) fn new_flattener_preset(app: &mut DesignApp) {
+    let key = app.ui.dialog.as_ref().and_then(|d| selected_key(d, FlattenerSettings::ID));
+    let base = key.as_deref().and_then(parse_key).map(|(_, name)| name);
+    if let Err(e) = crate::flattener_options_dialog::open_new(app, base) {
+        report(app, e);
+    }
+}
+
+fn edit_flattener_preset(app: &mut DesignApp, name: &str) {
+    if let Err(e) = crate::flattener_options_dialog::open_edit(app, name) {
+        report(app, e);
+    }
+}
+
+fn copy_flattener_preset(app: &mut DesignApp, settings: &Value, name: &str) {
+    match serde_json::from_value::<FlattenerSettings>(settings.clone()) {
+        Ok(settings) => crate::flattener_options_dialog::open_copy(app, &settings, name),
         Err(e) => report(app, e.to_string()),
     }
 }
@@ -152,7 +179,7 @@ pub(crate) fn closed(app: &mut DesignApp, d: &Dialog) {
 }
 
 /// Says what a step did: in the status line, and once through the polite live region while the manager is open.
-fn report(app: &mut DesignApp, message: String) {
+pub(crate) fn report(app: &mut DesignApp, message: String) {
     if let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID) {
         d.fields.insert(STATUS.into(), json!(message));
         d.announce_status = true;
@@ -254,7 +281,9 @@ fn rows(app: &DesignApp, kind: &'static dyn KindOps) -> Vec<PresetRow<String>> {
             let mut row = PresetRow::item(key.clone(), listed.name.clone(), 0).accessible_name(spoken).automation_key(key);
             if !caption.is_empty() {
                 row = row.caption(caption);
-                row = row.tooltip(lines.iter().map(|(label, value)| format!("{label}: {value}")).collect::<Vec<_>>().join("\n"));
+                let description = (listed.source == Source::BuiltIn).then(|| kind.description(&listed.name)).flatten();
+                let tooltip = description.map(|text| crate::i18n::tr(lang, text).to_owned()).into_iter();
+                row = row.tooltip(tooltip.chain(lines.iter().map(|(label, value)| format!("{label}: {value}"))).collect::<Vec<_>>().join("\n"));
             }
             if !words.is_empty() {
                 row = row.tag(words.join(", "));
@@ -272,6 +301,8 @@ enum Action {
     Duplicate,
     Import,
     Export,
+    SetDefault,
+    ClearDefault,
     Embed,
     Unembed,
 }
@@ -282,6 +313,11 @@ fn actions(app: &DesignApp, kind: &'static dyn KindOps, selected: Option<(Source
         actions.extend([Action::New, Action::Edit]);
     }
     actions.extend([Action::Duplicate, Action::Import, Action::Export]);
+    if WITH_DEFAULT.contains(&kind.id()) {
+        let is_default =
+            |(source, name): (Source, &str)| kind.list(&app.session, false).iter().any(|l| l.is_default && l.source == source && l.name == name);
+        actions.push(if selected.is_some_and(is_default) { Action::ClearDefault } else { Action::SetDefault });
+    }
     if kind.travels() && app.session.active().is_some() {
         actions.push(if selected.is_some_and(|(source, _)| source == Source::Document) { Action::Unembed } else { Action::Embed });
     }
@@ -297,6 +333,8 @@ fn action_label(action: Action, selected: Option<(Source, &str)>) -> &'static st
         Action::Duplicate => "Duplicate",
         Action::Import => "Import…",
         Action::Export => "Export…",
+        Action::SetDefault => "Set as Default",
+        Action::ClearDefault => "Clear Default",
         Action::Embed => "Embed in Document",
         Action::Unembed => "Remove from Document",
     }
@@ -305,6 +343,11 @@ fn action_label(action: Action, selected: Option<(Source, &str)>) -> &'static st
 /// The selected row of the kind shown, as the list last reported it.
 fn selected_key(d: &Dialog, kind: &str) -> Option<String> {
     d.fields.get(SELECTED)?.get(kind)?.as_str().map(str::to_owned)
+}
+
+/// Selects user preset `name` of `kind`, saved by the editor the manager comes back from.
+pub(crate) fn select_user(d: &mut Dialog, kind: &str, name: &str) {
+    set_selected(d, kind, Some(format!("{}:{name}", source_word(Source::User))));
 }
 
 fn set_selected(d: &mut Dialog, kind: &str, key: Option<String>) {
@@ -444,12 +487,17 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
         d.fields.remove(PENDING_DELETE);
     }
     app.ui.dialog = Some(d);
+    let focused = ctx.memory(|m| m.focused());
     for step in steps {
         // An editor hook replaces the manager: what follows it has nothing left to act on.
         if app.ui.dialog.as_ref().is_none_or(|d| d.id != ID) {
             break;
         }
         step(app);
+    }
+    // The control that opened an editor which comes back here gets the focus again, as after the delete question.
+    if let Some(from) = focused.filter(|_| app.ui.dialog.as_ref().is_some_and(|d| d.under.is_some())) {
+        ctx.data_mut(|data| data.insert_temp(give_back, from));
     }
     if close && let Some(d) = app.ui.dialog.take_if(|d| d.id == ID) {
         closed(app, &d);
@@ -512,6 +560,17 @@ fn run_action(app: &mut DesignApp, kind: &'static dyn KindOps, action: Action, k
                 report(app, e);
             }
         }
+        (action @ (Action::SetDefault | Action::ClearDefault), Some((_, name))) => {
+            let set = action == Action::SetDefault;
+            match app.run("preset.setDefault", json!({"kind": id, "name": set.then_some(&name)})) {
+                Ok(_) if set => {
+                    let message = tr(app, "{name} is the default.").replace("{name}", &name);
+                    report(app, message);
+                }
+                Ok(_) => say(app, "No preset is the default."),
+                Err(e) => report(app, e),
+            }
+        }
         (Action::Embed, Some((source, name))) => match app.run("preset.embed", json!({"kind": id, "name": name, "source": source_word(source)})) {
             Ok(_) => {
                 let message = tr(app, "{name} is kept in the document.").replace("{name}", &name);
@@ -557,7 +616,7 @@ fn rename(app: &mut DesignApp, kind: &'static dyn KindOps, key: &str, text: &str
 }
 
 /// `message`, then the command's `warning` (what failed after the change was made), when there is one.
-fn with_warning(message: String, result: &Value) -> String {
+pub(crate) fn with_warning(message: String, result: &Value) -> String {
     match result["warning"].as_str() {
         Some(warning) => format!("{message} {warning}"),
         None => message,

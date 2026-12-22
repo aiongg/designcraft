@@ -14,7 +14,9 @@ use designcraft_geom::Rect;
 
 pub use designcraft_pdf::{RasterReason, RegionKind};
 pub use job::FlattenJob;
-pub use presets::{PRESETS, builtin, preset_ppi, resolve};
+pub use presets::{
+    FlattenSource, PRESETS, Resolved, STROKES_NOTE, STROKES_OPTION, builtin, choice, choices, default_choice, preset_ppi, resolve, resolve_preset,
+};
 pub use report::{AffectedItem, FlatRegion, FlattenReason, FlattenerReport, SpreadFlattening, report_for_export, report_spread};
 
 /// The largest image, in pixels, the flattener renders for one object; a larger area keeps its
