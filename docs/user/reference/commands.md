@@ -2529,7 +2529,15 @@ How to read an entry:
 **Liquid Page Rule** · menu: Layout › Liquid Layout
 
 ```text
-{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent (the parent page's rule), pages?: [1-based] (default: all)}
+{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent (the parent page's rule), pages?: [1-based page numbers] | parent?: spread id, page?: 0-based page index in that parent (neither `pages` nor `parent`: every document page)} → {pages: how many, rule} — how objects follow when the pages change size; nothing moves now
+```
+
+### `liquid.pageRules`
+
+**Liquid Page Rules**
+
+```text
+{} → [{page: 1-based | {parent: spread id, page: 0-based}, rule, effective: the rule it follows (the parent page's for controlledByParent, off without one)}] — of every document page, then every parent page
 ```
 
 ## list

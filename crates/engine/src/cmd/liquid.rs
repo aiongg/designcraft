@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 
 use super::{CommandSpec, bad, cmd, has_doc, has_selection, str_param, targets};
 use crate::Result;
+use page_rule::rule_param;
+
+mod page_rule;
 
 /// One axis of an object-based rule: the new (lo, hi) for an object at (lo, hi) on a page that
 /// went from (o0, o1) to (n0, n1).
@@ -118,35 +121,9 @@ pub(crate) fn effective_rule(d: &Document, sr: SpreadRef, pi: usize) -> LiquidRu
     }
 }
 
-fn rule_param(p: &Value, id: &str) -> Result<LiquidRule> {
-    serde_json::from_value(p.get("rule").cloned().unwrap_or(json!("off")))
-        .map_err(|_| bad(id, "`rule`: off|scale|reCenter|guideBased|objectBased|controlledByParent"))
-}
-
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        cmd!(
-            "liquid.pageRule",
-            "Liquid Page Rule",
-            ["Layout", "Liquid Layout"],
-            None,
-            "{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent (the parent page's rule), pages?: [1-based] (default: all)}",
-            has_doc,
-            |s, p| {
-                let rule = rule_param(p, "liquid.pageRule")?;
-                let pages: Option<Vec<usize>> =
-                    p.get("pages").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as usize).collect());
-                s.edit(|d, _| {
-                    let n = d.page_count();
-                    let list = pages.clone().unwrap_or_else(|| (1..=n).collect());
-                    for page in &list {
-                        let Some((si, pi)) = page.checked_sub(1).and_then(|i| d.page_loc(i)) else { continue };
-                        Arc::make_mut(&mut d.spreads[si]).pages[pi].liquid = rule;
-                    }
-                    Ok(json!({"pages": list.len()}))
-                })
-            }
-        ),
+    let mut specs = page_rule::specs();
+    specs.extend([
         cmd!(
             "liquid.object",
             "Object Liquid Settings",
@@ -226,7 +203,8 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             alternate_options
         ),
-    ]
+    ]);
+    specs
 }
 
 /// A layout named by a command parameter: its name or its index in [`Document::layouts`].
