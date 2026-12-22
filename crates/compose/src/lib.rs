@@ -2283,12 +2283,13 @@ fn place_table_paragraph(input: TableParagraphInput<'_>) -> TableParagraphResult
     let replayed = replayed_head(story, info, deleted, force_to, paragraph)
         .or_else(|| (head < paragraph && state.and_then(ForceTo::dest).is_some()).then_some(head));
     let first_row_replay = replayed.filter(|&h| force_to.get(h).copied().flatten().is_some_and(ForceTo::first_row));
-    let first_row_dest = first_row_replay.and_then(|h| force_to.get(h).copied().flatten()).and_then(ForceTo::dest);
+    // The table's first row went to where the chain was sent, so its start option is met there.
+    let row_met = replayed.and_then(|h| force_to.get(h).copied().flatten()).and_then(ForceTo::dest);
     let placed = if split_here {
         let unkept = designcraft_doc::ParaProps { keep_all_lines: false, ..props.clone() };
-        table::place_table(doc, table, anchor, paragraph, &unkept, frames, columns, cursor, out, notes, opts, cell_list_starts, first_row_dest)
+        table::place_table(doc, table, anchor, paragraph, &unkept, frames, columns, cursor, out, notes, opts, cell_list_starts, row_met)
     } else {
-        table::place_table(doc, table, anchor, paragraph, props, frames, columns, cursor, out, notes, opts, cell_list_starts, first_row_dest)
+        table::place_table(doc, table, anchor, paragraph, props, frames, columns, cursor, out, notes, opts, cell_list_starts, row_met)
     };
     let budget = *restores < (4 * paragraph_count + 64) * (*balance_runs + 1);
     if !placed {
@@ -2328,7 +2329,9 @@ fn place_table_paragraph(input: TableParagraphInput<'_>) -> TableParagraphResult
             && !(span_paras.get(head).copied().unwrap_or(false) && dest.0 == start_at.0)
             && match state {
                 None if straddles => straddle_cap.is_some(),
-                None => !force_col.get(head).copied().unwrap_or(true),
+                // A head at the top of its column stays when it is the first row's start option
+                // that moves the table on: the column would be left empty.
+                None => !force_col.get(head).copied().unwrap_or(true) && !(info[head].at_top && starts_on(table)),
                 Some(ForceTo::Column(d, _) | ForceTo::Tail(d, _)) => dest > d,
                 Some(ForceTo::Stay) => false,
             };
@@ -2362,7 +2365,7 @@ fn place_table_paragraph(input: TableParagraphInput<'_>) -> TableParagraphResult
         // column can't hold both, and sending the chain on again would leave it empty. The chain
         // goes back where it was and the table is set from there, flagged as a keep violation.
         // This needs no budget, as `Stay` is never replayed again.
-        if first_at != first_row_dest {
+        if first_at != row_met {
             *restores += 1;
             keep_chain_in_place(h, force_to, force_col, line_cap);
             rewind(h, snaps, note_snaps, notes, out, cursor, list_counter, force_col, line_cap, no_hyph);
@@ -5386,6 +5389,11 @@ struct ParaInfo {
     keep_all: bool,
     keep_first: usize,
     keep_last: usize,
+}
+
+/// Whether the first body row of `table` has a start option.
+fn starts_on(table: &designcraft_doc::Table) -> bool {
+    table.rows.iter().find(|row| row.kind == designcraft_doc::RowKind::Body).is_some_and(|row| row.start != StartParagraph::Anywhere)
 }
 
 /// What a table decided for the Keep with Next chain that leads to it, by the chain's head.
