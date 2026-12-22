@@ -4,12 +4,12 @@ pub const MENUS: &[(&str, &[&str])] = &[
         "File",
         &[
             "ui:app.newDocumentDialog",
-            "ui:library.newDialog",
             "ui:app.openDialog",
             ">Open Recent",
             "cmd:file.clearRecent",
             "<",
             "ui:app.openPackageFolder",
+            "ui:library.newDialog",
             "-",
             "cmd:file.close",
             "ui:app.save",
