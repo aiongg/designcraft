@@ -324,6 +324,7 @@ impl DesignApp {
                 {
                     dialog.fields.insert("status".into(), json!(e));
                     dialog.announce_status = true;
+                    crate::dialogs::pdf_export::ask_again_for_passwords(&mut dialog, &self.ui.language);
                     self.put_up(dialog);
                 }
                 Err(e.clone())
@@ -773,6 +774,7 @@ pub(crate) fn command(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value,
                 app.run("file.activate", json!({"index": index}))?;
                 dialog.fields.insert(EXPORT_PATH.into(), json!(path));
                 dialog.fields.remove("status");
+                crate::dialogs::pdf_export::ask_again_for_passwords(&mut dialog, &app.ui.language);
                 app.put_up(dialog);
                 return Ok(Value::Null);
             }

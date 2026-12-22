@@ -69,6 +69,14 @@ pub(super) fn apply(d: &mut Dialog, name: &str) {
     }
 }
 
+/// The dialog now holds preset `name`, just saved from it: what it shows, but for the rows the standard greys. What
+/// protects the file isn't in the preset and stays.
+fn saved_as(d: &mut Dialog, name: &str) {
+    let kept = model::protection(d);
+    apply(d, name);
+    model::protect(d, kept);
+}
+
 /// What to say of preset `name` just applied. `Err`: some of its settings can't be used here.
 pub(super) fn applied(lang: &str, d: &Dialog, name: &str) -> Result<String, String> {
     let row = d.pdf_presets.get(name);
@@ -119,9 +127,8 @@ pub(super) fn carry_out(app: &mut DesignApp, events: Vec<PdfPresetEvent>, before
         }
         match done {
             Ok((held, said)) => {
-                // Saved, the preset is what the dialog shows, but for the rows the standard greys and the passwords.
                 if saves {
-                    apply(&mut d, &held);
+                    saved_as(&mut d, &held);
                 }
                 d.fields.insert("preset".into(), json!(held));
                 app.status_announced(said);
@@ -151,8 +158,11 @@ pub(super) fn section_of(refusal: &str) -> Option<&'static str> {
 
 /// Ends `before`, the dialog the one now open takes the place of.
 fn in_place_of(app: &mut DesignApp, before: Option<Dialog>) {
-    if before.is_none() {
-        return;
+    let Some(ended) = &before else { return };
+    if ended.id == ID && model::protected(ended) {
+        // Also one that waits for the answer about its links.
+        let next = [app.ui.dialog.as_mut(), app.link_open.held_output.as_mut()];
+        next.into_iter().flatten().filter(|d| d.id == ID).for_each(model::in_place_of_protected);
     }
     let shown = std::mem::replace(&mut app.ui.dialog, before);
     crate::dialogs::make_way(app);

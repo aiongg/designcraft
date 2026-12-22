@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use super::ID;
 use crate::dialogs::{Dialog, marks_bleed};
+use crate::i18n::tr;
 
 /// The fields the two passwords are typed in.
 pub(super) const PASSWORDS: [&str; 2] = ["openPassword", "permissionsPassword"];
@@ -26,6 +27,17 @@ pub(super) const PASSWORD_SWITCHES: [&str; 2] = ["openPasswordOn", "permissionsP
 
 /// The passwords as they were typed again to confirm them.
 pub(super) const CONFIRMED: &str = "passwordsConfirmed";
+
+/// The permissions a permissions password limits, and the metadata's encryption: as the passwords, no preset holds them.
+const LIMITS: [&str; 5] = ["printing", "changes", "copy", "screenReader", "plaintextMetadata"];
+
+/// Why the dialog has just lost the passwords it had, until it has said so. Named without the word, which marks a text to
+/// be left out of what automation reads.
+const UNPROTECTED: &str = "unprotected";
+
+/// The reasons that aren't the engine's.
+const PRESETS_HAVE_NONE: &str = "Presets have none.";
+const MERGES_HAVE_NONE: &str = "Pages of several documents are merged.";
 
 /// The `preset` of a dialog whose values come from no preset.
 pub(super) const CUSTOM: &str = "Custom";
@@ -246,8 +258,8 @@ pub(super) fn protected(d: &Dialog) -> bool {
 
 /// A standard, version or conversion was just chosen, in its row or by automation: the version is left to the standard
 /// where the chosen one doesn't fit it or is its default, and what can't go with the choice is turned off, as the command would
-/// refuse it. The reason when it takes no password: any typed is gone, and its row greyed, so this has to be said.
-pub(super) fn settle(d: &mut Dialog) -> Option<String> {
+/// refuse it, the passwords too.
+pub(super) fn settle(d: &mut Dialog) {
     let standard = EngineStandard::parse(&d.s("standard")).unwrap_or_default();
     let fits = |version| standard.versions().contains(&version) && version != standard.default_version();
     if Compatibility::from_id(&d.s("compatibility")).is_some_and(|version| !fits(version)) {
@@ -264,9 +276,9 @@ pub(super) fn settle(d: &mut Dialog) -> Option<String> {
     if rules.iter().any(|rule| rule.key == "output.profiles" && rule.value == Some(profiles.as_str())) {
         d.fields.insert("profiles".into(), json!(""));
     }
-    let reason = passwords_ruled_out(&rules)?;
-    clear_passwords(d);
-    Some(reason.to_owned())
+    if let Some(reason) = passwords_ruled_out(&rules) {
+        remove_passwords(d, reason);
+    }
 }
 
 /// Automation set `key`: what the shared dialog's rows do beside setting a value. A preset fills every setting, and a
@@ -277,18 +289,44 @@ pub(in crate::dialogs) fn field_set(d: &mut Dialog, key: &str) {
             let name = d.s(key);
             apply_pdf_preset(d, &name);
         }
-        "standard" | "compatibility" | "colorConversion" => {
-            settle(d);
-        }
+        "standard" | "compatibility" | "colorConversion" => settle(d),
         _ => {}
     }
 }
 
-/// Removes the passwords and unticks their check boxes.
-fn clear_passwords(d: &mut Dialog) {
+/// Removes the passwords and unticks their check boxes. Where one was typed or asked for, the dialog has to say so, with
+/// the reason `why`: until it has, it exports nothing ([`unprotected`]).
+fn remove_passwords(d: &mut Dialog, why: &str) {
+    if protected(d) {
+        d.fields.insert(UNPROTECTED.into(), json!(why));
+    }
     for key in PASSWORDS.iter().chain(&PASSWORD_SWITCHES).chain([&CONFIRMED]) {
         d.fields.remove(*key);
     }
+}
+
+/// `d` takes the place of a dialog that had passwords.
+pub(super) fn in_place_of_protected(d: &mut Dialog) {
+    d.fields.insert(UNPROTECTED.into(), json!(PRESETS_HAVE_NONE));
+}
+
+/// What to say of the passwords `d` has just lost, once; `None` when it lost none.
+pub(super) fn unprotected(d: &mut Dialog, lang: &str) -> Option<String> {
+    let reason = d.fields.remove(UNPROTECTED)?;
+    let reason = tr(lang, reason.as_str().unwrap_or_default());
+    Some(tr(lang, "Passwords were removed: {reason}").replace("{reason}", reason))
+}
+
+/// The fields that protect the file, as `d` holds them, with what it still has to say of them.
+pub(super) fn protection(d: &Dialog) -> Map<String, Value> {
+    let keys = PASSWORDS.into_iter().chain(PASSWORD_SWITCHES).chain([CONFIRMED, UNPROTECTED]).chain(LIMITS);
+    keys.filter_map(|key| Some((key.to_owned(), d.fields.get(key)?.clone()))).collect()
+}
+
+/// Puts `kept`, the [`protection`] `d` had, back: nothing was lost.
+pub(super) fn protect(d: &mut Dialog, kept: Map<String, Value>) {
+    d.fields.remove(UNPROTECTED);
+    d.fields.extend(kept);
 }
 
 /// `d` without the passwords. Their check boxes stay on, so the export isn't made without them unnoticed.
@@ -715,8 +753,7 @@ fn fields_of(p: &Map<String, Value>) -> Map<String, Value> {
             fields.insert(field.into(), value.clone());
         }
     }
-    let security = ["openPassword", "permissionsPassword", "printing", "changes", "copy", "screenReader", "plaintextMetadata"];
-    for key in security {
+    for key in PASSWORDS.into_iter().chain(LIMITS) {
         if let Some(value) = inner("security", key) {
             fields.insert(key.into(), value.clone());
         }
@@ -825,7 +862,7 @@ pub(in crate::dialogs) fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
     d.fields.remove(EXTRAS);
     marks_bleed::forget_sides(d);
     d.fields.extend(filled.fields.into_iter().filter(|(key, _)| !JOB_KEYS.contains(&key.as_str())));
-    clear_passwords(d);
+    remove_passwords(d, PRESETS_HAVE_NONE);
     d.fields.extend(name.map(|name| ("preset".to_owned(), name)));
 }
 
@@ -917,7 +954,7 @@ pub(in crate::dialogs) fn keep_merge_options_off(d: &mut Dialog) -> bool {
     }
     d.fields.insert("tagged".into(), json!(false));
     d.fields.remove(EXTRAS);
-    clear_passwords(d);
+    remove_passwords(d, MERGES_HAVE_NONE);
     d.fields != before
 }
 
