@@ -660,6 +660,12 @@ impl InkManager {
         if self.use_lab_for_spots { color } else { inks::cmyk_equivalent(color) }
     }
 
+    /// Whether `self` and `other` give every spot swatch the same [`InkManager::spot_color`]: the one thing a view of the
+    /// pages takes from the Ink Manager. Aliases and conversions change output and the plates only.
+    pub fn same_spot_colors(&self, other: &InkManager) -> bool {
+        self.use_lab_for_spots == other.use_lab_for_spots
+    }
+
     /// Whether `self` and `other` print the same colours: they differ at most in the per-ink settings (print, density,
     /// type, sequence and screen), which change neither rendering nor composite output.
     pub fn same_output_colors(&self, other: &InkManager) -> bool {
