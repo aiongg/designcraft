@@ -50,6 +50,9 @@ fn item_json(it: &Item) -> Value {
         "bounds": [b.x0, b.y0, b.x1, b.y1], "fill": it.fill.swatch, "stroke": {"swatch": it.stroke.swatch, "weight": it.stroke.weight},
         "locked": it.locked, "hidden": it.hidden,
     });
+    if let Some(parent) = it.overrides {
+        v["overrides"] = json!(parent.0);
+    }
     match &it.content {
         Content::Text(t) => {
             v["story"] = json!(t.story.0);
@@ -105,11 +108,13 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
         .collect();
     Ok(json!({
         "title": st.title(), "path": st.path, "dirty": st.is_dirty(), "pageCount": d.page_count(),
-        "settings": {"pageWidth": d.settings.page_width, "pageHeight": d.settings.page_height, "facingPages": d.settings.facing_pages, "intent": d.settings.intent},
+        "settings": {"pageWidth": d.settings.page_width, "pageHeight": d.settings.page_height, "facingPages": d.settings.facing_pages, "intent": d.settings.intent,
+            "primaryStory": d.settings.primary_story.map(|sid| sid.0)},
         "spreads": spreads,
         "parents": d.parents.iter().map(|p| {
             let based_on = p.parent.as_ref().and_then(|i| i.based_on).and_then(|b| d.parents.iter().find(|x| x.id == b)).and_then(|x| x.parent.as_ref()).map(|i| i.label());
-            json!({"id": p.id.0, "label": p.parent.as_ref().map(|i| i.label()), "basedOn": based_on, "items": p.items.len()})
+            json!({"id": p.id.0, "label": p.parent.as_ref().map(|i| i.label()), "basedOn": based_on, "items": p.items.len(),
+                "primaryTextFrames": p.items.iter().filter(|it| it.is_primary_text_frame()).map(|it| item_json(it)).collect::<Vec<_>>()})
         }).collect::<Vec<_>>(),
         "layers": d.layers,
         "stories": stories,
