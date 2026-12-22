@@ -197,6 +197,14 @@ fn cmd_shift_click_overrides_parent_item() {
     ev.mods = Mods { cmd: true, shift: true, ..Default::default() };
     let a = t.pointer(&cx, &ev);
     assert_eq!(a, vec![Action::Exec("layout.overrideParentItems".into(), serde_json::json!({"page": 0, "ids": [pid.0]}))]);
+
+    // Behind an item that refuses overrides, the click reaches nothing.
+    let (top, _) =
+        d.add_text_frame(SpreadRef::Parent(0), Rect::new(px + 120.0, 120.0, px + 180.0, 180.0), lid, "logo", ParaFormat::default()).unwrap();
+    d.item_mut(top).unwrap().allow_override = false;
+    let l = CanvasLayout::new(&d, false);
+    let a = create("selection").pointer(&ctx(&d, &s, &c, &l), &ev);
+    assert!(matches!(a.as_slice(), [Action::Say(_)]), "{a:?}");
 }
 
 /// Each Cmd-click selects the next object down under the pointer, then wraps to the front one;

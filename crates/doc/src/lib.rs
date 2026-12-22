@@ -36,6 +36,7 @@ pub mod notes;
 pub mod numbering;
 pub mod otf;
 pub mod output;
+mod overrides;
 mod owners;
 pub mod page;
 pub mod page_label;
@@ -90,6 +91,7 @@ pub use notes::{
     NoteMark,
 };
 pub use output::{DocOutput, OutputKind, OutputParams, PdfExportOutput, PrintOutput};
+pub use overrides::{FollowGroup, Follows, OverrideCopy};
 pub use owners::PageOwners;
 pub use page::*;
 pub use page_label::{LabelSource, PageLabel};

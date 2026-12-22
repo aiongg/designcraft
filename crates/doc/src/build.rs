@@ -504,7 +504,7 @@ impl Document {
         }
         for item in detached {
             if let Some(item) = self.item_mut(item) {
-                item.overrides = None;
+                item.detach();
             }
         }
     }
@@ -939,6 +939,7 @@ impl Document {
             let (si, pi) = self.page_loc(abs).ok_or(DocError::NoPage(abs))?;
             Arc::make_mut(&mut self.spreads[si]).pages[pi].parent = parent;
         }
+        self.stop_following(pages);
         self.sync_parent_margins();
         Ok(())
     }
@@ -1128,7 +1129,7 @@ impl Document {
         for (ppi, ppage) in self.shown_parent_pages(sr, page) {
             let Some(parent) = self.parents.get(ppi) else { continue };
             let Some(ppg) = parent.pages.get(ppage) else { continue };
-            let dx = pg.x - ppg.x;
+            let dx = pg.parent_items_origin().x - ppg.x;
             for it in &parent.items {
                 // Parent items belong to the parent page they sit on.
                 if parent.pages.len() > 1 && parent.page_at_x(it.bounds().center().x) != Some(ppage) {

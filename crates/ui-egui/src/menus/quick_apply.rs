@@ -468,6 +468,8 @@ const NOT_SEARCHED: &[&str] = &[
     "app.deleteStyleGroup",
     // The one selected character, which the text context menu loads in Find/Change.
     "app.loadGlyphInFind",
+    // The parent item under a right-click, which the canvas menu overrides.
+    "app.overrideParentItem",
     // The agent settings, which Preferences › AI Agents shows.
     "app.agentSettings",
     // The interface keys Preferences sets; without a value it only reads them.
