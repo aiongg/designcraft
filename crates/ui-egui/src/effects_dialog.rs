@@ -427,6 +427,9 @@ pub fn params(d: &Dialog) -> Value {
     if let Some(a) = d.fields.get(GLOBAL_LIGHT).and_then(Value::as_f64) {
         p["globalLight"] = json!(a);
     }
+    if let Some(a) = d.fields.get(GLOBAL_ALTITUDE).and_then(Value::as_f64) {
+        p["globalAltitude"] = json!(a);
+    }
     p
 }
 
@@ -445,11 +448,13 @@ fn changed_fields(now: &Value, was: &Value) -> Option<Value> {
 
 /// Whether `params` change anything: a level or the global light.
 fn changes(p: &Value) -> bool {
-    p["levels"].as_object().is_some_and(|l| !l.is_empty()) || p.get("globalLight").is_some()
+    p["levels"].as_object().is_some_and(|l| !l.is_empty()) || p.get("globalLight").is_some() || p.get("globalAltitude").is_some()
 }
 
 /// The global light angle as changed in the dialog (an Angle field with Use Global Light on).
 const GLOBAL_LIGHT: &str = "globalLight";
+/// The global light's height as changed in the dialog (an Altitude field with Use Global Light on).
+const GLOBAL_ALTITUDE: &str = "globalAltitude";
 
 /// The document state and the objects a dialog's ids name (see [`DOC_STATE`]), read from the
 /// document without a preview or gesture on top. A selection change leaves it as it was.

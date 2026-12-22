@@ -9,6 +9,34 @@ fn setting_an_empty_path_changes_nothing() {
     assert_eq!(num(&d, &["dropShadow", "size"]), 3.0);
 }
 
+/// Every control of a page writes a setting its effect has: the document ignores a key it does not know, so a control
+/// with a wrong one would edit the draft and change nothing.
+#[test]
+fn every_control_writes_a_setting_of_its_effect() {
+    // Every key present: the ones left out at their defaults are given other values.
+    let mut e = designcraft_doc::Effects::default();
+    for noise in [
+        &mut e.drop_shadow.noise,
+        &mut e.inner_shadow.noise,
+        &mut e.outer_glow.noise,
+        &mut e.inner_glow.noise,
+        &mut e.feather_options.noise,
+        &mut e.directional_feather.noise,
+    ] {
+        *noise = 1.0;
+    }
+    (e.drop_shadow.global_light, e.inner_shadow.global_light) = (true, true);
+    let fx = effects_json(&e);
+    for (page, _) in PAGES.iter().skip(1) {
+        let paths: Vec<_> = form::controls_of(page).into_iter().filter_map(|c| c.writes(page)).collect();
+        assert!(!paths.is_empty(), "{page} has settings");
+        for path in paths {
+            let at = path.iter().fold(&fx, |v, k| &v[*k]);
+            assert!(!at.is_null(), "{page}: no {path:?}");
+        }
+    }
+}
+
 /// Across a selection whose first object already has an effect on, turning that effect on in the
 /// dialog still sends it as on, so the other objects get it.
 #[test]

@@ -300,7 +300,7 @@ fn merge_json(base: &mut Value, patch: &Value) {
     }
 }
 
-/// Keep effect values in their ranges: opacities 0–1, sizes and distances ≥ 0, percentages 0–100.
+/// Keep effect values in their ranges: opacities 0–1, sizes and distances ≥ 0, percentages 0–100, altitudes 0–90.
 fn sanitize_effects(e: &mut designcraft_doc::Effects) -> Result<()> {
     const ID: &str = "object.effects";
     let len = |v: &mut f64| -> Result<()> {
@@ -337,24 +337,32 @@ fn sanitize_effects(e: &mut designcraft_doc::Effects) -> Result<()> {
     len(&mut ds.distance)?;
     len(&mut ds.size)?;
     pct(&mut ds.spread)?;
+    pct(&mut ds.noise)?;
     let is = &mut e.inner_shadow;
     op(&mut is.opacity)?;
     ang(&mut is.angle)?;
     len(&mut is.distance)?;
     len(&mut is.size)?;
     pct(&mut is.choke)?;
+    pct(&mut is.noise)?;
     let og = &mut e.outer_glow;
     op(&mut og.opacity)?;
     len(&mut og.size)?;
     pct(&mut og.spread)?;
+    pct(&mut og.noise)?;
     let ig = &mut e.inner_glow;
     op(&mut ig.opacity)?;
     len(&mut ig.size)?;
     pct(&mut ig.choke)?;
+    pct(&mut ig.noise)?;
     let bv = &mut e.bevel;
     len(&mut bv.size)?;
     len(&mut bv.depth)?;
     ang(&mut bv.angle)?;
+    if !bv.altitude.is_finite() {
+        return Err(bad(ID, "values must be finite"));
+    }
+    bv.altitude = bv.altitude.clamp(0.0, 90.0);
     op(&mut bv.highlight_opacity)?;
     op(&mut bv.shadow_opacity)?;
     let sa = &mut e.satin;
@@ -364,9 +372,11 @@ fn sanitize_effects(e: &mut designcraft_doc::Effects) -> Result<()> {
     len(&mut sa.size)?;
     len(&mut e.feather)?;
     pct(&mut e.feather_options.choke)?;
+    pct(&mut e.feather_options.noise)?;
     for w in &mut e.directional_feather.widths {
         len(w)?;
     }
+    pct(&mut e.directional_feather.noise)?;
     let gf = &mut e.gradient_feather;
     ang(&mut gf.angle)?;
     op(&mut gf.start)?;

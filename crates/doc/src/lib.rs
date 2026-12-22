@@ -755,6 +755,9 @@ pub struct DocSettings {
     pub chapter_source: ChapterSource,
     /// Object › Effects › Global Light: the angle (degrees) shadows that use it share.
     pub global_light: f64,
+    /// Object › Effects › Global Light: the height (degrees, 0 to 90) of that light.
+    #[serde(skip_serializing_if = "is_default_altitude", deserialize_with = "altitude_or_default")]
+    pub global_altitude: f64,
     /// Preferences › Advanced Type: superscript and subscript size and position (percent of the
     /// font size).
     pub advanced_type: AdvancedType,
@@ -938,6 +941,16 @@ impl NewObjectColors {
     }
 }
 
+fn is_default_altitude(v: &f64) -> bool {
+    *v == DEFAULT_LIGHT_ALTITUDE
+}
+
+/// The global light's height from a file, kept in 0 to 90 degrees; anything but a number reads as
+/// the default.
+fn altitude_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_f64().map_or(DEFAULT_LIGHT_ALTITUDE, |v| v.clamp(0.0, 90.0)))
+}
+
 impl Default for DocSettings {
     fn default() -> Self {
         DocSettings {
@@ -966,6 +979,7 @@ impl Default for DocSettings {
             chapter_style: NumberStyle::Arabic,
             chapter_source: ChapterSource::Automatic,
             global_light: 120.0,
+            global_altitude: DEFAULT_LIGHT_ALTITUDE,
             advanced_type: AdvancedType::default(),
             blend_space: BlendSpace::Cmyk,
             overprint_black: true,
@@ -2000,6 +2014,11 @@ impl Document {
     /// A shadow's light angle: its own, or the document's Global Light.
     pub fn light_angle(&self, angle: f64, global: bool) -> f64 {
         if global { self.settings.global_light } else { angle }
+    }
+
+    /// A bevel's light height: its own, or the document's Global Light.
+    pub fn light_altitude(&self, altitude: f64, global: bool) -> f64 {
+        if global { self.settings.global_altitude } else { altitude }
     }
 
     pub fn resolve_color(&self, swatch: &str, tint: f32) -> Option<designcraft_color::Color> {

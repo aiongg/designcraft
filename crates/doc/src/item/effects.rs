@@ -17,6 +17,19 @@ pub struct DropShadow {
     /// effects had modes reads Normal, as they were drawn then.
     #[serde(default = "normal_blend")]
     pub mode: BlendMode,
+    /// Grain in the shadow's opacity: percent, 0 to 100.
+    #[serde(skip_serializing_if = "is_default", deserialize_with = "percent_in")]
+    pub noise: f64,
+}
+
+/// A percentage read from a file or a patch, kept in 0 to 100.
+fn percent_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    f64::deserialize(d).map(|v| v.clamp(0.0, 100.0))
+}
+
+/// A light's height read from a file or a patch, kept in 0 to 90 degrees.
+fn altitude_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    f64::deserialize(d).map(|v| v.clamp(0.0, 90.0))
 }
 
 /// The blend of an effect saved before effects had one.
@@ -36,6 +49,7 @@ impl Default for DropShadow {
             size: 5.0,
             spread: 0.0,
             global_light: false,
+            noise: 0.0,
         }
     }
 }
@@ -58,6 +72,9 @@ pub struct InnerShadow {
     /// How the shadow blends with the object (InDesign: Multiply; Normal when saved before).
     #[serde(default = "normal_blend")]
     pub mode: BlendMode,
+    /// Grain in the shadow's opacity: percent, 0 to 100.
+    #[serde(skip_serializing_if = "is_default", deserialize_with = "percent_in")]
+    pub noise: f64,
 }
 
 impl Default for InnerShadow {
@@ -72,6 +89,7 @@ impl Default for InnerShadow {
             size: 7.0,
             choke: 0.0,
             global_light: false,
+            noise: 0.0,
         }
     }
 }
@@ -89,12 +107,23 @@ pub struct OuterGlow {
     /// How the glow blends with what's behind it (InDesign: Screen; Normal when saved before).
     #[serde(default = "normal_blend")]
     pub mode: BlendMode,
+    /// Grain in the glow's opacity: percent, 0 to 100.
+    #[serde(skip_serializing_if = "is_default", deserialize_with = "percent_in")]
+    pub noise: f64,
 }
 
 impl Default for OuterGlow {
     fn default() -> Self {
         // InDesign starts a glow screened in white.
-        OuterGlow { on: false, color: designcraft_color::swatch::PAPER.into(), opacity: 0.75, size: 7.0, spread: 0.0, mode: BlendMode::Screen }
+        OuterGlow {
+            on: false,
+            color: designcraft_color::swatch::PAPER.into(),
+            opacity: 0.75,
+            size: 7.0,
+            spread: 0.0,
+            mode: BlendMode::Screen,
+            noise: 0.0,
+        }
     }
 }
 
@@ -145,6 +174,9 @@ pub struct FeatherOptions {
     /// Percentage (0–100) of the width that stays opaque: the fade gets shorter.
     pub choke: f64,
     pub corners: FeatherCorners,
+    /// Grain in the fade's opacity: percent, 0 to 100.
+    #[serde(skip_serializing_if = "is_default", deserialize_with = "percent_in")]
+    pub noise: f64,
 }
 
 /// Inner/Outer Glow › Technique.
@@ -165,6 +197,9 @@ pub struct DirectionalFeather {
     pub on: bool,
     /// Top, left, bottom, right widths in points.
     pub widths: [f64; 4],
+    /// Grain in the fade's opacity: percent, 0 to 100.
+    #[serde(skip_serializing_if = "is_default", deserialize_with = "percent_in")]
+    pub noise: f64,
 }
 
 /// Inner Glow: a glow inside the edge (or from the centre).
@@ -182,6 +217,9 @@ pub struct InnerGlow {
     /// How the glow blends with the object (InDesign: Screen).
     pub mode: BlendMode,
     pub technique: GlowTechnique,
+    /// Grain in the glow's opacity: percent, 0 to 100.
+    #[serde(skip_serializing_if = "is_default", deserialize_with = "percent_in")]
+    pub noise: f64,
 }
 
 impl Default for InnerGlow {
@@ -195,8 +233,25 @@ impl Default for InnerGlow {
             center: false,
             mode: BlendMode::Screen,
             technique: GlowTechnique::Softer,
+            noise: 0.0,
         }
     }
+}
+
+/// The height of a light above the page, in degrees, that a bevel and the global light start with.
+pub const DEFAULT_LIGHT_ALTITUDE: f64 = 30.0;
+
+/// Bevel and Emboss › Technique: how much the bevel's edge is blurred.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BevelTechnique {
+    /// A blurred edge.
+    #[default]
+    Smooth,
+    /// A less blurred edge.
+    ChiselSoft,
+    /// A hard edge.
+    ChiselHard,
 }
 
 /// Bevel and Emboss (inner bevel): a highlight on the lit edges, a shadow on the others.
@@ -214,6 +269,14 @@ pub struct Bevel {
     pub highlight_opacity: f32,
     pub shadow: String,
     pub shadow_opacity: f32,
+    /// Height of the light above the page: 0 (level with it) to 90 (straight above) degrees.
+    #[serde(deserialize_with = "altitude_in")]
+    pub altitude: f64,
+    pub technique: BevelTechnique,
+    /// How the highlight blends with the object.
+    pub highlight_mode: BlendMode,
+    /// How the shadow blends with the object.
+    pub shadow_mode: BlendMode,
 }
 
 impl Default for Bevel {
@@ -228,6 +291,10 @@ impl Default for Bevel {
             highlight_opacity: 0.75,
             shadow: designcraft_color::swatch::BLACK.into(),
             shadow_opacity: 0.75,
+            altitude: DEFAULT_LIGHT_ALTITUDE,
+            technique: BevelTechnique::Smooth,
+            highlight_mode: BlendMode::Screen,
+            shadow_mode: BlendMode::Multiply,
         }
     }
 }
@@ -292,8 +359,8 @@ impl GradientFeather {
 }
 
 impl Effects {
-    /// These effects with opacities in 0–1, percentages in 0–100 and sizes, widths and distances
-    /// not below 0, or an error naming the first value that isn't a finite number.
+    /// These effects with opacities in 0–1, percentages in 0–100, altitudes in 0–90 and sizes, widths
+    /// and distances not below 0, or an error naming the first value that isn't a finite number.
     pub fn sanitized(mut self) -> Result<Effects, String> {
         fn finite(name: &str, v: f64) -> Result<f64, String> {
             if v.is_finite() { Ok(v) } else { Err(format!("{name} must be a finite number")) }
@@ -307,19 +374,23 @@ impl Effects {
         ds.distance = len("dropShadow.distance", ds.distance)?;
         ds.size = len("dropShadow.size", ds.size)?;
         ds.spread = pct("dropShadow.spread", ds.spread)?;
+        ds.noise = pct("dropShadow.noise", ds.noise)?;
         self.feather = len("feather", self.feather)?;
         // As IDML import reads it, so a round trip keeps it.
         self.feather_options.choke = pct("featherOptions.choke", self.feather_options.choke)?;
+        self.feather_options.noise = pct("featherOptions.noise", self.feather_options.noise)?;
         let e = &mut self.inner_shadow;
         e.opacity = opacity("innerShadow.opacity", e.opacity)?;
         e.angle = finite("innerShadow.angle", e.angle)?;
         e.distance = len("innerShadow.distance", e.distance)?;
         e.size = len("innerShadow.size", e.size)?;
         e.choke = pct("innerShadow.choke", e.choke)?;
+        e.noise = pct("innerShadow.noise", e.noise)?;
         let e = &mut self.outer_glow;
         e.opacity = opacity("outerGlow.opacity", e.opacity)?;
         e.size = len("outerGlow.size", e.size)?;
         e.spread = pct("outerGlow.spread", e.spread)?;
+        e.noise = pct("outerGlow.noise", e.noise)?;
         let e = &mut self.gradient_feather;
         e.angle = finite("gradientFeather.angle", e.angle)?;
         e.start = opacity("gradientFeather.start", e.start)?;
@@ -333,10 +404,12 @@ impl Effects {
         e.opacity = opacity("innerGlow.opacity", e.opacity)?;
         e.size = len("innerGlow.size", e.size)?;
         e.choke = pct("innerGlow.choke", e.choke)?;
+        e.noise = pct("innerGlow.noise", e.noise)?;
         let e = &mut self.bevel;
         e.size = len("bevel.size", e.size)?;
         e.depth = len("bevel.depth", e.depth)?;
         e.angle = finite("bevel.angle", e.angle)?;
+        e.altitude = finite("bevel.altitude", e.altitude)?.clamp(0.0, 90.0);
         e.highlight_opacity = opacity("bevel.highlightOpacity", e.highlight_opacity)?;
         e.shadow_opacity = opacity("bevel.shadowOpacity", e.shadow_opacity)?;
         let e = &mut self.satin;
@@ -347,6 +420,7 @@ impl Effects {
         for w in self.directional_feather.widths.iter_mut() {
             *w = len("directionalFeather.widths", *w)?;
         }
+        self.directional_feather.noise = pct("directionalFeather.noise", self.directional_feather.noise)?;
         Ok(self)
     }
 

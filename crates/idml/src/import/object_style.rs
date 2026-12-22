@@ -81,6 +81,7 @@ impl<'r> Importer<'r> {
                 size: ds.size.unwrap_or(def.size),
                 spread: ds.spread.unwrap_or(def.spread),
                 global_light: false,
+                noise: def.noise,
                 // InDesign leaves out its default, Multiply; earlier DesignCraft exports omit the
                 // attribute (and write no xmp:CreatorTool) for shadows that rendered as Normal.
                 mode: ds
@@ -103,7 +104,7 @@ impl<'r> Importer<'r> {
         }
         if let Some(df) = settings.directional_feather.as_ref().filter(|df| df.applied) {
             let w = |value| finite(value).unwrap_or(0.0).max(0.0);
-            fx.directional_feather = DirectionalFeather { on: true, widths: df.widths.map(w) };
+            fx.directional_feather = DirectionalFeather { on: true, widths: df.widths.map(w), ..Default::default() };
         }
         // Missing attributes take InDesign's defaults, which the model's defaults follow.
         let opacity = |o: Option<f64>, def: f32| finite(o).map_or(def, |o| (o / 100.0).clamp(0.0, 1.0) as f32);
@@ -129,6 +130,7 @@ impl<'r> Importer<'r> {
                 size: len(s.size, def.size),
                 choke: percent(s.choke_amount, def.choke),
                 mode: mode(s.blend_mode.as_deref(), def.mode),
+                noise: def.noise,
             };
         }
         if let Some(g) = settings.outer_glow.as_ref().filter(|g| g.applied) {
@@ -144,6 +146,7 @@ impl<'r> Importer<'r> {
                 size: len(g.size, def.size),
                 spread: percent(g.spread, def.spread),
                 mode: mode(g.blend_mode.as_deref(), def.mode),
+                noise: def.noise,
             };
         }
         if let Some(g) = settings.inner_glow.as_ref().filter(|g| g.applied) {
@@ -157,6 +160,7 @@ impl<'r> Importer<'r> {
                 center: g.source.as_deref() == Some("CenterSourced"),
                 mode: mode(g.blend_mode.as_deref(), def.mode),
                 technique: technique(g.technique.as_deref()),
+                noise: def.noise,
             };
         }
         if let Some(b) = settings.bevel_and_emboss.as_ref().filter(|b| b.applied) {
@@ -164,7 +168,8 @@ impl<'r> Importer<'r> {
             if let Some(style) = b.style.as_deref().filter(|s| *s != "InnerBevel") {
                 self.warn_once(format!("Bevel and Emboss style `{style}` is not available; read as Inner Bevel"));
             }
-            // The renderer always screens highlights and multiplies shadows without softening; warn when the file asks otherwise.
+            // The model of these values has no blend modes and no softening: highlights are read as Screen, shadows as
+            // Multiply, not softened. Warn when the file asks otherwise.
             if let Some(bevel_el) = raw.find("BevelAndEmbossSetting") {
                 for (attr, kind, default) in [("HighlightBlendMode", "highlight", "Screen"), ("ShadowBlendMode", "shadow", "Multiply")] {
                     if let Some(m) = bevel_el.prop(attr) {
@@ -190,6 +195,10 @@ impl<'r> Importer<'r> {
                 highlight_opacity: opacity(b.highlight_opacity, def.highlight_opacity),
                 shadow: b.shadow_color.as_deref().filter(|c| !c.is_empty() && *c != "n").map_or(def.shadow, |c| self.swatch_ref(c)),
                 shadow_opacity: opacity(b.shadow_opacity, def.shadow_opacity),
+                altitude: def.altitude,
+                technique: def.technique,
+                highlight_mode: def.highlight_mode,
+                shadow_mode: def.shadow_mode,
             };
         }
         if let Some(s) = settings.satin.as_ref().filter(|s| s.applied) {

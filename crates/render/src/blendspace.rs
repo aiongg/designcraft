@@ -191,6 +191,8 @@ fn effects_supported(e: &designcraft_doc::Effects) -> bool {
         (e.inner_shadow.on, e.inner_shadow.mode),
         (e.outer_glow.on, e.outer_glow.mode),
         (e.inner_glow.on, e.inner_glow.mode),
+        (e.bevel.on, e.bevel.highlight_mode),
+        (e.bevel.on, e.bevel.shadow_mode),
     ]
     .into_iter()
     .all(|(on, mode)| !on || supported(mode))

@@ -23,8 +23,8 @@ pub use button::{
 };
 pub use content::{Content, Shape};
 pub use effects::{
-    Bevel, DirectionalFeather, DropShadow, Effects, FeatherCorners, FeatherOptions, GlowTechnique, GradientFeather, InnerGlow, InnerShadow,
-    OuterGlow, Satin,
+    Bevel, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DropShadow, Effects, FeatherCorners, FeatherOptions, GlowTechnique,
+    GradientFeather, InnerGlow, InnerShadow, OuterGlow, Satin,
 };
 pub use graphic::{
     ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
@@ -574,6 +574,30 @@ mod tests {
         assert_eq!(OuterGlow::default().mode, BlendMode::Screen);
         let saved = serde_json::to_value(DropShadow { mode: BlendMode::Screen, ..Default::default() }).unwrap();
         assert_eq!(serde_json::from_value::<DropShadow>(saved).unwrap().mode, BlendMode::Screen, "round trip");
+    }
+
+    /// Files hold noise and altitudes as anyone wrote them: a value out of range is read at its limit, a global
+    /// altitude that is no number at the default, and a file from before they existed reads and saves as it was.
+    #[test]
+    fn noise_and_altitude_from_files_stay_in_range() {
+        let wild =
+            serde_json::json!({"dropShadow": {"noise": 1e9}, "innerGlow": {"noise": -5}, "bevel": {"altitude": -50, "technique": "chiselHard"}});
+        let e: Effects = serde_json::from_value(wild).unwrap();
+        assert_eq!((e.drop_shadow.noise, e.inner_glow.noise, e.bevel.altitude), (100.0, 0.0, 0.0));
+        assert_eq!(e.bevel.technique, BevelTechnique::ChiselHard);
+        for (given, want) in [(serde_json::json!("x"), DEFAULT_LIGHT_ALTITUDE), (serde_json::json!(200), 90.0)] {
+            let settings: crate::DocSettings = serde_json::from_value(serde_json::json!({"globalAltitude": given})).unwrap();
+            assert_eq!(settings.global_altitude, want);
+        }
+        let old = serde_json::to_value(crate::DocSettings::default()).unwrap();
+        assert!(old.get("globalAltitude").is_none() && serde_json::to_value(DropShadow::default()).unwrap().get("noise").is_none());
+        // A value set in memory is held to the same limits, and refused by name when it is no number.
+        let mut e = Effects::default();
+        (e.feather_options.noise, e.bevel.altitude) = (120.0, 95.0);
+        let kept = e.clone().sanitized().unwrap();
+        assert_eq!((kept.feather_options.noise, kept.bevel.altitude), (100.0, 90.0));
+        e.outer_glow.noise = f64::NAN;
+        assert_eq!(e.sanitized().unwrap_err(), "outerGlow.noise must be a finite number");
     }
 
     #[test]

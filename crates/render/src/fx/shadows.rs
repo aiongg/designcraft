@@ -7,8 +7,23 @@ use designcraft_geom::{Affine, Rect, Vec2};
 use vello_cpu::peniko::{self, BlendMode, Compose, Mix};
 use vello_cpu::{Pixmap, RenderContext, kurbo};
 
-use super::{Caster, Inside, Look, Slot, blur, bound, mask_area, mask_offscreen, max_scale, moved_frame, offset, place, shadow, split};
+use super::noise::{Grain, GrainKind, apply_noise};
+use super::{Caster, Edge, Inside, Look, Slot, blur, bound, mask_area, mask_offscreen, max_scale, moved_frame, offset, place, shadow, split};
 use crate::{Frame, Renderer, color_of};
+
+/// An effect below the object: its settings, and where it lies.
+struct Below<'a> {
+    slot: Slot,
+    /// How far it is moved from the object (spread space).
+    off: Vec2,
+    size: f64,
+    /// Percentage of `size` that grows the silhouette instead of blurring it.
+    spread: f64,
+    color: &'a str,
+    opacity: f32,
+    mode: designcraft_color::BlendMode,
+    grain: Option<Grain>,
+}
 
 impl Renderer {
     /// Drop shadow and outer glow, below the object (or below a group: cast by its objects
@@ -22,23 +37,33 @@ impl Renderer {
         let mut below = vec![];
         if e.outer_glow.on {
             let g = &e.outer_glow;
-            below.push((Slot::OuterGlow, Vec2::ZERO, g.size, g.spread, g.color.clone(), g.opacity, g.mode));
+            below.push(Below {
+                slot: Slot::OuterGlow,
+                off: Vec2::ZERO,
+                size: g.size,
+                spread: g.spread,
+                color: &g.color,
+                opacity: g.opacity,
+                mode: g.mode,
+                grain: Grain::new(g.noise, GrainKind::OuterGlow, who.bp, xf),
+            });
         }
         if e.drop_shadow.on {
             let d = &e.drop_shadow;
-            below.push((
-                Slot::DropShadow,
-                offset(doc.light_angle(d.angle, d.global_light), d.distance),
-                d.size,
-                d.spread,
-                d.color.clone(),
-                d.opacity,
-                d.mode,
-            ));
+            below.push(Below {
+                slot: Slot::DropShadow,
+                off: offset(doc.light_angle(d.angle, d.global_light), d.distance),
+                size: d.size,
+                spread: d.spread,
+                color: &d.color,
+                opacity: d.opacity,
+                mode: d.mode,
+                grain: Grain::new(d.noise, GrainKind::DropShadow, who.bp, xf),
+            });
         }
-        for (slot, off, size, pct, color, opacity, mode) in below {
-            let Some(c) = doc.resolve_color(&color, 1.0) else { continue };
-            let (sigma, grow) = split(size, pct);
+        for Below { slot, off, size, spread, color, opacity, mode, grain } in below {
+            let Some(c) = doc.resolve_color(color, 1.0) else { continue };
+            let (sigma, grow) = split(size, spread);
             let paint = color_of(&c, opacity.clamp(0.0, 1.0));
             let filter = shadow(sigma, paint);
             // The offset moves the geometry, not the filter: vello drops layer content that lies
@@ -46,7 +71,8 @@ impl Renderer {
             let r = (reach + off).inflate(grow * scale, grow * scale);
             // The effect's blend sees what's behind the object: a layer around the filtered one.
             let mix = crate::blend_mode(mode).mix;
-            if mix != Mix::Normal {
+            let layered = mix != Mix::Normal || grain.is_some();
+            if layered {
                 ctx.set_transform(Affine::IDENTITY);
                 ctx.push_layer(None, Some(BlendMode::new(mix, Compose::SrcOver)), None, None, None);
             }
@@ -64,7 +90,9 @@ impl Renderer {
                 }
                 c.pop_layer();
             });
-            if mix != Mix::Normal {
+            // Outside the kept image, which stays the same whatever the noise. 4σ: past the blur's 3σ.
+            apply_noise(ctx, f, r.inflate(sigma * 4.0 + 2.0 * f.px, sigma * 4.0 + 2.0 * f.px), grain);
+            if layered {
                 ctx.pop_layer();
             }
         }
@@ -121,7 +149,6 @@ impl Renderer {
     /// Inner shadow, inside the object.
     pub(super) fn inner_shadow(&mut self, ctx: &mut RenderContext, f: &Frame, e: &Effects, inside: Inside) {
         let doc = f.doc;
-        let Inside { reach, bp, xf, painted, fade } = inside;
         // Inner shadow, clipped to the shape.
         if e.inner_shadow.on
             && let Some(c) = doc.resolve_color(&e.inner_shadow.color, 1.0)
@@ -129,27 +156,16 @@ impl Renderer {
             let s = &e.inner_shadow;
             let (sigma, choke) = split(s.size, s.choke);
             let off = offset(doc.light_angle(s.angle, s.global_light), s.distance);
-            self.inner_edge(
-                ctx,
-                f,
-                reach,
-                bp,
-                xf,
-                off,
-                sigma,
-                choke,
-                color_of(&c, s.opacity.clamp(0.0, 1.0)),
-                crate::blend_mode(s.mode).mix,
-                painted,
-                fade,
-            );
+            let paint = color_of(&c, s.opacity.clamp(0.0, 1.0));
+            let grain = Grain::new(s.noise, GrainKind::InnerShadow, inside.bp, inside.xf);
+            self.inner_edge(ctx, f, inside, Edge { off, sigma, choke, paint, mix: crate::blend_mode(s.mode).mix, grain });
         }
     }
 
     /// Inner glow, inside the object.
     pub(super) fn inner_glow(&mut self, ctx: &mut RenderContext, f: &Frame, e: &Effects, inside: Inside) {
         let doc = f.doc;
-        let Inside { reach, bp, xf, painted, fade } = inside;
+        let Inside { reach, bp, xf, painted, .. } = inside;
         // Inner glow: from the edges inwards (or out from the centre), screened over the object.
         if e.inner_glow.on
             && let Some(c) = doc.resolve_color(&e.inner_glow.color, 1.0)
@@ -160,13 +176,14 @@ impl Renderer {
             let sigma = if g.technique == designcraft_doc::GlowTechnique::Precise { sigma * 0.4 } else { sigma };
             let mix = crate::blend_mode(g.mode).mix;
             let paint = color_of(&c, g.opacity.clamp(0.0, 1.0));
+            let grain = Grain::new(g.noise, GrainKind::InnerGlow, bp, xf);
             if g.center
                 && let Some((it, page)) = painted
             {
                 // With a graphic, the glow fills what the object paints, shrunk by the band: the
                 // object's coverage is drawn once offscreen and eroded by the band there.
                 let band = (bound(g.size) - choke).max(0.5);
-                self.with_blended_filters(ctx, f, reach, sigma, mix, (bp, xf), fade, |me, c, fr| {
+                self.with_blended_filters(ctx, f, inside, sigma, mix, grain, |me, c, fr| {
                     let spread = (sigma * 3.0 + band) / fr.px + 2.0;
                     let Some(o) = mask_offscreen(fr.view.transform_rect_bbox(reach), spread, c.width(), c.height()) else { return };
                     let mut off = RenderContext::new_with(o.width, o.height, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
@@ -202,7 +219,7 @@ impl Renderer {
                     c.pop_layer();
                 });
             } else if g.center {
-                self.with_blended_filters(ctx, f, reach, sigma, mix, (bp, xf), fade, |_, c, fr| {
+                self.with_blended_filters(ctx, f, inside, sigma, mix, grain, |_, c, fr| {
                     c.set_transform(fr.view);
                     c.push_layer(None, None, None, None, Some(blur(sigma)));
                     c.set_transform(fr.view * xf);
@@ -219,7 +236,7 @@ impl Renderer {
                     c.pop_layer();
                 });
             } else {
-                self.inner_edge(ctx, f, reach, bp, xf, Vec2::ZERO, sigma, choke, paint, mix, painted, fade);
+                self.inner_edge(ctx, f, inside, Edge { off: Vec2::ZERO, sigma, choke, paint, mix, grain });
             }
         }
     }

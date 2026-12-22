@@ -413,7 +413,8 @@ fn feather_choke_and_corners() {
     assert!(lum(choked.pixel(38, 80)) + 60 < lum(diffused.pixel(38, 80)), "{:?} vs {:?}", choked.pixel(38, 80), diffused.pixel(38, 80));
     assert!(lum(choked.pixel(30, 80)) > 500, "still transparent at the path");
     // Sharp corners keep more of the corner than Rounded ones (past the fade, near the corner).
-    d.item_mut(id).unwrap().effects.feather_options = designcraft_doc::FeatherOptions { choke: 0.0, corners: designcraft_doc::FeatherCorners::Sharp };
+    d.item_mut(id).unwrap().effects.feather_options =
+        designcraft_doc::FeatherOptions { choke: 0.0, corners: designcraft_doc::FeatherCorners::Sharp, ..Default::default() };
     let sharp = render(&d);
     d.item_mut(id).unwrap().effects.feather_options.corners = designcraft_doc::FeatherCorners::Rounded;
     let rounded = render(&d);

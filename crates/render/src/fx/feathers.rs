@@ -6,6 +6,7 @@ use designcraft_geom::{Affine, BezPath, PathEl, Point, Rect, Shape};
 use vello_cpu::peniko::{self, BlendMode, Compose, Mix};
 use vello_cpu::{RenderContext, kurbo};
 
+use super::noise::{Grain, GrainKind, apply_fade_noise};
 use super::{blur, bound, painted_reach};
 use crate::{Frame, Renderer};
 
@@ -156,23 +157,27 @@ impl Renderer {
                 designcraft_doc::FeatherCorners::Rounded => (w / 3.0, kurbo::Join::Round),
                 designcraft_doc::FeatherCorners::Sharp => (w / 6.0, kurbo::Join::Miter),
             };
+            let mask = |me: &mut Self, ctx: &mut RenderContext| {
+                me.with_filters(ctx, f, reach, sigma, None, |_, c, fr| {
+                    c.set_transform(fr.view);
+                    c.push_layer(None, None, None, None, Some(blur(sigma)));
+                    c.set_transform(fr.view * xf);
+                    c.set_paint(peniko::Color::BLACK);
+                    c.fill_path(bp);
+                    c.set_transform(Affine::IDENTITY);
+                    c.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestOut)), None, None, None);
+                    c.set_transform(fr.view * xf);
+                    c.set_stroke(kurbo::Stroke::new(w).with_join(join));
+                    c.stroke_path(bp);
+                    c.pop_layer();
+                    c.pop_layer();
+                });
+            };
             // Keep what was drawn where the blurred inset silhouette is.
             ctx.set_transform(Affine::IDENTITY);
             ctx.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestIn)), None, None, None);
-            self.with_filters(ctx, f, reach, sigma, None, |_, c, fr| {
-                c.set_transform(fr.view);
-                c.push_layer(None, None, None, None, Some(blur(sigma)));
-                c.set_transform(fr.view * xf);
-                c.set_paint(peniko::Color::BLACK);
-                c.fill_path(bp);
-                c.set_transform(Affine::IDENTITY);
-                c.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestOut)), None, None, None);
-                c.set_transform(fr.view * xf);
-                c.set_stroke(kurbo::Stroke::new(w).with_join(join));
-                c.stroke_path(bp);
-                c.pop_layer();
-                c.pop_layer();
-            });
+            mask(self, ctx);
+            apply_fade_noise(ctx, f, reach, Grain::new(fo.noise, GrainKind::BasicFeather, bp, xf), |ctx| mask(self, ctx));
             ctx.pop_layer();
         }
         // Directional feather: one fading ramp per side, multiplied in.
@@ -186,6 +191,7 @@ impl Renderer {
                 (df.widths[2], kurbo::Point::new(b.x0, b.y1), kurbo::Point::new(b.x0, b.y1 - df.widths[2])),
                 (df.widths[3], kurbo::Point::new(b.x1, b.y0), kurbo::Point::new(b.x1 - df.widths[3], b.y0)),
             ];
+            let grain = Grain::new(df.noise, GrainKind::DirectionalFeather, bp, xf);
             for (w, p0, p1) in ramps {
                 if w <= 0.0 {
                     continue;
@@ -194,12 +200,16 @@ impl Renderer {
                     peniko::ColorStop::from((0.0, peniko::Color::from_rgba8(0, 0, 0, 0))),
                     peniko::ColorStop::from((1.0, peniko::Color::from_rgba8(0, 0, 0, 255))),
                 ];
+                let ramp = |ctx: &mut RenderContext| {
+                    ctx.set_transform(f.view * xf);
+                    ctx.set_paint(peniko::Gradient::new_linear(p0, p1).with_stops(stops.as_slice()));
+                    ctx.fill_rect(&area.inflate(4.0, 4.0));
+                    ctx.reset_paint_transform();
+                };
                 ctx.set_transform(Affine::IDENTITY);
                 ctx.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestIn)), None, None, None);
-                ctx.set_transform(f.view * xf);
-                ctx.set_paint(peniko::Gradient::new_linear(p0, p1).with_stops(stops.as_slice()));
-                ctx.fill_rect(&area.inflate(4.0, 4.0));
-                ctx.reset_paint_transform();
+                ramp(ctx);
+                apply_fade_noise(ctx, f, reach, grain, ramp);
                 ctx.pop_layer();
             }
         }

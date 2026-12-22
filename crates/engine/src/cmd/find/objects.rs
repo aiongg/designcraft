@@ -109,6 +109,16 @@ impl Root {
             Root::Effects => {
                 let mut fx = Effects::default();
                 fx.drop_shadow.global_light = true;
+                for noise in [
+                    &mut fx.drop_shadow.noise,
+                    &mut fx.inner_shadow.noise,
+                    &mut fx.outer_glow.noise,
+                    &mut fx.inner_glow.noise,
+                    &mut fx.feather_options.noise,
+                    &mut fx.directional_feather.noise,
+                ] {
+                    *noise = 1.0;
+                }
                 fx.feather_options.choke = 1.0;
                 fx.inner_shadow.on = true;
                 fx.inner_shadow.global_light = true;

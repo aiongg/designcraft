@@ -2,7 +2,8 @@
 //! which shows the same effect pages. Every control edits the dialog's draft only; OK and Cancel stay the host's.
 
 use super::{
-    FEATHER_NOTE, FEATHER_PAGES, GLOBAL_LIGHT, PAGES, is_on, level_label, mark_switched, num, preview, set, show_level, summary, switch, turn_on,
+    FEATHER_NOTE, FEATHER_PAGES, GLOBAL_ALTITUDE, GLOBAL_LIGHT, OPENED, PAGES, is_on, level_label, mark_switched, num, preview, set, show_level,
+    summary, switch, turn_on,
 };
 use crate::DesignApp;
 use crate::dialogs::Dialog;
@@ -12,7 +13,7 @@ use craft_ui_widgets::contract::{
     ActivateOn, Bind, CollectionEvent, ColumnSpec, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::{Field, FieldGroup};
+use craft_ui_widgets::form::{Field, FieldGroup, SliderField, SliderFieldLayout};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::{List, ListRow};
 use craft_ui_widgets::pickers::Select;
@@ -28,6 +29,7 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 mod bevel;
+mod controls;
 mod feathers;
 mod shadows;
 mod transparency;
@@ -261,24 +263,58 @@ fn flag(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str) {
 
 /// The effect's own angle at `path`, or with Use Global Light (`own` false) the document's global light angle:
 /// editing it then changes that one, for every effect that uses it. The dial and the field both edit it.
-fn angle(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, own: bool, global: f64) {
-    let value = if own { num(d, path) } else { global };
+fn angle(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, own: bool) {
+    let value = if own { num(d, path) } else { cx.light.0 };
     let salt = path.join(".");
     let mut next = None;
-    Row::new().id_salt(("fx_angle", salt.clone())).show(ui, |ui, _| {
-        let dial = AngleDial::new(Bind::given(value)).label(label.to_owned()).id_salt(("fx_dial", salt.clone())).show(ui);
-        if let Some(v) = edited(dial.events, value) {
-            next = Some(v);
-        }
-        if let Some(v) = number(ui, ("fx_degrees", salt.clone()), label, value, UnitKind::Degrees, -180.0..=180.0, 1) {
-            next = Some(v);
-        }
+    ui.add_enabled_ui(own || cx.light_editable, |ui| {
+        Row::new().id_salt(("fx_angle", salt.clone())).show(ui, |ui, _| {
+            let dial = AngleDial::new(Bind::given(value)).label(label.to_owned()).id_salt(("fx_dial", salt.clone())).show(ui);
+            if let Some(v) = edited(dial.events, value) {
+                next = Some(v);
+            }
+            if let Some(v) = number(ui, ("fx_degrees", salt.clone()), label, value, UnitKind::Degrees, -180.0..=180.0, 1) {
+                next = Some(v);
+            }
+        });
     });
     if let Some(v) = next.map(super::wrap_angle) {
         if own {
             set(d, path, json!(v));
         } else {
             d.fields.insert(GLOBAL_LIGHT.into(), json!(v));
+        }
+    }
+}
+
+/// A number edited by a slider and by typing, both named `label`; the new value once either changes it.
+pub(crate) fn slid(ui: &mut Ui, salt: impl AsIdSalt, label: &str, value: f64, kind: UnitKind, range: RangeInclusive<f64>) -> Option<f64> {
+    let out = SliderField::new(label.to_owned(), Bind::given(value), range)
+        .id_salt(salt)
+        .layout(SliderFieldLayout::Inline)
+        .unit_kind(kind)
+        .step(1.0)
+        .show(ui);
+    edited(out.edit.events, value).filter(|v| v.is_finite())
+}
+
+/// Noise: how much grain the effect's opacity has (percent of `fx` at `path`).
+fn noise_field(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str) {
+    if let Some(v) = slid(ui, ("fx", path.join(".")), label, num(d, path), UnitKind::Percent, 0.0..=100.0) {
+        set(d, path, json!(v));
+    }
+}
+
+/// The height of the light above the page: the effect's own at `path`, or with Use Global Light (`own` false) the
+/// document's, as [`angle`] is its direction.
+fn altitude_field(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, own: bool) {
+    let value = if own { num(d, path) } else { cx.light.1 };
+    let edit = ui.add_enabled_ui(own || cx.light_editable, |ui| slid(ui, ("fx", path.join(".")), label, value, UnitKind::Degrees, 0.0..=90.0));
+    if let Some(v) = edit.inner {
+        if own {
+            set(d, path, json!(v));
+        } else {
+            d.fields.insert(GLOBAL_ALTITUDE.into(), json!(v));
         }
     }
 }
@@ -319,14 +355,15 @@ fn swatch(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &s
     }
 }
 
-/// A blend mode of `fx` at `key` (shadows start Multiply, glows Screen), by its document name.
-fn mode(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, tr: &dyn Fn(&str) -> String) {
-    let fallback = if key.ends_with("Glow") { "Screen" } else { "Multiply" };
+/// A blend mode of `fx` at `path`, by its document name. Unset, it is the one the effect starts with: Screen for a
+/// glow and a bevel's highlight, Multiply for the rest.
+fn mode(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, tr: &dyn Fn(&str) -> String) {
+    let screened = path.iter().any(|k| k.ends_with("Glow") || *k == "highlightMode");
     let name = |m: &designcraft_color::BlendMode| serde_json::to_value(m).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-    let cur = fx(d, &[key, "mode"]).as_str().unwrap_or(fallback).to_owned();
+    let cur = fx(d, path).as_str().unwrap_or(if screened { "Screen" } else { "Multiply" }).to_owned();
     let entries: Vec<Entry<String>> = designcraft_color::BlendMode::ALL.iter().map(|m| Entry::new(name(m), tr(m.label()))).collect();
-    if let Some(m) = choose(ui, ("fx_mode", key.to_owned()), label, cur, &entries) {
-        set(d, &[key, "mode"], json!(m));
+    if let Some(m) = choose(ui, ("fx_mode", path.join(".")), label, cur, &entries) {
+        set(d, path, json!(m));
     }
 }
 
@@ -342,12 +379,16 @@ fn option(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, options: &[(V
     }
 }
 
-/// What a page's controls read besides the draft: the app, the document's unit and its global light angle.
+/// What a page's controls read besides the draft.
 #[derive(Clone, Copy)]
 struct PageCx<'a> {
     app: &'a DesignApp,
+    /// The document's unit.
     unit: Unit,
-    global: f64,
+    /// The document's global light, its angle and its altitude, as the dialog will set it (an edit in it shows at once).
+    light: (f64, f64),
+    /// Whether the dialog can change the global light: Object Style Options, which sets a style, can't.
+    light_editable: bool,
 }
 
 impl PageCx<'_> {
@@ -357,29 +398,43 @@ impl PageCx<'_> {
     }
 }
 
+/// The settings the page of an effect shows (its key in [`PAGES`]).
+fn sections(page: &str) -> &'static [controls::Section] {
+    match page {
+        "transparency" => transparency::TRANSPARENCY,
+        "dropShadow" => shadows::DROP_SHADOW,
+        "innerShadow" => shadows::INNER_SHADOW,
+        "outerGlow" => shadows::OUTER_GLOW,
+        "innerGlow" => shadows::INNER_GLOW,
+        "bevel" => bevel::BEVEL,
+        "satin" => bevel::SATIN,
+        "feather" => feathers::BASIC,
+        "directionalFeather" => feathers::DIRECTIONAL,
+        "gradientFeather" => feathers::GRADIENT,
+        _ => &[],
+    }
+}
+
+/// The controls of `page`, in order (tests).
+#[cfg(test)]
+pub(super) fn controls_of(page: &str) -> Vec<controls::Control> {
+    sections(page).iter().flat_map(|s| s.rows.iter().copied().flatten().copied()).collect()
+}
+
 /// The settings of `page`, as the native page shows them: the same fields, in the document's unit.
 pub(crate) fn page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, page: &str) {
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let unit = dialog_doc(app, d).map_or(Unit::Points, |st| st.doc.settings.horizontal_units);
-    // The global light angle as the dialog will set it (an edit in it shows at once).
-    let global =
-        d.fields.get(GLOBAL_LIGHT).and_then(Value::as_f64).unwrap_or_else(|| dialog_doc(app, d).map_or(120.0, |st| st.doc.settings.global_light));
+    let settings = dialog_doc(app, d).map(|st| (st.doc.settings.global_light, st.doc.settings.global_altitude));
+    let (angle, altitude) = settings.unwrap_or((120.0, designcraft_doc::DEFAULT_LIGHT_ALTITUDE));
+    let edited = |key: &str, now: f64| d.fields.get(key).and_then(Value::as_f64).unwrap_or(now);
+    let light = (edited(GLOBAL_LIGHT, angle), edited(GLOBAL_ALTITUDE, altitude));
     let title = PAGES.iter().find(|p| p.0 == page).map_or("Transparency", |p| p.1);
-    let cx = PageCx { app, unit, global };
+    let cx = PageCx { app, unit, light, light_editable: d.fields.contains_key(OPENED) };
     Stack::new().id_salt(("fx_page", page.to_owned())).fill_width().show(ui, |ui, _| {
         Text::new(tr(title)).role(TypeRole::Heading).show(ui);
-        match page {
-            "transparency" => transparency::page(&cx, ui, d),
-            "dropShadow" | "innerShadow" => shadows::shadow(&cx, ui, d, page),
-            "outerGlow" | "innerGlow" => shadows::glow(&cx, ui, d, page),
-            "bevel" => bevel::bevel(&cx, ui, d),
-            "satin" => bevel::satin(&cx, ui, d),
-            "feather" => feathers::basic(&cx, ui, d),
-            "directionalFeather" => feathers::directional(&cx, ui, d),
-            "gradientFeather" => feathers::gradient(&cx, ui, d),
-            _ => {}
-        }
+        controls::show(&cx, ui, d, page, sections(page));
     });
 }
 

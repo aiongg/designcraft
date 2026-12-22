@@ -22,7 +22,7 @@
 //!   gradient feathers fade the inner effects with the object.
 //!
 //! This file holds what the effects share. `shadows` has the shadows and glows, `bevel` the bevel
-//! and satin, and `feathers` the feathers.
+//! and satin, `feathers` the feathers and `noise` the grain of an effect with Noise.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -41,10 +41,12 @@ use designcraft_compose::{ComposedStory, FrameText, ShownOn};
 
 mod bevel;
 mod feathers;
+mod noise;
 mod shadows;
 
 use feathers::fades;
 pub(crate) use feathers::gradient_feather_mask;
+use noise::{Grain, apply_noise};
 
 /// Shadow offset (spread units) for an InDesign angle (degrees, light direction) and distance.
 pub(crate) fn offset(angle: f64, distance: f64) -> Vec2 {
@@ -222,6 +224,17 @@ struct Inside<'a> {
     fade: Option<&'a Item>,
 }
 
+/// An edge [`Renderer::inner_edge`] draws: how far the shape moves (spread space), the blur, the growth
+/// (spread space) of what is outside the shape, the colour, how it blends and its grain.
+struct Edge {
+    off: Vec2,
+    sigma: f64,
+    choke: f64,
+    paint: peniko::Color,
+    mix: Mix,
+    grain: Option<Grain>,
+}
+
 impl Renderer {
     /// Whether the item being drawn is a Stroke or Text level's proxy, whose inner effects are
     /// limited to what it paints (the stroke's band, the glyphs) rather than to its path.
@@ -262,31 +275,18 @@ impl Renderer {
         self.bevel(ctx, f, e, inside);
     }
 
-    /// An inner shadow-like edge: everything outside the shape moved by `off`, blurred by
-    /// `sigma`, clipped to the shape and blended with `mix`. With `painted` (an object and the
-    /// page it shows on), the shape is what the object paints, so a transparent part of an image
-    /// is outside it: the edge runs along the image's opaque pixels, not the frame. With `fade`,
-    /// the edge fades with that object's feathers.
-    #[allow(clippy::too_many_arguments)]
-    fn inner_edge(
-        &mut self,
-        ctx: &mut RenderContext,
-        f: &Frame,
-        reach: Rect,
-        bp: &BezPath,
-        xf: Affine,
-        off: Vec2,
-        sigma: f64,
-        choke: f64,
-        paint: peniko::Color,
-        mix: Mix,
-        painted: Option<(&Item, ShownOn)>,
-        fade: Option<&Item>,
-    ) {
+    /// An inner shadow-like edge: everything outside the shape moved by the edge's `off`, blurred by
+    /// its `sigma`, clipped to the shape and blended with its `mix`. With `painted`, the shape is
+    /// what the object paints, so a transparent part of an image is outside it: the edge runs along
+    /// the image's opaque pixels, not the frame. With `fade`, the edge fades with the object's
+    /// feathers.
+    fn inner_edge(&mut self, ctx: &mut RenderContext, f: &Frame, inside: Inside, edge: Edge) {
+        let Inside { reach, bp, xf, painted, .. } = inside;
+        let Edge { off, sigma, choke, paint, mix, grain } = edge;
         let sigma = bound(sigma).max(0.0);
         let choke = bound(choke);
         if let Some((it, page)) = painted {
-            self.with_blended_filters(ctx, f, reach, sigma, mix, (bp, xf), fade, |me, c, fr| {
+            self.with_blended_filters(ctx, f, inside, sigma, mix, grain, |me, c, fr| {
                 let pad = sigma * 4.0 + choke + off.hypot() + 4.0 * fr.px;
                 let area = reach.inflate(pad, pad);
                 // The colour everywhere but under the painted pixels moved by `off`, blurred, ...
@@ -310,7 +310,7 @@ impl Renderer {
             });
             return;
         }
-        self.with_blended_filters(ctx, f, reach, sigma, mix, (bp, xf), fade, |_, c, fr| {
+        self.with_blended_filters(ctx, f, inside, sigma, mix, grain, |_, c, fr| {
             c.set_transform(fr.view);
             c.push_layer(None, None, None, None, Some(blur(sigma)));
             // Everything outside the offset shape, so the colour bleeds in from the edges.
@@ -332,23 +332,23 @@ impl Renderer {
         });
     }
 
-    /// [`Renderer::with_filters`] clipped to `clip` (a path and its spread transform), blended with
-    /// `mix`. The effect's blend must see the object's backdrop, outside its clipping and offscreen
-    /// filter layers. Putting it inside the clip blends with transparent pixels instead. With
-    /// `fade`, what `draw` paints is faded by that object's feathers before it blends.
+    /// [`Renderer::with_filters`] clipped to the object's shape, blended with `mix`. The effect's
+    /// blend must see the object's backdrop, outside its clipping and offscreen filter layers.
+    /// Putting it inside the clip blends with transparent pixels instead. What `draw` paints gets
+    /// `grain`, and with `fade` it is faded by the object's feathers, before it blends.
     #[allow(clippy::too_many_arguments)]
     fn with_blended_filters(
         &mut self,
         ctx: &mut RenderContext,
         f: &Frame,
-        reach: Rect,
+        inside: Inside,
         sigma: f64,
         mix: Mix,
-        clip: (&BezPath, Affine),
-        fade: Option<&Item>,
+        grain: Option<Grain>,
         draw: impl FnOnce(&mut Self, &mut RenderContext, &Frame),
     ) {
-        let layered = mix != Mix::Normal || fade.is_some();
+        let Inside { reach, bp, xf, fade, .. } = inside;
+        let layered = mix != Mix::Normal || fade.is_some() || grain.is_some();
         if layered {
             ctx.set_transform(Affine::IDENTITY);
             ctx.push_layer(None, Some(BlendMode::new(mix, Compose::SrcOver)), None, None, None);
@@ -356,9 +356,10 @@ impl Renderer {
         // The Stroke and Text levels' proxies keep their inner effects where they paint, which a
         // stroke or glyphs do past the frame's path too. Every other inner effect draws shapes
         // that reach outside the path and needs its clip.
-        self.with_filters(ctx, f, reach, sigma, (!self.proxy_paints_coverage()).then_some(clip), draw);
+        self.with_filters(ctx, f, reach, sigma, (!self.proxy_paints_coverage()).then_some((bp, xf)), draw);
+        apply_noise(ctx, f, reach, grain);
         if let Some(it) = fade {
-            self.fade(ctx, f, it, clip.0, clip.1, reach);
+            self.fade(ctx, f, it, bp, xf, reach);
         }
         if layered {
             ctx.pop_layer();

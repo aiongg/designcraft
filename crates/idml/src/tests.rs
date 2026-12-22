@@ -5084,7 +5084,7 @@ fn gradient_and_directional_feathers_round_trip() {
     };
     let linear = designcraft_doc::Effects {
         gradient_feather: GradientFeather { on: true, radial: false, angle: 0.0, start: 0.75, end: 0.25, vector: Some([50.0, 60.0, 110.0, 60.0]) },
-        directional_feather: DirectionalFeather { on: true, widths: [1.0, 2.0, 3.0, 4.0] },
+        directional_feather: DirectionalFeather { on: true, widths: [1.0, 2.0, 3.0, 4.0], ..Default::default() },
         ..Default::default()
     };
     let radial = designcraft_doc::Effects {
@@ -6239,7 +6239,7 @@ fn feather_choke_and_corners_round_trip() {
     let feathers = [(6.0, 40.0, FeatherCorners::Sharp), (4.0, 0.0, FeatherCorners::Rounded), (3.0, 12.5, FeatherCorners::Diffused)];
     let fx = |(w, choke, corners): (f64, f64, FeatherCorners)| Effects {
         feather: w,
-        feather_options: FeatherOptions { choke, corners },
+        feather_options: FeatherOptions { choke, corners, ..Default::default() },
         ..Default::default()
     };
     for (i, f) in feathers.into_iter().enumerate() {
