@@ -810,6 +810,19 @@ pub(crate) fn rename_typing_swatch(s: &mut Session, from: &str, to: &str) {
     }
 }
 
+/// A deleted swatch that nothing used no longer colors not-yet-inserted text.
+pub(crate) fn forget_typing_swatch(s: &mut Session, name: &str) {
+    let Some(uid) = s.active().map(|st| st.uid) else { return };
+    if let Some(pending) = s.typing_format.as_mut().filter(|p| p.doc == uid) {
+        let a = &mut pending.attrs;
+        for slot in [&mut a.fill, &mut a.stroke, &mut a.underline_color, &mut a.strikethrough_color] {
+            if slot.as_deref() == Some(name) {
+                *slot = None;
+            }
+        }
+    }
+}
+
 fn swapped_colors(cp: &designcraft_doc::CharProps) -> CharAttrs {
     CharAttrs {
         fill: Some(cp.stroke.clone()),

@@ -579,6 +579,19 @@ pub struct Prefs {
     /// keys that differ from the factory settings are kept.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty", deserialize_with = "object_or_empty")]
     pub document_defaults: serde_json::Map<String, serde_json::Value>,
+    /// The swatches new documents start with, edited in the Swatches panel with no document open.
+    /// `None`: the ones the application comes with.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "readable_swatches")]
+    pub default_swatches: Option<Vec<designcraft_color::Swatch>>,
+}
+
+/// The entries of a list of swatches that can be read, `None` for anything but a list: a bad
+/// `defaultSwatches` in `prefs.json` loses only itself (`Prefs::sanitize` repairs the rest).
+fn readable_swatches<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec<designcraft_color::Swatch>>, D::Error> {
+    Ok(match <serde_json::Value as serde::Deserialize>::deserialize(d)? {
+        serde_json::Value::Array(list) => Some(list.into_iter().filter_map(|w| serde_json::from_value(w).ok()).collect()),
+        _ => None,
+    })
 }
 
 /// A JSON object as it is, anything else as an empty map: a `documentDefaults` in `prefs.json` that isn't an object
@@ -670,9 +683,16 @@ impl Prefs {
         }
     }
 
+    /// The swatches a new document starts with.
+    pub fn new_document_swatches(&self) -> Vec<designcraft_color::Swatch> {
+        self.default_swatches.clone().unwrap_or_else(designcraft_color::default_swatches)
+    }
+
     /// Drops the `document_defaults` entries that aren't new-document defaults or that the
-    /// settings refuse, so one bad entry in `prefs.json` loses only itself.
+    /// settings refuse and repairs `default_swatches`, so one bad entry in `prefs.json` loses only
+    /// itself.
     pub fn sanitize(&mut self) {
+        self.default_swatches = self.default_swatches.take().map(designcraft_doc::repaired_swatches);
         let factory = designcraft_doc::DocSettings::default();
         self.document_defaults.retain(|k, v| {
             let entry = serde_json::Map::from_iter([(k.clone(), v.clone())]);
@@ -815,6 +835,7 @@ impl Default for Prefs {
             default_units: DefaultUnits::default(),
             paste_from_other_apps: PasteFrom::Formatted,
             document_defaults: serde_json::Map::new(),
+            default_swatches: None,
         }
     }
 }

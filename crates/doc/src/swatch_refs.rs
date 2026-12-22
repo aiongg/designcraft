@@ -378,41 +378,7 @@ impl Document {
     /// Give gradient stops that name a color swatch that swatch's current color, after a
     /// swatch edit. Stops whose swatch is gone or isn't a color keep the color they have.
     pub fn refresh_gradient_stops(&mut self) {
-        let mut fresh: Vec<(usize, usize, designcraft_color::Color)> = Vec::new();
-        for (wi, w) in self.swatches.iter().enumerate() {
-            let SwatchValue::Gradient { gradient } = &w.value else { continue };
-            for (si, stop) in gradient.stops.iter().enumerate() {
-                let Some(name) = &stop.swatch else { continue };
-                if designcraft_color::swatch::resolve_gradient(&self.swatches, name).is_some() {
-                    continue;
-                }
-                if let Some(c) = self.resolve_color(name, 1.0)
-                    && c != stop.color
-                {
-                    fresh.push((wi, si, c));
-                }
-            }
-        }
-        for (wi, si, c) in fresh {
-            if let Some(SwatchValue::Gradient { gradient }) = self.swatches.get_mut(wi).map(|w| &mut w.value)
-                && let Some(stop) = gradient.stops.get_mut(si)
-            {
-                stop.color = c;
-            }
-        }
-    }
-
-    /// Turn gradient stops that name swatch `name` into plain colors (the swatch is being
-    /// deleted); each keeps the color it shows.
-    pub fn forget_gradient_stop_swatch(&mut self, name: &str) {
-        for w in &mut self.swatches {
-            let SwatchValue::Gradient { gradient } = &mut w.value else { continue };
-            for stop in &mut gradient.stops {
-                if stop.swatch.as_deref() == Some(name) {
-                    stop.swatch = None;
-                }
-            }
-        }
+        crate::swatch_list::refresh_gradient_stops(&mut self.swatches);
     }
 
     /// Point every reference to swatch `from` at `to`: tints based on it, colour groups, inks,

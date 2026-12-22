@@ -59,6 +59,7 @@ mod structure;
 mod style_delete;
 mod style_groups;
 mod style_load_save;
+mod swatch_list;
 mod table_layout;
 mod table_rows_columns;
 mod table_style_apply;

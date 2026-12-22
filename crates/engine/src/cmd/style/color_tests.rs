@@ -74,7 +74,13 @@ fn char_fill_preserves_deleted_swatch_when_creating_from_selection() {
         let swatch = session.execute("swatch.create", &json!({"name": "Deleted Ink", "color": "#108080"})).unwrap();
         let fill = swatch["name"].as_str().unwrap();
         session.execute("type.char", &json!({"fill": fill})).unwrap();
-        session.execute("swatch.delete", &json!({"name": fill})).unwrap();
+        // As in a file that names a swatch it doesn't hold.
+        session
+            .edit(|d, _| {
+                d.swatches.retain(|w| w.name != fill);
+                Ok(())
+            })
+            .unwrap();
         assert_eq!(session.execute("type.selectionAttrs", &json!({})).unwrap()["chars"]["fill"], fill);
 
         session.execute("style.paragraph.create", &params).unwrap();

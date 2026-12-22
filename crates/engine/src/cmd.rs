@@ -272,6 +272,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(thread::specs());
         v.extend(tabs::specs());
         v.extend(style::specs());
+        v.extend(style::swatch_list::specs());
         v.extend(prepress::specs());
         v.extend(load_styles::specs());
         v.extend(table::specs());

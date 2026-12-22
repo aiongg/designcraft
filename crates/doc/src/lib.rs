@@ -45,6 +45,7 @@ pub mod stories;
 pub mod story;
 pub mod structure;
 pub mod styles;
+mod swatch_list;
 mod swatch_refs;
 pub mod table;
 pub mod time;
@@ -89,6 +90,7 @@ pub use structure::{
     MAX_STRUCTURE_DEPTH, PRESET_TAGS, ParaRole, PresetTag, StructNode, StructRole, XmlContent, XmlElement, pdf_para_role, preset, struct_role,
 };
 pub use styles::*;
+pub use swatch_list::{SwatchDeletion, SwatchList, SwatchMerge, SwatchOrder, SwatchReplacement, repaired_swatches};
 pub use swatch_refs::{AdoptedStyles, AdoptedSwatches, SwatchAdoption, SwatchClash, SwatchSite, SwatchUsage};
 pub use table::*;
 pub use xref::{ANCHOR_MARK, CrossRef, TextAnchor, XREF_MARK, XrefFormat};

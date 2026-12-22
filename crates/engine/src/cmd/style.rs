@@ -18,6 +18,7 @@ pub(crate) mod refs;
 mod save;
 pub(crate) mod shortcut;
 mod sort;
+pub(crate) mod swatch_list;
 mod swatches;
 
 use color::{apply_color, apply_gradient, sample_color};
@@ -270,7 +271,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Swatch",
             [],
             None,
-            "{swatch?: name, target?: fill|stroke} → {name} — the Swatches panel's New Swatch: `swatch` (default: the selection's fill or stroke) as a new swatch. An unnamed colour or gradient becomes a named one (a gradient: \"New Gradient Swatch\"), still applied; a named swatch is duplicated (\"… copy\"); with nothing selected and no `swatch`, a new colour swatch",
+            "{swatch?: name, target?: fill|stroke} → {name} — the Swatches panel's New Swatch: `swatch` (default: the selection's fill or stroke) as a new swatch. An unnamed colour or gradient becomes a named one (a gradient: \"New Gradient Swatch\"), still applied; a named swatch is duplicated as swatch.duplicate does (→ {name, names}); with nothing selected and no `swatch`, a new colour swatch",
             has_doc,
             new_swatch
         ),
@@ -418,46 +419,6 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             swatch_options
         ),
-        cmd!("swatch.addUnnamed", "Add Unnamed Colors", [], None, "{} — every unnamed colour used becomes a swatch", has_doc, |s, _| {
-            s.edit(|d, _| {
-                let mut n = 0;
-                for w in &mut d.swatches {
-                    if w.hidden {
-                        w.hidden = false;
-                        n += 1;
-                    }
-                }
-                Ok(json!({"added": n}))
-            })
-        }),
-        cmd!(
-            "swatch.delete",
-            "Delete Swatch",
-            [],
-            None,
-            "{name?: string, names?: [string]} — exactly one of them → {deleted}; unknown names are skipped, special swatches refuse; a deleted spot swatch's ink settings go with it",
-            has_doc,
-            |s, p| {
-                let names = swatch_names_param(p)?;
-                s.edit(|d, _| {
-                    if names.iter().any(|name| d.swatch(name).is_some_and(|w| w.locked)) {
-                        return Err(bad("swatch.delete", "special swatches can't be deleted"));
-                    }
-                    let spot: Vec<String> =
-                        names.iter().filter(|n| d.swatch(n).is_some_and(is_spot_swatch) && !designcraft_doc::is_process_ink(n)).cloned().collect();
-                    d.inks.inks.retain(|s| !spot.contains(&s.name));
-                    let before = d.swatches.len();
-                    d.swatches.retain(|w| !names.contains(&w.name));
-                    for name in &names {
-                        d.forget_gradient_stop_swatch(name);
-                    }
-                    for g in &mut d.color_groups {
-                        g.swatches.retain(|w| !names.contains(w));
-                    }
-                    Ok(json!({"deleted": before - d.swatches.len()}))
-                })
-            }
-        ),
         cmd!(
             query "ink.list",
             "Ink Manager",
@@ -513,28 +474,6 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             }
         ),
-        cmd!("swatch.moveToGroup", "Move to Color Group", [], None, "{swatches: [names], group: name | null (top level)}", has_doc, |s, p| {
-            let names: Vec<String> = p
-                .get("swatches")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-                .unwrap_or_default();
-            let group = str_param(p, "group").map(str::to_string);
-            s.edit(|d, _| {
-                if let Some(g) = &group
-                    && !d.color_groups.iter().any(|x| x.name == *g)
-                {
-                    return Err(bad("swatch.moveToGroup", format!("no color group `{g}`")));
-                }
-                for g in &mut d.color_groups {
-                    g.swatches.retain(|w| !names.contains(w));
-                }
-                if let Some(g) = group.and_then(|g| d.color_groups.iter_mut().find(|x| x.name == g)) {
-                    g.swatches.extend(names.iter().filter(|n| d.swatches.iter().any(|w| w.name == **n && !w.locked)).cloned());
-                }
-                ok()
-            })
-        }),
         cmd!("swatch.ungroupColorGroup", "Ungroup Color Group", [], None, "{name} — its swatches go back to the top level", has_doc, |s, p| {
             let name = str_param(p, "name").unwrap_or("").to_string();
             s.edit(|d, _| {
@@ -562,19 +501,6 @@ pub fn specs() -> Vec<CommandSpec> {
             })
         }),
     ]
-}
-
-/// `swatch.delete`'s targets: `name` or `names`, exactly one of them.
-fn swatch_names_param(p: &Value) -> Result<Vec<String>> {
-    let give = || bad("swatch.delete", "give name or names");
-    match (p.get("name"), p.get("names")) {
-        (Some(name), None) => name.as_str().map(|n| vec![n.to_owned()]).ok_or_else(|| bad("swatch.delete", "names must be strings")),
-        (None, Some(names)) => {
-            let names = names.as_array().filter(|a| !a.is_empty()).ok_or_else(give)?;
-            names.iter().map(|n| n.as_str().map(str::to_owned).ok_or_else(|| bad("swatch.delete", "names must be strings"))).collect()
-        }
-        _ => Err(give()),
-    }
 }
 
 fn is_spot_swatch(w: &Swatch) -> bool {

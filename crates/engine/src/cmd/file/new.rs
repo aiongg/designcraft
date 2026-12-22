@@ -105,6 +105,7 @@ pub(super) fn file_new(s: &mut Session, p: &Value) -> Result<Value> {
     nd.title = str_param(p, "title").map(str::to_string).unwrap_or_else(|| format!("Untitled-{}", s.untitled));
     let mut d = new_document(&nd);
     s.prefs.apply_new_document(&mut d.settings, own_units);
+    d.swatches = s.prefs.new_document_swatches();
     let i = s.add_document(DocState::new(d, None));
     Ok(json!({"index": i}))
 }
@@ -136,6 +137,7 @@ impl Session {
         nd.title = str_param(p, "title").map(str::to_string).unwrap_or_else(|| self.next_untitled_title());
         let mut d = new_document(&nd);
         self.prefs.apply_new_document(&mut d.settings, own_units);
+        d.swatches = self.prefs.new_document_swatches();
         d.dictionaries = self.user_dictionaries.clone();
         let st = DocState::new(d, None);
         let uid = st.uid;

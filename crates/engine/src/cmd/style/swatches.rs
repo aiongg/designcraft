@@ -72,7 +72,7 @@ fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value
 
 /// `swatch.new`: InDesign's New Swatch. An unnamed colour or gradient (the selection's, or
 /// `swatch`) is added to the swatches under a name, and stays applied; a named swatch is
-/// duplicated as "<name> copy".
+/// duplicated (`swatch.duplicate`).
 pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.new";
     let st = s.doc()?;
@@ -99,11 +99,9 @@ pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
         };
         return add_to_swatches(s, &json!({"swatch": name, "name": new}));
     }
-    s.edit(|d, _| {
-        let copy = Styles::unique_name(|n| d.swatch(n).is_some(), &format!("{name} copy"));
-        d.swatches.push(Swatch { name: copy.clone(), locked: false, named: true, hidden: false, ..w.clone() });
-        Ok(json!({"name": copy}))
-    })
+    let mut made = super::swatch_list::duplicate(s, &json!({"names": [name]}))?;
+    made["name"] = made["names"][0].clone();
+    Ok(made)
 }
 
 /// [`read_color`] without its reason.
@@ -772,7 +770,12 @@ mod sample_color_tests {
         s.execute("swatch.create", &json!({"name": "Gone", "color": {"c": 100, "m": 0, "y": 0, "k": 0}})).unwrap();
         let rect = s.execute("frame.create", &json!({"rect": [300, 400, 400, 500]})).unwrap()["id"].as_u64().unwrap();
         s.execute("object.fill", &json!({"swatch": "Gone", "ids": [rect]})).unwrap();
-        s.execute("swatch.delete", &json!({"name": "Gone"})).unwrap();
+        // As in a file that names a swatch it doesn't hold.
+        s.edit(|d, _| {
+            d.swatches.retain(|w| w.name != "Gone");
+            Ok(())
+        })
+        .unwrap();
         s.execute("text.select", &json!({"story": story.0, "anchor": 0, "focus": 2})).unwrap();
         let e = s.execute("object.matchAttributes", &json!({"from": rect})).unwrap_err().to_string();
         assert!(e.contains("Gone") && !e.contains("type.char") && !e.contains("swatch.create"), "{e}");
