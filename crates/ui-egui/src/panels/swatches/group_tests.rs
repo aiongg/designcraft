@@ -1,16 +1,22 @@
 //! Colour groups in the Swatches panel, driven by real pointer and key events: drags onto and among them, the view that
 //! shows only them, and the name edited in place.
 
-use egui::{Key, Modifiers, Pos2, pos2};
+use craft_ui_widgets::contract::ReorderMove;
+use designcraft_color::{Color, Swatch};
+use designcraft_doc::ColorGroup;
+use egui::accesskit::Role;
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
 use super::framework_panel_tests::{
-    Panel, State, app_with_frame, chip, click_at, click_holding, drag, harness, key, options_only, row, undo_len, wait,
+    Panel, State, app_with_frame, chip, click_at, click_holding, drag, event, harness, key, options_only, press, row, steps, undo_len, wait,
 };
-use super::rows::group_open;
-use super::show;
+use super::menu::{self, Act};
+use super::rows::{Landing, RowKey, group_open, rows};
+use super::view::SwatchFilter;
+use super::{names_swatch, show};
 use crate::DesignApp;
 
 /// Top level "Port Fill", "Port Two" and "Port Three"; group "Kit" with "In One" and "In Two"; empty group "Spare".
@@ -222,7 +228,7 @@ fn a_grid_steps_over_a_folder_that_shows_nothing() {
     let one = RowKey::Swatch { group: Some("Kit".into()), name: "One".into() };
     let landing = |open: bool, keys: Vec<RowKey>| {
         let mv = ReorderMove::new(blue.clone(), keys, 2, false);
-        rows(&swatches, &groups, SwatchFilter::All, &|_| open).landing(&groups, &mv, false)
+        rows(&swatches, &groups, true, SwatchFilter::All, &|_| open, std::sync::Arc::default()).landing(&groups, &mv, false)
     };
     assert_eq!(landing(false, vec![blue.clone()]), Landing { before: None, group: None });
     assert_eq!(landing(true, vec![blue.clone(), one]), Landing { before: None, group: Some("Kit".into()) });

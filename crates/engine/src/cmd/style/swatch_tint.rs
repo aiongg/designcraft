@@ -144,7 +144,7 @@ fn front(s: &Session, p: &Value, id: &str, stroke: bool) -> Result<Front> {
     let targets = paint_targets(s, &selection, id)?;
     let gone = || bad(id, "no such item");
     if stroke {
-        let objects = targets.stroked(d)?;
+        let objects = targets.stroked(d)?.objects;
         let it = objects.first().and_then(|o| o.item(d)).ok_or_else(gone)?;
         return Ok(Front { swatch: it.stroke.swatch.clone(), tint: it.stroke.tint, place: Place::Strokes(objects) });
     }
