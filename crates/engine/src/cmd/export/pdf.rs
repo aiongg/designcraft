@@ -537,7 +537,7 @@ fn story_overrides(
 const MAX_OVERRIDE_DEPTH: usize = 64;
 
 /// A written PDF with its warnings and what the transparency flattener did.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct PrintPdf {
     pub(crate) bytes: Vec<u8>,
     pub(crate) pages: usize,

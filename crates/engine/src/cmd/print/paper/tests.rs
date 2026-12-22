@@ -58,7 +58,8 @@ fn made(s: &Session, p: &Value, printer: Printer) -> (Vec<[f64; 2]>, craft_print
     let doc = &s.doc().unwrap().doc;
     let sheets = Sheets::of_printer("file.print", p, &keys, Some(printer)).unwrap().unwrap();
     let opts = PdfOptions::default();
-    let mut pdf = designcraft_pdf::export_pdf_with_report(doc, &designcraft_compose::Cache::new(), &opts).unwrap();
+    let made = designcraft_pdf::export_pdf_with_report(doc, &designcraft_compose::Cache::new(), &opts).unwrap();
+    let mut pdf = crate::cmd::export::PrintPdf { bytes: made.bytes, pages: made.pages, warnings: made.warnings, ..Default::default() };
     let mut job = craft_print::Job { printer: Some("Office".into()), scaling: craft_print::Scaling::ShrinkToFit, ..Default::default() };
     sheets.make((&**doc, &opts, Film::default()), None, &mut pdf, &mut job).unwrap();
     (sizes(&pdf.bytes), job.scaling, pdf.warnings, craft_print::lp_args(&job))
