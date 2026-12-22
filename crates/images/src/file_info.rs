@@ -1,7 +1,9 @@
 //! What a placed file says about itself, for the Links panel: the colour space its pixels are
-//! stored in, its embedded profile, and its metadata. The probes read headers and directories
-//! only, so a press-size image costs no more than a small one, and lengths a file declares are
-//! checked against its bytes before anything is copied.
+//! stored in, its embedded profile, and its metadata. No pixels are decoded or copied: headers,
+//! directories and metadata blocks are read, and a block is copied only when the file holds the
+//! length it declares.
+
+use std::borrow::Cow;
 
 use craft_image_codecs::{Format, InkSet, RasterColorType};
 
@@ -109,15 +111,19 @@ const MAX_VALUE_CHARS: usize = 1000;
 /// IPTC and XMP together, then the EXIF tags by group, then every XMP property. Empty when the
 /// file has none, or is of a kind that isn't read.
 pub fn file_metadata(bytes: &[u8]) -> Vec<MetadataGroup> {
-    let psd = bytes.starts_with(b"8BPS");
-    let blocks = if psd { psd_blocks(bytes) } else { craft_metadata::embedded(bytes) };
-    let tags = match blocks.exif.as_deref() {
-        Some(exif) if psd => craft_metadata::file_tag_rows(exif),
-        _ => craft_metadata::file_tag_rows(bytes),
-    };
+    let Some(blocks) = Blocks::of(bytes) else { return Vec::new() };
     let mut groups = Groups::default();
 
-    let m = craft_metadata::from_embedded(&blocks);
+    // EXIF first, then IPTC fills gaps, then XMP overrides what a person edits and fills the rest.
+    let mut m = blocks.exif.as_deref().map(craft_metadata::read_exif).unwrap_or_default();
+    if let Some(iptc) = blocks.others.iptc.as_deref() {
+        m.fill_missing(&craft_metadata::parse_iptc(iptc));
+    }
+    let xmp = craft_metadata::embedded_xmp(&blocks.others).unwrap_or_else(|e| e.standard.map(|x| *x));
+    if let Some(xmp) = &xmp {
+        m.overlay_user_fields(&xmp.metadata);
+        m.fill_missing(&xmp.metadata);
+    }
     for (field, value) in [
         ("Title", m.title),
         ("Description", m.caption),
@@ -138,27 +144,53 @@ pub fn file_metadata(bytes: &[u8]) -> Vec<MetadataGroup> {
     ] {
         groups.push("Description", field, &value.unwrap_or_default());
     }
+    let tags = blocks.exif.as_deref().map(|exif| craft_metadata::file_tag_rows(craft_metadata::strip_exif_header(exif))).unwrap_or_default();
     for row in &tags {
         groups.push(row.group, &row.name, &row.value);
     }
-    let xmp = craft_metadata::embedded_xmp(&blocks).unwrap_or_else(|e| e.standard.map(|x| *x));
     for (name, values) in xmp.iter().flat_map(|x| &x.properties) {
         groups.push("XMP", name, &values.join(", "));
     }
     groups.list
 }
 
-/// The metadata blocks of a Photoshop document, from its image resources.
-fn psd_blocks(bytes: &[u8]) -> craft_metadata::Embedded {
-    use craft_psd::resources::ids;
-    /// IPTC-IIM records.
-    const IPTC: u16 = 1028;
-    let block = |id| crate::psd::resource(bytes, id);
-    craft_metadata::Embedded {
-        exif: block(ids::EXIF).map(<[u8]>::to_vec),
-        xmp: block(ids::XMP).map(|b| String::from_utf8_lossy(b).into_owned()),
-        iptc: block(IPTC).map(<[u8]>::to_vec),
-        ..Default::default()
+/// The most bytes of XMP or IPTC taken from a TIFF tag or a Photoshop resource: a hostile file may
+/// give the whole of itself as one.
+const MAX_BLOCK_BYTES: usize = 16 << 20;
+
+/// The metadata blocks of a file.
+struct Blocks<'a> {
+    /// The EXIF block, which has the structure of a TIFF file: for a TIFF, the file itself.
+    exif: Option<Cow<'a, [u8]>>,
+    /// The others; its own `exif` is empty.
+    others: craft_metadata::Embedded,
+}
+
+impl<'a> Blocks<'a> {
+    fn of(bytes: &'a [u8]) -> Option<Self> {
+        use craft_psd::resources::ids;
+        /// IPTC-IIM records.
+        const IPTC: u16 = 1028;
+        let borrowed = |exif: Option<&'a [u8]>, xmp: Option<&[u8]>, iptc: Option<&[u8]>| {
+            let small = |b: &&[u8]| b.len() <= MAX_BLOCK_BYTES;
+            let xmp = xmp.filter(small).map(|b| String::from_utf8_lossy(b).into_owned());
+            let iptc = iptc.filter(small).map(<[u8]>::to_vec);
+            Blocks { exif: exif.map(Cow::Borrowed), others: craft_metadata::Embedded { xmp, iptc, ..Default::default() } }
+        };
+        if bytes.starts_with(b"8BPS") {
+            let resource = |id| crate::psd::resource(bytes, id);
+            return Some(borrowed(resource(ids::EXIF), resource(ids::XMP), resource(IPTC)));
+        }
+        if crate::tiff_reduced::is_tiff(bytes) {
+            let (xmp, iptc) = crate::tiff_reduced::xmp_and_iptc(bytes);
+            return Some(borrowed(Some(bytes), xmp, iptc));
+        }
+        // These hold their blocks in segments of their own, which are copied without the image.
+        if !matches!(craft_image_codecs::detect(bytes)?, Format::Jpeg | Format::Png | Format::WebP) {
+            return None;
+        }
+        let mut others = craft_metadata::embedded(bytes);
+        Some(Blocks { exif: others.exif.take().map(Cow::Owned), others })
     }
 }
 

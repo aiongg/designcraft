@@ -31,13 +31,45 @@ fn psd(mode: u16, resources: &[(u16, &[u8])]) -> Vec<u8> {
     b
 }
 
+fn xmp_packet(body: &str) -> String {
+    format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">{body}</rdf:Description></rdf:RDF></x:xmpmeta>"#
+    )
+}
+
+/// A little-endian TIFF directory of a 1 × 1 image without pixels and `tags`: number, type, and
+/// data, in ascending order. The count is the data's length in elements of the type.
+fn tiff_with(tags: &[(u16, u16, &[u8])]) -> Vec<u8> {
+    let long = |v: u32| v.to_le_bytes();
+    let size: [(u16, u16, [u8; 4]); 2] = [(256, 4, long(1)), (257, 4, long(1))];
+    let mut all: Vec<(u16, u16, &[u8])> = size.iter().map(|(tag, ty, v)| (*tag, *ty, v.as_slice())).collect();
+    all.extend_from_slice(tags);
+    let mut head = b"II*\0\x08\0\0\0".to_vec();
+    head.extend((all.len() as u16).to_le_bytes());
+    let mut data = Vec::new();
+    let data_at = head.len() + all.len() * 12 + 4;
+    for (tag, ty, bytes) in all {
+        head.extend(tag.to_le_bytes());
+        head.extend(ty.to_le_bytes());
+        head.extend(long(bytes.len() as u32 / if ty == 4 { 4 } else { 1 }));
+        if bytes.len() <= 4 {
+            head.extend(bytes);
+            head.resize(head.len() + 4 - bytes.len(), 0);
+        } else {
+            head.extend(long((data_at + data.len()) as u32));
+            data.extend(bytes);
+            data.resize(data.len().next_multiple_of(2), 0);
+        }
+    }
+    head.extend(long(0));
+    head.extend(data);
+    head
+}
+
 /// A JPEG with an XMP packet holding `body` after its start marker.
 fn jpeg_with_xmp(body: &str) -> Vec<u8> {
-    let packet = format!(
-        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">{body}</rdf:Description></rdf:RDF></x:xmpmeta>"#
-    );
     let mut segment = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
-    segment.extend(packet.as_bytes());
+    segment.extend(xmp_packet(body).as_bytes());
     let plain = encoded(Format::Jpeg, ChannelLayout::Rgb, None);
     let mut out = plain[..2].to_vec();
     out.extend([0xFF, 0xE1]);
@@ -97,6 +129,16 @@ fn metadata_is_grouped_from_every_block() {
 
     let exif = craft_metadata::write_exif(&craft_metadata::Metadata { make: Some("Maker".into()), ..Default::default() });
     assert_eq!(value(&psd(3, &[(1058, &exif)]), "TIFF", "Make").as_deref(), Some("Maker"));
+
+    // A TIFF is read in place: its tags, its XMP, and IPTC records written as longs.
+    let tiff =
+        tiff_with(&[(271, 2, b"Maker\0"), (700, 1, xmp_packet(&title("Harbour")).as_bytes()), (33723, 4, b"\x1c\x02\x78\0\x07A quay.\0\0\0\0")]);
+    assert_eq!(value(&tiff, "TIFF", "Make").as_deref(), Some("Maker"));
+    assert_eq!(value(&tiff, "Description", "Title").as_deref(), Some("Harbour"));
+    assert_eq!(value(&tiff, "Description", "Description").as_deref(), Some("A quay."));
+    // One tag that claims more than a packet ever holds isn't copied.
+    let huge = " ".repeat(MAX_BLOCK_BYTES) + &xmp_packet(&title("Harbour"));
+    assert_eq!(value(&tiff_with(&[(700, 1, huge.as_bytes())]), "Description", "Title"), None);
 
     assert!(file_metadata(&encoded(Format::Png, ChannelLayout::Rgb, None)).is_empty());
     let long = value(&jpeg_with_xmp(&title(&"a".repeat(20_000))), "Description", "Title").unwrap();
