@@ -27,7 +27,7 @@ const fn info(kind: &'static str, label: &'static str, why: &'static str, fix: &
 }
 
 impl Info {
-    const fn from_style(self) -> Self {
+    const fn styled(self) -> Self {
         Info { from_style: true, ..self }
     }
 
@@ -68,14 +68,14 @@ pub static INFO: [Info; 27] = [
         "The document is for print and this swatch is mixed from red, green and blue. It is converted to process inks on output, and the result can look different.",
         &["Edit the swatch and set its colour mode to CMYK, or use a spot colour."],
     )
-    .from_style(),
+    .styled(),
     info(
         "whiteOverprint",
         "White overprint",
         "White or [Paper] puts no ink on the page. Set to overprint, it leaves the colours under it as they are, so the object disappears in print.",
         &["Turn off its overprint setting in the Attributes panel, or in the ruby or kenten settings of the text.", "Or give it a colour that prints."],
     )
-    .from_style(),
+    .styled(),
     info(
         "blendSpace",
         "Transparency blend space",
@@ -136,7 +136,7 @@ pub static INFO: [Info; 27] = [
         "The font is installed, but not the style the text asks for. Another style stands in for it.",
         &["Install the style.", "Or replace it everywhere with Type › Find/Replace Font."],
     )
-    .from_style(),
+    .styled(),
     info(
         "overset",
         "Overset text",
@@ -167,14 +167,14 @@ pub static INFO: [Info; 27] = [
         "The text is set to be hyphenated in a language there are no hyphenation patterns for, so its words are not divided.",
         &["Check the language of the text in the Character panel.", "Or turn hyphenation off for it."],
     )
-    .from_style(),
+    .styled(),
     info(
         "unsupportedTypography",
         "Setting not applied",
         "The text has a typographic setting that DesignCraft keeps but does not apply, so it can look different from the application that made it.",
         &["Check the text on the page.", "Choose a setting that is supported."],
     )
-    .from_style(),
+    .styled(),
     info(
         "rubyKentenExport",
         "Ruby or kenten in exports",
@@ -255,7 +255,7 @@ impl Category {
 /// `issues` by category (in the order of [`GROUPS`]) and kind. Categories and kinds without issues
 /// are left out.
 pub fn grouped(issues: &[Issue]) -> Vec<Category> {
-    let mut out: Vec<Category> = GROUPS.iter().map(|(label, _)| Category { label: *label, kinds: Vec::new() }).collect();
+    let mut out: Vec<Category> = GROUPS.iter().map(|(label, _)| Category { label, kinds: Vec::new() }).collect();
     for (i, issue) in issues.iter().enumerate() {
         let Some(at) = GROUPS.iter().position(|(_, ids)| ids.iter().any(|c| c.id() == issue.category)) else { continue };
         let Some(category) = out.get_mut(at) else { continue };
