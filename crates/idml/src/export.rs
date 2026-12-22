@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use designcraft_color::{Color, ColorType, GradientKind, SwatchValue, swatch};
 use designcraft_doc::{
-    CharAttrs, CharFormat, ColumnsKind, Content, Document, Item, ListType, PageSide, ParaAttrs, ParaFormat, Rule, Shape, SpanColumns, Spread, Story,
+    CharAttrs, CharFormat, ColumnsKind, Content, Document, Item, ItemId, ListType, PageSide, ParaAttrs, ParaFormat, Rule, Shape, SpanColumns, Spread, Story,
     TextFrameOptions, story as st,
 };
 use designcraft_geom::{Affine, PathData};
@@ -99,8 +99,9 @@ struct Ex<'a> {
     next: u64,
     swatch_ids: HashMap<String, String>,
     fonts: BTreeMap<String, BTreeSet<String>>,
-    /// Item id → (prev frame, next frame) for threaded text frames.
-    threads: HashMap<u64, (Option<u64>, Option<u64>)>,
+    /// Item id → the `Self` of the text before and after it, for threaded text frames and type on
+    /// a path, whose text belongs to its `TextPath`.
+    threads: HashMap<u64, (Option<String>, Option<String>)>,
     /// Cross-reference sources written so far: (Self, target anchor).
     xref_sources: Vec<(String, u64)>,
     /// `HyperlinkTextSource`s written into the stories: (Self, index in `Document::hyperlinks`).
@@ -146,11 +147,15 @@ impl<'a> Ex<'a> {
             toc_styles: styles::toc_styles_out(d),
         };
         ex.assign_swatch_ids();
-        for s in d.stories.values() {
+        for s in d.stories.values().filter(|s| s.frames.len() > 1) {
+            let on_path = |id: ItemId| {
+                d.item(id).or_else(|| d.anchored_item(id)).and_then(Item::text_frame).is_some_and(|t| t.options.path.is_some())
+            };
+            // The `Self` that `TextPath::to_el` gives the text of a path object.
+            let names: Vec<String> = s.frames.iter().map(|f| if on_path(*f) { format!("{}tp", uid(f.0)) } else { uid(f.0) }).collect();
             for (i, f) in s.frames.iter().enumerate() {
-                let prev = if i > 0 { Some(s.frames[i - 1].0) } else { None };
-                let next = s.frames.get(i + 1).map(|f| f.0);
-                ex.threads.insert(f.0, (prev, next));
+                let prev = i.checked_sub(1).and_then(|i| names.get(i)).cloned();
+                ex.threads.insert(f.0, (prev, names.get(i + 1).cloned()));
             }
         }
         ex

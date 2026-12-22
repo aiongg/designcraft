@@ -772,8 +772,8 @@ pub(crate) fn tables_as_text_warning(n: usize) -> String {
     format!("text on a path can't hold a table; {n} table(s) converted to text")
 }
 
-/// `slice` made fit to go into story `sid` of `doc`: type on a path can't hold a table, so there
-/// its tables become their text. Every insert of a story slice into a story goes through this.
+/// `slice` made fit to go into story `sid` of `doc`: a story set on paths alone can't hold a table
+/// ([`story_on_path`]), so there its tables become their text. Every insert of a story slice into a story goes through this.
 /// Returns how many tables became text; the operation reports that as `tablesAsText` with
 /// [`tables_as_text_warning`].
 pub(crate) fn slice_for_story(doc: &designcraft_doc::Document, sid: designcraft_doc::StoryId, slice: &mut designcraft_doc::Story) -> usize {
@@ -788,13 +788,17 @@ pub(crate) fn report_tables_as_text(result: &mut Value, n: usize) {
     }
 }
 
-/// Whether `story` runs through a frame of type on a path, which can't hold a table.
+/// Whether `story` is type on a path in every frame it runs through, so that none can hold a table.
+/// In a thread with an ordinary frame a table moves on to that frame.
 pub(crate) fn story_on_path(doc: &designcraft_doc::Document, story: designcraft_doc::StoryId) -> bool {
     doc.story(story).is_some_and(|st| {
-        st.frames
-            .iter()
-            .any(|&id| doc.item(id).or_else(|| doc.anchored_item(id)).and_then(|it| it.text_frame()).is_some_and(|tf| tf.options.path.is_some()))
+        !st.frames.is_empty() && st.frames.iter().all(|&id| is_path_text(doc, id))
     })
+}
+
+/// Whether `id` is type on a path.
+pub(crate) fn is_path_text(doc: &designcraft_doc::Document, id: designcraft_doc::ItemId) -> bool {
+    doc.item(id).or_else(|| doc.anchored_item(id)).and_then(|it| it.text_frame()).is_some_and(|tf| tf.options.path.is_some())
 }
 
 /// `st` without the markers a cell or footnote can't hold: footnotes, endnotes, editorial notes

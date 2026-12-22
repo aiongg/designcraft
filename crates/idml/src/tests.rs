@@ -5834,11 +5834,11 @@ fn flipped_text_on_path_converts_brackets_and_round_trips() {
     assert!((p1.start - 135.0).abs() < 1e-3, "u_start = 240 - 105: {p1:?}");
     assert!((p1.end.unwrap() - 5.0).abs() < 1e-3, "u_end = 240 - 235: {p1:?}");
 
-    // 2. Closed flipped path ending at EndBracket=0: StartBracket=105 -> u=135, EndBracket=0 -> end=None (span=105).
+    // 2. Closed flipped path ending at EndBracket=0: StartBracket=105 -> u=135, EndBracket=0 -> u=240 (span=105).
     let p2 = pt_of(&d, 1);
     assert!(p2.flip);
     assert!((p2.start - 135.0).abs() < 1e-3, "{p2:?}");
-    assert_eq!(p2.end, None, "EndBracket=0 is the end of a flipped path: {p2:?}");
+    assert!((p2.end.unwrap() - 240.0).abs() < 1e-3, "EndBracket=0 is the end of a flipped path, not a whole loop: {p2:?}");
 
     // 3. Closed flipped full loop (0..0 on seam): start=0, end=None (span=240, not 0).
     let p3 = pt_of(&d, 2);
@@ -5866,8 +5866,8 @@ fn flipped_text_on_path_converts_brackets_and_round_trips() {
 }
 
 /// Document-originated flipped closed-path seam intervals keep their span across IDML export and
-/// re-import: full loop (`0..None`), explicit empty seam (`0..Some(0)`), tiny seam interval
-/// (`0..Some(0.005)`), and terminal empty (`len..None`).
+/// re-import: full loop (`None`, from any start), explicit empty seam (`0..Some(0)`), tiny seam
+/// interval (`0..Some(0.005)`), and terminal empty (`len..Some(len)`).
 #[test]
 fn flipped_closed_path_seam_spans_round_trip() {
     use designcraft_geom::{PathData, Point, SubPath};
@@ -5881,15 +5881,17 @@ fn flipped_closed_path_seam_spans_round_trip() {
         (0.0, None, len, true),
         (0.0, Some(0.0), 0.0, false),
         (0.0, Some(0.005), 0.005, true),
-        (len, None, 0.0, false),
+        (len, None, len, true),
+        (len, Some(len), 0.0, false),
         (len, Some(0.0), 0.0, false),
         (len, Some(5e-7), 5e-7, true),
-        (len - 0.005, None, 0.005, true),
+        (len - 0.005, None, len, true),
+        (len - 0.005, Some(len), 0.005, true),
         (len - 0.005, Some(0.0), 0.005, true),
-        (len - 1e-8, None, 1e-8, true),
-        (len - 1e-9, None, 1e-9, true),
+        (len - 1e-8, Some(len), 1e-8, true),
+        (len - 1e-9, Some(len), 1e-9, true),
         // Below IDML's 1e-9 number serialization rounding: must stay ~0, never expand to full loop.
-        (len - 1e-10, None, 0.0, false),
+        (len - 1e-10, Some(len), 0.0, false),
         (len - 0.001, Some(len - 0.005), len - 0.004, true),
     ] {
         let mut d = Document::new(&NewDocument::default());
@@ -5920,7 +5922,8 @@ fn flipped_closed_path_seam_spans_round_trip() {
     // and truly equal brackets round-trip consistently for both flipped and unflipped closed paths.
     for flip in [true, false] {
         for (start, end, expected_span, must_be_positive) in [
-            (5000.0, None, 40.0, true),
+            (5000.0, None, len, true),
+            (5000.0, Some(len), 40.0, true),
             (260.0, Some(100.0), 80.0, true),
             (50.0, Some(49.9999999999), len, true),
             (1e-10, Some(0.0), len, true),
