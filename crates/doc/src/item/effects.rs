@@ -761,6 +761,81 @@ impl Effects {
         Ok(self)
     }
 
+    /// Every setting of every effect under its name in a file, those a file leaves out at their defaults included. Merged
+    /// over any other effects, it makes them these.
+    pub fn settings(&self) -> serde_json::Value {
+        use serde_json::json;
+        let Effects {
+            drop_shadow,
+            feather,
+            feather_options,
+            inner_shadow,
+            outer_glow,
+            gradient_feather,
+            inner_glow,
+            bevel,
+            satin,
+            directional_feather,
+        } = self;
+        let mut all = json!({
+            "dropShadow": drop_shadow,
+            "feather": feather,
+            "featherOptions": feather_options,
+            "innerShadow": inner_shadow,
+            "outerGlow": outer_glow,
+            "gradientFeather": gradient_feather,
+            "innerGlow": inner_glow,
+            "bevel": bevel,
+            "satin": satin,
+            "directionalFeather": directional_feather,
+        });
+        // The settings with a `skip_serializing_if`.
+        let left_out = [
+            (
+                "dropShadow",
+                json!({
+                    "globalLight": drop_shadow.global_light,
+                    "noise": drop_shadow.noise,
+                    "knockout": drop_shadow.knockout,
+                    "honorsEffects": drop_shadow.honors_effects,
+                }),
+            ),
+            ("featherOptions", json!({"noise": feather_options.noise})),
+            ("innerShadow", json!({"globalLight": inner_shadow.global_light, "noise": inner_shadow.noise})),
+            ("outerGlow", json!({"technique": outer_glow.technique, "noise": outer_glow.noise})),
+            ("gradientFeather", json!({"stops": gradient_feather.stops, "vector": gradient_feather.vector})),
+            ("innerGlow", json!({"noise": inner_glow.noise})),
+            (
+                "bevel",
+                json!({
+                    "altitude": bevel.altitude,
+                    "technique": bevel.technique,
+                    "style": bevel.style,
+                    "direction": bevel.direction,
+                    "soften": bevel.soften,
+                    "highlightMode": bevel.highlight_mode,
+                    "shadowMode": bevel.shadow_mode,
+                }),
+            ),
+            ("satin", json!({"mode": satin.mode})),
+            (
+                "directionalFeather",
+                json!({
+                    "noise": directional_feather.noise,
+                    "choke": directional_feather.choke,
+                    "shape": directional_feather.shape,
+                    "angle": directional_feather.angle,
+                }),
+            ),
+        ];
+        for (effect, settings) in left_out {
+            if let (Some(all), serde_json::Value::Object(settings)) = (all[effect].as_object_mut(), settings) {
+                all.extend(settings);
+            }
+        }
+        all
+    }
+
     /// Any effect drawn with soft (raster) filters?
     pub fn any(&self) -> bool {
         self.drop_shadow.on

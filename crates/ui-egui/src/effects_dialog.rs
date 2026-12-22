@@ -133,10 +133,11 @@ fn blend_of(v: &Value) -> Option<designcraft_color::BlendMode> {
     v.as_str().and_then(designcraft_color::BlendMode::parse)
 }
 
-/// The selection's levels, read with the `object.levels` query (the engine resolves a text selection to its frames).
+/// The selection's levels, read with the `object.levels` query (the engine resolves a text selection to its frames),
+/// without the effects' values: the Effects panel and the Control bar ask in every pass.
 /// None without a document or a selection that has levels.
 pub(crate) fn levels_info(app: &mut DesignApp) -> Option<LevelsInfo> {
-    let v = app.session.execute("object.levels", &json!({})).ok()?;
+    let v = app.session.execute("object.levels", &json!({"values": false})).ok()?;
     if v["count"].as_u64().unwrap_or(0) == 0 {
         return None;
     }
@@ -290,7 +291,7 @@ pub fn open_at(app: &mut DesignApp, page: Option<&str>, level: Level) -> Result<
         .iter()
         .map(|l| {
             let t = it.transparency(*l).unwrap_or_default();
-            (l.id().to_owned(), json!({"opacity": t.opacity, "blend": t.blend.label(), "fx": effects_json(&t.effects)}))
+            (l.id().to_owned(), json!({"opacity": t.opacity, "blend": t.blend.label(), "fx": t.effects.settings()}))
         })
         .collect();
     let asked = page.is_some();
@@ -386,37 +387,6 @@ fn show_level(d: &mut Dialog, to: &str) {
     kept.extend(levels);
     d.fields.insert("levels".into(), Value::Object(kept));
     d.fields.insert("level".into(), json!(to));
-}
-
-/// Every effect's settings, those still at their defaults included (the document leaves them out).
-pub(crate) fn effects_json(e: &designcraft_doc::Effects) -> Value {
-    use designcraft_doc::{Bevel, DirectionalFeather, DropShadow, FeatherOptions, GradientFeather, InnerGlow, InnerShadow, OuterGlow, Satin};
-    let mut fx = serde_json::to_value(e).unwrap_or_else(|_| json!({}));
-    let defaults = [
-        ("dropShadow", serde_json::to_value(DropShadow::default())),
-        ("innerShadow", serde_json::to_value(InnerShadow::default())),
-        ("outerGlow", serde_json::to_value(OuterGlow::default())),
-        ("innerGlow", serde_json::to_value(InnerGlow::default())),
-        ("bevel", serde_json::to_value(Bevel::default())),
-        ("satin", serde_json::to_value(Satin::default())),
-        ("directionalFeather", serde_json::to_value(DirectionalFeather::default())),
-        ("gradientFeather", serde_json::to_value(GradientFeather::default())),
-        ("featherOptions", serde_json::to_value(FeatherOptions::default())),
-    ];
-    for (k, v) in defaults {
-        if !fx[k].is_object()
-            && let Ok(v) = v
-        {
-            fx[k] = v;
-        }
-    }
-    // The document leaves these out at values that are not zero, so a control can't show them as unset.
-    let b = &e.bevel;
-    fx["bevel"]["altitude"] = json!(b.altitude);
-    fx["bevel"]["technique"] = json!(b.technique);
-    fx["bevel"]["highlightMode"] = json!(b.highlight_mode);
-    fx["bevel"]["shadowMode"] = json!(b.shadow_mode);
-    fx
 }
 
 /// Whether the four widths of a directional feather change together (its Lock box), for each level by its id. Only the

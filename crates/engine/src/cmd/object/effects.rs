@@ -304,7 +304,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Effects Levels",
             [],
             None,
-            "{content?: bool (the placed graphic, as a Direct Selection of it; default: the selection's), ids?} → {count, available: [level…] (the levels every target has, in Effects panel order), levels: [{level, opacity, blend, effects: [name…], mixed: {opacity, blend, effects}}…] (each level a target has; null where the targets differ)}",
+            "{content?: bool (the placed graphic, as a Direct Selection of it; default: the selection's), values?: bool (false leaves out each level's values; default true), ids?} → {count, available: [level…] (the levels every target has, in Effects panel order), levels: [{level, opacity, blend, effects: [name…] (the effects turned on), values: {opacity, blend, effects: {dropShadow: {on, color, …}, …}} (every setting, of effects turned off too, as object.effects takes it for the level in its levels; a setting the targets differ in is left out), isolateBlending, knockoutGroup (on the object level when a target is a group: the groups' options, which object.effects takes as isolate and knockout), mixed: {opacity, blend, effects, isolateBlending, knockoutGroup}}…] (each level a target has; null where the targets differ)}",
             has_selection_or_text,
             levels_info
         ),
@@ -804,13 +804,45 @@ fn effect_names(fx: &Effects) -> Vec<&'static str> {
     .collect()
 }
 
+/// Leaves in `a` the settings that `b` has with the same value, groups of settings compared setting by setting.
+fn keep_equal(a: &mut Value, b: &Value) {
+    let (Value::Object(a), Value::Object(b)) = (a, b) else { return };
+    a.retain(|key, v| match b.get(key) {
+        Some(other) if v.is_object() && other.is_object() => {
+            keep_equal(v, other);
+            true
+        }
+        other => other == Some(&*v),
+    });
+}
+
+/// The settings `ts` share, as `object.effects` takes them for one of its `levels`. Set again on the objects they come
+/// from, they change none of them.
+fn shared_values(ts: &[Transparency]) -> Value {
+    let values = |t: &Transparency| json!({"opacity": t.opacity, "blend": t.blend, "effects": t.effects.settings()});
+    let Some((first, rest)) = ts.split_first() else { return Value::Null };
+    let mut shared = values(first);
+    for t in rest.iter().filter(|t| *t != first) {
+        keep_equal(&mut shared, &values(t));
+    }
+    // An angle set without a line removes the line an object has, so it goes when their lines differ.
+    if let Some(feather) = shared["effects"]["gradientFeather"].as_object_mut()
+        && !feather.contains_key("vector")
+    {
+        feather.remove("angle");
+    }
+    shared
+}
+
 /// `object.levels`: each level's opacity, blend and effects across the targets, null where they
-/// differ.
+/// differ, and the values they share.
 fn levels_info(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = level_objects(s, p, "object.levels")?;
     let st = s.doc()?;
     let content = p.get("content").and_then(Value::as_bool).unwrap_or(st.selection.content);
+    let with_values = bool_or(p, "values", true);
     let items: Vec<&Item> = ids.iter().filter_map(|id| st.doc.item(*id)).collect();
+    let groups: Vec<&Item> = items.iter().copied().filter(|it| it.is_group()).collect();
     let mut available: Vec<Level> = items.first().map(|it| it.levels_available(content).to_vec()).unwrap_or_default();
     for it in &items {
         let has = it.levels_available(content);
@@ -828,13 +860,28 @@ fn levels_info(s: &mut Session, p: &Value) -> Result<Value> {
             let names = effect_names(&first.effects);
             let effects_mixed = ts.iter().any(|t| effect_names(&t.effects) != names);
             let opacity = (f64::from(first.opacity) * 10_000.0).round() / 10_000.0;
-            Some(json!({
+            let mut row = json!({
                 "level": level.id(),
                 "opacity": if opacity_mixed { Value::Null } else { json!(opacity) },
                 "blend": if blend_mixed { Value::Null } else { serde_json::to_value(first.blend).unwrap_or(Value::Null) },
                 "effects": if effects_mixed { Value::Null } else { json!(names) },
                 "mixed": {"opacity": opacity_mixed, "blend": blend_mixed, "effects": effects_mixed},
-            }))
+            });
+            if with_values {
+                row["values"] = shared_values(&ts);
+            }
+            if level == Level::Object
+                && let Some(group) = groups.first()
+            {
+                let options: [(&str, fn(&Item) -> bool); 2] = [("isolateBlending", |it| it.isolate), ("knockoutGroup", |it| it.knockout)];
+                for (key, option) in options {
+                    let on = option(group);
+                    let mixed = groups.iter().any(|it| option(it) != on);
+                    row[key] = if mixed { Value::Null } else { json!(on) };
+                    row["mixed"][key] = json!(mixed);
+                }
+            }
+            Some(row)
         })
         .collect();
     Ok(json!({"count": items.len(), "available": available.iter().map(|l| l.id()).collect::<Vec<_>>(), "levels": levels}))

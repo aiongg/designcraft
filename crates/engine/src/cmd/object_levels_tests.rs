@@ -1,7 +1,11 @@
 //! Transparency per level through the commands: level targets, mixed values, Clear Effects, effects
 //! copied and moved, the group options and the caution for blend modes on spot colors.
 
-use designcraft_doc::{Item, ItemId, Level, StoryId, Transparency};
+use designcraft_color::{BlendMode, swatch};
+use designcraft_doc::{
+    Bevel, BevelDirection, BevelStyle, BevelTechnique, DirectionalFeather, DirectionalShape, DropShadow, Effects, FeatherCorners, FeatherOptions,
+    FeatherStop, GlowTechnique, GradientFeather, InnerGlow, InnerShadow, Item, ItemId, Level, OuterGlow, Satin, StoryId, Transparency,
+};
 use serde_json::json;
 
 use crate::Session;
@@ -293,6 +297,164 @@ fn object_effects_sets_the_group_options_of_groups_only() {
     let r = s.execute("object.effects", &json!({"ids": [alone.0], "isolate": true})).unwrap();
     assert_eq!((r["changed"].as_u64(), undo_steps(&s)), (Some(0), steps + 2), "nothing to set on a rectangle");
     assert!(s.execute("object.effects", &json!({"ids": [group.0], "isolate": "yes"})).is_err());
+    // `object.levels` reads a group's options, null where two groups differ. The rectangle has none.
+    let (c, d) = (frame(&mut s, 180.0), frame(&mut s, 240.0));
+    let isolated = s.execute("object.group", &json!({"ids": [c.0, d.0]})).unwrap()["id"].as_u64().unwrap();
+    s.execute("object.effects", &json!({"ids": [isolated], "isolate": true, "knockout": true})).unwrap();
+    let mut object = |ids: &[u64]| {
+        let r = s.execute("object.levels", &json!({"ids": ids})).unwrap();
+        r["levels"].as_array().unwrap().iter().find(|l| l["level"] == "object").cloned().unwrap()
+    };
+    let one = object(&[group.0, alone.0]);
+    assert_eq!((&one["isolateBlending"], &one["knockoutGroup"]), (&json!(false), &json!(true)), "{one}");
+    let both = object(&[group.0, isolated]);
+    assert_eq!((&both["isolateBlending"], &both["knockoutGroup"]), (&json!(null), &json!(true)), "{both}");
+    assert_eq!((&both["mixed"]["isolateBlending"], &both["mixed"]["knockoutGroup"]), (&json!(true), &json!(false)), "{both}");
+    assert!(object(&[alone.0]).get("isolateBlending").is_none());
+}
+
+/// A level with every setting of every effect at a value other than its default.
+fn all_set() -> Transparency {
+    let (paper, black) = (swatch::PAPER.to_owned(), swatch::BLACK.to_owned());
+    // Written out in full, so that a new setting has to be added here.
+    let effects = Effects {
+        drop_shadow: DropShadow {
+            on: true,
+            color: paper.clone(),
+            opacity: 0.31,
+            angle: 33.3,
+            global_light: true,
+            distance: 11.0,
+            size: 12.0,
+            spread: 13.0,
+            mode: BlendMode::Overlay,
+            noise: 14.0,
+            knockout: true,
+            honors_effects: true,
+        },
+        feather: 15.0,
+        feather_options: FeatherOptions { choke: 16.0, corners: FeatherCorners::Sharp, noise: 17.0 },
+        inner_shadow: InnerShadow {
+            on: true,
+            color: paper.clone(),
+            opacity: 0.32,
+            angle: -45.5,
+            global_light: true,
+            distance: 18.0,
+            size: 19.0,
+            choke: 20.0,
+            mode: BlendMode::ColorBurn,
+            noise: 21.0,
+        },
+        outer_glow: OuterGlow {
+            on: true,
+            color: black.clone(),
+            opacity: 0.33,
+            size: 22.0,
+            spread: 23.0,
+            mode: BlendMode::Normal,
+            technique: GlowTechnique::Precise,
+            noise: 24.0,
+        },
+        gradient_feather: GradientFeather {
+            on: true,
+            radial: true,
+            angle: 25.0,
+            start: 0.9,
+            end: 0.2,
+            midpoint: 0.3,
+            stops: vec![FeatherStop { location: 0.1, opacity: 0.9, midpoint: 0.3 }, FeatherStop { location: 0.8, opacity: 0.2, midpoint: 0.5 }],
+            vector: Some([1.0, 2.0, 30.0, 40.0]),
+        },
+        inner_glow: InnerGlow {
+            on: true,
+            color: black.clone(),
+            opacity: 0.34,
+            size: 26.0,
+            choke: 27.0,
+            center: true,
+            mode: BlendMode::Lighten,
+            technique: GlowTechnique::Precise,
+            noise: 28.0,
+        },
+        bevel: Bevel {
+            on: true,
+            size: 29.0,
+            depth: 130.0,
+            angle: 180.0,
+            global_light: false,
+            highlight: black,
+            highlight_opacity: 0.35,
+            shadow: paper.clone(),
+            shadow_opacity: 0.36,
+            altitude: 31.0,
+            technique: BevelTechnique::ChiselHard,
+            style: BevelStyle::Emboss,
+            direction: BevelDirection::Down,
+            soften: 3.0,
+            highlight_mode: BlendMode::Hue,
+            shadow_mode: BlendMode::Color,
+        },
+        satin: Satin { on: true, color: paper, opacity: 0.37, angle: 34.0, distance: 35.0, size: 36.0, invert: true, mode: BlendMode::Difference },
+        directional_feather: DirectionalFeather {
+            on: true,
+            widths: [1.0, 2.0, 3.0, 4.0],
+            noise: 37.0,
+            choke: 38.0,
+            shape: DirectionalShape::AllEdges,
+            angle: 39.0,
+        },
+    };
+    Transparency { opacity: 0.123_456, blend: BlendMode::SoftLight, effects }
+}
+
+/// The values `object.levels` reads are the ones `object.effects` takes: written to another object they make it equal,
+/// whatever it had, and written back they change nothing, also when they are what several objects share.
+#[test]
+fn the_values_levels_reads_can_be_written_back() {
+    let mut s = new_doc();
+    let (set, plain, lined) = (frame(&mut s, 0.0), frame(&mut s, 60.0), frame(&mut s, 120.0));
+    // Like the plain one, with a line drawn for its gradient feather in place of the angle.
+    let mut line = Transparency::default();
+    line.effects.gradient_feather.vector = Some([0.0, 0.0, 20.0, 20.0]);
+    const LEVELS: [Level; 3] = [Level::Object, Level::Stroke, Level::Fill];
+    s.edit(|d, _| {
+        for (id, t) in [(set, all_set()), (plain, Transparency::default()), (lined, line.clone())] {
+            for l in LEVELS {
+                d.item_mut(id).unwrap().set_transparency(l, t.clone());
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    let steps = undo_steps(&s);
+    let read = |s: &mut Session, ids: &[ItemId]| {
+        let ids: Vec<u64> = ids.iter().map(|id| id.0).collect();
+        let r = s.execute("object.levels", &json!({ "ids": ids })).unwrap();
+        let levels = r["levels"].as_array().unwrap().iter();
+        levels.map(|l| (l["level"].as_str().unwrap().to_owned(), l["values"].clone())).collect::<serde_json::Map<_, _>>()
+    };
+    let write = |s: &mut Session, ids: &[ItemId], levels: &serde_json::Map<String, serde_json::Value>| {
+        let ids: Vec<u64> = ids.iter().map(|id| id.0).collect();
+        s.execute("object.effects", &json!({"ids": ids, "levels": levels})).unwrap();
+    };
+    for ids in [&[set][..], &[plain], &[plain, lined], &[lined, plain], &[set, plain]] {
+        let values = read(&mut s, ids);
+        assert_eq!(undo_steps(&s), steps, "a read is no undo step");
+        write(&mut s, ids, &values);
+        assert_eq!(undo_steps(&s), steps, "{ids:?} keep what they have: {values:?}");
+    }
+    let shared = read(&mut s, &[set, plain]);
+    for (effect, settings) in shared["object"]["effects"].as_object().unwrap() {
+        assert_eq!(settings, &json!({}), "every setting of {effect} differs");
+    }
+    let (of_set, of_plain) = (read(&mut s, &[set]), read(&mut s, &[plain]));
+    write(&mut s, &[plain], &of_set);
+    write(&mut s, &[set], &of_plain);
+    for l in LEVELS {
+        assert_eq!(level(&s, plain, l), all_set(), "{l:?}");
+        assert_eq!(level(&s, set, l), Transparency::default(), "{l:?}");
+    }
 }
 
 /// A session with the spot swatches "Brand Gold" and "Brand Blue" and the process swatch "Brick".
@@ -316,7 +478,6 @@ fn cautions(list: &serde_json::Value) -> Vec<(String, Option<String>, String, Ve
 
 #[test]
 fn a_blend_mode_that_can_spoil_a_spot_color_is_set_with_a_warning() {
-    use designcraft_color::BlendMode;
     let mut s = new_doc_with_spots();
     let (gold, brick) = (frame(&mut s, 0.0), frame(&mut s, 60.0));
     s.execute("object.fill", &json!({"ids": [gold.0], "swatch": "Brand Gold"})).unwrap();
