@@ -7,7 +7,7 @@ use designcraft_doc::page_range::PageNumbering;
 use designcraft_doc::{Document, Page};
 use serde_json::{Value, json};
 
-use super::{stored, warn};
+use super::{assignable, warn};
 use crate::cmd::{CommandSpec, bad, cmd, has_doc, str_param};
 use crate::trapping::{self, Effective, Fault};
 use crate::{Result, Session};
@@ -27,7 +27,7 @@ pub fn specs() -> Vec<CommandSpec> {
             assign
         ),
         cmd!(query "trap.assignments", "Trap Assignments", [], None,
-        "{} → [{page: 1-based position, label: the page's name, preset: the assigned name, or null, effective: the preset used, trapped: bool, missing?: true (the document has no preset of the assigned name), unreadable?: true (it has one that this version can't read), warning?}], one per document page. A page without an assignment, or whose preset is missing or unreadable, uses `[Default]`",
+        "{} → [{page: 1-based position, label: the page's name, preset: the assigned name, or null, effective: the preset used, trapped: bool, missing?: true (the document has no preset of the assigned name), unreadable?: true (it has one that this version can't read), defaultUnreadable?: true (the page uses `[Default]`, and this version can't read the document's own settings for it, so the built-in ones apply), warning?}], one per document page. A page without an assignment, or whose preset is missing or unreadable, uses `[Default]`",
         has_doc, |s, _| {
             let doc = &s.doc()?.doc;
             Ok(Value::Array(doc.pages().map(|(abs, _, page)| {
@@ -40,14 +40,16 @@ pub fn specs() -> Vec<CommandSpec> {
                     "trapped": effective.trapped(),
                 });
                 add_fault(&mut row, &effective);
-                if let Some(warning) = trapping::warning(abs + 1, page, &effective) {
-                    row["warning"] = json!(warning);
+                let default_unreadable = effective.default_unreadable.then(|| trapping::DEFAULT_UNREADABLE.to_owned());
+                let warnings: Vec<String> = trapping::warning(abs + 1, page, &effective).into_iter().chain(default_unreadable).collect();
+                if !warnings.is_empty() {
+                    row["warning"] = json!(warnings.join("; "));
                 }
                 row
             }).collect()))
         }),
         cmd!(query "trap.sheet", "Trap Areas of a Sheet", [], None,
-        "{spread: 0-based index} → [{page: 1-based position, rect: [x, y, width, height] (pt, in the spread), preset: the preset used, trapped: bool, missing?: true, unreadable?: true}]: the parts of the spread's sheet, left to right, that its pages' trap presets govern. Together they cover the pages, the bleed and the slug; two pages meet at the spine",
+        "{spread: 0-based index} → [{page: 1-based position, rect: [x, y, width, height] (pt, in the spread), preset: the preset used, trapped: bool, missing?: true, unreadable?: true, defaultUnreadable?: true (as in trap.assignments)}]: the parts of the spread's sheet, left to right, that its pages' trap presets govern. Together they cover the pages, the bleed and the slug; two pages meet at the spine",
         has_doc, |s, p| {
             let doc = &s.doc()?.doc;
             let spread = p.get("spread").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).ok_or_else(|| bad(SHEET, "`spread`: a 0-based index"))?;
@@ -75,6 +77,9 @@ fn add_fault(row: &mut Value, effective: &Effective) {
         Some(Fault::Unreadable) => row["unreadable"] = json!(true),
         None => {}
     }
+    if effective.default_unreadable {
+        row["defaultUnreadable"] = json!(true);
+    }
 }
 
 /// The 0-based pages `p` names in `doc`, ascending.
@@ -95,7 +100,7 @@ fn pages_param(doc: &Document, p: &Value) -> Result<Vec<usize>> {
 
 fn assign(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = &s.doc()?.doc;
-    let (preset, _) = stored(doc, ASSIGN, str_param(p, "preset").ok_or_else(|| bad(ASSIGN, "`preset` names a trap preset"))?)?;
+    let preset = assignable(doc, ASSIGN, str_param(p, "preset").ok_or_else(|| bad(ASSIGN, "`preset` names a trap preset"))?)?;
     let pages = pages_param(doc, p)?;
     // An assignment that changes nothing is no undo step.
     let changes = |page: &Page| page.trap_preset.as_deref() != trapping::stored_name(&preset);

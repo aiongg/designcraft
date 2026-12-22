@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use craft_settings::presets::{MAX_FILE_BYTES, PresetFolderError};
-use designcraft_doc::presets::{PresetEntry, same_name};
+use designcraft_doc::presets::{PresetEntry, name_key, same_name};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -259,12 +259,12 @@ fn import_into_document<T: PresetKind>(
     mut report: Imported,
 ) -> Result<Imported> {
     let list = doc_entries(s, T::ID).to_vec();
-    // The first entry of each name ignoring case, as `same_name` compares them.
+    // The first entry of each name, as `same_name` compares them.
     let mut by_name: HashMap<String, &PresetEntry> = HashMap::new();
     for e in &list {
-        by_name.entry(e.name.to_lowercase()).or_insert(e);
+        by_name.entry(name_key(&e.name)).or_insert(e);
     }
-    let current = |n: &str| by_name.get(&n.to_lowercase()).map(|e| decode::<T>(&e.settings));
+    let current = |n: &str| by_name.get(&name_key(n)).map(|e| decode::<T>(&e.settings));
     let writes = plan::<T>(entries, on_conflict, &mut report, &current, &|n: &str| document_name::<T>(n).is_err());
     if writes.is_empty() {
         return Ok(report);
