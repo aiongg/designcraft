@@ -891,7 +891,7 @@ mod adjust_tests {
         let gf = d.item(gf_id).unwrap();
         let fb = gf.bounds();
         let designcraft_doc::Content::Graphic(g) = &gf.content else { panic!("expected graphic") };
-        // The graphic is smaller than its frame, so it takes the smaller ratio, about the frame's centre.
+        // PAG-P08 rule 15: smaller than its frame, the graphic takes the smaller ratio, about the frame's centre.
         let centre = g.xf * designcraft_geom::Point::new(50.0, 50.0);
         assert!((centre - fb.center()).hypot() < 1e-6, "the content at the frame's centre stays there ({fb:?}), got {centre:?}");
         let k = (fb.width() / 100.0).min(fb.height() / 100.0);
@@ -1272,8 +1272,8 @@ mod adjust_tests {
         };
         assert_eq!(assigned_page, Some(left_page_id), "item in left page's inside margin belongs to left page");
 
-        // Widened to 1224 with the same margins, the left page ends at 1224: what lies in its inside
-        // margin keeps its distance from the spine.
+        // PAG-P08 rules 8, 9 and 11: widened to 1224 with the same margins, the left page ends at 1224,
+        // and what lies in its inside margin keeps its distance from the spine.
         s.execute("layout.adjust", &json!({"width": 1224})).unwrap();
 
         let d = &s.doc().unwrap().doc;
@@ -1291,7 +1291,8 @@ mod adjust_tests {
         let grid = s.execute("layer.new", &json!({"name": "Grid"})).unwrap()["id"].as_u64().unwrap();
         s.execute("layer.activate", &json!({"id": grid})).unwrap();
         s.execute("guide.add", &json!({"spread": 0, "page": 0, "orientation": "vertical", "position": 306})).unwrap();
-        let grid_item = designcraft_doc::ItemId(s.execute("frame.create", &json!({"rect": [36, 36, 296, 396]})).unwrap()["id"].as_u64().unwrap());
+        let grid_item = designcraft_doc::ItemId(s.execute("frame.create", &json!({"rect": [36, 36, 306, 396]})).unwrap()["id"].as_u64().unwrap());
+        let clear_item = designcraft_doc::ItemId(s.execute("frame.create", &json!({"rect": [36, 400, 296, 500]})).unwrap()["id"].as_u64().unwrap());
         s.execute("layer.set", &json!({"id": grid, "lockGuides": true})).unwrap();
 
         let hidden = s.execute("layer.new", &json!({"name": "Hidden"})).unwrap()["id"].as_u64().unwrap();
@@ -1307,7 +1308,10 @@ mod adjust_tests {
         assert!((guides[0].position - 306.0).abs() < 1e-6, "lockGuides layer guide stays put: {:?}", guides[0]);
         assert!((guides[1].position - 400.0).abs() < 1e-6, "hidden unlocked guide still moves: {:?}", guides[1]);
         let gb = d.item(grid_item).unwrap().bounds();
-        assert!((gb.x0 - 72.0).abs() < 1e-6 && (gb.x1 - 592.0).abs() < 1e-6, "item on lockGuides layer still moves: {gb:?}");
+        // PAG-P08 rules 10 and 11: the edge on the locked guide stays with it.
+        assert!((gb.x0 - 72.0).abs() < 1e-6 && (gb.x1 - 306.0).abs() < 1e-6, "item on lockGuides layer still moves, up to its guide: {gb:?}");
+        let cb = d.item(clear_item).unwrap().bounds();
+        assert!((cb.x0 - 72.0).abs() < 1e-6 && (cb.x1 - 592.0).abs() < 1e-6, "an item off the guide follows the margins: {cb:?}");
 
         // Shared adjustLayout path in layout.marginsAndColumns also respects Layer.lock_guides.
         s.execute("layout.marginsAndColumns", &json!({"margins": {"top": 36, "bottom": 36, "inside": 144, "outside": 72}, "adjustLayout": true}))

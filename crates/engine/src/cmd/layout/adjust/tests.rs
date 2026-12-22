@@ -427,6 +427,21 @@ fn without_an_adjustment_objects_and_guides_keep_their_place_on_their_page() {
     }
 }
 
+/// With the setting off: resizing before regrouping gave the object to the page that moved under it.
+#[test]
+fn splitting_a_spread_into_narrower_pages_leaves_each_object_with_its_page() {
+    let mut s = open(json!({"pages": 3, "facingPages": true, "width": 612, "height": 792, "margins": 36}));
+    let pages = [0, 1].map(|i| s.doc().unwrap().doc.spreads[1].pages[i].id);
+    let frames = [[550.0, 100.0, 600.0, 200.0], [750.0, 100.0, 850.0, 200.0]].map(|r| frame_on(&mut s, 1, r));
+    s.execute("layout.documentSetup", &json!({"facingPages": false, "width": 300})).unwrap();
+    let d = &s.doc().unwrap().doc;
+    for ((id, page), offset) in frames.into_iter().zip(pages).zip([550.0, 750.0 - 612.0]) {
+        let sp = d.spreads.iter().find(|sp| sp.items.iter().any(|it| it.id == id)).unwrap();
+        assert_eq!(sp.pages.iter().map(|p| p.id).collect::<Vec<_>>(), [page]);
+        near(d.item(id).unwrap().bounds().x0 - sp.pages[0].x, offset);
+    }
+}
+
 #[test]
 fn locks_hold_unless_ignored_by_the_rule_or_the_command() {
     let mut s = page();
