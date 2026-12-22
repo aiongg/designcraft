@@ -12,9 +12,13 @@ use designcraft_geom::{Rect, Vec2};
 use designcraft_pdf::{PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
 use serde_json::{Value, json};
 
+use super::overprints::{ConvertedOverprint, converted_overprints};
 use super::pictures::TransparentArt;
 use super::{painted, prints};
 use crate::{EngineError, Result};
+
+/// The most objects or pages [`FlattenerReport::overprint_warning`] names.
+const NAMED: usize = 10;
 
 /// Why a file was flattened, or why it wasn't.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -134,9 +138,22 @@ pub struct SpreadFlattening {
     pub affected: Vec<AffectedItem>,
     /// The spot inks that became process color.
     pub converted_spots: Vec<String>,
+    /// Objects whose overprint may print a wrong amount of ink, since spot inks became process
+    /// color. Also on a spread that isn't `flattened`: PDF/X-1a converts inks there too. Always
+    /// empty in a preview, which doesn't convert any.
+    pub overprints: Vec<ConvertedOverprint>,
 }
 
 impl SpreadFlattening {
+    /// See [`FlattenerReport::restore_ids`].
+    pub(super) fn restore_ids(&mut self, originals: &HashMap<ItemId, ItemId>) {
+        let sources = self.regions.iter_mut().filter_map(|r| r.source.as_mut());
+        let overprints = self.overprints.iter_mut().filter_map(|o| o.id.as_mut());
+        for id in self.affected.iter_mut().map(|a| &mut a.id).chain(sources).chain(overprints) {
+            *id = originals.get(id).copied().unwrap_or(*id);
+        }
+    }
+
     pub fn vector_pieces(&self) -> usize {
         self.regions.iter().filter(|r| r.kind == RegionKind::Vector).count()
     }
@@ -152,7 +169,7 @@ impl SpreadFlattening {
 
     pub fn to_json(&self) -> Value {
         let regions: Vec<Value> = self.regions.iter().map(FlatRegion::to_json).collect();
-        json!({
+        let mut out = json!({
             "spread": self.spread,
             "pages": self.pages,
             "flattened": self.flattened,
@@ -163,7 +180,12 @@ impl SpreadFlattening {
             "transparent": ids(self.affected.iter().filter(|a| a.transparent)),
             "affected": ids(self.affected.iter()),
             "items": self.affected.iter().map(AffectedItem::to_json).collect::<Vec<_>>(),
-        })
+        });
+        if !self.overprints.is_empty() {
+            let entry = |o: &ConvertedOverprint| json!({"id": o.id.map(|id| id.0), "page": o.page, "rect": rect_json(o.rect)});
+            out["convertedOverprints"] = self.overprints.iter().map(entry).collect();
+        }
+        out
     }
 }
 
@@ -246,13 +268,7 @@ impl FlattenerReport {
     /// Names the objects by the ids they have in the user's document: `originals` has those of the
     /// objects that are copies in the document that was output.
     pub(crate) fn restore_ids(&mut self, originals: &HashMap<ItemId, ItemId>) {
-        let ids = self.spreads.iter_mut().flat_map(|s| {
-            let sources = s.regions.iter_mut().filter_map(|r| r.source.as_mut());
-            s.affected.iter_mut().map(|a| &mut a.id).chain(sources)
-        });
-        for id in ids {
-            *id = originals.get(id).copied().unwrap_or(*id);
-        }
+        self.spreads.iter_mut().for_each(|s| s.restore_ids(originals));
     }
 
     /// The lowest resolution a picture was made at.
@@ -260,8 +276,56 @@ impl FlattenerReport {
         self.spreads.iter().flat_map(SpreadFlattening::rasterized).filter_map(|r| r.ppi).reduce(f64::min)
     }
 
+    /// The spot inks that became process color, as a warning.
+    fn converted_warning(&self) -> Option<String> {
+        let spots = self.converted_spots();
+        let areas = self.spreads.iter().flat_map(|s| &s.regions).filter(|r| r.to_process).count();
+        let spots = (!spots.is_empty()).then(|| spots.join(", "))?;
+        Some(if areas > 0 {
+            format!("{areas} overlap area(s) over spot color(s) {spots} were converted to process colors")
+        } else {
+            format!("spot color(s) {spots} were converted to process colors in art of more inks than the PDF version takes in one color")
+        })
+    }
+
+    /// The objects whose overprint may print a wrong amount of ink, as a warning.
+    fn overprint_warning(&self) -> Option<String> {
+        let all = || self.spreads.iter().flat_map(|s| &s.overprints);
+        let once = |texts: &mut dyn Iterator<Item = String>| {
+            let mut seen = HashSet::new();
+            texts.filter(|t| seen.insert(t.clone())).collect::<Vec<_>>()
+        };
+        // The report has all of them.
+        let first = |all: &[String]| {
+            let more = all.len().saturating_sub(NAMED);
+            let named = all.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+            if more > 0 { format!("{named} and {more} more") } else { named }
+        };
+        let ids = once(&mut all().filter_map(|o| o.id).map(|id| id.0.to_string()));
+        let pages = once(&mut all().map(|o| o.label.clone()));
+        let unknown = all().filter(|o| o.id.is_none()).count();
+        let objects = (!ids.is_empty()).then(|| format!("{} object(s) that overprint (ids {})", ids.len(), first(&ids)));
+        let areas = (unknown > 0).then(|| format!("{unknown} overprinting area(s) no object was found for"));
+        let what: Vec<String> = objects.into_iter().chain(areas).collect();
+        (!what.is_empty()).then(|| {
+            format!(
+                "{} may print wrong amounts of ink on page(s) {}, because spot colors under them or in them were converted to process colors. Check them on a proof, or convert those spot inks to process in the Ink Manager",
+                what.join(" and "),
+                first(&pages)
+            )
+        })
+    }
+
     /// What to tell the user about it.
     pub fn warnings(&self) -> Vec<String> {
+        let mut out = self.flattened_warnings();
+        out.extend(self.converted_warning());
+        out.extend(self.overprint_warning());
+        out
+    }
+
+    /// The warnings about the spreads that were flattened.
+    fn flattened_warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
         let flattened: Vec<&SpreadFlattening> = self.spreads.iter().filter(|s| s.flattened).collect();
         if flattened.is_empty() {
@@ -273,11 +337,6 @@ impl FlattenerReport {
         let lowered: Vec<f64> = raster.iter().filter(|r| r.lowered).filter_map(|r| r.ppi).collect();
         if let Some(ppi) = lowered.iter().copied().reduce(f64::min) {
             out.push(format!("{} flattened region(s) are too large for the resolution asked for: the lowest is {ppi:.0} ppi", lowered.len()));
-        }
-        let converted = self.converted_spots();
-        if !converted.is_empty() {
-            let n = flattened.iter().flat_map(|s| &s.regions).filter(|r| r.to_process).count();
-            out.push(format!("{n} overlap area(s) over spot color(s) {} were converted to process colors", converted.join(", ")));
         }
         let of = |rgb: bool| flattened.iter().filter(move |s| s.pictures_only == rgb).flat_map(|s| &s.affected);
         let outlined = named(of(false).filter(|a| a.outlined_text));
@@ -427,6 +486,7 @@ pub(crate) fn ink_flattening(doc: &Document, pages: &[(Rect, PageFlattening)], m
     let spots: std::collections::BTreeSet<&String> = pages.iter().flat_map(|(_, p)| &p.converted_spots).collect();
     spread.converted_spots = spots.into_iter().cloned().collect();
     let stack = drawn(doc, spread.spread);
+    spread.overprints = converted_overprints(doc, spread.spread, &stack, pages);
     let transparent = || pages.iter().filter(|(_, p)| p.transparent);
     let regions = transparent()
         .flat_map(|(area, page)| page.regions.iter().map(move |r| (area.origin().to_vec2(), r)))
@@ -545,6 +605,8 @@ fn region_on_spread(doc: &Document, r: &PageRegion, origin: Vec2, stack: &[Drawn
 pub(super) struct Drawn<'a> {
     pub item: &'a Item,
     pub rect: Rect,
+    /// How far right of its own place it is shown: a parent item's page differs.
+    pub dx: f64,
     /// A parent item, shown by a page of the spread.
     parent: bool,
 }
@@ -555,9 +617,9 @@ pub(super) fn drawn(doc: &Document, si: usize) -> Vec<Drawn<'_>> {
     let Some(sp) = doc.spreads.get(si) else { return Vec::new() };
     let shown: Vec<Drawn<'_>> = (0..sp.pages.len())
         .flat_map(|pi| doc.shown_parent_items(SpreadRef::Doc(si), pi))
-        .map(|s| Drawn { item: s.item, rect: painted(s.item, s.dx), parent: true })
+        .map(|s| Drawn { item: s.item, rect: painted(s.item, s.dx), dx: s.dx, parent: true })
         .collect();
-    let own = sp.items.iter().map(|it| Drawn { item: it, rect: painted(it, 0.0), parent: false });
+    let own = sp.items.iter().map(|it| Drawn { item: it, rect: painted(it, 0.0), dx: 0.0, parent: false });
     let mut all: Vec<Drawn<'_>> = shown.into_iter().chain(own).filter(|s| prints(doc, s.item)).collect();
     // `layers` lists the front one first; the sort keeps the order within a layer.
     all.sort_by_key(|s| std::cmp::Reverse(doc.layers.iter().position(|l| l.id == s.item.layer)));

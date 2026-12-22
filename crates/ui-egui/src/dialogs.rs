@@ -2393,6 +2393,16 @@ fn print_choice(d: &Dialog, k: &str, fallback: Value) -> Value {
     }
 }
 
+/// Says what `file.print` did, and shows what the printed PDF left out or changed, as Export PDF does.
+fn show_printed(app: &mut DesignApp, result: &Value) {
+    let printer = result["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
+    let done = crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
+        .replace("{count}", &result["pages"].to_string())
+        .replace("{printer}", printer);
+    app.status(done.clone());
+    app.show_warnings("Print Warnings", &done, result);
+}
+
 /// The `file.print` options the Print dialog's fields stand for (alternate-layout choices aside).
 pub(crate) fn print_params(d: &Dialog) -> Value {
     let pages = if d.s("range") == "range" { json!(d.s("pages")) } else { Value::Null };
@@ -5033,12 +5043,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                     return Err(e);
                 }
             };
-            let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
-            app.status(
-                crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
-                    .replace("{count}", &r["pages"].to_string())
-                    .replace("{printer}", printer),
-            );
+            show_printed(app, &r);
             Ok(r)
         }
         "printBooklet" => {
@@ -5208,11 +5213,9 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 return app.ask_save("Book.pdf", Bound::App, move |app, path| {
                     app.run("book.exportPdf", with_path(&params, "path", path))
                         .inspect(|result| {
-                            // As file import: the engine's warnings, as it wrote them, in the status line.
-                            let warnings: Vec<&str> = result["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                            if !warnings.is_empty() {
-                                app.status(format!("{}: {}", crate::i18n::tr(&app.ui.language, "Book"), warnings.join("; ")));
-                            }
+                            // The engine's warnings, as it wrote them, in the status line and an alert.
+                            let book = crate::i18n::tr(&app.ui.language, "Book").to_owned();
+                            app.show_warnings("Export Warnings", &book, result);
                         })
                         // As the Book panel's other actions: the status line keeps the "Book" prefix, and the failure is
                         // reported here rather than returned to be shown again without it.

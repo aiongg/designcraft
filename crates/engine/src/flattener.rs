@@ -7,6 +7,7 @@
 
 mod job;
 mod opaque;
+mod overprints;
 mod pictures;
 mod presets;
 mod preview;
@@ -17,6 +18,7 @@ use designcraft_geom::Rect;
 
 pub use designcraft_pdf::{RasterReason, RegionKind};
 pub use job::{FlattenJob, SpreadJob, job, override_id};
+pub use overprints::ConvertedOverprint;
 pub use pictures::TransparentPages;
 pub(crate) use pictures::{SpreadPlan, fitting_ppi, plan_spread};
 pub(crate) use presets::settings_object;

@@ -71,9 +71,7 @@ pub fn preview(
         }
     };
     if let Some(o) = &opaque {
-        for it in &mut flattening.affected {
-            it.id = o.originals.get(&it.id).copied().unwrap_or(it.id);
-        }
+        flattening.restore_ids(&o.originals);
     }
     let transparent = if settings.is_none() || flatten == Some(SpreadFlatten::None) {
         transparent_objects(doc, SpreadRef::Doc(si))

@@ -619,11 +619,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             };
             let r = app.run("file.package", json!({"dir": dir}));
             if let Ok(v) = &r {
-                app.status(
-                    crate::i18n::tr(&app.ui.language, "Packaged {count} files into {dir}")
-                        .replace("{count}", &v["files"].as_array().map_or(0, |f| f.len()).to_string())
-                        .replace("{dir}", v["dir"].as_str().unwrap_or("")),
-                );
+                crate::package_dialog::show_packaged(app, v);
             }
             r
         }

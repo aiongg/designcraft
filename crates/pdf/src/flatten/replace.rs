@@ -162,6 +162,15 @@ impl Copier<'_> {
 
 /// Calls `f` for every dictionary `start` leads to, streams' included, until it returns true.
 fn any_dict(doc: &Document, start: &Object, f: &mut dyn FnMut(&Dict) -> bool) -> bool {
+    any_object(doc, start, &mut |o| match o {
+        Object::Dict(d) => f(d),
+        Object::Stream(s) => f(&s.dict),
+        _ => false,
+    })
+}
+
+/// Whether `f` holds for an array, dictionary or stream that `start` is or leads to.
+fn any_object(doc: &Document, start: &Object, f: &mut dyn FnMut(&Object) -> bool) -> bool {
     let mut seen = HashSet::new();
     let mut todo = vec![start.clone()];
     while let Some(o) = todo.pop() {
@@ -173,6 +182,9 @@ fn any_dict(doc: &Document, start: &Object, f: &mut dyn FnMut(&Dict) -> bool) ->
                 continue;
             }
             Object::Array(a) => {
+                if f(&o) {
+                    return true;
+                }
                 todo.extend(a.iter().filter(|x| holds_objects(x)).cloned());
                 continue;
             }
@@ -180,7 +192,7 @@ fn any_dict(doc: &Document, start: &Object, f: &mut dyn FnMut(&Dict) -> bool) ->
             Object::Stream(s) => &s.dict,
             _ => continue,
         };
-        if f(dict) {
+        if f(&o) {
             return true;
         }
         // Back up to the page or the structure tree is not down into the resources.
@@ -333,6 +345,33 @@ pub(super) fn transparency(doc: &Document) -> Vec<&'static str> {
         }
     }
     found
+}
+
+/// Whether anything in `doc` sets overprint.
+pub(super) fn overprints(doc: &Document) -> bool {
+    let on = |dict: &Dict| [b"OP", b"op"].iter().filter_map(|k| dict.get(*k)).any(|v| matches!(*doc.resolve(v), Object::Bool(true)));
+    any_dict(doc, &all_objects(doc), &mut |dict| on(dict))
+}
+
+fn all_objects(doc: &Document) -> Object {
+    Object::Array(doc.scan_objects().into_iter().map(|(r, _)| Object::Ref(r)).collect())
+}
+
+/// Whether the color spaces in `doc`, used or not, name more than `most` spot inks.
+pub(super) fn more_spots_than(doc: &Document, most: usize) -> bool {
+    let mut names = HashSet::new();
+    any_object(doc, &all_objects(doc), &mut |o| {
+        let Object::Array(space) = o else { return false };
+        let (Some(kind), Some(named)) = (space.first(), space.get(1)) else { return false };
+        let named = match (doc.resolve(kind).as_name(), &*doc.resolve(named)) {
+            (Some(b"Separation"), name) => vec![name.clone()],
+            (Some(b"DeviceN"), Object::Array(all)) => all.to_vec(),
+            _ => return false,
+        };
+        let process: [&[u8]; 6] = [b"Cyan", b"Magenta", b"Yellow", b"Black", b"All", b"None"];
+        names.extend(named.iter().filter_map(|n| doc.resolve(n).as_name().filter(|n| !process.contains(n)).map(<[u8]>::to_vec)));
+        names.len() > most
+    })
 }
 
 /// The transparency settings `dict` itself makes, in words.

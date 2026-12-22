@@ -14,7 +14,7 @@ use craft_prepress::flatten::{
     ComplexReason, FlattenDocumentError, FlattenDocumentReport, FlattenOptions, FlattenPagesOptions, FlattenSettings, FlattenTotals, ImageSpace,
     Item, OverLimit, PageRegions, Paint, RasterRegion, SpotOverlaps, analyze_pages,
 };
-use craft_prepress::{Fallback, InkColor, InkId};
+use craft_prepress::{Blending, Fallback, InkColor, InkId};
 use designcraft_doc::FlattenerSettings;
 use designcraft_geom::kurbo::Shape as _;
 use designcraft_geom::{Affine, BezPath, Rect};
@@ -22,6 +22,10 @@ use designcraft_geom::{Affine, BezPath, Rect};
 use crate::{PdfError, PdfOptions};
 
 mod replace;
+
+/// What transparent objects blend with, on flattened pages and in Separations Preview alike, so that
+/// a flattened page prints as the preview of the live one shows it: each other, and not the paper.
+pub const BLENDING: Blending = Blending::PageGroup;
 
 /// What a flattened region is in the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +106,14 @@ pub struct PageFlattening {
     /// The spot inks that became process colour in a region or, over the version's limit of inks in
     /// one colour, elsewhere on the page.
     pub converted_spots: Vec<String>,
+    /// The boxes, in points from the top left corner of the PDF page, of overprinting art that may
+    /// print a wrong amount of ink because spot inks under it, or its own, became process colour. In
+    /// painting order; also on a page without transparency, which PDF/X-1a writes anew.
+    pub overprints: Vec<Rect>,
+    /// `overprints` isn't empty and the file names more spot inks than are separated, on whatever
+    /// page. A picture can then be painted in process colour from the start, where also opaque
+    /// overprinting art at 100 % of a process ink can print a wrong amount.
+    pub many_spots: bool,
 }
 
 /// The printing condition RGB, Lab and ICC colours convert into on a page without an output intent:
@@ -123,6 +135,7 @@ fn page_settings(s: &FlattenerSettings, version: PdfVersion, spots_to_process: b
         // Up to PDF 1.4 a colour takes 8 inks, which a few overlapping spots can pass; the 32 of later
         // versions are the most that are separated at all, and passing them is an error.
         over_limit: if max_colorants(version) < max_colorants(PdfVersion::Pdf17) { OverLimit::ToProcess } else { OverLimit::Fail },
+        blending: BLENDING,
     }
 }
 
@@ -146,22 +159,27 @@ fn page_options(settings: &[Option<FlattenerSettings>], version: PdfVersion, cmy
 pub fn analyze_page(pdf: &[u8], page: usize, settings: &FlattenerSettings) -> Result<PageFlattening, String> {
     let mut all = vec![None; page];
     all.push(Some(*settings));
-    // Neither the version nor the colours change what is cut.
+    // Neither the version nor the colours change what is cut. Without the export's version and spot
+    // conversion no ink converts, so `converted_spots` and `overprints` are empty here.
     let opts = page_options(&all, PdfVersion::Pdf17, None, false);
     let report = analyze_pages(pdf, &opts, &mut |_, _| {}).map_err(|e| flatten_error(e).1)?;
-    let (_, flattening) = page_flattenings(&report).pop().ok_or("it is missing from the report")?;
+    let (_, flattening) = page_flattenings(&report, pdf).pop().ok_or("it is missing from the report")?;
     flattening
 }
 
-/// What `report` says of each page (from 0); an error for one with a picture that can't be read,
-/// which the flattener would leave out.
-fn page_flattenings(report: &FlattenDocumentReport) -> Vec<(usize, Result<PageFlattening, String>)> {
+/// What `report` says of each page (from 0) of `pdf`, the file before flattening; an error for one
+/// with a picture that can't be read, which the flattener would leave out.
+fn page_flattenings(report: &FlattenDocumentReport, pdf: &[u8]) -> Vec<(usize, Result<PageFlattening, String>)> {
+    let many = report.regions.iter().any(|(_, r)| !r.overprints.is_empty())
+        && replace::open(pdf.to_vec()).map_or(true, |doc| replace::more_spots_than(&doc, craft_prepress::MAX_SPOT_INKS));
     let of = |(page, regions): &(usize, PageRegions), transparent: bool, unreadable: usize| {
         if transparent && unreadable > 0 {
             return (*page, Err("a picture on it can't be read".to_string()));
         }
         let regions_of = regions.regions.iter().map(page_region).collect();
-        (*page, Ok(PageFlattening { transparent, regions: regions_of, converted_spots: regions.spots.names.clone() }))
+        let overprints: Vec<Rect> = regions.overprints.iter().map(|o| o.rect).collect();
+        let many_spots = many && !overprints.is_empty();
+        (*page, Ok(PageFlattening { transparent, regions: regions_of, converted_spots: regions.spots.names.clone(), overprints, many_spots }))
     };
     // One entry each per page, in the same order.
     let pages = report.pages.iter().zip(&report.regions);
@@ -262,7 +280,7 @@ pub(crate) fn flatten_pages(
     let mut done = vec![PageFlattening::default(); settings.len()];
     let mut settings = settings.to_vec();
     let Some(found) = run.retry(&mut settings, warnings, |opts| analyze_pages(&pdf, opts, &mut |_, _| {}))? else { return Ok((pdf, done)) };
-    for (page, flattening) in page_flattenings(&found) {
+    for (page, flattening) in page_flattenings(&found, &pdf) {
         match flattening {
             Ok(f) if f.transparent => {}
             Ok(_) => {
@@ -278,7 +296,7 @@ pub(crate) fn flatten_pages(
             .map(|(file, report)| (file, report, opts.pages.clone().unwrap_or_default()))
     })?;
     let Some((file, report, pages)) = flattened else { return Ok((pdf, done)) };
-    for (page, flattening) in page_flattenings(&report) {
+    for (page, flattening) in page_flattenings(&report, &pdf) {
         if let (Some(slot), Ok(f)) = (done.get_mut(page), flattening) {
             *slot = f;
         }
@@ -327,15 +345,16 @@ pub(crate) fn x1a_options(settings: &[Option<FlattenerSettings>], opts: &PdfOpti
         // The page's mesh and function shadings are sampled at it too.
         gradient_dpi: Some(opts.flatten_dpi),
         over_limit: OverLimit::ToProcess,
+        blending: BLENDING,
         ..FlattenSettings::default()
     };
     let of_pages = page_options(settings, PdfVersion::Pdf14, None, opts.spot_overlaps_to_process);
     FlattenPagesOptions { pages: None, settings: plain, ..of_pages }
 }
 
-/// What `report` says of each page of a PDF/X-1a file.
-pub(crate) fn x1a_flattenings(report: &FlattenDocumentReport) -> Vec<PageFlattening> {
-    page_flattenings(report).into_iter().map(|(_, f)| f.unwrap_or_default()).collect()
+/// What `report` says of each page of the PDF/X-1a file made from `pdf`.
+pub(crate) fn x1a_flattenings(report: &FlattenDocumentReport, pdf: &[u8]) -> Vec<PageFlattening> {
+    page_flattenings(report, pdf).into_iter().map(|(_, f)| f.unwrap_or_default()).collect()
 }
 
 /// The page (from 0) `e` is about, if it is about one, and what is wrong.
@@ -374,6 +393,11 @@ fn lost(t: &FlattenTotals) -> Vec<String> {
 /// can't be read does.
 pub fn has_transparency(pdf: &[u8]) -> bool {
     replace::open(pdf.to_vec()).map_or(true, |doc| replace::transparency(&doc).iter().any(|what| *what != replace::GROUP))
+}
+
+/// Whether anything in `pdf` overprints; a file that can't be read does.
+pub fn has_overprint(pdf: &[u8]) -> bool {
+    replace::open(pdf.to_vec()).map_or(true, |doc| replace::overprints(&doc))
 }
 
 /// `pdf`, written with the PDF 1.4 settings, as a PDF 1.3 file: an error, naming what is left,
