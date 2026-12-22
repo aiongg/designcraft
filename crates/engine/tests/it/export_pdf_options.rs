@@ -364,8 +364,10 @@ fn a_pdfx_file_has_no_links_and_says_so() {
     }
     let (linked, said, pdf) = export("none");
     assert_eq!((linked, said), (true, false));
-    let issues = designcraft_pdf::check_pdfx4(&pdf);
-    assert!(issues.iter().any(|i| i.contains("annotation")) && issues.iter().any(|i| i.contains("actions")), "{issues:?}");
+    for check in [designcraft_pdf::check_pdfx4, designcraft_pdf::check_pdfx1a, designcraft_pdf::check_pdfx3] {
+        let issues = check(&pdf);
+        assert!(issues.iter().any(|i| i.contains("annotation")) && issues.iter().any(|i| i.contains("actions")), "{issues:?}");
+    }
 }
 
 /// A PDF/A file is written only when it meets the standard, whatever is chosen for a miss: the error says what is wrong and

@@ -299,7 +299,7 @@ pub fn check_pdfx4(pdf: &[u8]) -> Vec<String> {
 
 /// Annotations inside the bleed box (else the trim or media box) and actions, which PDF/X doesn't allow: a trap network
 /// and printer's marks aside, an annotation lies outside. Each problem is named once.
-fn interactive(file: &craft_pdf::syntax::Pdf) -> Vec<String> {
+pub(crate) fn interactive(file: &craft_pdf::syntax::Pdf) -> Vec<String> {
     use craft_pdf::syntax::object::Rect;
     let (mut inside, mut actions) = (0usize, false);
     for page in file.pages().iter() {
