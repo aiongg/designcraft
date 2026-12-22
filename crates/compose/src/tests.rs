@@ -6379,8 +6379,8 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
         );
         assert!(seam_map.to_line(seam).x.abs() < 1e-6, "flipped seam at start={seam_start} maps to x=0");
     }
-    // Non-wrapping closed path with start > 0 and end = None maps the terminal seam to the end
-    // of the interval (len - start), not `-start`.
+    // A whole loop from start > 0 maps the seam to where the text crosses it (len - start), not to
+    // `-start`.
     for flip in [true, false] {
         let term_map = PathTextMap::on_path(
             &it.path.to_bezpath(),
@@ -6393,7 +6393,7 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
     assert!((map.to_line(seam).x - 122.0).abs() < 0.05, "wrapped flipped seam unwraps to 300 - 178");
 
     // Closed-path start past the perimeter normalizes modulo the perimeter in both layout width
-    // (`warp.span`) and `PathTextMap`, while exact `start == len, end == None` stays empty.
+    // (`warp.span`) and `PathTextMap`, while exact `start == len, end == len` stays empty.
     let unnorm = PathTextMap::on_path(
         &it.path.to_bezpath(),
         &designcraft_doc::PathType { start: 5000.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline },
@@ -6408,9 +6408,9 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
     assert!(cs_wrapped.overset_at.is_none(), "start=5000 mod 300 = 200, end=2 gives a 102 pt span that fits 'en veille'");
 
     d.item_mut(fid).unwrap().text_frame_mut().unwrap().options.path =
-        Some(designcraft_doc::PathType { start: 300.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline });
+        Some(designcraft_doc::PathType { start: 300.0, end: Some(300.0), flip: false, align: designcraft_doc::PathAlign::Baseline });
     let cs_empty = compose_story(&d, sid, &ComposeOptions::default());
-    assert!(cs_empty.overset_at.is_some(), "exact terminal empty span (start=len, end=None) stays empty and oversets");
+    assert!(cs_empty.overset_at.is_some(), "exact terminal empty span (start = end = len) stays empty and oversets");
 }
 
 fn two_keep_frames(text: &str) -> (Document, StoryId, ItemId, ItemId) {

@@ -37,6 +37,7 @@ pub mod otf;
 pub mod output;
 pub mod page;
 pub mod page_range;
+pub mod path_type;
 pub mod presets;
 mod primary;
 pub mod ruby;
