@@ -18,6 +18,9 @@ use craft_ui_widgets::text::NumberField;
 use designcraft_doc::{ImportOptions, PdfCrop};
 use egui::{Color32, ColorImage, Rect, Ui, pos2};
 use serde_json::json;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 /// The longest side of the picture, in points and in pixels.
 const SIDE: u16 = 256;
@@ -38,6 +41,41 @@ impl Request {
     fn same_picture(&self, other: &Self) -> bool {
         self.page == other.page && self.options == other.options && self.hidden == other.hidden
     }
+}
+
+/// How long a drawing may take. A browser draws on the thread that shows the page.
+const MOST: Duration = Duration::from_secs(if cfg!(target_arch = "wasm32") { 5 } else { 20 });
+
+/// Says when a drawing has taken too long; the time runs from the first time it is asked.
+fn time_limit() -> impl Fn() -> bool {
+    let started = std::cell::OnceCell::new();
+    move || started.get_or_init(web_time::Instant::now).elapsed() >= MOST
+}
+
+/// Draws with `draw`, which asks its argument whether to stop: once `newest` is another request than `own`, or the time
+/// is up. `None`: it was told of the other request, and what it drew is no answer to anything.
+#[cfg(not(target_arch = "wasm32"))]
+fn unless_overtaken<T>(own: u64, newest: &AtomicU64, draw: impl FnOnce(&dyn Fn() -> bool) -> T) -> Option<T> {
+    let overtaken = std::cell::Cell::new(false);
+    let too_long = time_limit();
+    let drawn = draw(&|| {
+        if newest.load(Ordering::Acquire) != own {
+            overtaken.set(true);
+        }
+        overtaken.get() || too_long()
+    });
+    (!overtaken.get()).then_some(drawn)
+}
+
+/// What a picture lacks of the layers chosen.
+#[derive(Clone, Copy, Default)]
+pub(super) struct LeftOut {
+    /// Layers that are drawn without what they do: effects and adjustments.
+    pub(super) approximated: usize,
+    /// Damaged layers.
+    pub(super) unreadable: usize,
+    /// Why the picture saved in the file shows instead, an i18n key.
+    pub(super) problem: Option<&'static str>,
 }
 
 /// What the pictures are drawn from, read once for each dialog.
@@ -61,19 +99,23 @@ impl Drawable {
         designcraft_engine::cmd::LayoutSource::read(&source.name(), &bytes, path).map(|d| Self::Document(Box::new(d))).map_err(|e| e.to_string())
     }
 
-    /// The page or picture of `request`, whole, at most [`SIDE`] pixels a side.
-    fn picture(&self, request: &Request) -> Result<ColorImage, String> {
-        let drawn = match self {
+    /// The page or picture of `request`, whole, at most [`SIDE`] pixels a side. Once `stop` says so, the layers of a picture
+    /// are drawn no further.
+    fn picture(&self, request: &Request, stop: &dyn Fn() -> bool) -> Result<(ColorImage, LeftOut), String> {
+        let (drawn, left) = match self {
             Self::Graphic(bytes) => {
-                designcraft_render::import_preview(bytes, request.page, u32::from(SIDE), &request.options, request.hidden.as_deref())?
+                let hidden = request.hidden.as_deref();
+                let shown = designcraft_render::import_preview(bytes, request.page, u32::from(SIDE), &request.options, hidden, stop)?;
+                let problem = shown.problem.map(|problem| problem.text());
+                (shown.picture, LeftOut { approximated: shown.approximated, unreadable: shown.unreadable, problem })
             }
-            Self::Document(document) => document.preview(request.page, u32::from(SIDE))?,
+            Self::Document(document) => (document.preview(request.page, u32::from(SIDE))?, LeftOut::default()),
         };
         let [width, height] = [drawn.width as usize, drawn.height as usize];
         if drawn.pixels.is_empty() || width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(drawn.pixels.len()) {
             return Err("the page is empty".into());
         }
-        Ok(ColorImage::from_rgba_premultiplied([width, height], &drawn.pixels))
+        Ok((ColorImage::from_rgba_premultiplied([width, height], &drawn.pixels), left))
     }
 
     /// What the crop of `request` keeps of its page.
@@ -83,8 +125,8 @@ impl Drawable {
     }
 
     /// Draws `request`, keeping the picture of the request drawn before when it still holds.
-    fn draw(&self, request: Request, before: Option<&Request>) -> Drawn {
-        let picture = if before.is_some_and(|before| before.same_picture(&request)) { None } else { Some(self.picture(&request)) };
+    fn draw(&self, request: Request, before: Option<&Request>, stop: &dyn Fn() -> bool) -> Drawn {
+        let picture = if before.is_some_and(|before| before.same_picture(&request)) { None } else { Some(self.picture(&request, stop)) };
         let kept = self.kept(&request);
         Drawn { request, picture, kept }
     }
@@ -94,9 +136,36 @@ impl Drawable {
 struct Drawn {
     request: Request,
     /// `None`: the picture drawn last is still the one.
-    picture: Option<Result<ColorImage, String>>,
+    picture: Option<Result<(ColorImage, LeftOut), String>>,
     /// What the crop keeps, as fractions of the page: left, top, right, bottom.
     kept: Option<[f64; 4]>,
+}
+
+/// The thread that draws. It ends when this goes, and so does what it is drawing.
+#[cfg(not(target_arch = "wasm32"))]
+struct Worker {
+    /// Each request with its number.
+    requests: std::sync::mpsc::Sender<(u64, Request)>,
+    results: std::sync::mpsc::Receiver<Drawn>,
+    /// The number of the request that counts; 0 for none.
+    newest: std::sync::Arc<AtomicU64>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Worker {
+    /// Has `request` drawn next, in place of the one that is being drawn. Whether the thread is there to do it.
+    fn ask(&self, request: Request) -> bool {
+        let number = self.newest.load(Ordering::Acquire).saturating_add(1);
+        self.newest.store(number, Ordering::Release);
+        self.requests.send((number, request)).is_ok()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.newest.store(0, Ordering::Release);
+    }
 }
 
 /// The state of the preview of one open dialog.
@@ -106,38 +175,53 @@ pub(crate) struct Preview {
     source: Option<Source>,
     /// The file is a layout document.
     document: bool,
-    /// The thread that draws, once something was asked of it. It ends when the sender goes.
+    /// The thread that draws, once something was asked of it.
     #[cfg(not(target_arch = "wasm32"))]
-    worker: Option<(std::sync::mpsc::Sender<Request>, std::sync::mpsc::Receiver<Drawn>)>,
+    worker: Option<Worker>,
     #[cfg(target_arch = "wasm32")]
     drawable: Option<Result<Drawable, String>>,
     asked: Option<Request>,
     /// The request on show, with what its crop keeps.
     shown: Option<(Request, Option<[f64; 4]>)>,
     texture: Option<egui::TextureHandle>,
+    /// What the picture on show leaves out.
+    left: LeftOut,
     unavailable: Option<String>,
-    /// What was read out last: the page turned to, why OK is off and the note on the choices.
+    /// What was read out last: the page turned to, why OK is off, the note on the choices and what the Layers tab says.
     pub(super) said_page: Option<u32>,
     pub(super) said_reason: String,
     pub(super) said_note: Option<&'static str>,
+    pub(super) said_layers: String,
 }
 
-/// Reads the file and draws the newest request each time, until the preview is gone.
+/// Reads the file and draws the newest request each time, until the preview is gone. `newest` is the number of the
+/// request that counts: a drawing that is told of a newer one ends without a result.
 #[cfg(not(target_arch = "wasm32"))]
-fn serve(source: &Source, document: bool, requests: &std::sync::mpsc::Receiver<Request>, results: &std::sync::mpsc::Sender<Drawn>, repaint: impl Fn()) {
+fn serve(
+    source: &Source,
+    document: bool,
+    requests: &std::sync::mpsc::Receiver<(u64, Request)>,
+    results: &std::sync::mpsc::Sender<Drawn>,
+    newest: &AtomicU64,
+    repaint: impl Fn(),
+) {
     let drawable = Drawable::open(source, document);
     let mut before: Option<Request> = None;
-    while let Ok(mut request) = requests.recv() {
+    while let Ok((mut own, mut request)) = requests.recv() {
         while let Ok(newer) = requests.try_recv() {
-            request = newer;
+            (own, request) = newer;
         }
         let failed = |reason: String| Drawn { request: request.clone(), picture: Some(Err(reason)), kept: None };
         let drawn = match &drawable {
             // A page that makes a decoder panic costs its preview, not the thread.
-            Ok(drawable) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drawable.draw(request.clone(), before.as_ref())))
-                .unwrap_or_else(|_| failed("the page can't be drawn".into())),
-            Err(e) => failed(e.clone()),
+            Ok(drawable) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                unless_overtaken(own, newest, |stop| drawable.draw(request.clone(), before.as_ref(), stop))
+            }))
+            .unwrap_or_else(|_| Some(failed("the page can't be drawn".into()))),
+            Err(e) => Some(failed(e.clone())),
         };
+        // The picture before stays on show until the newer request is drawn.
+        let Some(drawn) = drawn else { continue };
         before = Some(request);
         if results.send(drawn).is_err() {
             return;
@@ -159,16 +243,23 @@ impl Preview {
             asked: None,
             shown: None,
             texture: None,
+            left: LeftOut::default(),
             unavailable: None,
             said_page: None,
             said_reason: String::new(),
             said_note: None,
+            said_layers: String::new(),
         }
     }
 
     /// The file it shows.
     pub(super) fn source(&self) -> Option<&Source> {
         self.source.as_ref()
+    }
+
+    /// What the picture on show leaves out; nothing while there is none.
+    pub(super) fn left_out(&self, app: &DesignApp) -> LeftOut {
+        if app.ui.place_options.show_preview { self.left } else { LeftOut::default() }
     }
 
     /// Asks for `request` unless it was asked for last.
@@ -182,18 +273,17 @@ impl Preview {
             if self.worker.is_none() {
                 let (request_tx, request_rx) = std::sync::mpsc::channel();
                 let (result_tx, result_rx) = std::sync::mpsc::channel();
-                let (source, document, repaint) = (source.clone(), self.document, ctx.clone());
+                let newest = std::sync::Arc::new(AtomicU64::new(0));
+                let (source, document, repaint, counts) = (source.clone(), self.document, ctx.clone(), newest.clone());
                 let spawned = std::thread::Builder::new()
                     .name("import-preview".into())
-                    .spawn(move || serve(&source, document, &request_rx, &result_tx, || repaint.request_repaint()));
+                    .spawn(move || serve(&source, document, &request_rx, &result_tx, &counts, || repaint.request_repaint()));
                 match spawned {
-                    Ok(_) => self.worker = Some((request_tx, result_rx)),
+                    Ok(_) => self.worker = Some(Worker { requests: request_tx, results: result_rx, newest }),
                     Err(e) => self.unavailable = Some(e.to_string()),
                 }
             }
-            if let Some((requests, _)) = &self.worker
-                && requests.send(request.clone()).is_err()
-            {
+            if self.worker.as_ref().is_some_and(|worker| !worker.ask(request.clone())) {
                 self.unavailable = Some("the page can't be drawn".into());
             }
             self.asked = Some(request);
@@ -201,7 +291,7 @@ impl Preview {
         #[cfg(target_arch = "wasm32")]
         {
             let drawn = match self.drawable.get_or_insert_with(|| Drawable::open(source, self.document)) {
-                Ok(drawable) => drawable.draw(request.clone(), self.shown.as_ref().map(|(shown, _)| shown)),
+                Ok(drawable) => drawable.draw(request.clone(), self.shown.as_ref().map(|(shown, _)| shown), &time_limit()),
                 Err(e) => Drawn { request: request.clone(), picture: Some(Err(e.clone())), kept: None },
             };
             self.asked = Some(request);
@@ -211,12 +301,14 @@ impl Preview {
 
     fn take(&mut self, ctx: &egui::Context, drawn: Drawn) {
         match drawn.picture {
-            Some(Ok(image)) => {
+            Some(Ok((image, left))) => {
+                self.left = left;
                 self.texture = Some(ctx.load_texture("import_preview", image, egui::TextureOptions::LINEAR));
                 self.unavailable = None;
             }
             Some(Err(e)) => {
                 self.texture = None;
+                self.left = LeftOut::default();
                 self.unavailable = Some(e);
             }
             None => {}
@@ -227,7 +319,7 @@ impl Preview {
     /// Takes what the thread has drawn. The order matters: a result may stand on the picture before it.
     #[cfg(not(target_arch = "wasm32"))]
     fn poll(&mut self, ctx: &egui::Context) {
-        while let Some(drawn) = self.worker.as_ref().and_then(|(_, results)| results.try_recv().ok()) {
+        while let Some(drawn) = self.worker.as_ref().and_then(|worker| worker.results.try_recv().ok()) {
             self.take(ctx, drawn);
         }
     }

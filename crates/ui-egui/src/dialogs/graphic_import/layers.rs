@@ -1,10 +1,12 @@
-//! The Layers tab of a PDF or an .ai file: the layers its placements show, and what an update of the file does with
+//! The Layers tab of a PDF, an .ai file or a PSD: the layers its placements show, and what an update of the file does with
 //! that choice.
 
 use super::super::Dialog;
 use super::super::frame_forms::{captioned, field, select};
+use super::super::layer_comps;
 use super::super::layer_list::{self, Layer};
-use super::{Facts, Job, OPENED};
+use super::preview::LeftOut;
+use super::{Facts, Job, OPENED, line};
 use crate::DesignApp;
 use crate::i18n::tr;
 use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
@@ -12,11 +14,16 @@ use craft_ui_widgets::layout_components::Stack;
 use designcraft_doc::UpdateLayers;
 use egui::Ui;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The layers of the file `info` describes, as it shows them.
 fn file_layers(info: &Value) -> Vec<Layer> {
     info["layers"].as_array().into_iter().flatten().map(Layer::read).collect()
+}
+
+/// Why the layers of the file `info` describes can't be chosen, an i18n key.
+fn problem(info: &Value) -> Option<&str> {
+    info["layerProblem"].as_str()
 }
 
 /// The choices the tab opens with for the file `info` describes.
@@ -29,15 +36,18 @@ pub(super) fn add_defaults(info: &Value, fields: &mut Map<String, Value>) {
 }
 
 /// The draft fields of a file that takes the place of one of its type, whose placements hide the layers `hidden` (`None`:
-/// they show them as the file does) and keep to `update`. A choice of layers this file has none of ends with the old one.
+/// they show them as the file does) and keep to `update`. A choice of layers this file has none of, or shows in one way only,
+/// ends with the old one.
 pub(super) fn add_choices(info: &Value, hidden: Option<&[String]>, update: UpdateLayers, fields: &mut Map<String, Value>) {
     let mut layers = file_layers(info);
     if layers.is_empty() {
         return;
     }
-    if let Some(hidden) = hidden.filter(|hidden| hidden.is_empty() || layers.iter().any(|layer| hidden.contains(&layer.name))) {
+    if let Some(hidden) = hidden.filter(|_| problem(info).is_none()).map(|hidden| hidden.iter().collect::<HashSet<_>>())
+        && (hidden.is_empty() || layers.iter().any(|layer| hidden.contains(&layer.key)))
+    {
         for layer in &mut layers {
-            layer.visible = !hidden.contains(&layer.name);
+            layer.visible = !hidden.contains(&layer.key);
         }
     }
     fields.insert("layers".into(), layers.iter().map(Layer::draft).collect());
@@ -49,15 +59,23 @@ fn layers(d: &Dialog) -> Vec<Layer> {
     with_rows(d, d.fields.get("layers"))
 }
 
-/// The file's layers, shown and hidden as `rows` say. The rows are matched by place and name, else by name alone: a
-/// script gives some rows only, and the file can change while the dialog is open.
+/// The file's layers, shown and hidden as `rows` say. The rows are matched by place and key, else by key alone: a script
+/// gives some rows only, and the file can change while the dialog is open. A row without a key is for every layer of its
+/// name.
 fn with_rows(d: &Dialog, rows: Option<&Value>) -> Vec<Layer> {
     let mut layers = d.fields.get("info").map(file_layers).unwrap_or_default();
     let Some(rows) = rows.and_then(Value::as_array) else { return layers };
-    let by_name: HashMap<&str, bool> = rows.iter().filter_map(|row| Some((row["name"].as_str()?, row["visible"].as_bool()?))).collect();
+    let visible = |row: &Value| row["visible"].as_bool();
+    let by_key: HashMap<&str, bool> = rows.iter().filter_map(|row| Some((row["key"].as_str()?, visible(row)?))).collect();
+    let keyless = rows.iter().filter(|row| row["key"].is_null());
+    let by_name: HashMap<&str, bool> = keyless.filter_map(|row| Some((row["name"].as_str()?, visible(row)?))).collect();
     for (at, layer) in layers.iter_mut().enumerate() {
-        let own = rows.get(at).filter(|row| row["name"].as_str() == Some(layer.name.as_str())).and_then(|row| row["visible"].as_bool());
-        if let Some(visible) = own.or_else(|| by_name.get(layer.name.as_str()).copied()) {
+        let is_own = |row: &&Value| match row["key"].as_str() {
+            Some(key) => key == layer.key,
+            None => row["name"].as_str() == Some(layer.name.as_str()),
+        };
+        let own = rows.get(at).filter(is_own).and_then(visible);
+        if let Some(visible) = own.or_else(|| by_key.get(layer.key.as_str()).copied()).or_else(|| by_name.get(layer.name.as_str()).copied()) {
             layer.visible = visible;
         }
     }
@@ -70,26 +88,62 @@ pub(super) fn changed(d: &Dialog) -> Vec<Layer> {
     layers(d).into_iter().zip(opened).filter(|(layer, before)| layer.visible != before.visible).map(|(layer, _)| layer).collect()
 }
 
-/// Makes the changes `changed` to the layers of those names in the draft `fields`.
+/// Makes the changes `changed` to the layers with those keys in the draft `fields`.
 pub(super) fn put_back(changed: &[Layer], fields: &mut Map<String, Value>) {
+    let changed: HashMap<&str, bool> = changed.iter().map(|layer| (layer.key.as_str(), layer.visible)).collect();
     for row in fields.get_mut("layers").and_then(Value::as_array_mut).into_iter().flatten() {
-        if let Some(layer) = changed.iter().find(|layer| row["name"].as_str() == Some(layer.name.as_str())) {
-            row["visible"] = json!(layer.visible);
+        if let Some(visible) = changed.get(Layer::read(row).key.as_str()) {
+            row["visible"] = json!(visible);
         }
     }
 }
 
-/// Whether the file has anything to choose here.
+/// Whether the file has layers to choose, or a reason why they can't be.
 pub(super) fn shown(d: &Dialog) -> bool {
-    Facts::of(d).pdf() && d.fields.get("info").is_some_and(|info| info["layers"].as_array().is_some_and(|layers| !layers.is_empty()))
+    let told = |info: &Value| problem(info).is_some() || info["layers"].as_array().is_some_and(|layers| !layers.is_empty());
+    Facts::of(d).layered() && d.fields.get("info").is_some_and(told)
 }
 
-pub(super) fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
+/// What the picture in the preview is short of, a line each.
+pub(super) fn notes(d: &Dialog, left: &LeftOut, lang: &str) -> Vec<String> {
+    let told = d.fields.get("info").and_then(problem);
+    // The list gives the file's own reason itself.
+    let stored = left.problem.filter(|reason| Some(*reason) != told).map(|reason| tr(lang, reason).to_string());
+    let unreadable = match left.unreadable {
+        0 => None,
+        1 => Some(tr(lang, "1 damaged layer can't be read and is left out.").to_string()),
+        n => Some(tr(lang, "{n} damaged layers can't be read and are left out.").replace("{n}", &n.to_string())),
+    };
+    let approximated = layer_list::approximation(lang, Some(u64::try_from(left.approximated).unwrap_or(u64::MAX)));
+    [stored, approximated, unreadable].into_iter().flatten().collect()
+}
+
+/// What the tab says under and over its list, for reading out.
+pub(super) fn said(d: &Dialog, left: &LeftOut, lang: &str) -> String {
+    let problem = d.fields.get("info").and_then(problem).map(|reason| tr(lang, reason).to_string());
+    problem.into_iter().chain(notes(d, left, lang)).collect::<Vec<_>>().join(" ")
+}
+
+/// The tab; `notes` say what the preview leaves out.
+pub(super) fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, notes: &[String]) {
     let lang = app.ui.language.clone();
     Stack::new().id_salt("graphic_import_layers").show(ui, |ui, _| {
         let mut layers = layers(d);
-        if layer_list::show(ui, &lang, &mut layers) {
+        let info = d.fields.get("info").unwrap_or(&Value::Null);
+        let problem = problem(info);
+        let comp = layer_comps::show(ui, &lang, &d.s(layer_comps::CHOSEN), &info["comps"], &mut layers, problem);
+        let changed = layer_list::show(ui, &lang, &mut layers, problem);
+        if changed || comp.is_some() {
             d.fields.insert("layers".into(), layers.iter().map(Layer::draft).collect());
+        }
+        if let Some(comp) = comp {
+            d.fields.insert(layer_comps::CHOSEN.into(), json!(comp));
+        }
+        if layers.is_empty() {
+            return;
+        }
+        for note in notes {
+            line(ui, note);
         }
         let label = tr(&lang, "Update Link Options");
         let (keep, file) = (UpdateLayers::Keep.name(), UpdateLayers::File.name());
@@ -114,9 +168,9 @@ pub(super) fn add_params(d: &Dialog, import: &mut Map<String, Value>) {
     }
 }
 
-/// The layers the preview leaves out; `None` shows them as the file saves them.
+/// The keys of the layers the preview leaves out; `None` shows them as the file saves them.
 pub(super) fn hidden(d: &Dialog) -> Option<Vec<String>> {
     let layers = if shown(d) { layers(d) } else { Vec::new() };
     let chosen = layers.iter().any(|layer| layer.visible != layer.original);
-    chosen.then(|| layers.into_iter().filter(|layer| !layer.visible).map(|layer| layer.name).collect())
+    chosen.then(|| layers.into_iter().filter(|layer| !layer.visible).map(|layer| layer.key).collect())
 }

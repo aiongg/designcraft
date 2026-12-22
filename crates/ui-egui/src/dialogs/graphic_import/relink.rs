@@ -52,12 +52,12 @@ impl<'a> Old<'a> {
             }
             fields.insert("crop".into(), json!(self.asset.pdf_crop.name()));
             fields.insert("transparent".into(), json!(options.pdf_transparent));
-            let hidden = self.agreed(|item| item.has_pdf_layer_override().then_some(item.pdf_hidden_layers.as_slice())).flatten();
-            layers::add_choices(info, hidden, options.update_layers, &mut fields);
         } else {
             let clip = self.agreed(|item| item.graphic().and_then(|graphic| graphic.clip.as_deref())).flatten();
             image::add_choices(info, clip, options, &mut fields);
         }
+        let hidden = self.agreed(|item| item.has_pdf_layer_override().then_some(item.pdf_hidden_layers.as_slice())).flatten();
+        layers::add_choices(info, hidden, options.update_layers, &mut fields);
         fields
     }
 }
@@ -299,7 +299,7 @@ mod tests {
         assert!(ok(&mut app).is_err());
         let shown = draft(&mut app).fields["layers"].as_array().unwrap().iter().map(|row| row["visible"] == true).collect::<Vec<_>>();
         assert_eq!(shown, [false, true, false], "the graphic shows every layer but Photo");
-        assert_eq!(import(&mut app)["layers"], json!([{"name": "Notes", "visible": false}]));
+        assert_eq!(import(&mut app)["layers"], json!([{"key": "Notes", "visible": false}]));
         ok(&mut app).unwrap();
         assert_eq!(item(&app, id).pdf_hidden_layers, ["Photo", "Notes"]);
         // The type of the file can change too: the dialog then has what placing that file would.

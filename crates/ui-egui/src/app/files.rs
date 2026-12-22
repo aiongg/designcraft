@@ -859,6 +859,17 @@ impl DesignApp {
         self.run_waiting_save(now);
     }
 
+    /// Says which placed pictures the canvas could not draw with the layers chosen for them, and why. They are drawn in the
+    /// background, so the reason comes when they are done.
+    pub(crate) fn tell_layer_notes(&mut self) {
+        let lang = &self.ui.language;
+        let notes = designcraft_render::take_layer_notes().into_iter();
+        let told: Vec<String> = notes.map(|(name, problem)| format!("{name}: {}", crate::i18n::tr(lang, problem.text()))).collect();
+        if !told.is_empty() {
+            self.status_announced(told.join(" "));
+        }
+    }
+
     /// The status line while a save waits for the checks of linked files ([`crate::menus::save_when_checked`]).
     pub(crate) fn show_save_wait(&mut self, remaining: usize) {
         self.status(crate::i18n::tr(&self.ui.language, "Checking {n} linked images…").replace("{n}", &remaining.max(1).to_string()));
