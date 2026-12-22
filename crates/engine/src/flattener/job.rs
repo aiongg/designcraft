@@ -18,12 +18,15 @@ pub struct FlattenJob {
     pub default: Option<FlattenerSettings>,
     /// The settings of single spreads, by index in [`designcraft_doc::Document::spreads`].
     pub per_spread: BTreeMap<usize, FlattenerSettings>,
+    /// The parent item each copy of one in the document to output stands for, whose id a report
+    /// gives. Filled by [`SpreadJob::document`].
+    pub originals: HashMap<ItemId, ItemId>,
 }
 
 impl FlattenJob {
     /// Every spread with `settings`, or none flattened.
     pub fn all(settings: Option<&FlattenerSettings>) -> Self {
-        Self { default: settings.copied(), per_spread: BTreeMap::new() }
+        Self { default: settings.copied(), ..Self::default() }
     }
 
     /// What spread `si` is flattened with; `None` leaves its transparency live.
@@ -52,8 +55,6 @@ pub struct SpreadJob {
     opaque: BTreeSet<usize>,
     /// The spreads whose override the job doesn't follow.
     ignored: BTreeSet<usize>,
-    /// The parent item each item of a parent copied by [`Self::document`] stands for.
-    originals: HashMap<ItemId, ItemId>,
     /// What [`Self::document`] could not make opaque ([`super::opaque::Opaque::kept`]).
     kept: BTreeSet<ItemId>,
 }
@@ -86,7 +87,7 @@ impl SpreadJob {
         }
         Ok(match without_transparency(doc, cache, &self.opaque)? {
             Some(copy) => {
-                self.originals = copy.originals;
+                self.job.originals = copy.originals;
                 self.kept = copy.kept;
                 Cow::Owned(copy.doc)
             }
@@ -107,8 +108,7 @@ impl SpreadJob {
     }
 
     /// Adds to a report's JSON ([`FlattenerReport::to_json`](super::FlattenerReport::to_json)) the `override` that applied to
-    /// each spread and `ignoredOverrides`, how many spreads have one that didn't, which it returns. Items
-    /// of the parents [`Self::document`] copied get the ids they have in the document.
+    /// each spread and `ignoredOverrides`, how many spreads have one that didn't, which it returns.
     pub fn describe(&self, report: &mut Value) -> usize {
         let mut ignored = 0_usize;
         for entry in report.get_mut("spreads").and_then(Value::as_array_mut).into_iter().flatten() {
@@ -120,24 +120,8 @@ impl SpreadJob {
                 self.job.per_spread.get(&si).map(|settings| SpreadFlatten::Custom { settings: *settings })
             };
             entry["override"] = json!(override_id(flatten));
-            for key in ["transparent", "affected"] {
-                for id in entry.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {
-                    self.restore(id);
-                }
-            }
-            for item in entry.get_mut("items").and_then(Value::as_array_mut).into_iter().flatten() {
-                if let Some(id) = item.get_mut("id") {
-                    self.restore(id);
-                }
-            }
         }
         report["ignoredOverrides"] = json!(ignored);
         ignored
-    }
-
-    fn restore(&self, id: &mut Value) {
-        if let Some(original) = id.as_u64().and_then(|n| self.originals.get(&ItemId(n))) {
-            *id = json!(original.0);
-        }
     }
 }
