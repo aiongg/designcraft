@@ -338,7 +338,8 @@ proptest! {
             prop_assert!(changes || look(&d, &w.name) == look(&was, &w.name), "{}", w.name);
             prop_assert!(!w.hidden || !done.replaced.contains(&w.name), "an unnamed colour is an object's own");
         }
-        prop_assert!(d.swatches.iter().all(|w| !matches!(w.value, SwatchValue::Tint { .. }) || w.color_type(&d.swatches).is_some()));
+        let based = d.swatches.iter().all(|w| !matches!(w.value, SwatchValue::Tint { .. }) || w.color_type(&d.swatches).is_some());
+        prop_assert!(based, "every tint has its base");
     }
 
     /// Sorting is stable against a model that sorts by a word and a number, or by the colour's parts as whole

@@ -49,10 +49,7 @@ fn page(content: &str) -> Vec<u8> {
         "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
         format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<<{resources}>>/Contents 4 0 R>>"),
         stream("", content),
-        stream(
-            &format!("/Type/XObject/Subtype/Form/BBox[0 0 100 100]/Resources<</ColorSpace<</Navy {navy}>>>>"),
-            "/Navy cs 1 scn 50 50 40 40 re f",
-        ),
+        stream(&format!("/Type/XObject/Subtype/Form/BBox[0 0 100 100]/Resources<</ColorSpace<</Navy {navy}>>>>"), "/Navy cs 1 scn 50 50 40 40 re f"),
         stream(&format!("{image}{navy}"), "A"),
         stream(&format!("{image}[/Indexed{gold} 1<00FF>]"), "\u{1}"),
         stream("/FunctionType 4/Domain[0 1 0 1]/Range[0 1 0 1 0 1 0 1]", duo),
