@@ -2,8 +2,8 @@
 
 use designcraft_color::BlendMode;
 use designcraft_doc::{
-    Align, Arrowhead, AutoSize, Cap, Capitalization, ClippingKind, ContourType, FirstBaseline, Join, Leading, NumberStyle, Position, StartParagraph,
-    StrokeAlign, StrokeType, TabAlign, VerticalJustification, WrapMode, WrapSide,
+    Align, Arrowhead, AutoSize, Cap, Capitalization, ClippingKind, ColumnRuleType, ContourType, FirstBaseline, Join, Leading, NumberStyle, Position,
+    StartParagraph, StrokeAlign, StrokeType, TabAlign, VerticalJustification, WrapMode, WrapSide,
 };
 use designcraft_geom::Unit;
 use designcraft_geom::corners::CornerShape;
@@ -369,6 +369,24 @@ pub fn stroke_type_in(s: &str) -> StrokeType {
         "wavy" => StrokeType::Wavy,
         "straighthash" | "leftslanthash" | "rightslanthash" => StrokeType::Hashed,
         _ => StrokeType::Solid,
+    }
+}
+
+/// A column rule's `ColumnRuleStrokeType`: the built-in stroke style of its type.
+pub fn column_rule_type_out(t: ColumnRuleType) -> String {
+    stroke_type_out(&match t {
+        ColumnRuleType::Solid => StrokeType::Solid,
+        ColumnRuleType::Dashed => StrokeType::Dashed { pattern: vec![] },
+        ColumnRuleType::Dotted => StrokeType::Dotted,
+    })
+}
+/// The column rule type nearest to a stroke style: every style that is neither dashed nor dotted
+/// is a solid rule.
+pub fn column_rule_type_in(s: &str) -> ColumnRuleType {
+    match stroke_type_in(s) {
+        StrokeType::Dashed { .. } => ColumnRuleType::Dashed,
+        StrokeType::Dotted => ColumnRuleType::Dotted,
+        _ => ColumnRuleType::Solid,
     }
 }
 

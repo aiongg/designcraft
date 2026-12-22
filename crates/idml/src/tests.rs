@@ -11,6 +11,7 @@ mod assets;
 mod clipping;
 mod decorations;
 mod facing_ltr;
+mod frame_columns;
 mod frame_grid;
 mod hostile;
 mod index_sort;
