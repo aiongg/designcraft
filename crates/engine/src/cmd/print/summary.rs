@@ -96,9 +96,10 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let (mut pages, mut sheets) = (Vec::new(), 0);
     let checked = &run::check(p, &job)?;
+    let on_paper = Sheets::find("file.print", p, keys, Ask::Nobody, craft_print::backend())?;
     let jobs = run::visible_jobs(doc, p, &opts, &order)?.0;
     let mut laid = None;
-    if let Some(on_paper) = Sheets::find("file.print", p, keys, Ask::Nobody, craft_print::backend())? {
+    if let Some(on_paper) = on_paper {
         let (mut count, mut warnings) = (0, Vec::new());
         for (_, pages) in jobs.iter().cloned().flat_map(|(title, pages)| groups::split(doc, title, pages, checked.per_job, opts.spreads)) {
             let plan = on_paper.lay_out(doc, &PdfOptions { pages, ..opts.clone() }, checked.separation.film, None)?.plan;

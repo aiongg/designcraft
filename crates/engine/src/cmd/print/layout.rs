@@ -92,10 +92,11 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
     let run::Checked { per_job, separation, .. } = run::check(p, &job)?;
     let film = separation.film;
-    let (jobs, skipped_hidden) = run::visible_jobs(doc, p, &opts, &order)?;
     // With `paperSize` the caller has asked the printer.
     let ask = if p.get("paperSize").is_none_or(Value::is_null) { Ask::Printer } else { Ask::Nobody };
-    let mut out = match Sheets::find("file.print", p, &keys, ask, craft_print::backend())? {
+    let sheets = Sheets::find("file.print", p, &keys, ask, craft_print::backend())?;
+    let (jobs, skipped_hidden) = run::visible_jobs(doc, p, &opts, &order)?;
+    let mut out = match sheets {
         Some(sheets) => {
             let mut laid = Vec::new();
             for (_, pages) in jobs.into_iter().flat_map(|(title, pages)| groups::split(doc, title, pages, per_job, opts.spreads)) {
