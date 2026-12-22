@@ -2,12 +2,11 @@
 
 use std::sync::Arc;
 
-use designcraft_compose::Cache;
 use designcraft_doc::{AnchoredObject, AnchoredSel, AssetId, CellAddr, Document, ItemId, Selection, Story, StoryId, TABLE_LOOKUP_DEPTH};
 use serde_json::{Value, json};
 
-use super::in_text::{host_of, on_spread, owners, story_frame};
-use super::{LinkSelector, link_selector, shown, uses};
+use super::places::Places;
+use super::{LinkSelector, link_selector, uses};
 use crate::cmd::{anchored::check_unlocked, bad};
 use crate::{Result, Session};
 
@@ -39,7 +38,7 @@ pub(super) fn go_to(s: &mut Session, p: &Value) -> Result<Value> {
             if it.graphic().is_none() {
                 return Err(bad(ID, "item is not a placed graphic"));
             }
-            if on_spread.is_some() { Target::items(vec![id]) } else { in_text(s, id)? }
+            if on_spread.is_some() { Target::items(vec![id]) } else { in_text(s, &mut Places::of(d, &s.cache), id)? }
         }
         LinkSelector::Asset(aid) => match uses(d, aid) {
             ids if !ids.is_empty() => Target::items(ids),
@@ -65,25 +64,27 @@ pub(super) fn go_to(s: &mut Session, p: &Value) -> Result<Value> {
 /// Where to go for a graphic that is on no spread: its first placement in text that is laid out,
 /// else the first. The picture of a graphic cell can't be selected: the frame showing it is.
 fn first_in_text(s: &Session, aid: AssetId) -> Result<Target> {
-    let d = &s.doc()?.doc;
-    let shown = shown(d, &s.cache, aid);
+    let places = &mut Places::of(&s.doc()?.doc, &s.cache);
+    let shown = places.shown(aid);
     let Some(u) = shown.iter().find(|u| u.on_spread.is_some()).or(shown.first()) else { return Err(bad(ID, "the graphic isn't placed")) };
     match (u.item, u.on_spread) {
-        (Some(it), _) => in_text(s, it.id),
+        (Some(it), _) => in_text(s, places, it.id),
         (None, Some(frame)) => Ok(Target::items(vec![frame])),
-        (None, None) => overset(d, &s.cache, u.story),
+        (None, None) => overset(places, u.story),
     }
 }
 
 /// What to select for the graphic `id` anchored in text: the anchored object itself, or where the
 /// Selection tool couldn't have selected that, the frame on a spread that shows it. In overset
 /// text, a frame of its story.
-fn in_text(s: &Session, id: ItemId) -> Result<Target> {
-    let d = &s.doc()?.doc;
-    let Some((host, _)) = host_of(d, &s.cache, id) else { return overset(d, &s.cache, owners(d, id)) };
-    let Some((frame, _)) = on_spread(d, &s.cache, host) else { return overset(d, &s.cache, owners(d, id)) };
+fn in_text(s: &Session, places: &mut Places, id: ItemId) -> Result<Target> {
+    let host = places.host_of(id).map(|(host, _)| host);
+    let Some((host, frame)) = host.and_then(|host| Some((host, places.on_spread(host)?.0))) else {
+        let owners = places.owners(id);
+        return overset(places, owners);
+    };
     let selectable = |sel: &AnchoredSel| frame == host && sel.cell.is_none_or(|c| c.footnote_id().is_none());
-    if let Some(sel) = anchored_sel(d, id).filter(selectable)
+    if let Some(sel) = anchored_sel(&s.doc()?.doc, id).filter(selectable)
         && check_unlocked(s, sel, ID).is_ok()
     {
         let selection = Selection { anchored: Some(sel), ..Default::default() };
@@ -93,8 +94,8 @@ fn in_text(s: &Session, id: ItemId) -> Result<Target> {
 }
 
 /// A frame of one of `stories`, for a graphic their text holds without laying it out.
-fn overset(d: &Document, cache: &Cache, stories: impl IntoIterator<Item = StoryId>) -> Result<Target> {
-    let frame = stories.into_iter().find_map(|sid| story_frame(d, cache, sid));
+fn overset(places: &mut Places, stories: impl IntoIterator<Item = StoryId>) -> Result<Target> {
+    let frame = stories.into_iter().find_map(|sid| places.story_frame(sid));
     let frame = frame.ok_or_else(|| bad(ID, "the graphic's text is in no frame"))?;
     Ok(Target { overset: true, ..Target::items(vec![frame]) })
 }

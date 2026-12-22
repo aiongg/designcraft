@@ -451,3 +451,59 @@ fn graphics_in_cells_and_footnotes_are_placements_too() {
     let r = s.execute("links.goTo", &json!({"asset": picture.0})).unwrap();
     assert_eq!((&r["ids"], &r["overset"]), (&json!([frame.0]), &json!(true)), "{r}");
 }
+
+/// A graphic that isn't laid out has the size it would show at, which the group it is anchored in
+/// takes part in.
+#[test]
+fn an_overset_graphic_keeps_the_scale_of_its_group() {
+    use designcraft_doc::{AnchoredObject, Item, Shape};
+    let mut uses = Vec::new();
+    for overset in [true, false] {
+        let mut s = session(json!({}));
+        let text = "Before after and more words. ".repeat(40);
+        let created = s.execute("frame.create", &json!({"rect": [72, 72, 200, 160], "content": "text", "text": text})).unwrap();
+        let story = StoryId(created["story"].as_u64().unwrap());
+        let (id, asset) = place_bytes(&mut s, "dot.png", &png(50, 50));
+        assert_eq!(row(&mut s, asset)["uses"][0]["ppi"], 100.0);
+        s.edit(|d, _| {
+            let item = d.take_item(id)?;
+            let mut group = Item::new(ItemId(d.alloc()), item.layer, Shape::Group, Default::default());
+            group.xf = Affine::scale(0.5);
+            group.content = Content::Group { items: vec![item] };
+            let st = d.story_mut(story).unwrap();
+            let at = if overset { st.text.len() } else { 0 };
+            st.insert_object(at, AnchoredObject::new(group, Default::default()));
+            Ok(())
+        })
+        .unwrap();
+        let used = row(&mut s, asset)["uses"][0].clone();
+        assert_eq!((used["page"].is_null(), &used["ppi"]), (overset, &json!(200.0)), "{used}");
+        uses.push(used);
+    }
+    let scale = |u: &Value| u["scale"][0].as_f64().unwrap();
+    assert!((scale(&uses[0]) - scale(&uses[1])).abs() < 1e-9, "{uses:?}");
+}
+
+/// A graphic in an endnote is a placement that no frame lays out: it is listed without a page,
+/// and Go To selects a frame of the story with the endnote, by its asset as by its item.
+#[test]
+fn a_graphic_in_an_endnote_is_a_placement_without_a_page() {
+    let mut s = session(json!({}));
+    let created = s.execute("frame.create", &json!({"rect": [72, 72, 200, 160], "content": "text", "text": "Words"})).unwrap();
+    let (frame, story) = (&created["id"], StoryId(created["story"].as_u64().unwrap()));
+    let (id, asset) = place_bytes(&mut s, "noted.png", &png(10, 10));
+    s.edit(|d, _| {
+        let item = (*d.take_item(id)?).clone();
+        let st = d.story_mut(story).unwrap();
+        let note = st.insert_endnote(5, "Note", Default::default()).unwrap();
+        st.endnote_mut(note).unwrap().text.insert_object(0, designcraft_doc::AnchoredObject::new(item, Default::default()));
+        Ok(())
+    })
+    .unwrap();
+    let uses = row(&mut s, asset)["uses"].clone();
+    assert_eq!((&uses[0]["id"], &uses[0]["page"], &uses[0]["anchored"]), (&json!(id.0), &Value::Null, &json!(true)), "{uses}");
+    for params in [json!({"asset": asset.0}), json!({"item": id.0})] {
+        let r = s.execute("links.goTo", &params).unwrap();
+        assert_eq!((&r["ids"], &r["overset"]), (&json!([frame]), &json!(true)), "{params}: {r}");
+    }
+}
