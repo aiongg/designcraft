@@ -75,9 +75,10 @@ mod framework {
             if let Some(uid) = selected {
                 strip = strip.selected(uid);
             }
-            strip.show(ui).events
+            strip.show(ui)
         });
-        let events = band.inner;
+        let events = band.inner.events;
+        panels::pages::take_pages_on_tabs(app, ui, band.response.rect, band.inner.hovered);
         // The rule along the band's bottom edge, in the border colour, as main's strip had it.
         ui.painter().line_segment([band.response.rect.left_bottom(), band.response.rect.right_bottom()], egui::Stroke::new(1.0, t.border));
         let index_of = |uid: u64| docs.iter().position(|d| d.0 == uid);

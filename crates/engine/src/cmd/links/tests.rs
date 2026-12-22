@@ -2123,7 +2123,7 @@ fn graphics_of_copied_pages_are_linked_from_the_other_document() {
     let check = |s: &Session| {
         for (name, file) in [("art.png", &art), ("small.png", &small)] {
             let a = named(s, name);
-            assert_eq!((a.link.as_deref(), a.link_relative), (file.to_str(), Some(format!("../../shared/{name}"))), "{name}");
+            assert_eq!((a.link.as_deref(), a.link_relative.clone()), (file.to_str(), Some(format!("../../shared/{name}"))), "{name}");
             assert_eq!(a.auto_embedded, name == "small.png");
         }
     };

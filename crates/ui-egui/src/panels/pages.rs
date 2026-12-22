@@ -21,6 +21,7 @@ pub(crate) use self::selection::{
 pub(super) use self::selection::{
     clear_page_selection, parent_selection, select_page_range, select_single_page, select_spread_pages, selected_pages, toggle_page_selection,
 };
+pub(crate) use self::tab_drop::take_pages_on_tabs;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use self::thumbs::{MAX_IN_FLIGHT, begin, ended};
 #[cfg(test)]
@@ -621,6 +622,7 @@ mod selection;
 mod spread_drop;
 mod spread_rows;
 mod state_icons;
+mod tab_drop;
 mod thumbs;
 
 #[cfg(test)]
