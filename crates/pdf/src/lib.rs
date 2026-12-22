@@ -281,6 +281,9 @@ pub struct PdfOptions {
     pub tagged: bool,
     /// Interactive PDF: placed video and sound are embedded and play in Screen annotations.
     pub media: bool,
+    /// Write form fields (true by default). Off, a field's frame is drawn as any other frame, for pages that are drawn into
+    /// another PDF, which doesn't take their fields.
+    pub form_fields: bool,
     /// PDF/X-1a: the resolution (pixels per inch) craft-prepress's flattener rasterizes complex
     /// transparent regions at.
     pub flatten_dpi: f32,
@@ -330,6 +333,7 @@ impl Default for PdfOptions {
             created: None,
             tagged: false,
             media: false,
+            form_fields: true,
             flatten_dpi: 300.0,
             shadows: Default::default(),
         }

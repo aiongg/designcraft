@@ -4,6 +4,16 @@
 use super::common::{tf, to_path};
 use super::*;
 
+mod plan;
+mod poster;
+mod write;
+
+pub use plan::{
+    Cell, CustomPaper, MAX_SHEET_SIDE, MAX_TILES, Orient, PageBox, Paper, PaperSheet, Position, ScaleMode, SheetError, SheetPlan, SheetSetup,
+    THUMBNAIL_COUNTS, Tile, plan_sheets,
+};
+pub use write::export_sheets;
+
 /// Differences below this (points) are rounding, not geometry.
 pub const TOLERANCE: f64 = 0.01;
 

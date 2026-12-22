@@ -310,7 +310,7 @@ fn add_form_fields(
     opts: &PdfOptions,
     interactive: bool,
 ) -> bool {
-    let fields = crate::forms::collect(doc, sheets);
+    let fields = if opts.form_fields { crate::forms::collect(doc, sheets) } else { Vec::new() };
     let media = if opts.media { crate::forms::collect_media(doc, sheets) } else { Vec::new() };
     let buttons = interactive && crate::forms::actions::any(doc, sheets);
     // The button pass also hides the widgets of form fields that start hidden.
@@ -515,7 +515,7 @@ fn export_with_form_fields(
         cache,
         composed: HashMap::new(),
         opts,
-        field_items: if hide_field_text && form_fields_exported(opts.standard) {
+        field_items: if hide_field_text && opts.form_fields && form_fields_exported(opts.standard) {
             crate::forms::field_items(doc, &sheets)
         } else {
             Default::default()
