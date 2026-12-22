@@ -4034,7 +4034,7 @@ fn print_booklet_orientation_starts_as_the_printer_spreads() {
     assert_eq!(a4(&mut app, json!({"orientation": "landscape"})), json!("landscape"), "a chosen orientation stays");
     // A wider gap makes the spread landscape: the default follows it, a picked orientation doesn't.
     open_print_booklet(&mut app, &json!({})).unwrap();
-    setup_fields(&mut app, json!({"paper": "A4", "spaceBetween": "150 pt"}));
+    setup_fields(&mut app, json!({"paper": "A4", "type": "twoUpConsecutive", "spaceBetween": "150 pt"}));
     let mut d = app.ui.dialog.take().unwrap();
     sync_booklet_orientation(&app, &mut d);
     assert_eq!(d.s("orientation"), "landscape");
@@ -4111,6 +4111,7 @@ fn print_booklet_dialog_refuses_a_malformed_paper() {
     }
     let e = app.run("app.printBooklet", json!({"path": "/tmp/zz.pdf", "print": true, "dryRun": true})).unwrap_err();
     assert!(e.contains("can't be combined"), "{e}");
+    app.run("app.printBooklet", json!({"print": true, "dryRun": true, "printer": "Office", "colorMode": "gray"})).unwrap();
     app.run("app.printBooklet", json!({"path": null, "type": "twoUp", "orientation": null})).unwrap();
     assert_eq!(app.ui.dialog.as_ref().unwrap().s("type"), "twoUpConsecutive");
     app.run("app.printBooklet", json!({"path": null, "paper": [500, 400]})).unwrap();

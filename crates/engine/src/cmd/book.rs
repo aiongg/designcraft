@@ -934,7 +934,7 @@ fn export_pdf_inner(
     // A preset resolves here, once it is known whether chapters merge.
     let resolved = super::export::book_params(p, merge)?;
     let p = &resolved;
-    super::export::check_pdf_options(ID, p, total)?;
+    super::export::check_pdf_options(s, ID, p, total)?;
     if merge {
         refuse_unmergeable(p)?;
     }
@@ -962,7 +962,7 @@ fn export_pdf_inner(
         for name in crate::colormgmt::register_unrecorded(&d) {
             warnings.push(format!("{path}: profile {name} isn't available; the working space is used"));
         }
-        let r = super::export::pdf_report(&d, &cache, &options)
+        let r = super::export::pdf_report(s, &d, &cache, &options)
             .map_err(|e| EngineError::Other(format!("Book PDF preparation failed for {path}: {e}")))?;
         let unfit = super::export::content_warnings(&d, &cache, &options)?;
         warnings.extend(r.warnings.into_iter().chain(unfit).map(|w| format!("{path}: {w}")));

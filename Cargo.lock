@@ -2950,6 +2950,7 @@ dependencies = [
  "chrono",
  "craft-cms",
  "craft-image-codecs",
+ "craft-pages",
  "craft-pdf",
  "craft-prepress",
  "craft-xml",

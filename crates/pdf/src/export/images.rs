@@ -1273,8 +1273,9 @@ impl super::Exporter<'_> {
     /// widest of their widths, as they share one embedded image. Empty, without walking the
     /// document, when no class downsamples.
     pub(super) fn placed_widths_on(&mut self, views: &[(usize, super::Rect)]) -> HashMap<designcraft_doc::AssetId, f64> {
-        let c = &self.opts.compression;
-        if [c.color.downsample, c.gray.downsample, c.mono.downsample].iter().all(|d| *d == crate::Downsample::None) {
+        let downsamples =
+            |c: &crate::CompressionSettings| [c.color.downsample, c.gray.downsample, c.mono.downsample].iter().any(|d| *d != crate::Downsample::None);
+        if !downsamples(&self.opts.compression) && !self.opts.placed_compression.as_ref().is_some_and(downsamples) {
             return HashMap::new();
         }
         let mut out = self.drawn_widths(views);
@@ -1371,6 +1372,7 @@ mod image_content_cache_tests {
             svgs: HashMap::new(),
             fonts: HashMap::new(),
             reverse_cmaps: HashMap::new(),
+            used_fonts: HashMap::new(),
             rgb_only: false,
             srgb: false,
             to_cmyk: None,

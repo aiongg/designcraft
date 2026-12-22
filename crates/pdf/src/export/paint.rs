@@ -1,5 +1,6 @@
 use super::common::{device, norm, q, tf, to_path};
 use super::*;
+use designcraft_color::GradientStop;
 
 impl Exporter<'_> {
     /// Fill `p` with an item's fill paint, overprinting when the fill does.
@@ -76,31 +77,42 @@ impl Exporter<'_> {
 
     /// A gradient's stops in device colors: CMYK, RGB or Gray, as one space.
     fn device_gradient_stops(&mut self, g: &designcraft_color::Gradient, swatch: &str) -> Vec<Stop> {
-        // Every stop takes its output colour first (RGB in the destination's CMYK, Lab as inks), so
-        // midpoints are worked out between the colours the file holds.
+        // Output conversion first: RGB stops become the destination's CMYK, so the stops stay in
+        // one space. A midpoint is halfway in the stops' own numbers, converted as a stop is. RGB
+        // and ink share no numbers, the file holds no Lab, and [Paper] prints no ink: there it is
+        // halfway between the two as the file holds them, and in display RGB where the file keeps
+        // both spaces.
         let out = self.color_out();
-        let mut g = g.clone();
-        for s in &mut g.stops {
-            s.color = out.resolve(&s.color);
-        }
-        if self.for_print() {
-            let on_paper: Vec<bool> = g.stops.iter().map(|s| self.is_paper_stop(s)).collect();
-            let inked = || g.stops.iter().zip(&on_paper).filter(|(_, paper)| !**paper).map(|(s, _)| s.color);
-            // No ink, in the space of the other stops: [Paper]'s colour is only what the screen shows.
-            let blank = if inked().any(|c| matches!(c, Color::Rgb { .. })) {
-                Color::WHITE
-            } else if inked().all(|c| matches!(c, Color::Gray { .. })) {
-                Color::gray(0.0)
-            } else {
-                Color::cmyk(0.0, 0.0, 0.0, 0.0)
-            };
-            for (s, paper) in g.stops.iter_mut().zip(on_paper) {
-                if paper {
-                    s.color = blank;
-                }
+        let is_rgb = |c: &Color| matches!(c, Color::Rgb { .. });
+        let is_lab = |c: &Color| matches!(c, Color::Lab { .. });
+        let on_paper = |s: &GradientStop| self.for_print() && self.is_paper_stop(s);
+        let inked = || g.stops.iter().filter(|s| !on_paper(s)).map(|s| out.resolve(&s.color));
+        // No ink, in the space of the other stops: [Paper]'s colour is only what the screen shows.
+        let blank = if inked().any(|c| is_rgb(&c)) {
+            Color::WHITE
+        } else if inked().all(|c| matches!(c, Color::Gray { .. })) {
+            Color::gray(0.0)
+        } else {
+            Color::cmyk(0.0, 0.0, 0.0, 0.0)
+        };
+        let own = |s: &GradientStop| if on_paper(s) { blank } else { out.resolve(&s.color) };
+        let display = |c: &Color| {
+            let [r, g, b] = out.cms.display_rgb(c);
+            Color::rgb(r, g, b)
+        };
+        let written = |s: &GradientStop| {
+            let c = own(s);
+            if out.rgb_only && !is_rgb(&c) { display(&c) } else { c }
+        };
+        let halfway = |a: &GradientStop, b: &GradientStop, t: f32| {
+            let shares_numbers = is_rgb(&a.color) == is_rgb(&b.color) && ![a, b].into_iter().any(|s| is_lab(&s.color) || on_paper(s));
+            if shares_numbers {
+                return out.resolve(&a.color.lerp(&b.color, t));
             }
-        }
-        let mut expanded = g.expanded_stops();
+            let (a, b) = (written(a), written(b));
+            if is_rgb(&a) == is_rgb(&b) { a.lerp(&b, t) } else { display(&a).lerp(&display(&b), t) }
+        };
+        let mut expanded = g.expanded_with(&own, &halfway);
         // Gray and CMYK stops blend as inks, so a gray stop beside a CMYK one is the K ink.
         if !self.rgb_only && expanded.iter().any(|(_, c, _)| matches!(c, Color::Cmyk { .. })) {
             for (_, c, _) in &mut expanded {
@@ -138,11 +150,10 @@ impl Exporter<'_> {
                 let [r, g, b] = self.cms.display_rgb(&c);
                 rgb::Color::new(q(r), q(g), q(b)).into()
             } else {
-                // Preserve RGB values, including already-interpolated display RGB, and
-                // leave every homogeneous gradient on its existing device-space path. The stops
-                // are already in the Output destination: converting them again would read
+                // A homogeneous gradient is written in its own device space. The stops are
+                // already in the Output destination: converting them again would read
                 // destination CMYK as working CMYK.
-                device(&c, ColorOut { to_cmyk: None, ..self.color_out() })
+                device(&c, ColorOut { to_cmyk: None, to_srgb: false, ..self.color_out() })
             };
             stops.push(Stop { offset: norm(o), color, opacity: norm(a) });
         }

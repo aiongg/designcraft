@@ -1,6 +1,8 @@
 use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, rasterize_layered, shadow_masks, transparent, undecodable_in_effects};
 use super::formats::write_file;
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
+use crate::cmd::print::graphics::{Fonts, SendData};
+use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_pdf::{CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings};
 
@@ -113,7 +115,7 @@ fn compression_param(id: &str, p: &Value, legacy_jpeg: bool) -> Result<Compressi
 /// `color.loadProfile`), or sRGB, which writes every colour as RGB and no CMYK profile (placed
 /// PDF and SVG content keeps its own colours, and any CMYK profile they need): reading the
 /// options loads nothing.
-fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
+pub(crate) fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
     let v = match p.get("output") {
         None | Some(Value::Null) => return Ok(OutputSettings::default()),
         Some(v @ Value::Object(_)) => without_nulls(v),
@@ -151,7 +153,11 @@ fn all_spots_param(id: &str, p: &Value) -> Result<Option<bool>> {
 /// `doc` as job `p` of command `id` writes its inks: a copy with the Ink Manager's All Spots to
 /// Process replaced when `allSpotsToProcess` differs from it. The copy shares `doc`'s stories,
 /// spreads and styles, and no composition depends on inks, so both use one composition cache.
-fn job_document<'a>(doc: &'a designcraft_doc::Document, id: &str, p: &Value) -> Result<std::borrow::Cow<'a, designcraft_doc::Document>> {
+pub(crate) fn job_document<'a>(
+    doc: &'a designcraft_doc::Document,
+    id: &str,
+    p: &Value,
+) -> Result<std::borrow::Cow<'a, designcraft_doc::Document>> {
     Ok(match all_spots_param(id, p)? {
         Some(all) if all != doc.inks.all_to_process => {
             let mut copy = doc.clone();
@@ -197,6 +203,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
     let compression = compression_param(id, p, compress_images)?;
     // Refused here with the other options; `job_document` applies it.
     all_spots_param(id, p)?;
+    let send = SendData::parse(id, p)?;
     Ok(PdfOptions {
         pages,
         spreads,
@@ -205,6 +212,9 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         standard,
         compress_images,
         compress: compression.compress_text,
+        placed_compression: send.placed_compression(&compression),
+        placeholder_graphics: send == SendData::None,
+        font_subset_percent: Fonts::parse(id, p)?.subset_percent(),
         compression,
         output: output_param(id, p)?,
         title: str_param(p, "title").map(str::to_string),
@@ -262,14 +272,10 @@ pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
-/// Transparency Flattener presets (`flatten`): High / Medium / Low Resolution, or a ppi.
-pub(crate) fn flatten_ppi(id: &str, p: &Value) -> Result<Option<f64>> {
-    Ok(match p.get("flatten") {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => None,
-        Some(Value::String(s)) if crate::flattener::preset_ppi(s).is_some() => crate::flattener::preset_ppi(s),
-        Some(Value::Bool(true)) => Some(300.0),
-        Some(v) => Some(v.as_f64().filter(|v| (36.0..=1200.0).contains(v)).ok_or_else(|| bad(id, "`flatten`: high|medium|low or 36–1200 ppi"))?),
-    })
+/// The settings the `flatten` parameter of command `id` asks for ([`crate::flattener::resolve`]);
+/// `None` keeps transparency live.
+pub(crate) fn flatten_settings(s: &Session, id: &str, p: &Value) -> Result<Option<FlattenerSettings>> {
+    Ok(crate::flattener::resolve(s, id, p.get("flatten"))?.map(|(_, settings)| settings))
 }
 
 /// How many placements of `d` that its export still draws have layer visibility overrides: on
@@ -361,18 +367,27 @@ fn story_overrides(
 
 const MAX_OVERRIDE_DEPTH: usize = 64;
 
-/// The print PDF of `opts`' pages: the transparency flattener at `ppi` (if any), placed PDFs
-/// with hidden layers and soft effects as images, the PDF boxes of placed graphics, the PDF
-/// itself and its transparency blend space. Export PDF and File › Print add their view options
-/// to it ([`pdf_export`]); Separations Preview separates it as it is.
+/// The print PDF of `opts`' pages: the transparency flattener with the settings `flatten_with`
+/// (if any), placed PDFs with hidden layers and soft effects as images, the PDF boxes of placed
+/// graphics, the PDF itself and its transparency blend space. Export PDF and File › Print add
+/// their view options to it ([`pdf_export`]); Separations Preview separates it as it is.
 pub(crate) fn print_pdf(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
     opts: &PdfOptions,
-    ppi: Option<f64>,
+    flatten_with: Option<&FlattenerSettings>,
 ) -> Result<designcraft_pdf::ExportReport> {
-    // PDF/X-1a: craft-prepress flattens the PDF in its inks; `ppi` sets its resolution.
+    // Before anything is rendered: text in a flattened region or an effects image is black too.
+    if let Some(black) = opts.text_black {
+        let (doc, cache) = designcraft_pdf::text_as_black(d, cache, black);
+        return print_pdf(&doc, &cache, &PdfOptions { text_black: None, ..opts.clone() }, flatten_with);
+    }
+    // Before the passes below draw any graphic into an image.
+    let placeholders = opts.placeholder_graphics.then(|| d.with_placeholder_graphics());
+    let d = placeholders.as_ref().unwrap_or(d);
+    // PDF/X-1a: craft-prepress flattens the PDF in its inks, at the settings' resolution.
     let x1a = opts.standard == Standard::PdfX1a;
+    let ppi = flatten_with.map(crate::flattener::renderer_ppi);
     let mut opts = opts.clone();
     if x1a {
         opts.flatten_dpi = ppi.unwrap_or(300.0) as f32;
@@ -383,7 +398,9 @@ pub(crate) fn print_pdf(
     let (layered, layer_count) = if opts.standard == Standard::PdfA2b { rasterize_layered(base)? } else { (None, 0) };
     let base2: &designcraft_doc::Document = layered.as_ref().unwrap_or(base);
     let shadows = if x1a { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
-    let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows);
+    // The higher of both classes: an effects image has one resolution for all it shows.
+    let placed_ppi = opts.placed_compression.as_ref().map(|c| c.color.ppi.max(c.gray.ppi));
+    let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows, placed_ppi);
     let interactive_fx = interactive_effects_kept(base2, &shadows);
     let undecodable = if fx_count > 0 { undecodable_in_effects(base2, &shadows) } else { Vec::new() };
     opts.shadows = std::sync::Arc::new(shadows);
@@ -447,17 +464,35 @@ pub fn check_export_pdf(s: &Session, p: &Value) -> Result<()> {
 /// The PDF that File › Export PDF writes for `p`, with its warnings: the print PDF
 /// ([`print_pdf`]) with its view options, timings and transitions. File › Print prints it.
 pub(crate) fn pdf_export(s: &Session, p: &Value) -> Result<designcraft_pdf::ExportReport> {
-    pdf_report(&s.doc()?.doc, &s.cache, p)
+    pdf_report(s, &s.doc()?.doc, &s.cache, p)
 }
 
-/// [`pdf_export`] of `doc`: `file.package` writes its PDF of the packaged copy with it.
-pub(crate) fn pdf_report(doc: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<designcraft_pdf::ExportReport> {
-    let opts = options(p, doc.page_count())?;
-    let ppi = flatten_ppi("file.exportPdf", p)?;
-    let (cat, dest) = view_options("file.exportPdf", p)?;
+/// [`pdf_export`] of `doc`: `file.package` writes its PDF of the packaged copy with it. The saved
+/// flattener presets `p` may name are `s`'s.
+pub(crate) fn pdf_report(
+    s: &Session,
+    doc: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    p: &Value,
+) -> Result<designcraft_pdf::ExportReport> {
     let job = job_document(doc, "file.exportPdf", p)?;
-    let doc: &designcraft_doc::Document = &job;
-    let mut r = print_pdf(doc, cache, &opts, ppi)?;
+    pdf_report_with(s, &job, cache, p, |_| {})
+}
+
+/// [`pdf_report`] with `adjust` applied to the options read from `p`: what File › Print sets that
+/// Export PDF has no key for. `doc` already has the job's inks ([`job_document`]).
+pub(crate) fn pdf_report_with(
+    s: &Session,
+    doc: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    p: &Value,
+    adjust: impl FnOnce(&mut PdfOptions),
+) -> Result<designcraft_pdf::ExportReport> {
+    let mut opts = options(p, doc.page_count())?;
+    adjust(&mut opts);
+    let flatten_with = flatten_settings(s, "file.exportPdf", p)?;
+    let (cat, dest) = view_options("file.exportPdf", p)?;
+    let mut r = print_pdf(doc, cache, &opts, flatten_with.as_ref())?;
     let spreads = designcraft_pdf::sheet_spreads(doc, &opts);
     let mut cat = cat;
     if let Some(dest) = dest
@@ -522,9 +557,9 @@ fn view_options(id: &str, p: &Value) -> Result<(String, Option<&'static str>)> {
 
 /// Refuses PDF options `p` that [`pdf_report`] would refuse for a document of `pages` pages,
 /// without exporting: `file.package` checks them before it writes anything. A refusal names command `id`.
-pub(crate) fn check_pdf_options(id: &str, p: &Value, pages: usize) -> Result<()> {
+pub(crate) fn check_pdf_options(s: &Session, id: &str, p: &Value, pages: usize) -> Result<()> {
     options_for(id, p, pages)?;
-    flatten_ppi(id, p)?;
+    flatten_settings(s, id, p)?;
     view_options(id, p)?;
     Ok(())
 }

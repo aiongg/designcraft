@@ -672,6 +672,7 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                     Err(e) => return err(e),
                 },
                 "contactSheet" => crate::dialogs::contact_sheet_dialog(app, fields),
+                "print" => crate::dialogs::print_dialog::draft(app, fields),
                 "printBooklet" => crate::dialogs::print_booklet_dialog(app, fields),
                 "applyParent" => crate::dialogs::apply_parent_dialog(app, fields),
                 "newParent" | "parentOptions" => crate::dialogs::parent_dialog(app, id, fields),
@@ -852,6 +853,22 @@ mod automation_contract_tests {
         let lines: Vec<_> = t.cells.iter().map(|c| c.diagonal.lines).collect();
         use designcraft_doc::DiagonalLines::{Crossed, None as No};
         assert_eq!(lines, [Crossed, No, No, No]);
+    }
+
+    /// `ui.dialog.open` opens Print as the menu does, on the document's stored settings, so confirming it stores no
+    /// defaults over them.
+    #[test]
+    fn the_print_dialog_opens_on_the_stored_settings() {
+        let mut app = app();
+        let ctx = crate::test_window::context();
+        app.run("document.outputSettings", json!({"kind": "print", "settings": {"copies": 4, "scaling": "exact"}})).unwrap();
+        let response = call(&mut app, &ctx, "ui.dialog.open", json!({"id": "print", "fields": {"copies": 6}}));
+        assert_eq!(response["ok"], true, "{response}");
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s("scaling"), "exact");
+        call(&mut app, &ctx, "ui.dialog.set", json!({"field": "save", "value": true}));
+        assert_eq!(call(&mut app, &ctx, "ui.dialog.confirm", json!({}))["ok"], true);
+        let kept = app.run("document.outputSettings", json!({"kind": "print"})).unwrap();
+        assert_eq!((&kept["settings"]["copies"], &kept["settings"]["scaling"]), (&json!(6), &json!("exact")));
     }
 
     /// `ui.dialog.open` opens Place Contact Sheet as the menu does: bare numbers are in the
