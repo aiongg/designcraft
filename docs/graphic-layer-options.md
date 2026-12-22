@@ -54,9 +54,9 @@ Persistent preflight warnings appeared in the 57 documents with overrides.
 The private source files, layer names, document paths and per-file logs remain
 outside this repository. Original INDD files were not opened by this check.
 
-Object Layer Options and the Layers tab of Import Options choose the layers of placed PDFs and
-`.ai` files. They keep the choice on the placement
-([pdf-layer-visibility.md](pdf-layer-visibility.md)), not in `Graphic.layer_options`.
+Object Layer Options and the Layers tab of Import Options choose the layers of placed PDFs,
+`.ai` files and PSDs, and the layer comps of PSDs. They keep the choice on the placement
+([pdf-layer-visibility.md](pdf-layer-visibility.md), [placed-psd-layers.md](placed-psd-layers.md)), not in
+`Graphic.layer_options`.
 
-Remaining work: choose and apply the visibility of PSD layers, implement layer-comp choices,
-and validate appearance against verified same-save reference PDFs. Gap 19 remains open.
+Remaining work: draw the effects, adjustment layers and smart filters of PSD layers, and validate appearance against verified same-save reference PDFs. Gap 19 remains open.
