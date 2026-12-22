@@ -2,3 +2,4 @@
 
 mod autocraft_regression_2410;
 mod style_groups;
+mod version;

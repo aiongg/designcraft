@@ -552,6 +552,11 @@ fn writable_chapter(s: &Session, path: &str, command: &'static str) -> Result<()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "book/export_idml.rs"]
+mod export_idml;
+#[cfg(not(target_arch = "wasm32"))]
+pub use export_idml::book_idml_files;
 #[path = "book/toc.rs"]
 mod toc;
 
@@ -1821,6 +1826,15 @@ pub fn specs() -> Vec<CommandSpec> {
         "{allowOutside?: bool} — close all Book documents first; stabilize one configured Entire Book TOC and Book numbering in at most four passes, then save (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {story, entries, tocs: [{story, entries}], passes, fresh, pendingSave, history}", refresh_available, refresh_toc),
         cmd!(query "book.tocFreshness", "Book Table of Contents Freshness", [], None,
         "{check?: bool} → {configured, fresh, reason?}; read-only validation of saved Book TOC sources, numbering and content. configured is false with fresh false and a reason when the Book could not be checked for an Entire Book table (an unreadable chapter, or a size limit). With check false it only looks for an Entire Book table and returns {configured} without fresh when there is one", has_book, |s, p| toc_freshness(s, p)),
+        cmd!(noundo "book.exportIdml", "Export Book to IDML…", [], None, "{dir, documents?: [index] (default: the whole book), compatibility?: current|14.0|12.0|10.0|8.0|6.0 (as file.exportIdml), embedImages?: true, allowLoss?, overwrite?} — writes each document of the book as an IDML file named after it into the folder `dir` (made if it isn't there); documents of one name get -2, -3 → {dir, files: [{document, index, path, bytes, targetVersion, warnings, losses (as file.idmlLosses)}], warnings}. IDML has no form for a book, so the book itself is not written. An open document with unsaved changes is exported as it was saved, with a warning. Nothing is written when a document is missing, when a file is there already (unless overwrite; a document of the book or an open one is never replaced) or when IDML can't keep some of a document (unless allowLoss)", has_book, |s, p| {
+            #[cfg(not(target_arch = "wasm32"))]
+            return export_idml::export_idml(s, p);
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (s, p);
+                Err(EngineError::Other("books need a file system".into()))
+            }
+        }),
         cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a built-in PDF preset, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, compressImages, title; standard, compatibility, tagged, createLayers, thumbnails, fastWebView, security, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter; separateFiles, dryRun and onStandardFailure are refused)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, skippedHidden? (pages on hidden spreads, left out unless includeHiddenSpreads), warnings} (no path: {base64, …})", has_book, |s, p| {
             let b = s.book.as_ref().ok_or_else(no_book)?;
             // Chapters numbered in an old order print wrong page numbers, with or without a table of contents.

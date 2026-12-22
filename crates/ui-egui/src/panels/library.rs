@@ -295,6 +295,8 @@ enum BookAction {
     Paginate,
     Sync,
     Export,
+    /// To IDML: the selected documents, or the whole book.
+    ExportIdml(Option<Vec<usize>>),
     RefreshToc,
     StyleSource(usize),
     /// The list changed the selection to these documents; `by_key` announces it.
@@ -565,6 +567,10 @@ fn book_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
             if book_button(app_ref, ui, "book_export", &tr("Export PDF…")) {
                 acts.push(BookAction::Export);
             }
+            let idml = if selected.is_empty() { tr("Export Book to IDML…") } else { tr("Export Selected Documents to IDML…") };
+            if book_button(app_ref, ui, "book_export_idml", &idml) {
+                acts.push(BookAction::ExportIdml(Some(selected.clone()).filter(|s| !s.is_empty())));
+            }
         });
     });
     for act in acts {
@@ -640,6 +646,7 @@ fn book_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
             BookAction::Export => {
                 crate::dialogs::open_book_pdf_export(app);
             }
+            BookAction::ExportIdml(documents) => crate::dialogs::idml_export::open_book_idml_export(app, documents),
             BookAction::RefreshToc => update_book(app, "book.refreshToc"),
             BookAction::Move { from, to } => {
                 if from == to {

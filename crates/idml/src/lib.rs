@@ -58,6 +58,7 @@ mod import;
 mod names;
 mod round_trip;
 mod ruby;
+pub mod version;
 mod xml;
 
 #[cfg(test)]
@@ -66,7 +67,7 @@ mod tests;
 pub use check::{Checked, Problem, ProblemKind, check};
 pub use craft_idml::is_idml;
 pub use craft_idml::value::{base64_decode, base64_encode};
-pub use export::{ExportOptions, export_idml, export_idml_report, export_idml_steps, export_idml_with};
+pub use export::{ExportOptions, Exported, export_idml, export_idml_report, export_idml_steps, export_idml_with};
 pub use import::{
     GlyphChar, Imported, import_idml, import_idml_linked, import_idml_report, import_idml_report_with_fonts, import_idml_report_with_previews,
     import_idml_with,
@@ -100,6 +101,11 @@ pub struct Unwritten {
     pub removed_words: usize,
     /// Compose Using is other than both lists: not written, so the package composes with both.
     pub compose_using: bool,
+    /// Bookmarks, not written at all. Those a table of contents made don't count: updating it
+    /// makes them again.
+    pub bookmarks: usize,
+    /// Items with a Script Label: the labels are not written.
+    pub script_labels: usize,
 }
 
 impl Unwritten {
@@ -130,6 +136,8 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         ink_settings: unwritten_ink_settings(d),
         removed_words: d.removed_words.len(),
         compose_using: !d.settings.compose_using.is_both(),
+        bookmarks: unwritten_bookmarks(d),
+        script_labels: d.placed_items().iter().filter(|it| !it.label.is_empty()).count(),
         ..Unwritten::default()
     };
     d.stories.values().fold(all, |u, st| Unwritten {
@@ -137,6 +145,47 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         endnotes: u.endnotes.saturating_add(st.endnotes.len()),
         ..u
     })
+}
+
+/// What else of `d` the writer leaves out, by the name the interface gives it. These don't stop an
+/// export, as [`unwritten`] does: they are settings for other output, or show nothing on the page.
+pub fn unwritten_kinds(d: &designcraft_doc::Document) -> Vec<&'static str> {
+    let items = d.placed_items();
+    let item = |has: fn(&designcraft_doc::Item) -> bool| items.iter().any(|it| has(it));
+    let pages = || d.spreads.iter().flat_map(|s| &s.pages);
+    let story = |has: fn(&designcraft_doc::Story) -> bool| d.stories.values().any(|s| has(s));
+    [
+        (!d.file_info.is_empty(), "File Info"),
+        (!d.articles.is_empty(), "articles"),
+        (!d.xml.is_empty() || item(|it| !it.xml_tag.is_empty()), "XML tags"),
+        (!d.user_words.is_empty(), "words added to the document's dictionary"),
+        (!d.data_merge.is_empty(), "Data Merge settings"),
+        (!d.presets.is_empty(), "presets kept with the document"),
+        (d.index.is_some(), "Generate Index settings"),
+        (d.spreads.iter().any(|s| s.hidden), "hidden spreads (they are written as shown)"),
+        (pages().any(|p| p.transition.is_some()), "page transitions"),
+        (item(|it| it.media.is_some()), "media options"),
+        (item(|it| !it.states.is_empty()), "object states"),
+        (item(|it| it.live_caption.is_some()), "live captions (their text is kept)"),
+        (item(|it| it.flex.is_some()), "Flex Layout"),
+        (story(|s| s.frame_grid.is_some()), "frame grids"),
+        (story(|s| s.link.is_some() || s.file_link.is_some()), "links of stories to their source"),
+        (item(|it| it.button.is_some() || it.form_field.is_some()), "buttons and form fields"),
+    ]
+    .into_iter()
+    .filter_map(|(lost, name)| lost.then_some(name))
+    .collect()
+}
+
+/// The bookmarks that were made by hand, nested ones too.
+fn unwritten_bookmarks(d: &designcraft_doc::Document) -> usize {
+    let mut open: Vec<_> = d.bookmarks.iter().collect();
+    let mut count = 0;
+    while let Some(b) = open.pop() {
+        count += usize::from(!b.generated_by_toc);
+        open.extend(&b.children);
+    }
+    count
 }
 
 /// How many ink settings the IDML writer leaves out: those of inks that are neither a process ink
@@ -156,7 +205,7 @@ pub(crate) fn unwritten_ink_settings(d: &designcraft_doc::Document) -> usize {
 
 /// The IDML package mimetype (content of the first, stored `mimetype` entry).
 pub const MIMETYPE: &str = craft_idml::MIMETYPE;
-/// The DOM version written to every part.
+/// The DOM version of the current version ([`version::ExportVersion`]), written to every part.
 pub const DOM_VERSION: &str = craft_idml::DOM_VERSION;
 
 #[derive(Debug, thiserror::Error)]
