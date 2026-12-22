@@ -153,9 +153,16 @@ fn show_added(app: &mut DesignApp, added: &Value) {
 /// Says `text`, with the warnings of `answer` after it.
 fn warned(app: &mut DesignApp, answer: &Value, text: &str, fill: &[(&str, &str)]) {
     say(app, text, fill);
-    let warnings: Vec<&str> = answer["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    add_warnings(app, answer);
+}
+
+/// Adds the warnings of `answer` to what the status line says.
+fn add_warnings(app: &mut DesignApp, answer: &Value) {
+    let warnings = answer["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    let warnings: Vec<&str> = warnings.map(|warning| tr(&app.ui.language, warning)).collect();
     if !warnings.is_empty() {
-        app.status_announced(format!("{}. {}", app.ui.status, warnings.join("; ")));
+        let said = format!("{}. {}", app.ui.status, warnings.join("; "));
+        app.status_announced(said);
     }
 }
 
@@ -172,6 +179,7 @@ fn add_page(app: &mut DesignApp, page: usize, separate: bool) -> Result<(), Stri
     select(app, library, ids);
     let said = counted(&app.ui.language, count, "Added 1 item to {library}", "Added {n} items to {library}");
     app.status_announced(said.replace("{library}", &name_of(app, library)));
+    add_warnings(app, &added);
     Ok(())
 }
 
@@ -206,19 +214,18 @@ pub(super) fn placed(app: &mut DesignApp, params: Value) -> Result<(), String> {
     if placed["pasteboard"].as_u64().is_some_and(|outside| outside > 0) {
         said.push(tr(&app.ui.language, "Placed on the pasteboard").to_owned());
     }
-    for (key, text) in [("missingFonts", "Missing fonts: {names}"), ("droppedActions", "Actions left out: {names}")] {
-        let names: Vec<String> = placed[key].as_array().into_iter().flatten().map(name).collect();
-        if !names.is_empty() {
-            said.push(tr(&app.ui.language, text).replace("{names}", &names.join(", ")));
-        }
+    let fonts: Vec<&str> = placed["missingFonts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if !fonts.is_empty() {
+        said.push(tr(&app.ui.language, "Missing fonts: {names}").replace("{names}", &fonts.join(", ")));
+    }
+    let actions = number(&placed["droppedActions"]);
+    if actions > 0 {
+        let note = tr(&app.ui.language, "{n} button actions left out: their targets were not copied");
+        said.push(note.replace("{n}", &actions.to_string()));
     }
     app.status_announced(said.join(". "));
+    add_warnings(app, &placed);
     Ok(())
-}
-
-/// An entry of a list in a command's answer as text.
-fn name(value: &Value) -> String {
-    value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
 
 /// Places what was dropped on the canvas with its middle at `at` on `spread`; `size` is its size.

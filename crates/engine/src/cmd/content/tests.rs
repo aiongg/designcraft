@@ -436,6 +436,37 @@ fn an_empty_document_id_names_nothing() {
     assert_eq!(info(&mut s, child)["status"], "missing");
 }
 
+/// What a library stores follows no parent by an id of the document it came from: `add`, `addPage` and `update` take such
+/// a link out and say so. A child stored with its parent keeps following it, in every copy.
+#[test]
+fn library_items_keep_only_links_to_what_they_hold() {
+    let mut s = Session::new();
+    new(&mut s, 2);
+    let parent = rect(&mut s, [10.0, 10.0, 60.0, 60.0]);
+    let child = run(&mut s, "content.placeAndLink", json!({"ids": [parent], "x": 100, "y": 10}))["ids"][0].clone();
+    run(&mut s, "library.new", json!({}));
+    let lost = json!(["1 linked object was placed without its link"]);
+    let select = |s: &mut Session, ids: Value| run(s, "selection.set", json!({"ids": ids}));
+
+    select(&mut s, json!([parent, child]));
+    let pair = run(&mut s, "library.add", json!({}));
+    assert!(pair.get("warnings").is_none(), "{pair}");
+    select(&mut s, json!([child]));
+    assert_eq!(run(&mut s, "library.add", json!({}))["warnings"], lost);
+    assert!(run(&mut s, "library.addPage", json!({"page": 0})).get("warnings").is_none());
+    assert_eq!(run(&mut s, "library.addPage", json!({"page": 0, "separate": true}))["warnings"], lost);
+    select(&mut s, json!([child]));
+    assert_eq!(run(&mut s, "library.update", json!({"index": 1}))["warnings"], lost);
+    assert_eq!(run(&mut s, "content.links", json!({})).as_array().unwrap().len(), 1, "the document keeps its link");
+
+    new(&mut s, 1);
+    for (index, links) in [(1, 0), (0, 1)] {
+        let placed = run(&mut s, "library.place", json!({"index": index}));
+        assert!(placed.get("warnings").is_none(), "{placed}");
+        assert_eq!(run(&mut s, "content.links", json!({})).as_array().unwrap().len(), links, "item {index}");
+    }
+}
+
 /// #3589, #3633: the unrelated story whose id the parent has in the source is never taken for it.
 #[test]
 fn copies_from_files_snippets_and_libraries_never_follow_an_unrelated_story() {
@@ -448,9 +479,12 @@ fn copies_from_files_snippets_and_libraries_never_follow_an_unrelated_story() {
     let child = placed["id"].as_u64().unwrap();
     save_as(&mut s, &path);
     run(&mut s, "selection.set", json!({"ids": [child]}));
-    let snippet = run(&mut s, "snippet.export", json!({}))["base64"].clone();
+    let snippet = run(&mut s, "snippet.export", json!({"format": "designcraft"}))["base64"].clone();
     run(&mut s, "library.new", json!({}));
-    run(&mut s, "library.add", json!({}));
+    let lost = json!(["1 linked object was placed without its link"]);
+    assert_eq!(run(&mut s, "library.add", json!({}))["warnings"], lost);
+    // An older library file can hold objects with their links.
+    let older = json!({"items": [{"name": "old", "description": "", "snippet": snippet}]}).to_string();
 
     new(&mut s, 2);
     let target = s.active_index().unwrap();
@@ -460,8 +494,10 @@ fn copies_from_files_snippets_and_libraries_never_follow_an_unrelated_story() {
     let page = run(&mut s, "file.place", json!({"path": path, "layoutPage": 2, "x": 0, "y": 0}));
     let from_page = run(&mut s, "content.links", json!({}));
     assert_eq!(from_page[0]["parent"]["path"], json!(std::path::absolute(&path).unwrap()), "the page's child follows the source: {page}");
+    assert!(run(&mut s, "library.place", json!({"index": 0})).get("warnings").is_none(), "said when it was stored");
+    run(&mut s, "library.open", json!({"json": older}));
     for r in [run(&mut s, "snippet.place", json!({"base64": snippet})), run(&mut s, "library.place", json!({"index": 0}))] {
-        assert_eq!(r["warnings"], json!(["1 linked object was placed without its link"]));
+        assert_eq!(r["warnings"], lost);
     }
     assert_eq!(run(&mut s, "content.links", json!({})).as_array().unwrap().len(), 1);
     run(&mut s, "story.setText", json!({"story": unrelated, "text": "changed"}));

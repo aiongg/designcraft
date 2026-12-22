@@ -102,7 +102,7 @@ pub(in crate::cmd) fn specs() -> Vec<CommandSpec> {
             "Add Item",
             [],
             None,
-            "{library?, name?, description?, type?: geometry|image|text|grouped|page|mixed (default: what the objects are)} — the selected objects as one item at the end → {library, index, id}",
+            "{library?, name?, description?, type?: geometry|image|text|grouped|page|mixed (default: what the objects are)} — the selected objects as one item at the end → {library, index, id, warnings?: content that lost its link}",
             has_selection,
             edit::add
         ),
@@ -120,7 +120,7 @@ pub(in crate::cmd) fn specs() -> Vec<CommandSpec> {
             "Add Items on Page",
             [],
             None,
-            "{library?, page?: its name or its number from 0 (default: the selected page, else that of the selected object, else the first), separate?: bool} — the objects whose centre is on the page, without hidden ones and those of its parent page, as one item, or with `separate` as one item each → {library, ids, count, note?}",
+            "{library?, page?: its name or its number from 0 (default: the selected page, else that of the selected object, else the first), separate?: bool} — the objects whose centre is on the page, without hidden ones and those of its parent page, as one item, or with `separate` as one item each → {library, ids, count, note?, warnings?: content that lost its link}",
             has_doc,
             edit::add_page
         ),
@@ -147,7 +147,7 @@ pub(in crate::cmd) fn specs() -> Vec<CommandSpec> {
             "Update Library Item",
             [],
             None,
-            "{library?, item | index} — the selected objects take the place of the item's. Its name, description, date of creation and chosen type stay → {library, index, id}",
+            "{library?, item | index} — the selected objects take the place of the item's. Its name, description, date of creation and chosen type stay → {library, index, id, warnings?: content that lost its link}",
             has_library,
             edit::update
         ),
@@ -183,7 +183,7 @@ pub(in crate::cmd) fn specs() -> Vec<CommandSpec> {
             "Place Item",
             [],
             None,
-            "{library?, item | index | items: [item id], spread?, x?, y?, parent?: structure element id (0: the root), childIndex?: position among its children (default: the end)} — at their original positions unless x and y (the top left of them all) are given, in one step. With `parent` the objects with an XML tag become its children, and an item without one is refused → {ids, items: how many objects, pasteboard?: how many of them are on no page, conflicts?, missingFonts?, droppedActions?}",
+            "{library?, item | index | items: [item id], spread?, x?, y?, parent?: structure element id (0: the root), childIndex?: position among its children (default: the end)} — at their original positions unless x and y (the top left of them all) are given, in one step. With `parent` the objects with an XML tag become its children, and an item without one is refused → {ids, items: how many objects, pasteboard?: how many of them are on no page, conflicts?, missingFonts?, droppedActions?, warnings?}",
             has_doc,
             place::place
         ),

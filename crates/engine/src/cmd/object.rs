@@ -1414,12 +1414,22 @@ impl CopiedFieldNames {
     pub(in crate::cmd) fn dropped_actions(&self) -> usize {
         self.buttons.dropped
     }
+
+    /// How many copies of linked content lost their link.
+    pub(in crate::cmd) fn dropped_links(&self) -> usize {
+        self.links.dropped()
+    }
 }
 
 /// `result` with `droppedActions` when the copies lost button actions, and a warning when linked content lost its
 /// link.
-pub(in crate::cmd) fn with_dropped_actions(mut result: Value, copy: &CopiedFieldNames) -> Value {
-    if let (Some(fields), Some(note)) = (result.as_object_mut(), super::content::copies::without_link(copy.links.dropped())) {
+pub(in crate::cmd) fn with_dropped_actions(result: Value, copy: &CopiedFieldNames) -> Value {
+    with_dropped(result, copy.dropped_actions(), copy.dropped_links())
+}
+
+/// [`with_dropped_actions`] for the counts of several copies together.
+pub(in crate::cmd) fn with_dropped(mut result: Value, actions: usize, links: usize) -> Value {
+    if let (Some(fields), Some(note)) = (result.as_object_mut(), super::content::copies::without_link(links)) {
         match fields.get_mut("warnings").and_then(Value::as_array_mut) {
             Some(warnings) => warnings.push(json!(note)),
             None => {
@@ -1427,8 +1437,8 @@ pub(in crate::cmd) fn with_dropped_actions(mut result: Value, copy: &CopiedField
             }
         }
     }
-    if let Some(fields) = result.as_object_mut().filter(|_| copy.dropped_actions() > 0) {
-        fields.insert("droppedActions".into(), json!(copy.dropped_actions()));
+    if let Some(fields) = result.as_object_mut().filter(|_| actions > 0) {
+        fields.insert("droppedActions".into(), json!(actions));
     }
     result
 }

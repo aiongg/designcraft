@@ -279,10 +279,9 @@ pub(crate) fn place_sources(
             r[key] = json!(names);
         }
     }
-    let dropped: usize = prepared.iter().map(|one| one.names.dropped_actions()).sum();
-    if dropped > 0 {
-        r["droppedActions"] = json!(dropped);
-    }
+    let actions = prepared.iter().map(|one| one.names.dropped_actions()).sum();
+    let links = prepared.iter().map(|one| one.names.dropped_links()).sum();
+    let r = crate::cmd::object::with_dropped(r, actions, links);
     let mut warnings = Vec::new();
     for (source, _) in places {
         add_names(&mut warnings, source.warnings().iter().cloned());

@@ -54,6 +54,31 @@ pub(in crate::cmd) fn exported_without_link(d: &Document) -> Option<String> {
     }
 }
 
+/// Takes the links out of `clip`, objects cut out of their document to be kept apart from it, that no
+/// copy could follow: their parent is neither among the objects nor in a document that has a name.
+/// Answers how many.
+pub(in crate::cmd) fn drop_unfollowed(clip: &mut Document) -> usize {
+    let linked = children(clip);
+    if linked.is_empty() {
+        return 0;
+    }
+    // As if everything in it had been copied, from a document that can't be named.
+    let copied = CopiedLinks {
+        items: clip.placed_items().into_iter().map(|it| (it.id, it.id)).collect(),
+        stories: clip.stories.keys().map(|id| (*id, *id)).collect(),
+        ..CopiedLinks::default()
+    };
+    let nameless = CopySource::OtherDocument { document: None, anchors: HashMap::new(), from_dir: None, to_doc: None, link: None };
+    let unfollowed = |child: &LinkedObject| {
+        link_of(clip, *child).is_some_and(|(link, _)| matches!(copied.follows(&link.parent, clip, &nameless), Follows::Nothing))
+    };
+    let dropped: Vec<LinkedObject> = linked.into_iter().filter(unfollowed).collect();
+    for child in &dropped {
+        write(clip, *child, None, None);
+    }
+    dropped.len()
+}
+
 impl CopiedLinks {
     /// How many copies lost their link.
     pub(in crate::cmd) fn dropped(&self) -> usize {
