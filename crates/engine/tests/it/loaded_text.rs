@@ -146,7 +146,7 @@ fn semi_autoflow_from_a_port_ends_with_the_text() {
     let alt = Mods { alt: true, ..Mods::default() };
     let port = port_center(&doc(&s), &s.layout(), id, true, 1.0).unwrap();
     let at = |s: &Session, y: f64| s.layout().to_canvas(SpreadRef::Doc(0), Point::new(100.0, y));
-    let mut gesture = |s: &mut Session, from: Point, to: Point| {
+    let gesture = |s: &mut Session, from: Point, to: Point| {
         for (kind, p) in [(PointerKind::Down, from), (PointerKind::Drag, to), (PointerKind::Up, to)] {
             s.pointer(&PointerEvent::new(kind, p.x, p.y).with_mods(alt), view).unwrap();
         }

@@ -1172,7 +1172,7 @@ fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
         window.view.focused = focused.map(|(stop, fallback)| FocusedStop { target: s.target, stop, fallback });
         window.view.mirrors = changes.selection.is_some() || edit.is_some();
         window.view.held = changes.held;
-        window.view.both_sides = s.view.marks.then(|| (window.view.both_sides, s.view.both_sides)).map(|(kept, both)| {
+        window.view.both_sides = s.view.marks.then_some((window.view.both_sides, s.view.both_sides)).map(|(kept, both)| {
             // The choice stands until a paragraph's direction makes another one.
             kept.filter(|&(before, _)| before == s.view.marked).unwrap_or((s.view.marked, both))
         });

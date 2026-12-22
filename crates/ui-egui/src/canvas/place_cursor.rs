@@ -407,8 +407,7 @@ mod tests {
             let event = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),
-                modifiers,
-                events: event.into_iter().collect(),
+                events: [egui::Event::ModifiersChanged(modifiers)].into_iter().chain(event).collect(),
                 ..Default::default()
             };
             let mut out = ctx.run_ui(raw, |ui| {
