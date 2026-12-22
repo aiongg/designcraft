@@ -3440,7 +3440,7 @@ How to read an entry:
 **Preferences**
 
 ```text
-{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences
+{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, highlightSubstitutedGlyphs?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences
 ```
 
 ## preset
@@ -4997,6 +4997,14 @@ How to read an entry:
 {frame, point} — the word (or run of spaces) under the point
 ```
 
+### `text.substitutedGlyphs`
+
+**Substituted Glyphs**
+
+```text
+{story?, frame?} (default: the selected text; at a caret or with a frame selected, the whole story) → {runs: [{story, start, end, font, fallbackFont, cell?: {table, row, col} (the cell or footnote start and end index)}]} — the characters drawn by a fallback font because their own font lacks them, in the text the frames show; a list label's run is empty, at its paragraph's start
+```
+
 ### `text.thread`
 
 **Thread Text Frames**
@@ -5282,7 +5290,7 @@ How to read an entry:
 **Grid Settings**
 
 ```text
-{alignment?: none|romanBaseline|emTop|emCenter|emBottom|icfTop|icfBottom, firstLineOnly?: bool, gyoudori?: 0..100 (0 = auto), paragraphGyoudori?: bool} — how the selected paragraphs sit on the baseline grid
+{alignment?: none|romanBaseline|emTop|emCenter|emBottom|icfTop|icfBottom, firstLineOnly?: bool, gyoudori?: 0..100 (0 = auto), paragraphGyoudori?: bool} — how the selected paragraphs sit on the baseline grid → null, or {notApplied} as type.para gives it
 ```
 
 ### `type.italic`
@@ -5370,7 +5378,7 @@ How to read an entry:
 **Paragraph Formatting**
 
 ```text
-{mirrorAlign?: bool (with a direction in attrs that differs from a paragraph's own and no align, the paragraph's alignment mirrors too: left and right swap, and left-justified and right-justified swap), attrs: {align?, leftIndent?, rightIndent?, spaceBefore?, spaceAfter?, sameParaStyleSpacing? (pt, each 0..15552), firstLineIndent?, lastLineIndent? (pt, each -15552..15552), wordSpaceMin?/wordSpaceDesired?/wordSpaceMax? (0..10, 1 = 100%), letterSpaceMin?/…Desired?/…Max? (-1..5), glyphScaleMin?/…Desired?/…Max? (0.5..2) (each row Minimum ≤ Desired ≤ Maximum), autoLeading? (0..5 of the type size), singleWordJustify?: left|center|right|fullyJustified, dropCapLines?, dropCapChars?, dropCapStyle?, dropCapAlignLeft?, dropCapScaleDescenders?, hyphenate?: bool (default true), composer?, opticalMargin?: bool (hang at each character's own size; a story with story.options opticalMargin overrides it), ignoreOpticalMargin?: bool (no hang in the paragraph), tabs?, ruleAbove?/ruleBelow?: {on?, weight? (0..1000 pt), color?, tint?, columnWidth?, offset?, leftIndent?, rightIndent?, type?, gapColor?, gapTint?, keepInFrame?: bool (ruleAbove), overprint?: bool, gapOverprint?: bool} (only the named rule fields change), …}}
+{mirrorAlign?: bool (with a direction in attrs that differs from a paragraph's own and no align, the paragraph's alignment mirrors too: left and right swap, and left-justified and right-justified swap), attrs: {align?, leftIndent?, rightIndent?, spaceBefore?, spaceAfter?, sameParaStyleSpacing? (pt, each 0..15552), firstLineIndent?, lastLineIndent? (pt, each -15552..15552), wordSpaceMin?/wordSpaceDesired?/wordSpaceMax? (0..10, 1 = 100%), letterSpaceMin?/…Desired?/…Max? (-1..5), glyphScaleMin?/…Desired?/…Max? (0.5..2) (each row Minimum ≤ Desired ≤ Maximum), autoLeading? (0..5 of the type size), singleWordJustify?: left|center|right|fullyJustified, dropCapLines?, dropCapChars?, dropCapStyle?, dropCapAlignLeft?, dropCapScaleDescenders?, hyphenate?: bool (default true), composer?, opticalMargin?: bool (hang at each character's own size; a story with story.options opticalMargin overrides it), ignoreOpticalMargin?: bool (no hang in the paragraph), tabs?, ruleAbove?/ruleBelow?: {on?, weight? (0..1000 pt), color?, tint?, columnWidth?, offset?, leftIndent?, rightIndent?, type?, gapColor?, gapTint?, keepInFrame?: bool (ruleAbove), overprint?: bool, gapOverprint?: bool} (only the named rule fields change), …}} → null, or, with gridAlign in attrs, {notApplied: [{reason: table cell|footnote|frame is rotated|vertical text, count}]} where no baseline grid reaches some of the paragraphs
 ```
 
 ### `type.pathOptions`
@@ -5523,6 +5531,14 @@ How to read an entry:
 
 ```text
 {on?: bool} — set the selected text horizontally within one em of a vertical line (toggles by default)
+```
+
+### `type.toggleGridAlign`
+
+**Align to Grid** · menu: Type · shortcut: `Cmd+Alt+Shift+G`
+
+```text
+{on?: bool (default: off when every selected paragraph is aligned, first line only included, else on)} — aligns all lines of the selected paragraphs to the baseline grid, or none → {aligned, paragraphs, notApplied?: [{reason: table cell|footnote|frame is rotated|vertical text, count}] (paragraphs no baseline grid reaches)}
 ```
 
 ### `type.underline`

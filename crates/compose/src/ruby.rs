@@ -650,6 +650,7 @@ pub(crate) fn annotate(
             extra.push(PlacedGlyph {
                 list_label: false,
                 hidden_text: false,
+                marks: Default::default(),
                 rendered_char: r.ch,
                 face: shaped.face,
                 gid: r.gid,

@@ -3,6 +3,7 @@ use designcraft_doc::build::NewDocument;
 use designcraft_doc::{Fill, ParaFormat};
 
 mod para_overprint;
+mod substituted_glyphs;
 
 #[test]
 fn eps_source_decodes_like_its_preview() {

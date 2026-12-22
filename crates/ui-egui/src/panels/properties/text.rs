@@ -216,8 +216,8 @@ pub(crate) mod framework {
         set_drop_cap, shaped_inset, show_panel, show_typography_panel, sub, text_attrs, text_frame_target, units, vec2, widgets,
     };
     use crate::framework_transform::{
-        Letters, MenuRow, Number, Quantity, button, button_width, check, choice, font_style_select, icon_button, icon_number, icon_tip, icon_toggle,
-        letters_button, menu, more_options, number_field,
+        Letters, MenuRow, Number, Quantity, button, button_width, caption, check, choice, font_style_select, icon_button, icon_number, icon_tip,
+        icon_toggle, icon_toggle_described, letters_button, menu, more_options, number_field,
     };
     use crate::panels::properties::object::framework::{SwatchFor, swatch_chip};
     use craft_behavior::Mixed;
@@ -346,7 +346,7 @@ pub(crate) mod framework {
             let b = block(ui, FIELD_H);
             swatch_chip(app, ui, sub(b, 4.0, 2.0, 17.0, 17.0), &doc, &sw, k != 0, SwatchFor::Text);
             if k == 0 {
-                crate::framework_transform::caption(ui, Some(sub(b, 34.0, 0.0, 56.0, FIELD_H)), &tr(label));
+                caption(ui, Some(sub(b, 34.0, 0.0, 56.0, FIELD_H)), &tr(label));
             } else {
                 let id = cid(ui, "stroke-link");
                 if craft_ui_widgets::buttons::Link::new(tr(label)).id(id).show_at(ui, sub(b, 34.0, 0.0, 56.0, FIELD_H)).clicked() {
@@ -584,13 +584,18 @@ pub(crate) mod framework {
         // First Line Only is aligned too: the button shows it pressed, and a click turns alignment off.
         let grid = matches!(p["gridAlign"].as_str(), Some("allLines" | "firstLineOnly"));
         let id = cid(ui, "grid-align");
-        if icon_toggle(ui, sub(b, 0.0, 0.0, 23.0, 21.0), id, "grid-baseline", &tr("Align to Baseline Grid"), grid) {
+        let note = crate::panels::properties::grid_note(app);
+        let at = sub(b, 0.0, 0.0, 23.0, 21.0);
+        if icon_toggle_described(ui, at, id, "grid-baseline", &tr("Align to Baseline Grid"), note.as_deref(), grid) {
             let _ = app.run("type.para", json!({"attrs": {"gridAlign": if grid { "none" } else { "allLines" }}}));
         }
         let id = cid(ui, "hyphenate");
         let hyphenate = p["hyphenate"].as_bool().unwrap_or(true);
         if let Some(on) = check(ui, Some(Rect::from_min_max(b.min + vec2(37.0, 0.0), b.max)), id, &tr("Hyphenate"), hyphenate, true) {
             let _ = app.run("type.para", json!({"attrs": {"hyphenate": on}}));
+        }
+        if let Some(note) = &note {
+            caption(ui, None, note);
         }
         ui.add_space(4.0);
     }

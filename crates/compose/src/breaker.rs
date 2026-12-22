@@ -31,6 +31,8 @@ pub struct Spacing {
     pub justify: bool,
     /// The last line of the paragraph is justified too (Fully Justified).
     pub justify_last: bool,
+    /// Lines are filled one after another ([`greedy`]) instead of weighed over the paragraph.
+    pub first_fit: bool,
     pub word_min: f64,
     pub word_desired: f64,
     pub word_max: f64,
@@ -71,6 +73,7 @@ impl Default for Spacing {
         Spacing {
             justify: false,
             justify_last: false,
+            first_fit: false,
             word_min: 0.8,
             word_desired: 1.0,
             word_max: 1.33,

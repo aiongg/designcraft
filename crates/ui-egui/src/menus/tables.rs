@@ -297,6 +297,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "ui:view.hiddenCharacters",
             "-",
             "cmd:math.insert",
+            "cmd:type.toggleGridAlign",
             ">Paragraph Direction",
             "cmd:type.para|Left-to-Right Paragraph Direction|{\"attrs\": {\"direction\": \"leftToRight\"}, \"mirrorAlign\": true}",
             "cmd:type.para|Right-to-Left Paragraph Direction|{\"attrs\": {\"direction\": \"rightToLeft\"}, \"mirrorAlign\": true}",

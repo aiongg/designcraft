@@ -270,12 +270,28 @@ pub(super) fn select_at(
     placeholder: Option<String>,
     enabled: bool,
 ) -> Option<usize> {
+    select_described(ui, salt, label, captions, at, (placeholder, None), enabled)
+}
+
+/// [`select_at`] with an accessible description beside its placeholder.
+fn select_described(
+    ui: &mut Ui,
+    salt: &str,
+    label: &str,
+    captions: &[String],
+    at: Option<usize>,
+    (placeholder, description): (Option<String>, Option<String>),
+    enabled: bool,
+) -> Option<usize> {
     let entries: Vec<Entry<usize>> = captions.iter().enumerate().map(|(i, caption)| Entry::new(i, caption.clone())).collect();
     let value = at.map_or(Mixed::Mixed, Mixed::Same);
     let mut picker =
         Select::new(label.to_owned(), Bind::given(value), &entries).keeps_name(true).id_salt(("text_form_select", salt.to_owned())).enabled(enabled);
     if let Some(placeholder) = placeholder.filter(|text| !text.is_empty()) {
         picker = picker.placeholder(placeholder);
+    }
+    if let Some(description) = description {
+        picker = picker.description(description);
     }
     picker.show(ui).events.committed().copied().filter(|picked| Some(*picked) != at)
 }
@@ -908,14 +924,21 @@ pub(crate) fn rules_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, prefix: &
 
 fn justification(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let current = d.fields.get("current").cloned().unwrap_or_default();
-    justification_form(&app.ui.language, ui, d, "", &current);
+    let japanese = crate::panels::properties::offers_japanese_composers(app);
+    justification_form(&app.ui.language, ui, d, "", &current, japanese);
     None
 }
 
+/// What a Japanese composer does to text without East Asian characters.
+pub(crate) const JAPANESE_COMPOSER_HINT: &str =
+    "Latin text breaks like the World-Ready composer of the same kind. Its leading follows the Asian leading and alignment settings.";
+
 /// The Justification controls (the Justification dialog, and the Paragraph Style Options section). `current` holds the
 /// resolved paragraph attributes, `null` where the selected paragraphs differ (the field shows empty); each edit is stored
-/// as `{prefix}{attribute}`, so OK changes only the fields edited.
-pub(crate) fn justification_form(lang: &str, ui: &mut Ui, d: &mut Dialog, prefix: &str, current: &Value) {
+/// as `{prefix}{attribute}`, so OK changes only the fields edited. `japanese` offers the Japanese composers, which also
+/// show while one is chosen here or was when the form opened.
+pub(crate) fn justification_form(lang: &str, ui: &mut Ui, d: &mut Dialog, prefix: &str, current: &Value, japanese: bool) {
+    use crate::panels::properties::{composer_entries, is_japanese_composer};
     let a = Attrs::new(prefix, current);
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let single_words: Vec<(Value, String)> = super::SINGLE_WORD_CHOICES.iter().map(|(value, caption)| (json!(value), tr(caption))).collect();
@@ -958,18 +981,29 @@ pub(crate) fn justification_form(lang: &str, ui: &mut Ui, d: &mut Dialog, prefix
                 }
             });
             field(ui, &tr("Composer:"), "composer", |ui| {
-                // InDesign's Composer list: the Paragraph and Single-line Composers and their World-Ready forms, each
-                // setting `composer` and `worldReady`. Mixed (null) selects none; a Japanese composer keeps its kind.
-                let entries = crate::panels::properties::composer_entries(&a.get(d, "composer"), &a.get(d, "worldReady"));
+                // The composers a paragraph can have, as the Paragraph panel menu lists them. Mixed (null) selects none.
+                let composer = a.get(d, "composer");
+                let japanese = japanese || is_japanese_composer(&current["composer"]);
+                let entries = composer_entries(&composer, &a.get(d, "worldReady"), japanese);
                 let captions: Vec<String> = entries.iter().map(|entry| tr(entry.0)).collect();
                 let at = entries.iter().position(|entry| entry.1);
-                let picked = select_at(ui, &a.field("composer"), &tr("Composer:"), &captions, at, None, true);
+                let hint = is_japanese_composer(&composer).then(|| tr(JAPANESE_COMPOSER_HINT));
+                let picked = select_described(ui, &a.field("composer"), &tr("Composer:"), &captions, at, (None, hint), true);
                 if let Some(Value::Object(set)) = picked.and_then(|at| entries.get(at)).map(|entry| entry.2.clone()) {
+                    // Only what differs from the paragraphs' own is an edit, so OK adds no undo step for their own choice.
+                    for key in ["composer", "worldReady"] {
+                        d.fields.remove(&a.field(key));
+                    }
                     for (key, value) in set {
-                        a.set(d, &key, value);
+                        if current[&key] != value {
+                            a.set(d, &key, value);
+                        }
                     }
                 }
             });
+            if is_japanese_composer(&a.get(d, "composer")) {
+                message(ui, &tr(JAPANESE_COMPOSER_HINT), false);
+            }
         });
         for (caption, key, label, default) in [
             ("Insert Kashidas:", "kashidas", "In justified Arabic text", true),

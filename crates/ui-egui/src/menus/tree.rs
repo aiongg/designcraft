@@ -294,6 +294,11 @@ fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params
     if let Some(sc) = shortcut_label(app, id, params) {
         row = row.shortcut(sc);
     }
+    if id == "type.toggleGridAlign"
+        && let Some(note) = crate::panels::properties::grid_note(app)
+    {
+        row = row.tooltip(note);
+    }
     row.show(ui).ran
 }
 

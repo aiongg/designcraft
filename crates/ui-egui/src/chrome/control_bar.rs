@@ -851,7 +851,11 @@ mod framework {
             // First Line Only is aligned too: the button shows it pressed, and a click turns alignment off.
             let grid = matches!(para["gridAlign"].as_str(), Some("allLines" | "firstLineOnly"));
             let tip = tr("Align to Baseline Grid");
-            if cell(ui, rect, hyphenate_w + 4.0, 1, 20.0, true, |ui, r| kit::icon_button(ui, r, id("grid-baseline"), "grid-baseline", &tip, grid)) {
+            let note = panels::properties::grid_note(app);
+            let clicked = cell(ui, rect, hyphenate_w + 4.0, 1, 20.0, true, |ui, r| {
+                kit::icon_button_described(ui, r, id("grid-baseline"), "grid-baseline", &tip, note.as_deref(), grid)
+            });
+            if clicked {
                 let _ = app.run("type.para", json!({"attrs": {"gridAlign": if grid { "none" } else { "allLines" }}}));
             }
         });
