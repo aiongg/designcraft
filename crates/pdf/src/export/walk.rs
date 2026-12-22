@@ -814,7 +814,7 @@ fn reaches(it: &Item, parent: Affine, clip: Rect) -> bool {
 }
 
 /// The graphic the export draws for `it`'s graphic `g`: a media frame's poster, else `g`.
-fn drawn_graphic(it: &Item, g: &designcraft_doc::Graphic, doc: &Document) -> designcraft_doc::Graphic {
+pub(super) fn drawn_graphic(it: &Item, g: &designcraft_doc::Graphic, doc: &Document) -> designcraft_doc::Graphic {
     if it.media.is_some() { it.drawn_graphic(&doc.assets).unwrap_or_else(|| g.clone()) } else { g.clone() }
 }
 

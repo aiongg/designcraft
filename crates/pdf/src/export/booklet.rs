@@ -140,6 +140,7 @@ fn export_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions) ->
         outputs: HashMap::new(),
         images_by_content: ImageContentCache::default(),
         placed_widths: HashMap::new(),
+        visible: HashMap::new(),
         #[cfg(test)]
         image_conversions: 0,
         pdfs: HashMap::new(),

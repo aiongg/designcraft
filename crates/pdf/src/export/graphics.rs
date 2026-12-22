@@ -1,4 +1,5 @@
 use super::common::{device, tf, to_path};
+use super::crop::{Crop, Visible};
 use super::images::{
     CMYK_FALLBACK_CONVERTED_WARNING, CMYK_FALLBACK_WARNING, Class, Compression, ConvertedImage, DOWNSAMPLE_SKIPPED_WARNING, ImageColour,
     OrientedImage, RasterMode, UNCONVERTED_VECTORS_WARNING, UNCONVERTED_WARNING, cmyk_psd, cmyk_tiff, lossless, own_intent_count, own_intent_warning,
@@ -146,7 +147,7 @@ impl Exporter<'_> {
         };
         // Use the same EPS preview as the renderer, preserving CMYK TIFF inks below. The
         // content cache is keyed on the bytes actually converted (and the placed width they are
-        // sized for), so equal previews share one.
+        // sized for, and the part that shows), so equal previews share one.
         let data = if designcraft_images::is_eps(&source) {
             let Some((proxy, _)) = designcraft_images::eps_proxy(&source) else {
                 self.warn(format!("image `{}` could not be decoded and was skipped", asset.name));
@@ -160,7 +161,8 @@ impl Exporter<'_> {
             source
         };
         let placed = self.placed_widths.get(&id).copied();
-        let key = (data, placed.map(f64::to_bits), colour.key());
+        let visible = self.visible.get(&id).copied();
+        let key = (data, placed.map(f64::to_bits), colour.key(), visible.map(Visible::key));
         if let Some(converted) = self.images_by_content.get(&key).cloned() {
             for warning in converted.warnings {
                 self.warn(format!("{}: {warning}", asset.name));
@@ -182,6 +184,7 @@ impl Exporter<'_> {
             settings: &self.opts.compression,
             legacy_jpeg: self.opts.compress_images,
             placed,
+            visible,
             to_cmyk: if self.rgb_only { None } else { self.to_cmyk.clone() },
             rgb_only: self.rgb_only,
             unconverted: Default::default(),
@@ -344,9 +347,10 @@ impl Exporter<'_> {
         let colour = self.image_colour(g);
         let Some(img) = self.load_image_as(g.asset, &colour) else { return };
         // The frame holds the upright image, as the canvas shows it (#3212).
-        let ((w, h), upright) = upright_placement(img.orientation, (g.size.0.max(1e-3), g.size.1.max(1e-3)));
+        let (at, shown) = placed_part(img.crop, (g.size.0.max(1e-3), g.size.1.max(1e-3)));
+        let ((w, h), upright) = upright_placement(img.orientation, shown);
         let Some(size) = Size::from_wh(w as f32, h as f32) else { return };
-        s.push_transform(&tf(g.xf * upright));
+        s.push_transform(&tf(g.xf * at * upright));
         s.draw_image(img.image, size);
         s.pop();
     }
@@ -538,6 +542,7 @@ impl Exporter<'_> {
             settings: &self.opts.compression,
             legacy_jpeg: self.opts.compress_images,
             placed: self.placed_widths.get(&g.asset).copied(),
+            visible: self.visible.get(&g.asset).copied(),
             to_cmyk: None,
             rgb_only: false,
             unconverted: Default::default(),
@@ -559,7 +564,8 @@ impl Exporter<'_> {
             _ => None,
         };
         let Some(mask) = mask.or_else(|| Image::from_custom(coverage, interpolate).ok()) else { return false };
-        let size = Size::from_wh(g.size.0.max(1e-3) as f32, g.size.1.max(1e-3) as f32);
+        let (at, (w, h)) = placed_part(plan.crop, (g.size.0.max(1e-3), g.size.1.max(1e-3)));
+        let size = Size::from_wh(w as f32, h as f32);
         let (Some(size), Some(rect)) = (size, to_path(&Rect::new(0.0, 0.0, g.size.0, g.size.1).to_path(0.1))) else { return false };
         s.push_transform(&tf(g.xf));
         if tone == designcraft_images::Tone::Gray {
@@ -571,7 +577,14 @@ impl Exporter<'_> {
         }
         let mut sb = s.stream_builder();
         let mut ms = sb.surface();
+        // No transform without a crop: it would show in the file.
+        if plan.crop.is_some() {
+            ms.push_transform(&tf(at));
+        }
         ms.draw_image(mask, size);
+        if plan.crop.is_some() {
+            ms.pop();
+        }
         ms.finish();
         let stream = sb.finish();
         s.push_mask(krilla::mask::Mask::new(stream, krilla::mask::MaskType::Luminosity));
@@ -582,6 +595,11 @@ impl Exporter<'_> {
         s.pop();
         true
     }
+}
+
+/// Where an image goes in the box the whole image fills: all of it, or the part `crop` keeps.
+fn placed_part(crop: Option<Crop>, size: (f64, f64)) -> (Affine, (f64, f64)) {
+    crop.map_or((Affine::IDENTITY, size), |c| c.placed_in(size))
 }
 
 /// `paint` through `mask`'s coverage, a luminosity mask: the color's own inks (spot, process),

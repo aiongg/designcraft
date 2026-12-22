@@ -30,6 +30,7 @@ use crate::{ExportReport, PdfError, PdfOptions, Result, Standard};
 
 mod booklet;
 mod common;
+mod crop;
 mod graphics;
 mod grayscale;
 mod images;
@@ -87,6 +88,9 @@ pub(crate) struct Exporter<'a> {
     outputs: HashMap<AssetId, Option<Output>>,
     /// Each raster asset's widest placed width in points (see [`Exporter::placed_widths_on`]).
     placed_widths: HashMap<AssetId, f64>,
+    /// The part of each image its placements show, with Crop Image Data to Frames (see
+    /// [`Exporter::visible_on`]).
+    visible: HashMap<AssetId, crop::Visible>,
     // Immutable export options (including rgb_only) make bytes the complete conversion key.
     // PDF-page/SVG/media routing precedes this path. Failures remain per AssetId.
     images_by_content: ImageContentCache,
@@ -173,10 +177,10 @@ impl CoverageImage {
         Image::from_jpeg(buf.into(), interpolate).ok()
     }
 
-    /// The coverage at `plan`'s size, as the image would be resampled; as it is when the plan
-    /// doesn't resample.
+    /// The coverage cropped and at `plan`'s size, as the image would be; as it is when the plan
+    /// does neither.
     fn resampled(self, plan: &images::RasterPlan) -> Option<Self> {
-        if plan.size.is_none() {
+        if plan.size.is_none() && plan.crop.is_none() {
             return Some(self);
         }
         let grey = image::GrayImage::from_raw(self.size.0, self.size.1, Arc::unwrap_or_clone(self.grey))?;

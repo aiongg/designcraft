@@ -419,6 +419,7 @@ fn export_with_form_fields(
         outputs: HashMap::new(),
         images_by_content: ImageContentCache::default(),
         placed_widths: HashMap::new(),
+        visible: HashMap::new(),
         #[cfg(test)]
         image_conversions: 0,
         pdfs: HashMap::new(),
@@ -451,6 +452,7 @@ fn export_with_form_fields(
     };
     let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.bleed)).collect();
     ex.placed_widths = ex.placed_widths_on(&views);
+    ex.visible = ex.visible_on(&views);
     if archival.is_some() {
         ex.warn("PDF/A: CMYK colours were converted to RGB (no CMYK output intent profile is available yet)");
     }
