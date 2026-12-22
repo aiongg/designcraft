@@ -15,6 +15,7 @@ mod frame_grid;
 mod hostile;
 mod index_sort;
 mod liquid_guides;
+mod mixed_inks;
 mod object_styles;
 mod override_pairs;
 mod rtl_binding;
