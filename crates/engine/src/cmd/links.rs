@@ -41,7 +41,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             path_text::path_text
         ),
-        cmd!(query "links.metadata", "File Information", [], None, "{asset|item (exactly one, an id)} → {groups: [{title, rows: [{field, value}]}], note} — the metadata in a placed graphic's file (EXIF, IPTC, XMP), as text; no groups when it has none. Reads the bytes in memory, else the linked file; fails when there are none to read", has_doc, metadata::metadata),
+        cmd!(query "links.metadata", "File Information", [], None, "{asset|item (exactly one, an id)} → {groups: [{title, rows: [{field, value}]}], note} — the metadata in a placed graphic's file (EXIF, IPTC, XMP), as text; no groups when it has none. The EXIF tags of a TIFF whose tag values take more than 16 MiB (one with that much in layers) are left out. Reads the bytes in memory, else the linked file; fails when there are none to read", has_doc, metadata::metadata),
         cmd!(
             "links.relink",
             "Relink…",
