@@ -52,15 +52,10 @@ pub(super) fn cut(rects: &[Rect], hole: Rect) -> Vec<Rect> {
     out
 }
 
-/// Runs `draw` under `matrix`, clipped to `clip` (rectangles in the space `matrix` maps from).
-/// Draws nothing when the clip is empty.
-pub(super) fn draw_clipped(s: &mut Surface<'_>, matrix: Affine, clip: &[Rect], draw: impl FnOnce(&mut Surface<'_>)) {
-    let mut path = BezPath::new();
-    for r in clip {
-        path.extend(r.path_elements(0.1));
-    }
+/// Runs `draw` under `matrix`, clipped to `clip` (in the space `matrix` maps from).
+pub(super) fn draw_clipped(s: &mut Surface<'_>, matrix: Affine, clip: Rect, draw: impl FnOnce(&mut Surface<'_>)) {
     s.push_transform(&tf(matrix));
-    if let Some(path) = to_path(&path) {
+    if let Some(path) = to_path(&clip.to_path(0.1)) {
         s.push_clip_path(&path, &FillRule::NonZero);
         draw(s);
         s.pop();
