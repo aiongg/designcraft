@@ -26,7 +26,7 @@ pub(crate) use effects::is_default_altitude;
 pub use effects::{
     Bevel, BevelDirection, BevelStyle, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DirectionalShape, DropShadow, Effects,
     FEATHER_MIDPOINTS, FEATHER_STOPS, FeatherCorners, FeatherOptions, FeatherStop, GlowTechnique, GradientFeather, InnerGlow, InnerShadow,
-    MAX_SOFTEN, OuterGlow, Satin,
+    MAX_SOFTEN, OuterGlow, Satin, wrap_angle,
 };
 pub use graphic::{
     ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
@@ -605,6 +605,93 @@ mod tests {
         assert_eq!((kept.feather_options.noise, kept.bevel.altitude), (100.0, 90.0));
         e.outer_glow.noise = f64::NAN;
         assert_eq!(e.sanitized().unwrap_err(), "outerGlow.noise must be a finite number");
+    }
+
+    /// Every setting of every effect comes back from a file as it was saved, at the value an effect starts with, at its
+    /// lowest and at another one: a setting left out of the file must be the one a missing key reads as.
+    #[test]
+    fn every_effect_setting_comes_back_from_a_file() {
+        use designcraft_color::BlendMode::{Difference, Normal};
+        // Written out in full, so that a new setting has to be added here.
+        let all = |on: bool, n: f64, color: &str, mode: BlendMode, second: bool| {
+            let (part, color) = (n as f32 / 100.0, color.to_owned());
+            let (glow, corners) = if second { (GlowTechnique::Precise, FeatherCorners::Sharp) } else { Default::default() };
+            Effects {
+                drop_shadow: DropShadow {
+                    on,
+                    color: color.clone(),
+                    opacity: part,
+                    angle: n,
+                    global_light: on,
+                    distance: n,
+                    size: n,
+                    spread: n,
+                    mode,
+                    noise: n,
+                    knockout: on,
+                    honors_effects: on,
+                },
+                feather: n,
+                feather_options: FeatherOptions { choke: n, corners, noise: n },
+                inner_shadow: InnerShadow {
+                    on,
+                    color: color.clone(),
+                    opacity: part,
+                    angle: n,
+                    global_light: on,
+                    distance: n,
+                    size: n,
+                    choke: n,
+                    mode,
+                    noise: n,
+                },
+                outer_glow: OuterGlow { on, color: color.clone(), opacity: part, size: n, spread: n, mode, technique: glow, noise: n },
+                gradient_feather: GradientFeather {
+                    on,
+                    radial: on,
+                    angle: n,
+                    start: part,
+                    end: part,
+                    midpoint: 0.2,
+                    stops: Vec::new(),
+                    vector: on.then_some([n; 4]),
+                },
+                inner_glow: InnerGlow { on, color: color.clone(), opacity: part, size: n, choke: n, center: on, mode, technique: glow, noise: n },
+                bevel: Bevel {
+                    on,
+                    size: n,
+                    depth: n,
+                    angle: n,
+                    global_light: on,
+                    highlight: color.clone(),
+                    highlight_opacity: part,
+                    shadow: color.clone(),
+                    shadow_opacity: part,
+                    altitude: n,
+                    technique: if second { BevelTechnique::ChiselHard } else { Default::default() },
+                    style: if second { BevelStyle::Emboss } else { Default::default() },
+                    direction: if second { BevelDirection::Down } else { Default::default() },
+                    soften: n / 10.0,
+                    highlight_mode: mode,
+                    shadow_mode: mode,
+                },
+                satin: Satin { on, color, opacity: part, angle: n, distance: n, size: n, invert: on, mode },
+                directional_feather: DirectionalFeather {
+                    on,
+                    widths: [n; 4],
+                    noise: n,
+                    choke: n,
+                    shape: if second { DirectionalShape::AllEdges } else { Default::default() },
+                    angle: n,
+                },
+            }
+        };
+        for saved in
+            [Effects::default(), all(false, 0.0, "", Normal, false), all(true, 0.0, "", Normal, false), all(true, 60.0, "Ink", Difference, true)]
+        {
+            let read: Effects = serde_json::from_value(serde_json::to_value(&saved).unwrap()).unwrap();
+            assert_eq!(read, saved);
+        }
     }
 
     /// A directional feather's settings from a file are read within their limits, and one without them saves as it was.

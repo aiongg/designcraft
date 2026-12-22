@@ -113,7 +113,7 @@ impl<'r> Importer<'r> {
                 noise: raw_percent(SETTING, "Noise"),
                 choke: raw_percent(SETTING, "ChokeAmount"),
                 shape,
-                angle: (raw_num(SETTING, "Angle") + 180.0).rem_euclid(360.0) - 180.0,
+                angle: designcraft_doc::wrap_angle(raw_num(SETTING, "Angle")),
             };
         }
         // Missing attributes take InDesign's defaults, which the model's defaults follow.

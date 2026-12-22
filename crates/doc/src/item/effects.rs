@@ -40,11 +40,13 @@ fn altitude_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> 
 
 /// An angle read from a file or a patch, in -180 to 180 degrees.
 fn angle_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
-    f64::deserialize(d).map(|v| if v.is_finite() { wrap_degrees(v) } else { 0.0 })
+    f64::deserialize(d).map(|v| if v.is_finite() { wrap_angle(v) } else { 0.0 })
 }
 
-fn wrap_degrees(v: f64) -> f64 {
-    (v + 180.0).rem_euclid(360.0) - 180.0
+/// `deg` turned into -180 (exclusive) to 180 degrees, so that a direction has one spelling.
+pub fn wrap_angle(deg: f64) -> f64 {
+    let a = (deg + 180.0).rem_euclid(360.0) - 180.0;
+    if a <= -180.0 { 180.0 } else { a }
 }
 
 /// A bevel's softening read from a file or a patch, kept in 0 to [`MAX_SOFTEN`] points.
@@ -375,7 +377,8 @@ pub struct Bevel {
     /// Depth in percent (scales the highlight and shadow offset).
     pub depth: f64,
     pub angle: f64,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// Use Global Light (the document's angle and altitude instead of the bevel's). Always saved: without the key a
+    /// bevel reads as on Use Global Light, which it starts with.
     pub global_light: bool,
     pub highlight: String,
     pub highlight_opacity: f32,
@@ -668,18 +671,20 @@ impl GradientFeather {
 
 impl Effects {
     /// These effects with opacities in 0–1, percentages in 0–100 (a bevel's depth in 1–1000), altitudes in 0–90,
-    /// a bevel's softening in 0–16 points sizes, widths and distances in 0–10,000 points and
-    /// gradient feather stops in order, or an error naming the first value that isn't a finite number.
+    /// a bevel's softening in 0–16 points, sizes, widths and distances in 0–10,000 points, angles in -180
+    /// (exclusive) to 180 degrees and gradient feather stops in order, or an error naming the first value that
+    /// isn't a finite number.
     pub fn sanitized(mut self) -> Result<Effects, String> {
         fn finite(name: &str, v: f64) -> Result<f64, String> {
             if v.is_finite() { Ok(v) } else { Err(format!("{name} must be a finite number")) }
         }
         let len = |name: &str, v: f64| finite(name, v).map(|v| v.clamp(0.0, 10_000.0));
+        let turn = |name: &str, v: f64| finite(name, v).map(wrap_angle);
         let pct = |name: &str, v: f64| finite(name, v).map(|v| v.clamp(0.0, 100.0));
         let opacity = |name: &str, v: f32| finite(name, f64::from(v)).map(|v| v.clamp(0.0, 1.0) as f32);
         let ds = &mut self.drop_shadow;
         ds.opacity = opacity("dropShadow.opacity", ds.opacity)?;
-        ds.angle = finite("dropShadow.angle", ds.angle)?;
+        ds.angle = turn("dropShadow.angle", ds.angle)?;
         ds.distance = len("dropShadow.distance", ds.distance)?;
         ds.size = len("dropShadow.size", ds.size)?;
         ds.spread = pct("dropShadow.spread", ds.spread)?;
@@ -690,7 +695,7 @@ impl Effects {
         self.feather_options.noise = pct("featherOptions.noise", self.feather_options.noise)?;
         let e = &mut self.inner_shadow;
         e.opacity = opacity("innerShadow.opacity", e.opacity)?;
-        e.angle = finite("innerShadow.angle", e.angle)?;
+        e.angle = turn("innerShadow.angle", e.angle)?;
         e.distance = len("innerShadow.distance", e.distance)?;
         e.size = len("innerShadow.size", e.size)?;
         e.choke = pct("innerShadow.choke", e.choke)?;
@@ -701,7 +706,7 @@ impl Effects {
         e.spread = pct("outerGlow.spread", e.spread)?;
         e.noise = pct("outerGlow.noise", e.noise)?;
         let e = &mut self.gradient_feather;
-        e.angle = finite("gradientFeather.angle", e.angle)?;
+        e.angle = turn("gradientFeather.angle", e.angle)?;
         e.start = opacity("gradientFeather.start", e.start)?;
         e.end = opacity("gradientFeather.end", e.end)?;
         finite("gradientFeather.midpoint", f64::from(e.midpoint))?;
@@ -726,13 +731,13 @@ impl Effects {
         e.size = len("bevel.size", e.size)?;
         e.depth = finite("bevel.depth", e.depth)?.clamp(1.0, 1000.0);
         e.soften = finite("bevel.soften", e.soften)?.clamp(0.0, MAX_SOFTEN);
-        e.angle = finite("bevel.angle", e.angle)?;
+        e.angle = turn("bevel.angle", e.angle)?;
         e.altitude = finite("bevel.altitude", e.altitude)?.clamp(0.0, 90.0);
         e.highlight_opacity = opacity("bevel.highlightOpacity", e.highlight_opacity)?;
         e.shadow_opacity = opacity("bevel.shadowOpacity", e.shadow_opacity)?;
         let e = &mut self.satin;
         e.opacity = opacity("satin.opacity", e.opacity)?;
-        e.angle = finite("satin.angle", e.angle)?;
+        e.angle = turn("satin.angle", e.angle)?;
         e.distance = len("satin.distance", e.distance)?;
         e.size = len("satin.size", e.size)?;
         for w in self.directional_feather.widths.iter_mut() {
@@ -741,7 +746,7 @@ impl Effects {
         let e = &mut self.directional_feather;
         e.noise = pct("directionalFeather.noise", e.noise)?;
         e.choke = pct("directionalFeather.choke", e.choke)?;
-        e.angle = wrap_degrees(finite("directionalFeather.angle", e.angle)?);
+        e.angle = turn("directionalFeather.angle", e.angle)?;
         Ok(self)
     }
 
