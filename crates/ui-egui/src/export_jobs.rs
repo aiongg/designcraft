@@ -18,7 +18,9 @@ pub(crate) const EXPORT_PATH: &str = "exportPath";
 /// The files an export with these params (their `path` included) writes.
 pub(crate) type FilesOf = fn(&DesignApp, &Value) -> Vec<String>;
 
-/// An export as an options dialog hands it over.
+/// An export as an options dialog hands it over. Its params and dialog may hold passwords, so it
+/// has no `Debug` and is dropped once the export has ended.
+#[derive(Clone)]
 pub(crate) struct ExportRequest {
     /// The engine command that writes the files (`file.exportPdf`).
     pub command: &'static str,
@@ -31,6 +33,31 @@ pub(crate) struct ExportRequest {
     pub dialog: Option<Dialog>,
     /// For an export that writes several files: which. `None`: the path chosen.
     pub files: Option<FilesOf>,
+    /// Runs on the interface thread once the export has ended, after its outcome was reported. It
+    /// also runs when the document has been closed meanwhile; it does not run once the app quits.
+    pub done: Option<fn(&mut DesignApp, ExportDone)>,
+}
+
+/// An export that has ended, for [`ExportRequest::done`].
+pub(crate) struct ExportDone {
+    pub request: ExportRequest,
+    /// The file chosen for it.
+    pub path: String,
+    /// The `DocState.uid` of the exported document, which may no longer be open or active.
+    pub document: u64,
+    pub end: ExportEnd,
+}
+
+/// How an export ended.
+pub(crate) enum ExportEnd {
+    /// The command's result: `path` or `files`, `warnings`. They have been shown.
+    Written(Value),
+    /// The command wrote nothing and wants an answer first (`needsDecision` in its result).
+    /// Nothing has been shown. [`DesignApp::start_export`] runs the export again with the answer.
+    NeedsDecision(Value),
+    /// The export was refused or failed; the reason has been shown.
+    Failed(String),
+    Cancelled,
 }
 
 impl DesignApp {
@@ -41,33 +68,64 @@ impl DesignApp {
     pub(crate) fn hand_over_export(&mut self, request: ExportRequest) -> Result<Value, String> {
         let chosen = request.dialog.as_ref().and_then(|d| d.fields.get(EXPORT_PATH)).and_then(Value::as_str).filter(|p| !p.is_empty());
         match chosen.map(str::to_owned) {
-            Some(path) => self.replace_then_export(request, &path, false),
+            Some(path) => self.replace_then_export(request, path, false),
             None => {
                 let name = self.export_file_name(request.extension).ok_or("no document")?;
-                self.ask_save(&name, Bound::Document, move |app, path| app.replace_then_export(request, &path, true))
+                self.ask_save(&name, Bound::Document, move |app, path| app.replace_then_export(request, path, true))
             }
         }
     }
 
     /// `asked`: a save dialog named `path`, and has asked about replacing it.
-    fn replace_then_export(&mut self, request: ExportRequest, path: &str, asked: bool) -> Result<Value, String> {
-        let params = with_path(&request.params, "path", path.to_owned());
-        let mut files = request.files.map_or_else(|| vec![path.to_owned()], |files| files(self, &params));
+    fn replace_then_export(&mut self, request: ExportRequest, path: String, asked: bool) -> Result<Value, String> {
+        let document = self.session.active().ok_or("no document")?.uid;
+        let params = with_path(&request.params, "path", path.clone());
+        let mut files = request.files.map_or_else(|| vec![path.clone()], |files| files(self, &params));
         if asked {
-            files.retain(|file| file != path);
+            files.retain(|file| *file != path);
         }
-        self.ask_replace_files(Bound::Document, &files, move |app, _| app.start_export(request.command, params, request.dialog))
+        self.ask_replace_files(Bound::Document, &files, move |app, _| app.start_export(request, path, document))
     }
 
-    /// Runs the engine export `command` with `params`, which hold the `path`. Nothing is asked.
-    pub(crate) fn start_export(&mut self, command: &'static str, params: Value, dialog: Option<Dialog>) -> Result<Value, String> {
-        let result = self.run(command, params);
-        if let (Err(e), Some(mut dialog)) = (&result, dialog) {
-            dialog.fields.insert("status".into(), json!(e));
-            dialog.announce_status = true;
-            self.ui.dialog = Some(dialog);
+    /// Exports document `document` (its uid) as it is now to `path`. Nothing is asked.
+    pub(crate) fn start_export(&mut self, request: ExportRequest, path: String, document: u64) -> Result<Value, String> {
+        let end = if self.session.active().is_some_and(|st| st.uid == document) {
+            match self.run(request.command, with_path(&request.params, "path", path.clone())) {
+                Ok(result) if result["needsDecision"] == true => ExportEnd::NeedsDecision(result),
+                Ok(result) => ExportEnd::Written(result),
+                Err(e) => ExportEnd::Failed(e),
+            }
+        } else {
+            ExportEnd::Failed(crate::i18n::tr(&self.ui.language, "The document is no longer open").to_string())
+        };
+        self.end_export(ExportDone { request, path, document, end })
+    }
+
+    /// Reports how an export ended, then runs its `done`.
+    fn end_export(&mut self, ended: ExportDone) -> Result<Value, String> {
+        let answer = match &ended.end {
+            ExportEnd::Written(result) => {
+                let file = std::path::Path::new(&ended.path).file_name().map_or_else(|| ended.path.clone(), |n| n.to_string_lossy().into_owned());
+                self.show_warnings("Export Warnings", &file, result);
+                Ok(result.clone())
+            }
+            ExportEnd::NeedsDecision(result) => Ok(result.clone()),
+            ExportEnd::Failed(e) => {
+                // Only over the document it was opened for.
+                let shown = self.session.active().is_some_and(|st| st.uid == ended.document);
+                if let Some(mut dialog) = ended.request.dialog.clone().filter(|_| shown) {
+                    dialog.fields.insert("status".into(), json!(e));
+                    dialog.announce_status = true;
+                    self.ui.dialog = Some(dialog);
+                }
+                Err(e.clone())
+            }
+            ExportEnd::Cancelled => Ok(json!({"cancelled": true})),
+        };
+        if let Some(done) = ended.request.done {
+            done(self, ended);
         }
-        result
+        answer
     }
 
     /// The file name an export of the active document proposes: the document's name, or with Use

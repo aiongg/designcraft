@@ -820,6 +820,20 @@ impl Default for Prefs {
     }
 }
 
+/// `value` without its passwords: every text under a key that names one is left out, at any depth.
+/// Params go through it before anything keeps or shows them (the journal, an export's record).
+pub fn without_passwords(value: &Value) -> Value {
+    match value {
+        Value::Object(o) => o
+            .iter()
+            .filter(|(k, v)| !(v.is_string() && k.to_ascii_lowercase().contains("password")))
+            .map(|(k, v)| (k.clone(), without_passwords(v)))
+            .collect(),
+        Value::Array(a) => a.iter().map(without_passwords).collect(),
+        v => v.clone(),
+    }
+}
+
 /// Journaled commands that run on the button preview (`button_runtime`), beside the document: they
 /// change neither the document nor its selection.
 fn runs_beside_document(id: &str) -> bool {
@@ -1323,7 +1337,7 @@ impl Session {
                     result = unchanged(s, params);
                     if result.is_some() {
                         if spec.journal {
-                            s.journal.push((id.to_string(), params.clone()));
+                            s.journal.push((id.to_string(), without_passwords(params)));
                         }
                         s.discard_stale_find_scope();
                     }
@@ -1458,7 +1472,7 @@ impl Session {
             self.record_undo_step(spec, before, before_pb, nested);
         }
         if spec.journal {
-            self.journal.push((id.to_string(), params.clone()));
+            self.journal.push((id.to_string(), without_passwords(params)));
         }
         self.discard_stale_find_scope();
         // Colour settings and loaded profiles change outside any document edit (and an undo
