@@ -1,5 +1,7 @@
 //! The Bevel and Emboss page and the Satin page.
 
+use designcraft_doc::BEVEL_DEPTHS;
+
 use super::controls::{Control, Pick, Section};
 
 const TECHNIQUE: Control = Control::Choice(
@@ -23,27 +25,28 @@ const STYLE: Control = Control::Choice(
 
 const DIRECTION: Control = Control::Choice("Direction:", "direction", &[(Pick::Name("up"), "Up"), (Pick::Name("down"), "Down")], Pick::Name("up"));
 
+const DEPTH: Control = Control::Percent("Depth:", "depth", *BEVEL_DEPTHS.start(), *BEVEL_DEPTHS.end());
+
 pub(super) const BEVEL: &[Section] = &[
     Section {
         title: "Structure",
         rows: &[
             &[STYLE],
             &[TECHNIQUE],
-            &[Control::Length("Size:", "size")],
+            &[Control::Size],
             &[Control::Soften],
-            &[DIRECTION, Control::Percent("Depth:", "depth", 1.0, 1000.0)],
+            &[DIRECTION, DEPTH],
         ],
     },
     Section {
         title: "Shading",
         rows: &[
-            &[Control::Angle],
-            &[Control::Altitude],
+            &[Control::Light, Control::Altitude],
             &[Control::GlobalLight],
-            &[Control::Mode("Highlight Mode:", "highlightMode")],
-            &[Control::Color("Highlight:", "highlight"), Control::Opacity("Opacity:", "highlightOpacity")],
-            &[Control::Mode("Shadow Mode:", "shadowMode")],
-            &[Control::Color("Shadow:", "shadow"), Control::Opacity("Opacity:", "shadowOpacity")],
+            &[Control::Mode("Highlight Mode:", "highlightMode"), Control::Color("Highlight Color", "highlight")],
+            &[Control::Opacity("Opacity:", "highlightOpacity")],
+            &[Control::Mode("Shadow Mode:", "shadowMode"), Control::Color("Shadow Color", "shadow")],
+            &[Control::Opacity("Opacity:", "shadowOpacity")],
         ],
     },
 ];
@@ -51,10 +54,10 @@ pub(super) const BEVEL: &[Section] = &[
 pub(super) const SATIN: &[Section] = &[
     Section {
         title: "Blending",
-        rows: &[&[Control::Mode("Mode:", "mode")], &[Control::Color("Color:", "color"), Control::Opacity("Opacity:", "opacity")]],
+        rows: &[&[Control::Mode("Mode:", "mode"), Control::Color("Satin Color", "color")], &[Control::Opacity("Opacity:", "opacity")]],
     },
     Section {
         title: "Options",
-        rows: &[&[Control::Angle, Control::Length("Distance:", "distance")], &[Control::Length("Size:", "size"), Control::Flag("Invert", "invert")]],
+        rows: &[&[Control::Angle, Control::Distance], &[Control::Size, Control::Flag("Invert", "invert")]],
     },
 ];

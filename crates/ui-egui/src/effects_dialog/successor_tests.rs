@@ -173,6 +173,74 @@ fn effects_form_angle_dial_turns_with_the_keyboard() {
     assert_eq!(wrap_angle(540.0), 180.0);
 }
 
+/// A bevel's dial sets the altitude too, by how far from its center the light is dragged. With Use Global Light on, both
+/// are the document's, and the drag is applied in one undo step.
+#[test]
+fn effects_form_bevel_dial_sets_the_angle_and_the_altitude() {
+    let (mut h, id) = dialog("object.bevel");
+    let u0 = kit::undo_steps(&h);
+    let own = fx(&h, id).bevel;
+    assert!(own.global_light);
+    let dial = angle_node(&h);
+    kit::drag(&mut h, dial.center(), dial.right_center());
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    let light = &h.state().session.doc().unwrap().doc.settings;
+    assert_eq!((light.global_light, light.global_altitude), (0.0, 0.0));
+    let now = fx(&h, id).bevel;
+    assert_eq!((now.angle, now.altitude), (own.angle, own.altitude), "the bevel's own light stays");
+    assert_eq!(kit::undo_steps(&h), u0 + 1);
+}
+
+/// The color button beside a Mode is named by what it colors and its swatch, also one the document doesn't have, and
+/// sets the swatch picked.
+#[test]
+fn effects_form_color_buttons_say_and_set_their_swatch() {
+    let (mut app, id) = app_with_frame();
+    app.run("object.bevel", json!({"ids": [id], "on": true, "shadow": "Gone"})).unwrap();
+    crate::menus::activate(&mut app, "object.bevel", &Value::Null);
+    let mut h = kit::harness_sized(app, vec2(1400.0, 1000.0));
+    assert!(h.query_all_by_label("Shadow Color: Gone").next().is_some());
+    kit::pick(&mut h, "Highlight Color: [Paper]", "[Black]");
+    assert!(h.query_all_by_label("Highlight Color: [Black]").next().is_some());
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    let b = fx(&h, id).bevel;
+    assert_eq!((b.highlight.as_str(), b.shadow.as_str()), ("[Black]", "Gone"));
+}
+
+/// A size, softening and depth past what can be entered stay as the document has them while their fields are only passed
+/// through, and a new one goes to its limit.
+#[test]
+fn effects_form_keeps_stored_values_past_the_limits() {
+    let (mut app, id) = app_with_frame();
+    app.session
+        .edit(|d, _| {
+            let b = &mut d.item_mut(designcraft_doc::ItemId(id)).unwrap().effects.bevel;
+            (b.on, b.size, b.soften, b.depth) = (true, 500.0, 600.0, 5000.0);
+            Ok(())
+        })
+        .unwrap();
+    crate::menus::activate(&mut app, "object.bevel", &Value::Null);
+    let mut h = kit::harness_sized(app, vec2(1400.0, 1000.0));
+    let (stored, u0) = (fx(&h, id), kit::undo_steps(&h));
+    for field in ["Size:", "Soften:", "Depth:"] {
+        kit::click(&mut h, kit::FIELD, field, 0);
+        kit::key(&mut h, Key::Tab, Modifiers::NONE);
+    }
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    assert!(h.state().ui.dialog.is_none());
+    assert_eq!((fx(&h, id), kit::undo_steps(&h)), (stored, u0));
+
+    crate::menus::activate(st(&mut h), "object.bevel", &Value::Null);
+    kit::steps(&mut h, 4);
+    for (field, text) in [("Size:", "400 pt"), ("Soften:", "300"), ("Depth:", "2000")] {
+        kit::type_and_commit(&mut h, field, 0, text);
+    }
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    let b = fx(&h, id).bevel;
+    let most = *designcraft_doc::EFFECT_SIZES.end();
+    assert_eq!((b.size, b.soften, b.depth), (most, most, *designcraft_doc::BEVEL_DEPTHS.end()));
+}
+
 /// For a group the Transparency page has Isolate Blending and Knockout Group, which OK sets with the other edits in one undo
 /// step; for another object they are greyed, as in the panel.
 #[test]

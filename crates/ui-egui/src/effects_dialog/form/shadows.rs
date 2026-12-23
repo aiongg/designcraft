@@ -2,28 +2,27 @@
 
 use super::controls::{Control, Pick, Section};
 
-const BLENDING: Section = Section {
-    title: "Blending",
-    rows: &[&[Control::Mode("Mode:", "mode")], &[Control::Color("Color:", "color"), Control::Opacity("Opacity:", "opacity")]],
-};
+const MODE: Control = Control::Mode("Mode:", "mode");
+const OPACITY: Control = Control::Opacity("Opacity:", "opacity");
+const SHADOW_BLENDING: Section = Section { title: "Blending", rows: &[&[MODE, Control::Color("Shadow Color", "color")], &[OPACITY]] };
+const GLOW_BLENDING: Section = Section { title: "Blending", rows: &[&[MODE, Control::Color("Glow Color", "color")], &[OPACITY]] };
 
 const POSITION: Section = Section {
     title: "Position",
-    rows: &[&[Control::Length("Distance:", "distance"), Control::XOffset], &[Control::Angle, Control::YOffset], &[Control::GlobalLight]],
+    rows: &[&[Control::Distance, Control::XOffset], &[Control::Angle, Control::YOffset], &[Control::GlobalLight]],
 };
 
-const SIZE: Control = Control::Length("Size:", "size");
 const SPREAD: Control = Control::Percent("Spread:", "spread", 0.0, 100.0);
 const CHOKE: Control = Control::Percent("Choke:", "choke", 0.0, 100.0);
 const SOURCE: Control = Control::Choice("Source:", "center", &[(Pick::Flag(false), "Edge"), (Pick::Flag(true), "Center")], Pick::Flag(false));
 
 pub(super) const DROP_SHADOW: &[Section] = &[
-    BLENDING,
+    SHADOW_BLENDING,
     POSITION,
     Section {
         title: "Options",
         rows: &[
-            &[SIZE, SPREAD],
+            &[Control::Size, SPREAD],
             &[Control::Noise],
             &[Control::Flag("Object Knocks Out Shadow", "knockout")],
             &[Control::Flag("Shadow Honors Other Effects", "honorsEffects")],
@@ -31,10 +30,11 @@ pub(super) const DROP_SHADOW: &[Section] = &[
     },
 ];
 
-pub(super) const INNER_SHADOW: &[Section] = &[BLENDING, POSITION, Section { title: "Options", rows: &[&[SIZE, CHOKE], &[Control::Noise]] }];
+pub(super) const INNER_SHADOW: &[Section] =
+    &[SHADOW_BLENDING, POSITION, Section { title: "Options", rows: &[&[Control::Size, CHOKE], &[Control::Noise]] }];
 
 pub(super) const OUTER_GLOW: &[Section] =
-    &[BLENDING, Section { title: "Options", rows: &[&[Control::GlowTechnique], &[SIZE, SPREAD], &[Control::Noise]] }];
+    &[GLOW_BLENDING, Section { title: "Options", rows: &[&[Control::GlowTechnique], &[Control::Size, SPREAD], &[Control::Noise]] }];
 
 pub(super) const INNER_GLOW: &[Section] =
-    &[BLENDING, Section { title: "Options", rows: &[&[Control::GlowTechnique, SOURCE], &[SIZE, CHOKE], &[Control::Noise]] }];
+    &[GLOW_BLENDING, Section { title: "Options", rows: &[&[Control::GlowTechnique, SOURCE], &[Control::Size, CHOKE], &[Control::Noise]] }];

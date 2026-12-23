@@ -6,13 +6,14 @@
 use craft_ui_widgets::contract::{Entry, Props as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::runtime::env::UnitKind;
+use designcraft_doc::{EFFECT_DISTANCES, EFFECT_SIZES, FEATHER_WIDTHS};
 use egui::Ui;
 use serde_json::{Value, json};
 
 use super::super::{lock_widths, mark_edited, num, set, takes_group_options, widths_locked};
 use super::{
-    PageCx, altitude_field, angle, check, check_if, choose, distance, field, flag, fx, measure, mode, noise_field, number, offset, option, percent,
-    percent_of_one, section, slid, stops, swatch,
+    PageCx, altitude_field, angle, check, check_if, choose, color_button, field, flag, fx, length, light_field, measure, mode, noise_field, number,
+    offset, option, percent, percent_of_one, section, slid, stops,
 };
 use crate::dialogs::Dialog;
 
@@ -35,14 +36,17 @@ pub(in crate::effects_dialog) enum Control {
     GroupOption(&'static str, &'static str),
     /// A blend mode.
     Mode(&'static str, &'static str),
-    /// A swatch of the document.
+    /// A swatch of the document, chosen with a color button. It stands beside the mode its color blends with, and its
+    /// name says what it colors.
     Color(&'static str, &'static str),
     /// An opacity, kept as 0–1 and shown as a percentage.
     Opacity(&'static str, &'static str),
     /// A percentage between the two limits.
     Percent(&'static str, &'static str, f64, f64),
-    /// A length in the document's unit.
-    Length(&'static str, &'static str),
+    /// The size of a shadow, glow, bevel or satin.
+    Size,
+    /// The distance of a shadow or satin.
+    Distance,
     /// A check box.
     Flag(&'static str, &'static str),
     /// One of some choices, each a value and its name; the last value is the one an effect without the key has.
@@ -52,6 +56,8 @@ pub(in crate::effects_dialog) enum Control {
     YOffset,
     /// The effect's angle; for an effect on Use Global Light the document's, which every such effect follows.
     Angle,
+    /// [`Control::Angle`] for an effect with an [`Control::Altitude`], which the dial's radius sets.
+    Light,
     /// The height of the light, as [`Control::Angle`] is its direction.
     Altitude,
     GlobalLight,
@@ -123,13 +129,14 @@ impl Control {
             | Control::Color(label, _)
             | Control::Opacity(label, _)
             | Control::Percent(label, ..)
-            | Control::Length(label, _)
             | Control::Flag(label, _)
             | Control::Choice(label, ..)
             | Control::SideWidth(_, label) => label,
+            Control::Size => "Size:",
+            Control::Distance => "Distance:",
             Control::XOffset => "X Offset:",
             Control::YOffset => "Y Offset:",
-            Control::Angle => "Angle:",
+            Control::Angle | Control::Light => "Angle:",
             Control::Altitude => "Altitude:",
             Control::GlobalLight => "Use Global Light",
             Control::Noise => "Noise:",
@@ -155,10 +162,11 @@ impl Control {
             | Control::Color(_, key)
             | Control::Opacity(_, key)
             | Control::Percent(_, key, ..)
-            | Control::Length(_, key)
             | Control::Flag(_, key)
             | Control::Choice(_, key, ..) => key,
-            Control::Angle => "angle",
+            Control::Size => "size",
+            Control::Distance => "distance",
+            Control::Angle | Control::Light => "angle",
             Control::Altitude => "altitude",
             Control::GlobalLight => "globalLight",
             Control::Noise => "noise",
@@ -173,10 +181,11 @@ impl Control {
     /// The control, labelled, for the effect of `page`.
     fn show(self, cx: &PageCx, ui: &mut Ui, d: &mut Dialog, page: &str) {
         let label = cx.tr(self.label());
-        // A check box and a button carry their own label, and the stop editor stands under its section's title.
+        // A check box and a button carry their own name, and the stop editor stands under its section's title.
         match self {
             Control::Flag(_, key) => flag(ui, d, &path(page, key), &label),
             Control::GlobalLight => flag(ui, d, &path(page, "globalLight"), &label),
+            Control::Color(_, key) => color_button(cx.app, ui, d, &path(page, key), &label),
             Control::LockWidths => {
                 let locked = widths_locked(d);
                 if let Some(on) = check(ui, "fx_lock_widths", &label, locked) {
@@ -217,10 +226,10 @@ impl Control {
                 }
             }
             Control::Mode(_, key) => mode(ui, d, &path(page, key), label, &tr),
-            Control::Color(_, key) => swatch(cx.app, ui, d, &path(page, key), label),
             Control::Opacity(_, key) => percent_of_one(ui, d, &path(page, key), label),
             Control::Percent(_, key, min, max) => percent(ui, d, &path(page, key), label, min..=max),
-            Control::Length(_, key) => distance(ui, d, &path(page, key), label, cx.unit),
+            Control::Size => length(ui, d, &path(page, "size"), label, cx.unit, &EFFECT_SIZES),
+            Control::Distance => length(ui, d, &path(page, "distance"), label, cx.unit, &EFFECT_DISTANCES),
             Control::Choice(_, key, options, default) => {
                 let options: Vec<(Value, &str)> = options.iter().map(|(pick, name)| ((*pick).into(), *name)).collect();
                 option(ui, d, &path(page, key), label, &options, default.into(), &tr);
@@ -228,6 +237,7 @@ impl Control {
             Control::XOffset => offset(ui, d, page, label, cx.unit, cx.light.0, false),
             Control::YOffset => offset(ui, d, page, label, cx.unit, cx.light.0, true),
             Control::Angle => angle(cx, ui, d, &path(page, "angle"), label, own_light(d, page)),
+            Control::Light => light_field(cx, ui, d, page, label, own_light(d, page)),
             Control::Altitude => altitude_field(cx, ui, d, &path(page, "altitude"), label, own_light(d, page)),
             Control::Noise => noise_field(ui, d, &path(page, "noise"), label),
             Control::GlowTechnique => {
@@ -241,15 +251,15 @@ impl Control {
             }
             Control::Soften => {
                 let at = path(page, "soften");
-                if let Some(v) = slid(ui, ("fx", at.join(".")), label, num(d, &at), UnitKind::Points, designcraft_doc::EFFECT_SIZES) {
+                if let Some(v) = slid(ui, ("fx", at.join(".")), label, num(d, &at), UnitKind::Points, EFFECT_SIZES) {
                     set(d, &at, json!(v));
                 }
             }
-            Control::FeatherWidth => distance(ui, d, &["feather"], label, cx.unit),
+            Control::FeatherWidth => length(ui, d, &["feather"], label, cx.unit, &FEATHER_WIDTHS),
             Control::SideWidth(side, _) => {
                 let widths = [page, "widths"];
                 let mut all: Vec<f64> = (0..4).map(|k| fx(d, &widths)[k].as_f64().unwrap_or(0.0)).collect();
-                if let Some(v) = measure(ui, ("fx_width", side), label, all[side], cx.unit, Some((0.0, 10_000.0))) {
+                if let Some(v) = measure(ui, ("fx_width", side), label, all[side], cx.unit, &FEATHER_WIDTHS) {
                     if widths_locked(d) {
                         all.fill(v);
                     } else {
@@ -258,8 +268,9 @@ impl Control {
                     set(d, &widths, json!(all));
                 }
             }
-            // Drawn with their own labels.
+            // Drawn with their own names.
             Control::Flag(..)
+            | Control::Color(..)
             | Control::GlobalLight
             | Control::GroupOption(..)
             | Control::LockWidths

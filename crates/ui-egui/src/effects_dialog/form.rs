@@ -16,21 +16,26 @@ use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::{Field, FieldGroup, SliderField, SliderFieldLayout};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::{List, ListRow};
-use craft_ui_widgets::pickers::Select;
+use craft_ui_widgets::pickers::{Select, SelectLook};
+use craft_ui_widgets::primitives::ContentPainterCx;
 use craft_ui_widgets::runtime::env::{Label, UnitKind};
 use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::text::{NumberField, StepArrows, TextField};
 use craft_ui_widgets::value_drag::AngleDial;
+use designcraft_doc::{EFFECT_DISTANCES, SHADOW_OFFSETS};
 use designcraft_geom::{Unit, format_measure, units::parse_measure};
-use egui::{AsIdSalt, Ui};
+use egui::{AsIdSalt, Rect, Stroke, StrokeKind, Ui};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
+use light_dial::LightDial;
+
 mod bevel;
 mod controls;
 mod feathers;
+mod light_dial;
 mod shadows;
 pub(crate) mod stops;
 mod transparency;
@@ -46,10 +51,11 @@ pub(crate) fn edited<T: Bindable>(events: EditEvents<T>, before: T) -> Option<T>
 
 /// A length in points in the document's own spelling ("1p6", "0.0972 in"). The framework's length fields have no
 /// pica or cicero spelling, so these fields read and write the measure format every other DesignCraft field uses.
-#[derive(Clone, Copy)]
+/// A typed length is kept in `range`; text left as it was is the value it stood for, which can lie outside.
+#[derive(Clone)]
 struct Measure {
     unit: Unit,
-    range: Option<(f64, f64)>,
+    range: RangeInclusive<f64>,
 }
 
 impl Codec for Measure {
@@ -59,12 +65,15 @@ impl Codec for Measure {
         format_measure(*v, self.unit)
     }
 
-    fn parse(&self, text: &str, _start: &f64) -> Result<f64, NotAValue> {
+    fn parse(&self, text: &str, start: &f64) -> Result<f64, NotAValue> {
+        if text.trim() == self.format(start) {
+            return Ok(*start);
+        }
         let v = parse_measure(text, self.unit).map_err(|_| NotAValue)?;
         if !v.is_finite() {
             return Err(NotAValue);
         }
-        Ok(self.range.map_or(v, |(min, max)| v.clamp(min, max)))
+        Ok(v.clamp(*self.range.start(), *self.range.end()))
     }
 }
 
@@ -73,22 +82,22 @@ impl Codec for Measure {
 /// applies, so it stays a little wider than a number cell, as the native dialog's measures were.
 const MEASURE_CHARS: u16 = 9;
 
-/// A measure field named `label` over `points`, in the document's `unit`; the new value once it is edited.
-pub(crate) fn measure(ui: &mut Ui, salt: impl AsIdSalt, label: &str, points: f64, unit: Unit, range: Option<(f64, f64)>) -> Option<f64> {
+/// A measure field named `label` over `points`, in the document's `unit`; the new value, kept in `range`, once it is
+/// edited. `points` can lie outside the range and stays so until then.
+fn measure(ui: &mut Ui, salt: impl AsIdSalt, label: &str, points: f64, unit: Unit, range: &RangeInclusive<f64>) -> Option<f64> {
     // The step halves before the field, as the dialog's number fields have.
     let (mut stepped, mut out) = (None, None);
     Row::new().id_salt(salt).show(ui, |ui, _| {
         let id = ui.make_persistent_id("effects_measure_steps");
         stepped = crate::framework_transform::measure_steps(ui, id, label, unit, true);
-        let shown = TextField::with_codec(label.to_owned(), Bind::given(points), Measure { unit, range })
+        let shown = TextField::with_codec(label.to_owned(), Bind::given(points), Measure { unit, range: range.clone() })
             .id_salt("effects_measure_field")
             .width_chars(MEASURE_CHARS)
             .show(ui);
         out = Some(shown.events);
     });
     if let Some(by) = stepped {
-        let next = points + by;
-        let next = range.map_or(next, |(min, max)| next.clamp(min, max));
+        let next = (points + by).clamp(*range.start(), *range.end());
         return ((next - points).abs() > 1e-9).then_some(next);
     }
     edited(out?, points)
@@ -239,9 +248,9 @@ fn fx<'a>(d: &'a Dialog, path: &[&str]) -> &'a Value {
     v
 }
 
-/// A distance of `fx` at `path`, in the document's unit (stored in points).
-fn distance(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, unit: Unit) {
-    if let Some(v) = measure(ui, ("fx", path.join(".")), label, num(d, path), unit, Some((0.0, 10_000.0))) {
+/// A length of `fx` at `path`, in the document's unit (stored in points), of which `range` can be entered.
+fn length(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, unit: Unit, range: &RangeInclusive<f64>) {
+    if let Some(v) = measure(ui, ("fx", path.join(".")), label, num(d, path), unit, range) {
         set(d, path, json!(v));
     }
 }
@@ -273,36 +282,81 @@ fn angle(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, o
     let value = if own { num(d, path) } else { cx.light.0 };
     let edit = ui.add_enabled_ui(own || cx.light_editable, |ui| dial(ui, &path.join("."), label, value));
     if let Some(v) = edit.inner.map(super::wrap_angle) {
-        if own {
-            set(d, path, json!(v));
-            // A line drawn with the Gradient Feather tool would be used instead of the angle.
-            let line = ["gradientFeather", "vector"];
-            if path[0] == line[0] && !fx(d, &line).is_null() {
-                set(d, &line, Value::Null);
-            }
-        } else {
-            d.fields.insert(GLOBAL_LIGHT.into(), json!(v));
+        set_light(d, path, GLOBAL_LIGHT, own, v);
+        // A line drawn with the Gradient Feather tool would be used instead of the angle.
+        let line = ["gradientFeather", "vector"];
+        if path[0] == line[0] && !fx(d, &line).is_null() {
+            set(d, &line, Value::Null);
+        }
+    }
+}
+
+/// The edit of an angle or altitude: of the effect's own at `path`, or with Use Global Light (`own` false) of the
+/// document's, which the dialog keeps as `global`.
+fn set_light(d: &mut Dialog, path: &[&str], global: &str, own: bool, value: f64) {
+    if own {
+        set(d, path, json!(value));
+    } else {
+        d.fields.insert(global.into(), json!(value));
+    }
+}
+
+/// [`angle`] for the effect of `page`, which has an altitude too: a drag in the dial sets both, each only when it
+/// changes.
+fn light_field(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, page: &str, label: &str, own: bool) {
+    let paths = [[page, "angle"], [page, "altitude"]];
+    let light = if own { [num(d, &paths[0]), num(d, &paths[1])] } else { [cx.light.0, cx.light.1] };
+    let edit = ui.add_enabled_ui(own || cx.light_editable, |ui| light_dial(ui, page, label, cx.tr("Altitude:"), light));
+    for ((path, global), v) in paths.iter().zip([GLOBAL_LIGHT, GLOBAL_ALTITUDE]).zip(edit.inner) {
+        if let Some(v) = v {
+            set_light(d, path, global, own, v);
         }
     }
 }
 
 /// An angle in degrees edited by a dial and by typing, both named `label`; the new value once either changes it.
-pub(crate) fn dial(ui: &mut Ui, salt: &str, label: &str, value: f64) -> Option<f64> {
+fn dial(ui: &mut Ui, salt: &str, label: &str, value: f64) -> Option<f64> {
     let mut next = None;
     Row::new().id_salt(("fx_angle", salt.to_owned())).show(ui, |ui, _| {
         let dial = AngleDial::new(Bind::given(value)).label(label.to_owned()).id_salt(("fx_dial", salt.to_owned())).show(ui);
         if let Some(v) = edited(dial.events, value) {
             next = Some(v);
         }
-        if let Some(v) = number(ui, ("fx_degrees", salt.to_owned()), label, value, UnitKind::Degrees, -180.0..=180.0, 1) {
+        if let Some(v) = degrees(ui, salt.to_owned(), label, value, -180.0..=180.0) {
             next = Some(v);
         }
     });
     next
 }
 
+/// The angle and altitude `light` in degrees, edited together by a dial whose radius is the altitude (which `altitude`
+/// names), and the angle by typing too: the new value of each that changed.
+pub(crate) fn light_dial(ui: &mut Ui, salt: &str, label: &str, altitude: String, light: [f64; 2]) -> [Option<f64>; 2] {
+    let mut next = light;
+    Row::new().id_salt(("fx_light", salt.to_owned())).show(ui, |ui, _| {
+        let dial = LightDial::new(label.to_owned(), altitude.clone(), Bind::given(light)).id_salt(("fx_light_dial", salt.to_owned())).show(ui);
+        if let Some(v) = edited(dial.events, light) {
+            next = v;
+        }
+        if let Some(v) = degrees(ui, (salt.to_owned(), "angle"), label, light[0], -180.0..=180.0) {
+            next[0] = super::wrap_angle(v);
+        }
+    });
+    [0, 1].map(|at| (next[at] != light[at]).then_some(next[at]))
+}
+
+/// The altitude `value` of a light in degrees, by typing, named `label`; the new value once it is edited.
+pub(crate) fn altitude_degrees(ui: &mut Ui, salt: impl AsIdSalt, label: &str, value: f64) -> Option<f64> {
+    degrees(ui, salt, label, value, 0.0..=90.0)
+}
+
+/// An angle in degrees to a tenth, by typing.
+fn degrees(ui: &mut Ui, salt: impl AsIdSalt, label: &str, value: f64, range: RangeInclusive<f64>) -> Option<f64> {
+    number(ui, ("fx_degrees", salt), label, value, UnitKind::Degrees, range, 1)
+}
+
 /// A number edited by a slider and by typing, both named `label`; the new value once either changes it.
-pub(crate) fn slid(ui: &mut Ui, salt: impl AsIdSalt, label: &str, value: f64, kind: UnitKind, range: RangeInclusive<f64>) -> Option<f64> {
+fn slid(ui: &mut Ui, salt: impl AsIdSalt, label: &str, value: f64, kind: UnitKind, range: RangeInclusive<f64>) -> Option<f64> {
     let out = SliderField::new(label.to_owned(), Bind::given(value), range)
         .id_salt(salt)
         .layout(SliderFieldLayout::Inline)
@@ -323,27 +377,24 @@ fn noise_field(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str) {
 /// document's, as [`angle`] is its direction.
 fn altitude_field(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, own: bool) {
     let value = if own { num(d, path) } else { cx.light.1 };
-    let edit = ui.add_enabled_ui(own || cx.light_editable, |ui| slid(ui, ("fx", path.join(".")), label, value, UnitKind::Degrees, 0.0..=90.0));
+    let edit = ui.add_enabled_ui(own || cx.light_editable, |ui| altitude_degrees(ui, path.join("."), label, value));
     if let Some(v) = edit.inner {
-        if own {
-            set(d, path, json!(v));
-        } else {
-            d.fields.insert(GLOBAL_ALTITUDE.into(), json!(v));
-        }
+        set_light(d, path, GLOBAL_ALTITUDE, own, v);
     }
 }
 
 /// Distance and angle as an X (`y_axis` false) or Y offset: InDesign's, the shadow falls away from the light.
-/// Editing an offset sets the distance and (without Global Light) the angle.
+/// Editing an offset sets the distance and (without Global Light) the angle. The distance has a limit of its own, so
+/// two offsets near theirs come back shorter.
 fn offset(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, unit: Unit, global: f64, y_axis: bool) {
     let gl = fx(d, &[key, "globalLight"]).as_bool().unwrap_or(false);
     let a = if gl { global } else { num(d, &[key, "angle"]) }.to_radians();
     let dist = num(d, &[key, "distance"]);
     let (x, y) = (-dist * a.cos(), dist * a.sin());
     let shown = if y_axis { y } else { x };
-    let Some(v) = measure(ui, ("fx_offset", key.to_owned(), y_axis), label, shown, unit, None) else { return };
+    let Some(v) = measure(ui, ("fx_offset", key.to_owned(), y_axis), label, shown, unit, &SHADOW_OFFSETS) else { return };
     let (x, y) = if y_axis { (x, v) } else { (v, y) };
-    set(d, &[key, "distance"], json!(x.hypot(y)));
+    set(d, &[key, "distance"], json!(x.hypot(y).min(*EFFECT_DISTANCES.end())));
     if !gl {
         set(d, &[key, "angle"], json!(y.atan2(-x).to_degrees()));
     }
@@ -358,13 +409,30 @@ pub(crate) fn dialog_doc<'a>(app: &'a DesignApp, d: &Dialog) -> Option<&'a desig
     }
 }
 
-/// A swatch of the document at `path` of `fx`, picked by name.
-fn swatch(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str) {
+/// A button in the color of the swatch at `path` of `fx`, which opens the document's swatches to pick another. Its name
+/// and tooltip say what it colors (`label`) and the swatch, also one the document no longer has.
+fn color_button(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str) {
     let cur = fx(d, path).as_str().unwrap_or("[Black]").to_owned();
-    let entries: Vec<Entry<String>> = dialog_doc(app, d).map_or_else(Vec::new, |st| {
-        st.doc.swatches.iter().filter(|w| !w.hidden || w.name == cur).map(|w| Entry::new(w.name.clone(), w.name.clone())).collect()
+    let doc = dialog_doc(app, d).map(|st| &st.doc);
+    let entries: Vec<Entry<String>> = doc.map_or_else(Vec::new, |doc| {
+        doc.swatches.iter().filter(|w| !w.hidden || w.name == cur).map(|w| Entry::new(w.name.clone(), w.name.clone())).collect()
     });
-    if let Some(name) = choose(ui, ("fx", path.join(".")), label, cur, &entries) {
+    let named = |name: &str| format!("{label}: {name}");
+    let out = Select::new(label.to_owned(), Bind::given(cur.clone()), &entries)
+        .id_salt(("fx", path.join(".")))
+        .look(SelectLook::Fitted)
+        .unlisted_label(cur.clone())
+        .picture(|name: &String, cx: &ContentPainterCx<'_>, rect: Rect| {
+            let (color, gradient) = doc.map_or((None, None), |doc| crate::widgets::swatch_colors(doc, name, 1.0));
+            crate::widgets::paint_chip(&cx.painter, rect, color, gradient);
+            let edge = crate::theme::Tokens::get(cx.painter.ctx()).input_border;
+            cx.painter.rect_stroke(rect, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+        })
+        .picture_only()
+        .named_by(|name: &String| Label::from(named(name)))
+        .tooltip(named(&cur))
+        .show(ui);
+    if let Some(name) = edited(out.events, cur) {
         set(d, path, json!(name));
     }
 }

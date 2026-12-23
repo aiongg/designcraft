@@ -1,26 +1,22 @@
 //! Object › Effects › Global Light…: the angle and the altitude of the light that every shadow and bevel with Use Global
-//! Light on shares. It belongs to the document, so the dialog needs no selection. Preview shows the new light on the page
-//! while the dialog is open, and OK sets it as one undo step (`object.globalLight`). Only a value the user edited is
-//! shown and set: the other follows the document, which Undo, Revert or a command can change while the dialog is open. As
-//! in every dialog with a preview, what a command changes while an edited value is previewed goes with the preview.
+//! Light on shares. It belongs to the document, so the dialog needs no selection. OK sets it as one undo step
+//! (`object.globalLight`); the page stays as it is until then. Only a value the user edited is set: the other follows the
+//! document, which Undo, Revert or a command can change while the dialog is open.
 
 use craft_ui_widgets::contract::ShowContainer as _;
 use craft_ui_widgets::contract::{Props as _, Show as _};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::layout_components::Stack;
-use craft_ui_widgets::runtime::env::UnitKind;
 use egui::Ui;
 use serde_json::{Value, json};
 
 use crate::DesignApp;
 use crate::dialogs::Dialog;
-use crate::effects_dialog::form::{check, dial, field, slid};
-use crate::effects_dialog::{DOCUMENT_CLOSED, wrap_angle};
+use crate::effects_dialog::DOCUMENT_CLOSED;
+use crate::effects_dialog::form::{altitude_degrees, field, light_dial};
 
 /// The dialog's id.
 pub(crate) const ID: &str = "globalLight";
-/// The params a previewing dialog shows on the page, while its interaction is open.
-const PREVIEWED: &str = "_previewed";
 /// The uid of the document whose light the dialog sets.
 const DOC: &str = "_doc";
 /// The values of the light, as `object.globalLight` names them.
@@ -45,7 +41,7 @@ pub(crate) fn open(app: &mut DesignApp) -> Result<Value, String> {
     // The document's own light, not one the open dialog's preview shows.
     crate::dialogs::end_open_dialog_preview(app);
     let Some(st) = app.session.active() else { return Err("no document open".into()) };
-    let mut d = Dialog::new(ID, json!({"preview": true}));
+    let mut d = Dialog::new(ID, json!({}));
     d.fields.insert(DOC.into(), json!(st.uid));
     follow_document(app, &mut d);
     crate::dialogs::replace_dialog(app, d);
@@ -71,7 +67,8 @@ fn is_edited(d: &Dialog, key: &str) -> bool {
     d.fields.get(EDITED).and_then(Value::as_array).is_some_and(|all| all.iter().any(|k| k == key))
 }
 
-/// The light of the dialog's document without a preview on top, in the order of [`KEYS`]. None once it is closed.
+/// The light of the dialog's document without an action in progress on top, in the order of [`KEYS`]. None once it is
+/// closed.
 fn document_light(app: &DesignApp, d: &Dialog) -> Option<[f64; 2]> {
     let uid = d.fields.get(DOC).and_then(Value::as_u64)?;
     let st = app.session.documents().iter().find(|st| st.uid == uid)?;
@@ -105,101 +102,45 @@ fn elsewhere(app: &DesignApp, d: &Dialog) -> Option<&'static str> {
     Some(if document_light(app, d).is_some() { OTHER_DOCUMENT } else { DOCUMENT_CLOSED })
 }
 
-/// Apply: the preview goes and the edited values are set once. With none that differs from the document's, the dialog
-/// closes without an undo step. While another document is active, or the dialog's is closed, the dialog stays open with
-/// the reason on its status line.
+/// Apply: the edited values are set once. With none that differs from the document's, the dialog closes without an undo
+/// step. While another document is active, or the dialog's is closed, the dialog stays open and says why.
 pub(crate) fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
-    let mut d = d.clone();
-    if let Some(e) = elsewhere(app, &d) {
-        d.fields.insert("status".into(), json!(e));
-        app.ui.dialog = Some(d);
+    if let Some(e) = elsewhere(app, d) {
+        app.ui.dialog = Some(d.clone());
         return Err(e.into());
     }
-    if d.fields.contains_key(PREVIEWED) {
-        crate::dialogs::end_dialog_preview(app, &mut d);
-    }
-    let p = params(app, &d);
+    let p = params(app, d);
     if p == json!({}) {
         return Ok(Value::Null);
     }
     crate::panels::properties::effects_menu::apply(app, "object.globalLight", p)
 }
 
-/// Preview on: the light shows on the page (redone when a value changes); off: it goes.
-fn preview(app: &mut DesignApp, d: &mut Dialog) {
-    let shown = d.fields.get(PREVIEWED).cloned();
-    if !d.fields.get("preview").and_then(Value::as_bool).unwrap_or(false) {
-        if shown.is_some() || d.fields.contains_key(crate::dialogs::PREVIEW_DOC) {
-            crate::dialogs::end_dialog_preview(app, d);
-            d.fields.remove("status");
-        }
-        crate::dialogs::clear_preview_replaced(d);
-        return;
-    }
-    if crate::dialogs::preview_in_other_document(app, d) {
-        return;
-    }
-    if let Some(e) = elsewhere(app, d) {
-        d.fields.insert("status".into(), json!(e));
-        return;
-    }
-    if d.fields.get("status").and_then(Value::as_str) == Some(OTHER_DOCUMENT) {
-        d.fields.remove("status");
-    }
-    let p = params(app, d);
-    if shown.as_ref() == Some(&p) {
-        return;
-    }
-    // Nothing edited (yet, or any more): the page as the document has it.
-    if p == json!({}) {
-        if shown.is_some() {
-            crate::dialogs::take_off_dialog_preview(app, d);
-        }
-        return;
-    }
-    if shown.is_none() {
-        if let Err(e) = app.session.begin_interaction("Global Light") {
-            d.fields.insert("status".into(), json!(e.to_string()));
-            return;
-        }
-        crate::dialogs::record_preview_owner(app, d);
-    }
-    match app.session.preview("object.globalLight", p.clone()) {
-        Ok(()) => d.fields.remove("status"),
-        Err(e) => d.fields.insert("status".into(), json!(e.to_string())),
-    };
-    d.fields.insert(PREVIEWED.into(), p);
-}
-
-/// Angle (a dial and degrees), Altitude (a slider and degrees) and Preview.
+/// Angle (a dial, whose radius is the altitude, and degrees) and Altitude (degrees).
 fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     follow_document(app, d);
+    let reason = elsewhere(app, d);
     Stack::new().id_salt("global_light_form").fill_width().show(ui, |ui, _| {
-        let angle = tr("Angle:");
+        let (angle, altitude) = (tr("Angle:"), tr("Altitude:"));
         field(ui, &angle, |ui| {
-            if let Some(v) = dial(ui, "global_light_angle", &angle, num(d, "angle")) {
-                edit(d, "angle", wrap_angle(v));
+            let light = KEYS.map(|key| num(d, key));
+            for (key, v) in KEYS.into_iter().zip(light_dial(ui, "global_light", &angle, altitude.clone(), light)) {
+                if let Some(v) = v {
+                    edit(d, key, v);
+                }
             }
         });
-        let altitude = tr("Altitude:");
         field(ui, &altitude, |ui| {
-            if let Some(v) = slid(ui, "global_light_altitude", &altitude, num(d, "altitude"), UnitKind::Degrees, 0.0..=90.0) {
+            if let Some(v) = altitude_degrees(ui, "global_light_altitude", &altitude, num(d, "altitude")) {
                 edit(d, "altitude", v);
             }
         });
-        if let Some(on) = check(ui, "global_light_preview", &tr("Preview"), d.fields.get("preview").and_then(Value::as_bool).unwrap_or(false)) {
-            d.fields.insert("preview".into(), json!(on));
-        }
-        if let Some(status) = d.fields.get("status").and_then(Value::as_str) {
-            Text::new(tr(status)).shade(Shade::Muted).show(ui);
+        if let Some(reason) = reason {
+            Text::new(tr(reason)).shade(Shade::Muted).show(ui);
         }
     });
-    // Once per shown pass, never from a measuring one.
-    if !ui.is_sizing_pass() && !craft_ui_widgets::runtime::measure::active(ui.ctx()) {
-        preview(app, d);
-    }
     None
 }
 
@@ -209,11 +150,12 @@ mod tests {
     use super::*;
     use crate::dialogs::table_layout_kit as kit;
     use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable as _;
 
-    /// With nothing selected, Global Light opens on the document's light. A typed altitude shows on the page while the
-    /// dialog is open, without an undo step; Cancel puts it back, and OK sets it in one undo step.
+    /// With nothing selected, Global Light opens on the document's light. The page keeps it while the dialog is open;
+    /// Cancel changes nothing, and OK sets the new one in one undo step.
     #[test]
-    fn the_global_light_dialog_previews_and_applies_once() {
+    fn the_global_light_dialog_applies_on_ok() {
         let mut app = kit::app(1, false);
         app.run("selection.set", json!({"ids": []})).unwrap();
         crate::menus::run_ui(&mut app, "effects.globalLight", &Value::Null).unwrap().unwrap();
@@ -223,7 +165,8 @@ mod tests {
         let (before, steps) = (altitude(h.state()), undo(h.state()));
         kit::type_and_commit(&mut h, "Altitude:", 0, "60");
         kit::steps(&mut h, 3);
-        assert_eq!((altitude(h.state()), undo(h.state())), (60.0, steps), "previewed");
+        assert_eq!(num(kit::draft(&h), "altitude"), 60.0);
+        assert_eq!((altitude(h.state()), undo(h.state())), (before, steps), "the page waits for OK");
         kit::click(&mut h, &[Role::Button], "Cancel", 0);
         assert_eq!((altitude(h.state()), undo(h.state())), (before, steps));
 
@@ -237,6 +180,21 @@ mod tests {
         assert_eq!((altitude(h.state()), undo(h.state())), (75.0, steps + 1));
         h.state_mut().run("edit.undo", json!({})).unwrap();
         assert_eq!(altitude(h.state()), before);
+    }
+
+    /// A drag in the dial sets both values, and OK applies them in one undo step.
+    #[test]
+    fn a_drag_in_the_dial_sets_the_angle_and_the_altitude() {
+        let mut app = kit::app(1, false);
+        open(&mut app).unwrap();
+        let mut h = kit::harness_sized(app, egui::vec2(1000.0, 800.0));
+        let steps = kit::undo_steps(&h);
+        let dial = h.get_by_role_and_label(Role::Slider, "Angle:").rect();
+        kit::drag(&mut h, dial.center(), dial.center_bottom());
+        kit::click(&mut h, &[Role::Button], "OK", 0);
+        let light = &h.state().session.doc().unwrap().doc.settings;
+        assert_eq!((light.global_light, light.global_altitude), (-90.0, 0.0));
+        assert_eq!(kit::undo_steps(&h), steps + 1);
     }
 
     /// The light is the one of the document the dialog opened on: OK while another document is active changes neither.
@@ -263,9 +221,9 @@ mod tests {
         Edit(&'static str, f64),
     }
 
-    /// The document's light can change under the open dialog: by a command while nothing is previewed, and by Undo, Redo
-    /// and Revert, which end the preview. OK sets the values the user edited over what the document has by then, leaves
-    /// the others to the document, and makes one undo step or, with nothing to change, none.
+    /// The document's light can change under the open dialog: by a command, Undo, Redo and Revert. OK sets the values the
+    /// user edited over what the document has by then, leaves the others to the document, and makes one undo step or, with
+    /// nothing to change, none.
     #[test]
     fn ok_sets_only_the_values_edited_in_the_dialog() {
         let undo = || Step::Run("edit.undo", json!({}));
@@ -304,7 +262,6 @@ mod tests {
                 // What a shown pass does after the user's input.
                 let mut d = app.ui.dialog.take().unwrap();
                 follow_document(&app, &mut d);
-                preview(&mut app, &mut d);
                 app.ui.dialog = Some(d);
             }
             let undo = |app: &DesignApp| app.session.doc().unwrap().history.undo.len();

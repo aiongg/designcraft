@@ -350,7 +350,7 @@ mod framework_form {
         w.idle();
         for (role, name) in [
             (Role::ComboBox, "Mode:"),
-            (Role::ComboBox, "Color:"),
+            (Role::ComboBox, "Shadow Color: [Black]"),
             (Role::TextInput, "Distance:"),
             (Role::CheckBox, "Use Global Light"),
             (Role::CheckBox, "Object Knocks Out Shadow"),
