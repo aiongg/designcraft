@@ -306,8 +306,8 @@ fn the_window_in_the_dock_keeps_its_caret_and_gives_the_focus_to_the_canvas() {
     let title = h.get_by(|n| n.role() == Role::MenuItem && n.label().as_deref() == Some("Window")).rect().center();
     click(&mut h, title);
     let listed = super::title(&h.state().app, super::PANEL).unwrap();
-    let row = |n: &egui_kittest::Node<'_>| matches!(n.role(), Role::MenuItem | Role::MenuItemCheckBox) && n.label().as_deref() == Some(listed.as_str());
-    assert!(h.query_by(row).is_some(), "the menu lists the window");
+    let row = h.query_by(|n| matches!(n.role(), Role::MenuItem | Role::MenuItemCheckBox) && n.label().as_deref() == Some(listed.as_str()));
+    assert!(row.is_some(), "the menu lists the window");
 }
 
 /// A Shift-click in another block takes the selection to the edge of its own block and leaves the keyboard there.

@@ -4308,11 +4308,11 @@ mod framework_tests {
         assert_eq!(bars.len(), 1, "one bar");
         assert!(bars[0].min.y > label[0].min.y && bars[0].min.y < label[0].max.y, "it starts at the line: {bars:?}, {label:?}");
         assert!(!painted(&h, "OV").is_empty(), "the ruler has a sign beside the rows that don't fit");
-        let named = |n: &egui_kittest::Node<'_>| n.label().is_some_and(|label| label.starts_with("Overset"));
-        assert!(h.query_by(|n| named(n) && n.label().is_some_and(|label| label.contains(" line"))).is_some(), "the mark says where");
+        let mark = h.query_by(|n| n.label().is_some_and(|label| label.starts_with("Overset") && label.contains(" line")));
+        assert!(mark.is_some(), "the mark says where");
         let mut fits = open("Fits", [72.0, 72.0, 372.0, 672.0], vec2(560.0, 520.0));
         steps(&mut fits, 2);
-        assert!(fits.query_by(named).is_none());
+        assert!(fits.query_by(|n| n.label().is_some_and(|label| label.starts_with("Overset"))).is_none());
         assert!(overset_bars(&fits).is_empty() && painted(&fits, "OV").is_empty());
     }
 
