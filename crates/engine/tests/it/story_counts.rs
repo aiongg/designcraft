@@ -166,6 +166,26 @@ fn replace_range_edits_a_footnotes_text_in_one_step() {
     assert!(err.contains("no such footnote"), "{err}");
 }
 
+/// Text put in right after hidden text is hidden too, unless the command asks for visible text.
+#[test]
+fn replace_range_puts_visible_text_beside_hidden_text() {
+    let (mut s, sid) = story_in([36.0, 36.0, 400.0, 400.0], "one two");
+    s.edit(|d, _| {
+        d.conditions.push(Condition { name: "Draft".into(), color: [0, 0, 0], visible: false });
+        d.story_mut(sid).unwrap().format_chars(0..3, |f| f.over.conditions = Some(vec!["Draft".into()]));
+        Ok(())
+    })
+    .unwrap();
+    let hidden = |s: &Session| {
+        let doc = &s.doc().unwrap().doc;
+        doc.hidden_ranges(doc.story(sid).unwrap()).iter().map(|r| (r.start, r.end)).collect::<Vec<_>>()
+    };
+    s.execute("story.replaceRange", &json!({"story": sid.0, "start": 3, "end": 3, "text": "X", "visible": true})).unwrap();
+    assert_eq!(hidden(&s), [(0, 3)]);
+    s.execute("story.replaceRange", &json!({"story": sid.0, "start": 3, "end": 3, "text": "Y"})).unwrap();
+    assert_eq!(hidden(&s), [(0, 4)]);
+}
+
 #[test]
 fn text_select_takes_a_cell_or_a_footnote() {
     let (mut s, sid) = story_in([36.0, 36.0, 400.0, 400.0], "Body text");

@@ -3864,7 +3864,7 @@ How to read an entry:
 **Edit Story**
 
 ```text
-{story, cell?: {table, row, col} (a table cell of the story, row and col 0-based; or the text of a footnote: table 18446744073709551615, row the footnote's id, col 0), start, end, text} — replace a byte range of the story's text, or of the cell's or footnote's text, keeping surrounding formatting
+{story, cell?: {table, row, col} (a table cell of the story, row and col 0-based; or the text of a footnote: table 18446744073709551615, row the footnote's id, col 0), start, end, text, visible?: bool (default false)} — replace a byte range of the story's text, or of the cell's or footnote's text, keeping surrounding formatting; with `visible` the new text doesn't take conditions that hide the text it takes its format from
 ```
 
 ### `story.setDirection`

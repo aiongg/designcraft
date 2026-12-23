@@ -206,7 +206,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Edit Story",
             [],
             None,
-            "{story, cell?: {table, row, col} (a table cell of the story, row and col 0-based; or the text of a footnote: table 18446744073709551615, row the footnote's id, col 0), start, end, text} — replace a byte range of the story's text, or of the cell's or footnote's text, keeping surrounding formatting",
+            "{story, cell?: {table, row, col} (a table cell of the story, row and col 0-based; or the text of a footnote: table 18446744073709551615, row the footnote's id, col 0), start, end, text, visible?: bool (default false)} — replace a byte range of the story's text, or of the cell's or footnote's text, keeping surrounding formatting; with `visible` the new text doesn't take conditions that hide the text it takes its format from",
             has_doc,
             replace_range
         ),
@@ -699,10 +699,16 @@ fn replace_range(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let cell = cell_param(CMD, p)?;
     let text = super::text_param(p, "text");
+    let visible = p.get("visible").and_then(Value::as_bool).unwrap_or(false);
     s.edit(|d, sel| {
         if let Some(c) = cell {
             check_cell(CMD, d, sid, c)?;
         }
+        let hides = visible
+            && d.text_story(sid, cell).is_some_and(|st| {
+                let format = if a < b { st.format_after(a) } else { st.insert_format_at(a) };
+                d.conditions_hide(format.over.conditions.as_deref().unwrap_or_default())
+            });
         let len = {
             let st = d.text_story_mut(sid, cell).ok_or(designcraft_doc::DocError::NoStory(sid))?;
             let n = st.len();
@@ -716,6 +722,9 @@ fn replace_range(s: &mut Session, p: &Value) -> Result<Value> {
                 return Err(bad(CMD, msg));
             }
             st.replace(a..b, &text);
+            if hides {
+                st.format_chars(a..a + text.len(), |f| f.over.conditions = None);
+            }
             st.len()
         };
         // Hyperlinks and the other text ranges belong to the outer story, so a cell or footnote edit leaves them (as
