@@ -31,7 +31,7 @@ use super::selection::{self, visible_jobs};
 #[cfg(not(target_arch = "wasm32"))]
 use super::separation::{self, plates::PlateMaker};
 use super::separation::{Pages, Separation};
-use super::{PageOrder, bitmap, build_job, color, groups, pass_through};
+use super::{PageOrder, bitmap, build_job, color, groups, pass_through, stored_paper};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{driver, failure};
 #[cfg(windows)]
@@ -44,7 +44,9 @@ use crate::{Result, Session};
 pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     {
-        let p = &selection::params(s, p)?;
+        let mut params = selection::params(s, p)?;
+        stored_paper::settle(p, &mut params, craft_print::backend(), false);
+        let p = &params;
         let p = &color::ColorPlan::parse("file.print", p)?.apply(p);
         let p = &SheetKeys::parse("file.print", p)?.page_params(p);
         let d = &selection::printed_document(&s.doc()?.doc, p)?;
@@ -146,8 +148,9 @@ pub(super) fn print_within(
     // After the staged settings are taken, so a refused `preset` consumes them too.
     let preset = Named::of(s, p);
     let base = separation::base(s, p);
-    let (file, p) = PdfFile::split("file.print", &selection::params(s, p)?)?;
-    let p = &p;
+    let (file, mut params) = PdfFile::split("file.print", &selection::params(s, p)?)?;
+    let no_paper = stored_paper::settle(p, &mut params, backend, true);
+    let p = &params;
     let colors = color::ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
     let sheet_keys = SheetKeys::parse("file.print", p)?;
@@ -195,6 +198,7 @@ pub(super) fn print_within(
         warnings.push(sheet_keys.sizes_differ().to_owned());
     }
     warnings.extend(sheet_keys.warnings());
+    warnings.extend(no_paper);
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     let mut found = Found { warnings, ..Found::default() };
@@ -289,27 +293,43 @@ pub(super) fn check_paper(job: &craft_print::Job) -> Result<()> {
     #[cfg(unix)]
     if let Some((_, requested)) = job.options.iter().find(|(key, _)| key == "media")
         && let Some(printer) = &job.printer
-        && !craft_print::cups::media_catalog(printer).sizes.iter().any(|paper| paper.key == *requested)
+        && !offers(printer, requested)
     {
-        let queues: Vec<String> = craft_print::printer_queues().into_iter().map(|queue| queue.name).collect();
-        // The list is empty as well when the print service doesn't answer.
-        let answers = || craft_print::cups::configured_servers().is_ok_and(|servers| craft_print::cups::queues_at(&servers, false).is_ok());
-        let queues = (!queues.is_empty() || answers()).then_some(queues);
-        return Err(paper_refusal(printer, queues.as_deref()));
+        return Err(paper_refusal(printer, queue_names().as_deref()));
     }
     #[cfg(not(unix))]
     let _ = job;
     Ok(())
 }
 
+/// Whether the queue `printer` lists the paper `media`.
+#[cfg(unix)]
+pub(super) fn offers(printer: &str, media: &str) -> bool {
+    craft_print::cups::media_catalog(printer).sizes.iter().any(|paper| paper.key == media)
+}
+
+/// The names of the system's queues; `None` when the print service doesn't answer.
+#[cfg(unix)]
+pub(super) fn queue_names() -> Option<Vec<String>> {
+    let queues: Vec<String> = craft_print::printer_queues().into_iter().map(|queue| queue.name).collect();
+    // The list is empty as well when the service doesn't answer.
+    let answers = || craft_print::cups::configured_servers().is_ok_and(|servers| craft_print::cups::queues_at(&servers, false).is_ok());
+    (!queues.is_empty() || answers()).then_some(queues)
+}
+
+/// Whether `printer` is one of `queues`, or an instance of one: a queue with settings of its own, which stand after its name.
+#[cfg(unix)]
+pub(super) fn is_queue(printer: &str, queues: &[String]) -> bool {
+    let queue = printer.split_once('/').map_or(printer, |(queue, _)| queue);
+    queues.iter().any(|known| known == printer || known == queue)
+}
+
 /// Why a job for `printer` can't have the paper it asks for, when the system has `queues` (`None`: it doesn't answer).
 #[cfg(unix)]
 pub(super) fn paper_refusal(printer: &str, queues: Option<&[String]>) -> EngineError {
-    // An instance, a queue with settings of its own, stands after the queue's name.
-    let queue = printer.split_once('/').map_or(printer, |(queue, _)| queue);
     match queues {
         None => failure::no_service(),
-        Some(queues) if !queues.iter().any(|known| known == printer || known == queue) => failure::gone(printer),
+        Some(queues) if !is_queue(printer, queues) => failure::gone(printer),
         Some(_) => bad("file.print", "`media`: the selected printer does not advertise this paper"),
     }
 }

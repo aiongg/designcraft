@@ -18,7 +18,7 @@ use super::pdf_file::{PRINTER_KEYS, PdfFile};
 use super::presets::Named;
 use super::selection::{self, Jobs};
 use super::separation::{JobInk, Pages};
-use super::{PageOrder, bitmap, bool_opt, build_job, driver, groups, image_quality, run, scope};
+use super::{PageOrder, bitmap, bool_opt, build_job, driver, groups, image_quality, run, scope, stored_paper};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -134,8 +134,9 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     if given.get("documents").is_some() {
         return super::book::print_summary(s, given);
     }
-    let (file, p) = PdfFile::split("file.print", &selection::params(s, given)?)?;
-    let p = &p;
+    let (file, mut params) = PdfFile::split("file.print", &selection::params(s, given)?)?;
+    let no_paper = stored_paper::settle(given, &mut params, craft_print::backend(), false);
+    let p = &params;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
     let keys = &SheetKeys::parse("file.print", p)?;
@@ -202,6 +203,9 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
         laid,
     };
     let mut out = describe(&cx)?;
+    if let Some(warnings) = out["warnings"].as_array_mut() {
+        warnings.extend(no_paper.map(Value::from));
+    }
     if let Some(preset) = Named::of(s, given) {
         preset.tell(&mut out);
     }

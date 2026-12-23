@@ -13,7 +13,7 @@ use super::settings::{PER_JOB_KEYS, QUEUE_KEYS, effective_params, keys, numberin
 use super::{EngineError, Result, Session, Value, bad, json, str_param};
 use crate::cmd::print::color::ColorPlan;
 use crate::cmd::print::presets::Named;
-use crate::cmd::print::{PageOrder, bool_opt, build_job};
+use crate::cmd::print::{PageOrder, bool_opt, build_job, stored_paper};
 
 pub(super) const ID: &str = "file.printBooklet";
 
@@ -91,6 +91,8 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
     }
     let mut params = effective_params(s, ID, OutputKind::Print, &Value::Object(shared))?;
     let mut notes = Vec::new();
+    let no_paper = stored_paper::settle(p, &mut params, craft_print::backend(), false).filter(|_| print);
+    notes.extend(no_paper.map(|w| BookletConflict::warning(ConflictCode::PrinterPaper, w)));
     if let Some(m) = params.as_object_mut() {
         m.extend(own);
         let mut dropped = Vec::new();

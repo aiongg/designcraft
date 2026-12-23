@@ -121,8 +121,9 @@ fn layout(s: &mut Session, given: &Value) -> Result<Value> {
     if given.get("documents").is_some() {
         return super::book::print_layout(s, given);
     }
-    let (file, p) = PdfFile::split("file.print", &selection::params(s, given)?)?;
-    let p = &p;
+    let (file, mut params) = PdfFile::split("file.print", &selection::params(s, given)?)?;
+    let no_paper = stored_paper::settle(given, &mut params, craft_print::backend(), asks_for_paper(given));
+    let p = &params;
     let colors = ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
     let keys = SheetKeys::parse("file.print", p)?;
@@ -144,23 +145,31 @@ fn layout(s: &mut Session, given: &Value) -> Result<Value> {
     separation.inks("file.print", &colors.document(doc))?;
     let list = std::mem::take(&mut jobs.list);
     let cx = LayoutCx { colors: &colors, keys: &keys, job: &job, to_file, film, jobs: &jobs };
-    match on_paper {
+    let mut out = match on_paper {
         Some(sheets) => {
             let mut laid = Vec::new();
             for (_, pages) in list.into_iter().flat_map(|(title, pages)| groups::split(doc, title, pages, per_job, opts.spreads)) {
                 laid.push(sheets.lay_out(doc, &PdfOptions { pages, ..opts.clone() }, film, None)?);
             }
-            describe(doc, p, &cx, Placed::Planned(&sheets, &laid))
+            describe(doc, p, &cx, Placed::Planned(&sheets, &laid))?
         }
-        None => describe(doc, p, &cx, Placed::Fitted(&job_sheets(doc, &opts, list)?, printers_own.as_ref())),
+        None => describe(doc, p, &cx, Placed::Fitted(&job_sheets(doc, &opts, list)?, printers_own.as_ref()))?,
+    };
+    if let Some(warnings) = out["warnings"].as_array_mut() {
+        warnings.extend(no_paper.map(Value::from));
     }
+    Ok(out)
 }
 
-/// Whom to ask about the paper of the print `p`: only a printer that is named, and not when `paperSize` says that the caller
-/// has asked it.
+/// Whether the printer of the print `p` may be asked which paper it has: not when `paperSize` says that the caller has asked it.
+pub(super) fn asks_for_paper(p: &Value) -> bool {
+    p.get("paperSize").is_none_or(Value::is_null)
+}
+
+/// Whom to ask about the paper of the print `p`: only a printer that is named ([`asks_for_paper`]).
 pub(super) fn ask(p: &Value, to_file: bool) -> Ask {
     let named = str_param(p, "printer").is_some_and(|name| !name.trim().is_empty());
-    match named && p.get("paperSize").is_none_or(Value::is_null) {
+    match named && asks_for_paper(p) {
         _ if to_file => Ask::File,
         true => Ask::Printer,
         false => Ask::Nobody,

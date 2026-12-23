@@ -6,6 +6,8 @@ use designcraft_doc::OutputKind;
 use serde_json::{Map, Value, json};
 
 use super::presets::{DEFAULT_PRESET, DOCUMENT_SETTINGS};
+use super::run::print_with_backend;
+use super::stored_paper;
 use crate::Session;
 use crate::cmd::export::{PRINT_KEYS, effective_params};
 use crate::presets::Place;
@@ -207,6 +209,40 @@ fn a_print_goes_to_the_printer_of_its_preset() {
         save_kept(&mut s, "Bad", &settings);
         let why = effective_params(&s, "file.print", OutputKind::Print, &json!({"preset": "Bad"})).unwrap_err().to_string();
         assert!(why.contains("(from the print preset `Bad`)"), "{why}");
+    }
+}
+
+/// A paper of a queue comes with its preset to systems and calls that have no such queue: the job goes without it and says so. One
+/// that the call names is refused there.
+#[test]
+fn a_presets_paper_that_the_job_cant_have_is_left_out() {
+    let mut s = session();
+    save(&mut s, "Big", &json!({"printer": "Press", "media": "Tabloid", "copies": 2}));
+    for backend in [Some(craft_print::Backend::WindowsPdf), None] {
+        let given = json!({"preset": "Big"});
+        let mut params = effective_params(&s, "file.print", OutputKind::Print, &given).unwrap();
+        let said = stored_paper::settle(&given, &mut params, backend, true).unwrap();
+        assert!(said.contains("Tabloid"), "{said}");
+        assert_eq!((&params["printer"], &params["copies"], params.get("media")), (&json!("Press"), &json!(2), None));
+    }
+    let mut sent = Vec::new();
+    let r = print_with_backend(&mut s, &json!({"preset": "Big"}), Some(craft_print::Backend::WindowsPdf), |_, job| {
+        sent.push((job.printer.clone(), job.copies, job.options.clone()));
+        Ok(String::new())
+    })
+    .unwrap();
+    assert_eq!(sent, [(Some("Press".to_owned()), 2, Vec::new())]);
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("Tabloid")), "{r}");
+    let own = json!({"preset": "Big", "media": "Tabloid"});
+    let refused = print_with_backend(&mut s, &own, Some(craft_print::Backend::WindowsPdf), |_, _| panic!("{own} was sent")).unwrap_err().to_string();
+    assert!(refused.contains("CUPS"), "{refused}");
+
+    // Without a printer there is nobody to have the paper; with one, only that printer can tell, which nobody asks here.
+    let cups = Some(craft_print::Backend::Cups);
+    for (stored, left_out) in [(json!({"media": "Tabloid"}), true), (json!({"media": "Tabloid", "printer": "Press"}), false)] {
+        let mut params = stored.clone();
+        assert_eq!(stored_paper::settle(&json!({}), &mut params, cups, false).is_some(), left_out, "{stored}");
+        assert_eq!(params.get("media").is_none(), left_out, "{stored}");
     }
 }
 

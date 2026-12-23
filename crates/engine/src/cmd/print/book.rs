@@ -22,7 +22,7 @@ use super::run::{self, Checked, Found, PageMaker, Pictures};
 use super::selection::{self, Jobs};
 use super::separation::{self, Pages, plates::PlateMaker};
 use super::summary::{self, SummaryCx};
-use super::{PageOrder, bool_opt, build_job, color, driver, groups, layout};
+use super::{PageOrder, bool_opt, build_job, color, driver, groups, layout, stored_paper};
 use crate::cmd::{bad, book, export, str_param};
 use crate::{EngineError, FontScope, Result, Session};
 
@@ -107,17 +107,21 @@ struct Settings {
     preset: Option<Named>,
     /// What to say of a preset's setting that the plates leave out.
     left_out: Option<&'static str>,
+    /// What to say of a preset's paper that the job can't have.
+    no_paper: Option<String>,
 }
 
 impl Settings {
-    /// The settings `given` asks for a print of `documents` documents.
-    fn read(s: &Session, given: &Value, documents: usize, backend: Option<craft_print::Backend>) -> Result<Self> {
+    /// The settings `given` asks for a print of `documents` documents. With `ask` its printer may be asked whether it has the
+    /// paper of a preset.
+    fn read(s: &Session, given: &Value, documents: usize, backend: Option<craft_print::Backend>, ask: bool) -> Result<Self> {
         refuse_page_choices(given)?;
         let params = Some(export::book_print_params(s, given)?).filter(Value::is_object).unwrap_or_else(|| json!({}));
         if documents > 1 {
             book::refuse_unmergeable(ID, &params, true)?;
         }
         let (file, mut params) = PdfFile::split(ID, &params)?;
+        let no_paper = stored_paper::settle(given, &mut params, backend, ask);
         let name = s.book.as_ref().map(|b| book_name(&b.path)).unwrap_or_default();
         let title = str_param(&params, "title").map_or_else(|| name.clone(), str::to_owned);
         if let Some(params) = params.as_object_mut() {
@@ -136,7 +140,7 @@ impl Settings {
         let job = build_job(ID, &params, name, backend)?;
         let checked = run::check(&params, &job)?;
         let left_out = separation::left_out(separation::base(s, given).as_ref(), &params, &checked.separation);
-        Ok(Self { params, file, title, colors, keys, opts, order, job, checked, preset: Named::of(s, given), left_out })
+        Ok(Self { params, file, title, colors, keys, opts, order, job, checked, preset: Named::of(s, given), left_out, no_paper })
     }
 
     fn plan(&self, pages: &[Arc<MemberPages>]) -> Result<Plan> {
@@ -158,7 +162,8 @@ impl Settings {
     fn notes(&self) -> Result<Vec<String>> {
         let told = self.colors.warnings().into_iter().filter(|text| self.file.is_none() || PdfFile::keeps(text));
         let told = told.chain(self.file.iter().flat_map(PdfFile::notes));
-        Ok(told.chain(selection::plate_warnings(&self.params, &self.opts)?).chain(self.left_out).map(str::to_owned).collect())
+        let told = told.chain(selection::plate_warnings(&self.params, &self.opts)?).chain(self.left_out).map(str::to_owned);
+        Ok(told.chain(self.no_paper.clone()).collect())
     }
 }
 
@@ -320,7 +325,7 @@ fn make(
     finish: impl FnOnce(craft_print::Job) -> craft_print::Job,
 ) -> Result<Made> {
     let targets = targets(s, given)?;
-    let mut settings = Settings::read(s, given, targets.len(), backend)?;
+    let mut settings = Settings::read(s, given, targets.len(), backend, true)?;
     run::check_paper(&settings.job)?;
     settings.job = finish(settings.job);
     let (members, mut warnings) = members(s, targets)?;
@@ -635,9 +640,10 @@ struct Shown {
 }
 
 impl Shown {
-    fn read(s: &mut Session, given: &Value) -> Result<Self> {
+    /// `ask` as in [`Settings::read`].
+    fn read(s: &mut Session, given: &Value, ask: bool) -> Result<Self> {
         let targets = targets(s, given)?;
-        let settings = Settings::read(s, given, targets.len(), craft_print::backend())?;
+        let settings = Settings::read(s, given, targets.len(), craft_print::backend(), ask)?;
         let (mut members, notes) = members(s, targets)?;
         let pages = member_pages(s, &members, &settings)?;
         let plan = settings.plan(&pages)?;
@@ -672,7 +678,7 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
 }
 
 fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
-    let shown = Shown::read(s, given)?;
+    let shown = Shown::read(s, given, false)?;
     let sheets = shown.sheets()?;
     let Shown { settings, notes, pages, plan, doc, .. } = shown;
     let flatten = crate::flattener::resolve(s, ID, settings.params.get("flatten"))?;
@@ -707,7 +713,8 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
     let described = out["warnings"].as_array().cloned().unwrap_or_default();
     let merges = plan.jobs.iter().any(|job| job.runs.len() > 1) && settings.merging_loses_standard();
     let merged = merges.then(|| Value::from(LOST_STANDARD));
-    out["warnings"] = notes.into_iter().map(Value::from).chain(described).chain(merged).collect();
+    let no_paper = settings.no_paper.clone().map(Value::from);
+    out["warnings"] = notes.into_iter().map(Value::from).chain(described).chain(merged).chain(no_paper).collect();
     if let Some(preset) = &settings.preset {
         preset.tell(&mut out);
     }
@@ -716,7 +723,7 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
 
 /// `file.printLayout` with `documents`: the sheets of the first document that prints, laid out as if it printed by itself.
 pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
-    let shown = Shown::read(s, given)?;
+    let shown = Shown::read(s, given, layout::asks_for_paper(given))?;
     let Shown { settings, plan, first, at, doc, own, .. } = &shown;
     let doc = &selection::printed_document(doc, own)?;
     let left = plan.left_out.get(*at).cloned().unwrap_or_default();
@@ -741,12 +748,15 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
         }
         None => layout::describe(doc, own, &cx, Placed::Fitted(&shown.sheets()?, layout::paper(ID, own)?.as_ref()))?,
     };
+    if let Some(warnings) = out["warnings"].as_array_mut() {
+        warnings.extend(settings.no_paper.clone().map(Value::from));
+    }
     out["document"] = json!({"index": first.index, "name": first.name});
     Ok(out)
 }
 
 /// The document whose sheets `file.printLayout` lays out for the book print `given`, as that print draws it.
 pub fn book_print_drawn_document(s: &mut Session, given: &Value) -> Result<Arc<Document>> {
-    let Shown { doc, own, .. } = Shown::read(s, given)?;
+    let Shown { doc, own, .. } = Shown::read(s, given, false)?;
     layout::drawn_document(&doc, &own)
 }
