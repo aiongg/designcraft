@@ -2,7 +2,7 @@
 
 use craft_ui_widgets::contract::{Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Divider, Picture, PictureSize, Shade, Text};
-use craft_ui_widgets::layout_components::Stack;
+use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::{ThumbAspect, ThumbPoints, ThumbSize};
 use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::table::{MetadataGroup, MetadataRow, MetadataTable};
@@ -63,7 +63,8 @@ pub(super) fn section(app: &DesignApp, ui: &mut egui::Ui, listed: &Listed, picke
     let top = ui.cursor().top();
     Divider::horizontal().id_salt("links_info_rule").show(ui);
     let title = tr(lang, "Link Information").to_owned();
-    ui.horizontal_wrapped(|ui| {
+    // A row of the framework: an egui row shows taller than the framework measures it, which cuts off the panel's last line.
+    Row::new().id_salt("links_info_title").wrap(true).show(ui, |ui, _| {
         Text::new(title.clone()).role(TypeRole::BodyStrong).show(ui);
         if count > 1 {
             let picked = tr(lang, "{n} links selected").replace("{n}", &count.to_string());
