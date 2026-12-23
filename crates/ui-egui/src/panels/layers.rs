@@ -1193,6 +1193,109 @@ mod framework_tests {
     }
 
     #[test]
+    fn a_selected_object_row_takes_the_selected_objects_of_its_layer_along() {
+        let (mut h, a, x, art, l1) = objects_on_two_layers();
+        h.state_mut().run("layer.activate", json!({"id": l1.0})).unwrap();
+        let b = frame(h.state_mut());
+        name(h.state_mut(), b, "B");
+        h.state_mut().run("selection.set", json!({"ids": [a.0, b.0, x.0]})).unwrap();
+        steps(&mut h, 3);
+        let x_row = rect_of(&h, "X");
+        let at = center(&h, "A");
+        drag(&mut h, at, egui::pos2(x_row.center().x, x_row.top() + 1.0));
+        assert_eq!([layer_of(&h, a), layer_of(&h, b), layer_of(&h, x)], [art; 3]);
+        let order: Vec<ItemId> = doc(&h).spreads[0].items.iter().map(|i| i.id).collect();
+        assert_eq!(order, [x, a, b], "A and B keep their order, above X");
+    }
+
+    #[test]
+    fn objects_stay_out_of_other_groups_and_inside_a_layer() {
+        let mut app = app();
+        let [m1, m2, a] = [(); 3].map(|()| frame(&mut app));
+        for (id, label) in [(m1, "M1"), (m2, "M2"), (a, "A")] {
+            name(&mut app, id, label);
+        }
+        let group = ItemId(app.run("object.group", json!({"ids": [m1.0, m2.0]})).unwrap()["id"].as_u64().unwrap());
+        name(&mut app, group, "Pair");
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        let mut h = open(app);
+        let at = center(&h, "Expand Pair");
+        click_at(&mut h, at);
+        let before = doc(&h).clone();
+        let row = rect_of(&h, "M1");
+        let at = center(&h, "A");
+        drag(&mut h, at, egui::pos2(row.center().x, row.top() + 1.0));
+        assert_eq!(doc(&h), &before, "an outsider stays out of the group");
+        let row = rect_of(&h, "M2");
+        let at = center(&h, "M1");
+        drag(&mut h, at, egui::pos2(row.center().x, row.top() + 1.0));
+        let members: Vec<ItemId> = doc(&h).item(group).unwrap().children().iter().map(|i| i.id).collect();
+        assert_eq!(members, [m2, m1], "a member moves within its group");
+        let row = rect_of(&h, "Layer 1");
+        let at = center(&h, "M1");
+        drag(&mut h, at, egui::pos2(row.center().x, row.top() + 1.0));
+        let order: Vec<ItemId> = doc(&h).spreads[0].items.iter().map(|i| i.id).collect();
+        assert_eq!(order, [group, a, m1], "above the layer's row a member leaves the group for the top of that layer");
+    }
+
+    #[test]
+    fn a_stacking_key_moves_the_rows_of_its_rows_group_when_the_selection_spans_two() {
+        let mut app = app();
+        let [m1, m2, a] = [(); 3].map(|()| frame(&mut app));
+        for (id, label) in [(m1, "M1"), (m2, "M2"), (a, "A")] {
+            name(&mut app, id, label);
+        }
+        let group = ItemId(app.run("object.group", json!({"ids": [m1.0, m2.0]})).unwrap()["id"].as_u64().unwrap());
+        name(&mut app, group, "Pair");
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        let mut h = open(app);
+        let order = |h: &Window| doc(h).spreads[0].items.iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(order(&h), [group, a]);
+        for label in ["Expand Pair", "M2"] {
+            let at = center(&h, label);
+            click_at(&mut h, at);
+        }
+        let at = center(&h, "A");
+        event(&mut h, Event::ModifiersChanged(Modifiers::COMMAND));
+        event(&mut h, Event::PointerMoved(at));
+        event(&mut h, button(at, PointerButton::Primary, true, Modifiers::COMMAND));
+        event(&mut h, button(at, PointerButton::Primary, false, Modifiers::COMMAND));
+        event(&mut h, Event::ModifiersChanged(Modifiers::NONE));
+        steps(&mut h, 3);
+        assert_eq!(h.state().session.active().unwrap().selection.items, [m2, a]);
+        send_row_to_back(&mut h);
+        assert_eq!(order(&h), [a, group], "A moves behind the group");
+        let members: Vec<ItemId> = doc(&h).item(group).unwrap().children().iter().map(|i| i.id).collect();
+        assert_eq!(members, [m1, m2], "M2 stays where it is");
+    }
+
+    #[test]
+    fn a_layer_dropped_where_it_is_adds_no_undo_step() {
+        let (app, _, _) = two_layers();
+        let mut h = open(app);
+        let row = rect_of(&h, "Layer 1");
+        let at = center(&h, "Art");
+        drag(&mut h, at, egui::pos2(row.center().x, row.top() + 1.0));
+        assert_eq!(layer_names(&h), ["Art", "Layer 1"]);
+        assert_eq!(journal(&h, "layer.move"), 0);
+    }
+
+    #[test]
+    fn a_selection_square_dropped_on_an_object_row_moves_the_selection_to_that_rows_layer() {
+        let (mut h, a, _, art, l1) = objects_on_two_layers();
+        h.state_mut().run("selection.set", json!({"ids": [a.0]})).unwrap();
+        for (locked, mods, landed) in [(true, Modifiers::NONE, l1), (true, Modifiers::COMMAND, art), (false, Modifiers::NONE, art)] {
+            h.state_mut().run("object.setLayer", json!({"ids": [a.0], "layer": l1.0})).unwrap();
+            h.state_mut().run("layer.set", json!({"id": art.0, "locked": locked})).unwrap();
+            steps(&mut h, 3);
+            let square = h.get_by_label("Select; drag to move the selection to another layer").rect().center();
+            let at = center(&h, "X");
+            drag_with(&mut h, square, at, mods);
+            assert_eq!(layer_of(&h, a), landed, "locked: {locked}, {mods:?}");
+        }
+    }
+
+    #[test]
     fn selecting_an_object_opens_its_layer_in_the_panel() {
         let mut app = app();
         let id = frame(&mut app);
