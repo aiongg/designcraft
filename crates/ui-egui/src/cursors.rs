@@ -1,7 +1,8 @@
 //! Tool cursors drawn in code: black glyphs with a white halo, so they read on any page colour.
-//! The Selection tool's filled arrow, Direct Selection's hollow arrow, the pen nib with a badge for
-//! what a click does (add, delete, close, convert, continue), a curved double arrow for rotating,
-//! and eight directional solid arrows for table row, column, and table selection.
+//! The Selection tool's filled arrow, alone or with the mark of type on a path it is over, Direct
+//! Selection's hollow arrow, the pen nib with a badge for what a click does (add, delete, close,
+//! convert, continue), a curved double arrow for rotating, and eight directional solid arrows for
+//! table row, column, and table selection.
 //! Cursors without a glyph stay system cursors.
 //!
 //! Linux (X11) and Windows show the glyphs as OS cursors ([`Images`]): the system moves them itself,
@@ -188,11 +189,18 @@ fn text_on_path(ink: &mut Ink, o: Pos2, takes: bool) {
     }
 }
 
-/// The centre mark of type on a path: an arrow each way along the path, beside a short bar.
-fn path_centre(ink: &mut Ink, o: Pos2) {
-    ink.line(o - vec2(0.0, 5.0), o + vec2(0.0, 5.0));
-    for side in [-1.0, 1.0] {
-        ink.poly(at(o, &[(8.0 * side, 0.0), (3.5 * side, -3.5), (3.5 * side, 3.5)]), INK);
+/// The Selection arrow over a mark of type on a path, with a small picture of the mark beside it: the
+/// start or end bracket, an upright bar with a leg along the path, or the centre one, a bar standing
+/// on the path.
+fn path_mark(ink: &mut Ink, o: Pos2, centre: bool) {
+    arrow(ink, o, false);
+    let b = o + vec2(18.0, 13.0);
+    if centre {
+        ink.line(b + vec2(-4.0, 3.0), b + vec2(4.0, 3.0));
+        ink.line(b + vec2(0.0, 3.0), b + vec2(0.0, -4.0));
+    } else {
+        ink.line(b + vec2(-3.0, -4.0), b + vec2(-3.0, 4.0));
+        ink.line(b + vec2(-3.0, 0.0), b + vec2(3.0, 0.0));
     }
 }
 
@@ -242,7 +250,8 @@ fn glyph(c: Cursor, p: Pos2) -> Option<Vec<Shape>> {
         Cursor::Rotate => rotate(&mut ink, p),
         Cursor::TextOnPath => text_on_path(&mut ink, p, true),
         Cursor::TextRefused => text_on_path(&mut ink, p, false),
-        Cursor::PathCentre => path_centre(&mut ink, p),
+        Cursor::PathBracket => path_mark(&mut ink, p, false),
+        Cursor::PathCentre => path_mark(&mut ink, p, true),
         Cursor::TableSelectE => table_select_arrow(&mut ink, p, 0.0),
         Cursor::TableSelectSe => table_select_arrow(&mut ink, p, FRAC_PI_4),
         Cursor::TableSelectS => table_select_arrow(&mut ink, p, 2.0 * FRAC_PI_4),
@@ -360,7 +369,7 @@ fn fill_triangle(px: &mut [[f32; 4]], w: usize, t: [(Vec2, Color32); 3]) {
 pub fn system(c: Cursor) -> egui::CursorIcon {
     use egui::CursorIcon as C;
     match c {
-        Cursor::Arrow | Cursor::ArrowHollow => C::Default,
+        Cursor::Arrow | Cursor::ArrowHollow | Cursor::PathBracket | Cursor::PathCentre => C::Default,
         Cursor::Move => C::Move,
         Cursor::Copy => C::Copy,
         Cursor::Crosshair => C::Crosshair,
@@ -370,8 +379,6 @@ pub fn system(c: Cursor) -> egui::CursorIcon {
         Cursor::ResizeNeSw => C::ResizeNeSw,
         Cursor::Rotate => C::Alias,
         Cursor::Pen | Cursor::PenAdd | Cursor::PenDelete | Cursor::PenClose | Cursor::PenContinue | Cursor::PenConvert => C::Crosshair,
-        Cursor::PathBracket => C::ResizeColumn,
-        Cursor::PathCentre => C::ResizeHorizontal,
         Cursor::Text | Cursor::TextOnPath => C::Text,
         Cursor::Hand => C::Grab,
         Cursor::HandGrab => C::Grabbing,
@@ -591,7 +598,7 @@ mod tests {
     }
 
     /// Every cursor with a glyph.
-    const GLYPHS: [Cursor; 20] = [
+    const GLYPHS: [Cursor; 21] = [
         Cursor::Arrow,
         Cursor::ArrowHollow,
         Cursor::Pen,
@@ -603,6 +610,7 @@ mod tests {
         Cursor::Rotate,
         Cursor::TextOnPath,
         Cursor::TextRefused,
+        Cursor::PathBracket,
         Cursor::PathCentre,
         Cursor::TableSelectE,
         Cursor::TableSelectSe,
