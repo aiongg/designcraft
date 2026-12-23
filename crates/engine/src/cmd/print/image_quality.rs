@@ -4,10 +4,8 @@ use designcraft_pdf::{Downsample, ImageCodec, ImageCompression, JpegQuality, Mon
 use serde_json::Value;
 
 use super::summary::{Line, SummaryCx};
-use crate::Result;
-use crate::cmd::export;
 
-/// What the dialog's menus read when colour and grey images are set apart, or in a way the menus don't offer.
+/// The value when colour and grey images are set apart, or in a way that has no name.
 const CUSTOM: &str = "Custom";
 
 /// The lines of the job's `compression`, none when it has none.
@@ -41,9 +39,4 @@ fn downsampling(method: Downsample, ppi: f64, above: f64) -> String {
         Downsample::None => "Don't Downsample".to_owned(),
         method => format!("{} to {ppi} ppi, above {above} ppi", method.label()),
     }
-}
-
-/// Refuses the `compression` in `p` that `file.print` would refuse, for the Print dialog.
-pub fn check_print_compression(p: &Value) -> Result<()> {
-    export::options_for("file.print", p, 1).map(drop)
 }

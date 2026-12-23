@@ -1,5 +1,5 @@
 //! File › Print: the table of the dialog's sections, the `file.print` parameters its draft stands
-//! for, and what Print and Save do.
+//! for, and what Print and Done do.
 //!
 //! The draft is the app's [`Dialog`] with the id [`ID`]: the control channel sets its fields and
 //! confirms it. [`host`] shows it in craft-print's dialog. A section is one [`SectionSpec`] in
@@ -24,23 +24,19 @@ mod destination;
 mod destination_tests;
 #[cfg(any(windows, test))]
 mod driver_choices;
-mod failed;
-#[cfg(test)]
-#[cfg(not(target_arch = "wasm32"))]
-mod failed_tests;
 mod general;
 mod graphics;
 pub(crate) mod host;
-mod image_quality;
 mod marks_bleed;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod messages_tests;
 mod names;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod names_tests;
 mod output;
 mod parts;
-mod pass_through;
-mod pdf_preset;
 pub(crate) mod preset_editor;
 pub(crate) mod presets;
 #[cfg(test)]
@@ -222,10 +218,6 @@ pub(super) fn defaults() -> Value {
         "negative": false,
         "simulateOverprint": false,
         "compressImages": false,
-        "imageQuality": "",
-        "downsample": "none",
-        "downsamplePpi": 300.0,
-        "downsampleAbove": 450.0,
         "sendData": "all",
         "outputResolution": DEFAULT_PRINT_OUTPUT_RESOLUTION,
         "fonts": "subset",
@@ -378,12 +370,10 @@ pub(super) fn choose_printer(d: &mut Dialog, name: &str) -> bool {
     true
 }
 
-/// Drops what belongs to the printer the draft leaves: its paper, its options, its driver settings and whether it gets the
-/// PDF as it is.
+/// Drops what belongs to the printer the draft leaves: its paper, its options and its driver settings.
 fn forget_printer(d: &mut Dialog) {
     setup::forget_media(d);
     d.fields.remove("driverOptions");
-    d.fields.remove(pass_through::FIELD);
     d.fields.remove(host::NOTICE);
     #[cfg(windows)]
     d.forget_printer_driver();
@@ -412,8 +402,6 @@ pub(crate) fn print_params(d: &Dialog) -> Value {
     let mut params = settings_params(d);
     if destination::to_file(d) {
         destination::trim(&mut params);
-    } else if pass_through::on(d) {
-        pass_through::trim(&mut params);
     }
     params
 }
@@ -485,7 +473,8 @@ fn add_paper(paper: &PaperDraft, params: &mut Value) {
 
 /// The first section, in table order, whose fields can't print, and why.
 fn refusal(d: &Dialog) -> Option<(&'static SectionSpec, String)> {
-    let d = &if destination::to_file(d) { destination::without_printer(d) } else { pass_through::as_sent(d) };
+    let for_file = destination::to_file(d).then(|| destination::without_printer(d));
+    let d = for_file.as_ref().unwrap_or(d);
     PRINT_SECTIONS.iter().find_map(|spec| (spec.check)(d).map(|why| (spec, why)))
 }
 
@@ -541,10 +530,10 @@ fn named_section(why: &str) -> Option<&'static SectionSpec> {
     PRINT_SECTIONS.iter().find(|spec| spec.keys.contains(&key))
 }
 
-/// Print, or Save when the draft has [`SAVE`]: the sections' checks, then the job or the store. A
+/// Print, or Done when the draft has [`SAVE`]: the sections' checks, then the job or the store. A
 /// refusal keeps the dialog open, saying why.
 pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
-    // Taken off the draft, so a refused Save doesn't turn the next Print into one.
+    // Taken off the draft, so a refused Done doesn't turn the next Print into one.
     let save = d.fields.remove(SAVE).is_some_and(|v| v == true);
     if let Err(why) = same_document(app, &d).and_then(|()| presets::settle(app, &mut d)) {
         return refuse(app, d, None, why);
@@ -615,11 +604,10 @@ fn notes(app: &mut DesignApp, d: &Dialog, result: &Value) -> Vec<String> {
 /// What follows the job `params`, by its `result`. A job that was sent keeps its settings with the
 /// document, unless a preset printed at once, and says what it left out or changed. A refusal, or a failure after some of the jobs went
 /// out, keeps the dialog open and stores nothing.
-fn finish(app: &mut DesignApp, mut d: Dialog, params: &Value, result: Result<Value, String>) -> Result<Value, String> {
+fn finish(app: &mut DesignApp, d: Dialog, params: &Value, result: Result<Value, String>) -> Result<Value, String> {
     let r = match result {
         Ok(r) => r,
         Err(why) => {
-            failed::note(&mut d, app.session.take_print_failure());
             return refuse(app, d, named_section(&why), why);
         }
     };

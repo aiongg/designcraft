@@ -1,17 +1,16 @@
-//! Print › Save as PDF…: the last entry of the Printer menu, which writes the job to a file instead of sending it.
+//! Print › PDF File: the last entry of the Printer menu, which writes the job to a file instead of sending it.
 //!
 //! The draft's `destination` is `pdf` then. The printer and the settings that are about it stay in the draft for when a
 //! printer is chosen again, and stay in the settings a document keeps; the job leaves them out.
+
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use craft_print::ui::Printer;
 use craft_ui::patterns::form_dialogs::Param;
 use designcraft_engine::cmd::print_file_params;
 use serde_json::{Value, json};
 
-use super::{
-    ID, advanced, choose_printer, edited, job_params, named_section, names, notes, objection, pdf_preset, refuse, same_document, scope, settings,
-    unused,
-};
+use super::{ID, advanced, choose_printer, edited, job_params, named_section, names, notes, objection, refuse, same_document, scope, settings, unused};
 use crate::DesignApp;
 use crate::dialogs::{Bound, Dialog, with_path};
 use crate::i18n::tr;
@@ -20,12 +19,18 @@ pub(super) const FIELD: &str = "destination";
 /// The value of [`FIELD`], and of the destination remembered between sessions, for a file.
 const PDF: &str = "pdf";
 
+/// The draft's note of which save dialog asks for its file.
+const ASKED: &str = "_savedBy";
+
+/// Counts the save dialogs.
+static SAVE_DIALOGS: AtomicU64 = AtomicU64::new(0);
+
 /// The menu entry's name among the printers, with a control character no queue's name has. The library's section layout
 /// lists printers only; once it offers its own `Destination::File` there, that replaces this entry.
 const ENTRY: &str = "\u{1}pdf";
 
-/// Craft words the dialog replaces for a file, besides those it always does.
-pub(super) const RENAMED: &[(&str, &str)] = &[("printDialog.done", "Save"), ("printDialog.print", "Print to PDF\u{2026}")];
+/// Craft words the dialog replaces for a file.
+pub(super) const RENAMED: &[(&str, &str)] = &[("printDialog.print", "Save")];
 
 /// The rows, by key, of settings that are about the printer. The paper and the scale aren't: a file can hold the pages on
 /// sheets.
@@ -45,7 +50,7 @@ pub(super) fn recall(app: &DesignApp, d: &mut Dialog) {
 
 /// The entry of the Printer menu.
 pub(super) fn entry(lang: &str) -> Printer {
-    Printer::new(ENTRY).label(tr(lang, "Save as PDF\u{2026}"))
+    Printer::new(ENTRY).label(tr(lang, "PDF File"))
 }
 
 /// The name of the Printer menu's chosen entry.
@@ -63,7 +68,6 @@ pub(super) fn pick(app: &mut DesignApp, d: &mut Dialog, name: String) -> Option<
         app.ui.print_destination = PDF.to_owned();
     } else {
         d.fields.remove(FIELD);
-        d.fields.remove(pdf_preset::FIELD);
         app.ui.print_destination.clear();
         if choose_printer(d, &name) {
             app.ui.print_printer = name;
@@ -75,11 +79,6 @@ pub(super) fn pick(app: &mut DesignApp, d: &mut Dialog, name: String) -> Option<
     }
     let said = if is_file { "Copies and printer options unavailable: saving a PDF file" } else { "Copies and printer options available" };
     Some(tr(&app.ui.language, said).to_owned())
-}
-
-/// Switches the draft to Save as PDF, as the Printer menu does.
-pub(super) fn pick_file(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
-    pick(app, d, ENTRY.to_owned())
 }
 
 /// `rows` with the printer's settings disabled while the job goes to a file.
@@ -118,12 +117,13 @@ pub(super) fn query_params(app: &DesignApp, d: &Dialog) -> Value {
 
 /// Asks where to save the job of the draft `d`, whose sections have no objection; the dialog stays open behind the save dialog,
 /// and Cancel returns to it. What the command would refuse is said first, not after a file is chosen.
-pub(super) fn ask(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
+pub(super) fn ask(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     let query = query_params(app, &d);
     if let Err(why) = app.session.execute("file.printSummary", &query) {
         let why = why.to_string();
         return refuse(app, d, named_section(&why), why);
     }
+    d.fields.insert(ASKED.into(), json!(SAVE_DIALOGS.fetch_add(1, Ordering::Relaxed)));
     let job = Job::of(app, &d);
     let name = proposed_name(app, &d);
     // A book prints with no document open.
@@ -145,11 +145,11 @@ impl Job {
     }
 }
 
-/// Writes the job to `path`, then keeps its settings with the document and closes the dialog. The job is the open draft's, whose
-/// settings may have changed behind the save dialog, or `asked`, the one the save dialog opened for, when the dialog has
-/// closed. A refusal keeps the dialog open and stores nothing.
+/// Writes the job to `path`, then keeps its settings with the document and closes the dialog. `asked` is the job the save
+/// dialog opened for. While its draft is still open, the job is that draft's, whose settings may have changed behind the save
+/// dialog. A Print dialog opened since stays as it is. A refusal keeps the dialog open and stores nothing.
 fn save(app: &mut DesignApp, path: String, asked: Job) -> Result<Value, String> {
-    let draft = app.ui.dialog.take_if(|d| d.id == ID);
+    let draft = app.ui.dialog.take_if(|d| d.id == ID && d.fields.get(ASKED) == asked.draft.fields.get(ASKED));
     let job = match &draft {
         Some(d) if to_file(d) => {
             if let Err(why) = same_document(app, d) {

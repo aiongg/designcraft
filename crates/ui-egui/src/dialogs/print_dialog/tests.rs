@@ -66,9 +66,11 @@ fn print_edits_the_draft_and_shows_a_refusal() {
     kit::pick_named_like(&mut h, "Color", 0, "Composite Gray");
     kit::click(&mut h, CHECK, "Text As Black", 0);
     kit::pick_named_like(&mut h, "Standard", 0, "PDF/X-4");
-    kit::pick_named_like(&mut h, "Transparency Flattener", 0, "Medium Resolution");
     go(&mut h, "Graphics");
     kit::click(&mut h, CHECK, "Compress images", 0);
+    go(&mut h, "Advanced");
+    // After the menu of print presets.
+    kit::pick_named_like(&mut h, "Preset", 1, "Medium Resolution");
 
     let d = kit::draft(&h);
     assert_eq!(
@@ -338,7 +340,7 @@ fn stored_settings_survive_the_dialog() {
     }
 }
 
-/// Save keeps the settings with the document as one undo step and prints nothing; the dialog opens on them, without the
+/// Done keeps the settings with the document as one undo step and prints nothing; the dialog opens on them, without the
 /// ones chosen per job; saving them again, or cancelling, changes nothing.
 #[test]
 fn save_keeps_the_settings_and_the_dialog_opens_on_them() {
@@ -351,8 +353,8 @@ fn save_keeps_the_settings_and_the_dialog_opens_on_them() {
     kit::click(&mut h, RADIO, "Range:", 0);
     kit::type_and_commit_named_like(&mut h, "Pages", 0, "2-3");
     assert_eq!(print_params(kit::draft(&h))["pages"], "2-3");
-    kit::click(&mut h, BUTTON, "Save", 0);
-    assert!(h.state().ui.dialog.is_none(), "Save closes the dialog");
+    kit::click(&mut h, BUTTON, "Done", 0);
+    assert!(h.state().ui.dialog.is_none(), "Done closes the dialog");
     assert!(kit::journal(&h, "file.print").is_empty(), "nothing is printed");
     let kept = stored(h.state_mut());
     assert_eq!((&kept["copies"], &kept["collate"]), (&json!(3), &json!(false)));
@@ -365,7 +367,7 @@ fn save_keeps_the_settings_and_the_dialog_opens_on_them() {
     kit::steps(&mut h, 3);
     let d = kit::draft(&h);
     assert_eq!((d.s("copies"), d.b("collate"), d.s("range")), ("3".to_owned(), false, "all".to_owned()));
-    kit::click(&mut h, BUTTON, "Save", 0);
+    kit::click(&mut h, BUTTON, "Done", 0);
     assert!(h.state().ui.dialog.is_none());
     assert_eq!(kit::undo_steps(&h), before + 1, "the same settings add no step");
 
@@ -463,7 +465,7 @@ fn a_printer_profile_goes_with_its_color_mode() {
     kit::click(&mut h, CHECK, "Preserve CMYK Numbers", 0);
     let management = json!({"handling": "app", "profile": press, "preserveCmyk": true});
     assert_eq!(print_params(kit::draft(&h))["colorManagement"], management);
-    kit::click(&mut h, BUTTON, "Save", 0);
+    kit::click(&mut h, BUTTON, "Done", 0);
     assert_eq!(stored(h.state_mut())["colorManagement"], management);
 
     crate::dialogs::open_print(h.state_mut());
@@ -483,7 +485,7 @@ fn a_printer_profile_goes_with_its_color_mode() {
 }
 
 /// Separations: the Screening menu and the ink list say the same thing, the job carries only what the user changed, the
-/// list follows Convert All Spots to Process and says so, and Save brings every choice back.
+/// list follows Convert All Spots to Process and says so, and Done brings every choice back.
 #[test]
 fn separations_screen_and_choose_inks_for_the_job() {
     let mut app = kit::app(1, false);
@@ -530,7 +532,7 @@ fn separations_screen_and_choose_inks_for_the_job() {
     kit::click(&mut h, CHECK, "Negative", 0);
     kit::steps(&mut h, 1);
     assert!(says(&h, "Film: wrong reading (mirrored), negative"));
-    kit::click(&mut h, BUTTON, "Save", 0);
+    kit::click(&mut h, BUTTON, "Done", 0);
     crate::dialogs::open_print(h.state_mut());
     let d = h.state().ui.dialog.as_ref().unwrap();
     assert!(d.s(super::host::NOTICE).is_empty(), "every stored choice is used: {}", d.s(super::host::NOTICE));
@@ -996,7 +998,7 @@ fn current_page_and_parent_pages_replace_the_range() {
     assert!(says(&h, "in this screen mode"));
 }
 
-/// The stored choice of guides stays through Print and Save, whatever the canvas shows, until its check box changes.
+/// The stored choice of guides stays through Print and Done, whatever the canvas shows, until its check box changes.
 #[test]
 fn stored_guides_stay_until_their_box_changes() {
     let mut app = kit::app(1, false);
@@ -1159,7 +1161,7 @@ fn store_unchecked(app: &mut DesignApp, settings: &Value) {
         .unwrap();
 }
 
-/// Presses Save on the open draft.
+/// Presses Done on the open draft.
 fn save(app: &mut DesignApp) -> Result<Value, String> {
     app.ui.dialog.as_mut().unwrap().fields.insert("save".into(), json!(true));
     crate::dialogs::confirm(app)
@@ -1190,7 +1192,7 @@ fn finish(app: &mut DesignApp, result: Result<Value, String>) -> Result<Value, S
     super::finish(app, d, &params, result)
 }
 
-/// A stored member this build doesn't know or refuses stays in the document through Save and Print while its control says
+/// A stored member this build doesn't know or refuses stays in the document through Done and Print while its control says
 /// what it said when the dialog opened; the dialog names each of them.
 #[test]
 fn a_refused_stored_value_survives_save() {
@@ -1268,7 +1270,7 @@ fn good(key: &str) -> Value {
     }
 }
 
-/// A refusal of the command names its key first, so Print and Save show the section with the row it is about.
+/// A refusal of the command names its key first, so Print and Done show the section with the row it is about.
 #[test]
 fn each_refusal_leads_to_the_section_of_its_row() {
     let mut app = kit::app(2, false);
@@ -1286,7 +1288,7 @@ fn each_refusal_leads_to_the_section_of_its_row() {
         (json!({"colorMode": "separations", "plateResolution": 600, "inks": [{"ink": "Cyan", "frequency": 400}]}), "output"),
         (json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "angle": "steep"}]}), "output"),
         (json!({"scaling": "marks"}), "setup"),
-        (json!({"flatten": "marks"}), "output"),
+        (json!({"flatten": "marks"}), "advanced"),
         (json!({"sendData": "copies"}), "graphics"),
         (json!({"colorManagement": {"handling": "copies"}}), "colorManagement"),
     ] {
@@ -1392,8 +1394,7 @@ fn edits(key: &str) -> Option<(&'static str, [Value; 2])> {
         "asBitmap" => ("asBitmap", on_off),
         "bitmapResolution" => ("bitmapResolution", [json!(450), json!(500)]),
         "pagesPerJob" => ("splitJobs", on_off),
-        "compression" => ("imageQuality", [json!("high"), json!("low")]),
-        "tagged" => return None,
+        "compression" | "tagged" => return None,
         _ => panic!("say here what changes `{key}`"),
     })
 }
@@ -1489,7 +1490,7 @@ fn variants() -> Vec<Variant> {
     out
 }
 
-/// What Save leaves of the stored settings, against the rule: a group stays as it is stored, byte for byte, unless the draft
+/// What Done leaves of the stored settings, against the rule: a group stays as it is stored, byte for byte, unless the draft
 /// gives it another result, and then it is what the draft says. Whether the window was drawn in between, and what else was
 /// edited, makes no difference. Whatever passes the dialog's own checks can be saved, and the dialog opens naming the
 /// settings it shows otherwise, and no others.
@@ -1513,7 +1514,7 @@ fn save_writes_the_groups_that_changed_and_no_others() {
                 let app = h.state_mut();
                 store_unchecked(app, &settings);
                 crate::dialogs::open_print(app);
-                // What Save writes: the guides are those the canvas shows.
+                // What Done writes: the guides are those the canvas shows.
                 let of_group = |app: &DesignApp| {
                     let d = app.ui.dialog.as_ref().unwrap();
                     let params = to_store(d, &super::job_params(app, d));
@@ -1567,13 +1568,13 @@ fn save_writes_the_groups_that_changed_and_no_others() {
     }
 }
 
-/// Where the job goes is no edit: with a file, a PDF sent as is or another printer, every stored group stays byte for byte,
+/// Where the job goes is no edit: with a file or another printer, every stored group stays byte for byte,
 /// although the job leaves out what it has no use for.
 #[test]
 fn no_destination_drops_a_stored_group() {
     let mut app = kit::app(3, false);
     for Variant { settings, .. } in variants() {
-        for (field, value) in [("destination", json!("pdf")), ("passThrough", json!(true)), ("printer", json!("Press"))] {
+        for (field, value) in [("destination", json!("pdf")), ("printer", json!("Press"))] {
             let context = format!("{settings}, {field}");
             store_unchecked(&mut app, &settings);
             crate::dialogs::open_print(&mut app);
@@ -1739,8 +1740,8 @@ fn a_number_in_a_text_row_shows() {
     assert_eq!(fit.expect("the option").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
     go(&mut h, "Marks and Bleed");
     shows(&h, "Weight", "0.5 pt");
-    go(&mut h, "Output");
-    shows(&h, "Transparency Flattener", "150");
+    go(&mut h, "Advanced");
+    shows(&h, "Preset", "150");
     assert_eq!(print_params(kit::draft(&h)), before, "showing the values changes none");
 }
 

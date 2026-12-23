@@ -175,29 +175,21 @@ fn a_refused_job_says_the_cause_and_the_next_step() {
     assert_eq!(said(None, ""), "The default printer did not accept the job.");
 }
 
-/// What a user passes on names the step, the printer, the job and how it was sent, and nothing of the document, no file and
-/// no address.
+/// The system's words come as they are, names, paths and addresses included, but on one line, without what a terminal or the
+/// reading direction would act on, and not without end.
 #[test]
-fn details_of_a_failure_leave_out_the_document_files_and_addresses() {
-    let mut s = session(2);
-    s.execute("frame.create", &json!({"rect": [40, 40, 300, 100], "content": "text", "text": "Merger"})).unwrap();
-    let raw = "lp: Unable to connect to 192.0.2.15:631 (ipp://ana.example.com/printers/Press), see /home/ana/Merger Plans/print.log";
-    let fail = |_: &[u8], _: &craft_print::Job| Err(craft_print::Error::Spool(raw.into()));
-    let message = print_with(&mut s, &json!({"printer": "Press"}), fail).unwrap_err().to_string();
-    let failure = s.take_print_failure().unwrap();
-    assert_eq!(failure.message, message);
-    for text in [&message, &failure.details] {
-        assert!(["Merger", "ana", "192.0", "631", "/home"].iter().all(|part| !text.contains(part)), "{text}");
-    }
-    for part in ["Sending", "Press", "Quarterly", "The print service can't be reached.", if cfg!(windows) { "xps-print" } else { "lp -d Press" }] {
-        assert!(failure.details.contains(part), "{part} in {}", failure.details);
-    }
-    assert!(s.take_print_failure().is_none());
-
-    // A later print that isn't refused by the queue has none.
-    let _ = print_with(&mut s, &json!({"printer": "Press"}), fail);
-    print_with(&mut s, &json!({"printer": "Press"}), |_, _| Ok(String::new())).unwrap();
-    assert!(s.take_print_failure().is_none());
+fn the_systems_words_are_shown_on_one_line() {
+    let mut s = session(1);
+    let mut said = |raw: &str| {
+        let error = craft_print::Error::Spool(raw.to_owned());
+        print_with(&mut s, &json!({"printer": "Press"}), |_, _| Err(error.clone())).unwrap_err().to_string()
+    };
+    let raw = "lp: no answer from 192.0.2.15:631 (ipp://ana.example.com/printers/Press), see /home/ana/Merger Plans/print.log";
+    assert!(said(raw).ends_with(&format!(" Details: {raw}")));
+    let message = said("lp: bell \u{7}\nand \u{202e}turned\u{2069}\ttext");
+    assert!(message.ends_with(" Details: lp: bell and turned text"), "{message:?}");
+    let long = said(&"a line of a log\n".repeat(100_000));
+    assert!(long.chars().count() < 1200 && long.ends_with('\u{2026}'), "{}", long.chars().count());
 }
 
 /// A refusal of the export names its step, sends nothing, and a dry run gives it too.
@@ -208,6 +200,5 @@ fn pages_that_cannot_be_made_stop_the_job_before_it_is_sent() {
         let p = json!({"flatten": "No such preset", "dryRun": dry_run});
         let why = print_with(&mut s, &p, |_, _| panic!("{p} must not spool")).unwrap_err().to_string();
         assert!(why.starts_with("The pages could not be prepared for printing: ") && why.contains("No such preset"), "{why}");
-        assert!(s.take_print_failure().is_none());
     }
 }

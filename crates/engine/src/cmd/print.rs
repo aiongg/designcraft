@@ -28,8 +28,6 @@ mod output_tests;
 pub(crate) mod paper;
 mod pass_through;
 mod pdf_file;
-#[cfg(not(target_arch = "wasm32"))]
-mod places;
 pub(crate) mod presets;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
@@ -50,22 +48,18 @@ mod summary;
 #[cfg(not(target_arch = "wasm32"))]
 mod tests;
 
-pub use driver::{PrinterAbout, PrinterDriverKind, option_groups, own_options, read_own_options};
-pub use failure::PrintFailure;
+pub use driver::{PrinterAbout, PrinterDriverKind, own_options, read_own_options};
 #[cfg(not(target_arch = "wasm32"))]
 pub use failure::{PrintStage, describe_failure};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use grayscale::convert as gray_pages;
-pub use image_quality::check_print_compression;
 pub(super) use job::bool_opt;
 pub(crate) use job::build_job;
 #[cfg(not(target_arch = "wasm32"))]
 pub use job::job_options;
 pub(crate) use order::PageOrder;
 pub use order::is_sequence_refusal;
-pub use pass_through::print_app_page_keys;
 pub use pdf_file::{PRINTER_KEYS, file_params};
-pub use printers::printer_accepts_pdf;
 
 /// The queries of a print work on the active document, or with `documents` on the open book.
 fn has_doc_or_book(s: &crate::Session) -> std::result::Result<(), String> {

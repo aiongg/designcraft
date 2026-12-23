@@ -15,7 +15,7 @@ use designcraft_engine::cmd::{
 use serde_json::{Map, Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, pass_through, print_choice, separations};
+use super::{SectionSpec, print_choice, separations};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::i18n::tr;
@@ -135,10 +135,9 @@ fn sent(d: &Dialog) -> PrintSentColors {
     print_sent_colors(&super::print_params(d))
 }
 
-/// Whether the PDF settings convert the colours, so the printer can't be left to determine them. A PDF sent as is goes to the
-/// printer in whatever colours it has.
+/// Whether the PDF settings convert the colours, so the printer can't be left to determine them.
 fn rules_printer_out(d: &Dialog) -> bool {
-    !pass_through::on(d) && sent(d).rules_printer_out()
+    sent(d).rules_printer_out()
 }
 
 /// Whether the mode writes every colour as RGB or as CMYK.

@@ -862,8 +862,6 @@ pub struct Session {
     /// What the table gesture committed last changed (rows or columns added or removed, the table resized), for the
     /// canvas to announce: set when an interaction commits, from its final preview.
     pub committed_table_gesture: Option<cmd::table::TableGesture>,
-    /// Why the last `file.print` couldn't send its job, for [`Session::take_print_failure`].
-    pub(crate) print_failure: Option<cmd::PrintFailure>,
     pub(crate) refused_gesture: bool,
     /// The selection tool (`selection` or `directSelection`) chosen last: the one Cmd borrows.
     pub(crate) last_selection_tool: &'static str,
@@ -991,7 +989,6 @@ impl Session {
             temp_tool: None,
             refused_gesture: false,
             committed_table_gesture: None,
-            print_failure: None,
             last_selection_tool: "selection",
             journal: vec![],
             #[cfg(not(target_arch = "wasm32"))]

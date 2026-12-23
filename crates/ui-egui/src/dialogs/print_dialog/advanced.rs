@@ -1,16 +1,18 @@
-//! Print › Advanced: what is known of the chosen printer ([`printer_info`]) and the options its own driver has, on CUPS, above
-//! Print as Bitmap and Split into jobs ([`parts`]). An option's choice other than the queue's default is kept in the draft's `driverOptions` (keyword to
-//! value) and goes with this job only.
+//! Print › Advanced: Print as Bitmap and Split into jobs ([`parts`]), the transparency flattener, and on CUPS the options the
+//! printer's own driver has. An option's choice other than the queue's default is kept in the draft's `driverOptions` (keyword
+//! to value) and goes with this job only.
 
-use craft_ui::patterns::form_dialogs::Param;
-use serde_json::Value;
+use craft_ui::patterns::form_dialogs::{Param, ParamKind};
+use serde_json::{Value, json};
 
-use super::{SectionSpec, parts, printer_info};
+use super::host::choice;
+use super::{SectionSpec, parts, print_choice, seed_field};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
 const ID: &str = "advanced";
 const FIELD: &str = "driverOptions";
+const FLATTEN: &str = "flatten";
 
 /// The rows' button actions.
 const RESET: &str = "resetOptions";
@@ -18,8 +20,8 @@ const RESET: &str = "resetOptions";
 const RETRY: &str = "retryOptions";
 
 pub(super) const SECTION: SectionSpec = SectionSpec {
-    keys: &[FIELD, parts::KEYS[0], parts::KEYS[1], parts::KEYS[2]],
-    seed: parts::seed,
+    keys: &[parts::KEYS[0], parts::KEYS[1], parts::KEYS[2], FLATTEN, FIELD],
+    seed,
     params,
     check: parts::check,
     action,
@@ -37,11 +39,22 @@ pub(super) fn keyword_of(key: &str) -> Option<&str> {
     key.strip_prefix(FIELD)?.strip_prefix('.')
 }
 
+fn seed(d: &mut Dialog, p: &Value) {
+    parts::seed(d, p);
+    match p.get(FLATTEN) {
+        Some(Value::Bool(false)) => {
+            d.fields.insert(FLATTEN.into(), json!(""));
+        }
+        _ => seed_field(d, p, FLATTEN),
+    }
+}
+
 fn params(d: &Dialog, p: &mut Value) {
     if let Some(options) = d.fields.get(FIELD).filter(|v| v.as_object().is_none_or(|options| !options.is_empty())) {
         p[FIELD] = options.clone();
     }
     parts::params(d, p);
+    p[FLATTEN] = print_choice(d, FLATTEN, json!(false));
 }
 
 /// Puts the choice `value` of the option `keyword` into the draft; the queue's default takes the option out of the job.
@@ -74,8 +87,6 @@ fn default_choice(option: &craft_print::PrinterOption) -> String {
 /// The menu of one driver option, the queue's default marked. Another section may show it too: the rows share one value.
 #[cfg(unix)]
 pub(super) fn option_row(lang: &str, option: &craft_print::PrinterOption) -> Param {
-    use craft_ui::patterns::form_dialogs::ParamKind;
-
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let default = default_choice(option);
     let mut choices = Vec::with_capacity(option.choices.len() + 1);
@@ -89,16 +100,20 @@ pub(super) fn option_row(lang: &str, option: &craft_print::PrinterOption) -> Par
     Param::new(row_key(&option.key), option.label.clone(), ParamKind::choice(choices, Some(default)))
 }
 
-/// The printer, its own options and whose settings count, then the bitmap and page-group rows every printer has.
+/// The bitmap, page-group and flattener rows every printer has, then the printer's own options.
 fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
+    let lang = &app.ui.language;
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    let mut rows = parts::rows(lang, d);
+    let flatteners = [("", "None"), ("high", "High Resolution"), ("medium", "Medium Resolution"), ("low", "Low Resolution")];
+    rows.extend([
+        Param::section(tr("Transparency Flattener")),
+        Param::new(FLATTEN, tr("Preset:"), choice(lang, &flatteners, ParamKind::choice)),
+    ]);
     // A preset is for any printer.
-    if d.id == super::preset_editor::ID {
-        return parts::rows(&app.ui.language, d);
+    if d.id != super::preset_editor::ID {
+        rows.extend(printer_rows(app, d));
     }
-    let mut rows = printer_info::rows(&app.ui.language, d);
-    rows.extend(printer_rows(app, d));
-    rows.extend(printer_info::note(&app.ui.language, d));
-    rows.extend(parts::rows(&app.ui.language, d));
     rows
 }
 

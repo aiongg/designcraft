@@ -6,7 +6,7 @@
 //! Screening menu (`screening`) stands for the frequencies and the resolution together and is no key of
 //! its own. A setting stays in its field while the color mode has no use for it. The job's parameters
 //! carry `inks`, `flip`, `negative` and `simulateOverprint` only where they apply, and `plateResolution` and
-//! `separationsOutput` always; Save keeps the inks also where the job leaves them out ([`stored`]).
+//! `separationsOutput` always; Done keeps the inks also where the job leaves them out ([`stored`]).
 
 use craft_ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind};
 use craft_ui::runtime::env::Label;

@@ -108,11 +108,11 @@ pub use print::separation::{
     SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,
 };
 pub use print::{
-    PRINTER_KEYS as PRINT_PRINTER_KEYS, check_print_compression, file_params as print_file_params, print_app_page_keys, printer_accepts_pdf,
+    PRINTER_KEYS as PRINT_PRINTER_KEYS, file_params as print_file_params,
 };
 pub use print::{
-    PrintFailure, PrinterAbout, PrinterDriverKind, is_sequence_refusal as is_print_sequence_refusal, option_groups as printer_option_groups,
-    own_options as own_printer_options, read_own_options as read_printer_options,
+    PrinterAbout, PrinterDriverKind, is_sequence_refusal as is_print_sequence_refusal, own_options as own_printer_options,
+    read_own_options as read_printer_options,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::{PrintStage, describe_failure as describe_print_failure};

@@ -176,9 +176,9 @@ fn every_key_of_a_print_job_has_a_row() {
     let missing: Vec<_> = keys.iter().filter(|key| !rows.contains(key)).collect();
     let gone: Vec<_> = rows.iter().filter(|key| !keys.contains(key)).collect();
     assert!(missing.is_empty() && gone.is_empty(), "keys without a row: {missing:?}; rows without a key: {gone:?}");
-    // The keys a dialog leaves out are the ones the table says are refused or have no use.
+    // The keys the command refuses, or has no use for, are the ones the table says.
     let listed = |fate: fn(&Key) -> bool| -> Vec<&'static str> { table().iter().filter(|row| fate(row)).map(|row| row.key).collect() };
-    let mut refused: Vec<&str> = pass_through::print_app_page_keys().collect();
+    let mut refused: Vec<&str> = pass_through::NEEDS_APP_PAGES.iter().filter_map(|(key, _)| key.split('.').next()).collect();
     refused.sort_unstable();
     refused.dedup();
     let mut expected = listed(|row| row.pass == Refused);
@@ -382,7 +382,7 @@ fn the_summary_says_where_the_pdf_goes() {
         "gray": {"compression": "jpeg", "quality": "low", "downsample": "average", "ppi": 200}});
     let params = json!({"path": "a.pdf", "copies": 4, "scaling": "exact", "compression": compression});
     let file = s.execute("file.printSummary", &params).unwrap();
-    assert_eq!(line(&file, "printer").as_deref(), Some("Save as PDF"));
+    assert_eq!(line(&file, "printer").as_deref(), Some("PDF File"));
     for key in ["copies", "collate", "duplex", "scaling", "media", "passThrough"] {
         assert_eq!(line(&file, key), None, "{key}");
     }

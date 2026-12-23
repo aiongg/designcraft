@@ -77,29 +77,16 @@ fn named_paper(d: &Dialog, id: &str) -> PaperDraft {
     PaperDraft { paper: Some(PrintPaper { width, height, label: Some(name.to_owned()), margins }), waiting, unread: false }
 }
 
-/// What the dialog knows of the chosen printer itself.
+/// What the system has said about the printer of the draft `d` so far.
 #[cfg(any(unix, windows))]
-#[derive(Debug, Default)]
-pub(super) struct PrinterFacts<'a> {
-    pub(super) about: Option<&'a PrinterAbout>,
-    /// How many options its driver has for a job, in how many groups; `None` when they aren't known.
-    pub(super) options: Option<(usize, usize)>,
-    /// How many paper sizes it has; 0 when they aren't known.
-    pub(super) papers: usize,
-    /// It has yet to answer.
-    pub(super) waiting: bool,
-}
-
-/// What the printer of the draft `d` has said about itself so far.
-#[cfg(any(unix, windows))]
-pub(super) fn printer_facts(d: &Dialog) -> PrinterFacts<'_> {
+pub(super) fn printer_about(d: &Dialog) -> Option<&PrinterAbout> {
     #[cfg(unix)]
     {
-        d.print_queue.facts()
+        d.print_queue.about.last()
     }
     #[cfg(windows)]
     {
-        d.print_driver.facts()
+        d.print_driver.about.last()
     }
 }
 
@@ -179,7 +166,7 @@ impl<T: Send + 'static> Lookup<T> {
     }
 
     /// Asked, with no answer yet, not even an earlier one.
-    #[cfg(any(unix, windows))]
+    #[cfg(windows)]
     pub(super) fn pending(&self) -> bool {
         self.loading() && self.last().is_none()
     }
@@ -216,14 +203,8 @@ pub(super) struct Spooler {
     #[cfg(unix)]
     pub(super) options: fn(&str) -> Option<QueueOptions>,
     /// What the system says about a queue.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(super) about: fn(&str) -> Option<PrinterAbout>,
-    /// Whether a queue takes a PDF as it is, when that is known.
-    #[cfg(unix)]
-    pub(super) pdf: fn(&str) -> Option<Option<bool>>,
-    /// What the system says about a queue, and how many paper sizes it has.
-    #[cfg(windows)]
-    pub(super) about: fn(&str) -> Option<(PrinterAbout, usize)>,
     /// The papers of a queue, with their margins.
     #[cfg(windows)]
     pub(super) catalog: fn(&str) -> Option<craft_print::WindowsPaperCatalog>,
@@ -238,12 +219,8 @@ impl Spooler {
         margins: system_margins,
         #[cfg(unix)]
         options: system_options,
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         about: |printer| Some(PrinterAbout::of(printer)),
-        #[cfg(unix)]
-        pdf: |printer| Some(designcraft_engine::cmd::printer_accepts_pdf(printer)),
-        #[cfg(windows)]
-        about: |printer| Some((PrinterAbout::of(printer), craft_print::printer_papers(printer).len())),
         #[cfg(windows)]
         catalog: craft_print::windows_paper_catalog,
     };
@@ -257,12 +234,8 @@ impl Spooler {
         margins: |_, _, _| Some(None),
         #[cfg(unix)]
         options: |_| Some(Ok(Vec::new())),
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         about: |_| Some(PrinterAbout::default()),
-        #[cfg(unix)]
-        pdf: |_| Some(None),
-        #[cfg(windows)]
-        about: |_| Some((PrinterAbout::default(), 0)),
         #[cfg(windows)]
         catalog: |_| Some(craft_print::WindowsPaperCatalog::default()),
     };
@@ -410,8 +383,6 @@ pub(super) struct QueueDraft {
     /// The options it listed last.
     listed_options: Vec<craft_print::PrinterOption>,
     about: Lookup<PrinterAbout>,
-    /// Whether it takes a PDF as it is, when that is known.
-    pdf: Lookup<Option<bool>>,
 }
 
 /// What the dialog says when the papers of a queue could not be read, an i18n key.
@@ -444,7 +415,6 @@ impl QueueDraft {
             }
         }
         self.about.poll(ctx, printer, spooler.about);
-        self.pdf.poll(ctx, printer, spooler.pdf);
         said
     }
 
@@ -479,16 +449,6 @@ impl QueueDraft {
         &self.listed_options
     }
 
-    fn facts(&self) -> PrinterFacts<'_> {
-        let known = matches!(self.options.last(), Some(Ok(_)));
-        PrinterFacts {
-            about: self.about.last(),
-            options: known.then(|| (self.options().len(), designcraft_engine::cmd::printer_option_groups(self.options()))),
-            papers: self.papers().len(),
-            waiting: self.about.pending() || self.options.pending() || self.papers.pending(),
-        }
-    }
-
     pub(super) fn options_loading(&self) -> bool {
         self.options.loading()
     }
@@ -502,23 +462,8 @@ impl QueueDraft {
         if let Lookup::Answered(Err(why)) = &self.options { Some(why) } else { None }
     }
 
-    /// Whether the queue takes a PDF as it is; `None` while or when that isn't known.
-    pub(super) fn takes_pdf(&self) -> Option<bool> {
-        self.pdf.last().copied().flatten()
-    }
-
-    pub(super) fn takes_pdf_loading(&self) -> bool {
-        self.pdf.pending()
-    }
-
     pub(super) fn ask_options_again(&mut self) {
         self.options.again();
-    }
-
-    /// These answers, with whether the queue takes a PDF.
-    #[cfg(test)]
-    pub(super) fn with_pdf(self, pdf: Option<bool>) -> Self {
-        Self { pdf: Lookup::Answered(pdf), ..self }
     }
 
     /// These answers, with what the system says `about` the queue.
@@ -527,7 +472,7 @@ impl QueueDraft {
         Self { about: Lookup::Answered(about), ..self }
     }
 
-    /// The answers of the queue `printer`: its driver's `options`, no papers, and nothing about PDF.
+    /// The answers of the queue `printer`: its driver's `options`, no papers, and nothing about itself.
     #[cfg(test)]
     pub(super) fn answered(printer: &str, options: Vec<craft_print::PrinterOption>) -> Self {
         let options = designcraft_engine::cmd::own_printer_options(options);
@@ -538,7 +483,6 @@ impl QueueDraft {
             options: Lookup::Answered(Ok(options.clone())),
             listed_options: options,
             about: Lookup::Answered(PrinterAbout::default()),
-            pdf: Lookup::Answered(None),
         }
     }
 
@@ -583,7 +527,6 @@ impl QueueDraft {
         self.papers.again();
         self.options.again();
         self.about.again();
-        self.pdf.again();
         if let Some((_, margins)) = &mut self.margins {
             margins.again();
         }
@@ -599,8 +542,8 @@ pub(super) struct DriverDraft {
     pub(super) error: Option<String>,
     /// The papers of the queue of this name.
     papers: Option<(String, Lookup<craft_print::WindowsPaperCatalog>)>,
-    /// What the system says about that queue, and how many paper sizes it has.
-    about: Lookup<(PrinterAbout, usize)>,
+    /// What the system says about that queue.
+    about: Lookup<PrinterAbout>,
 }
 
 #[cfg(windows)]
@@ -642,11 +585,6 @@ impl DriverDraft {
         let (catalog, waiting) = self.catalog();
         let unread = catalog.is_none() && self.papers.as_ref().is_some_and(|(_, asked)| asked.failed());
         PaperDraft { paper: catalog.and_then(PrintPaper::default_in), waiting, unread }
-    }
-
-    fn facts(&self) -> PrinterFacts<'_> {
-        let (about, papers) = self.about.last().map_or((None, 0), |(about, papers)| (Some(about), *papers));
-        PrinterFacts { about, options: None, papers, waiting: self.about.pending() }
     }
 }
 

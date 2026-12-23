@@ -3,8 +3,6 @@
 //! The draft stays the one copy of the settings. Each pass fills the hosted dialog from it, shows
 //! it, writes back what the user changed and runs what they asked for.
 
-use std::collections::BTreeSet;
-
 use craft_print::ui::{Destination, DriverControls, HostedPrint, PrintFinish, PrintLayout, PrintSection, Printer, State};
 use craft_theme::variant::Tone;
 use craft_ui::dialog::{DialogHost, HeldOk, StackDialog as _};
@@ -18,9 +16,8 @@ use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
 use super::{
-    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, blame, color, destination, edited, failed, forget_printer,
-    general, image_quality, listed, names, pass_through, pdf_preset, presets, same_document, say, scope, separations, settings, setup,
-    system_printer,
+    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, blame, color, destination, edited, forget_printer, general,
+    listed, names, presets, printer_info, same_document, say, scope, separations, settings, setup, system_printer,
 };
 use crate::DesignApp;
 use crate::dialogs::print_controls::{Printers, Spooler};
@@ -30,8 +27,6 @@ use crate::dialogs::{Dialog, marks_bleed};
 #[derive(Default)]
 pub(crate) struct Runtime {
     dialogs: DialogHost,
-    /// The printers for which Send PDF as is was cleared, for as long as the app runs.
-    declined: BTreeSet<String>,
     preview: Preview,
     /// The [`NOTICE`] said last.
     noticed: String,
@@ -52,15 +47,12 @@ impl Runtime {
     }
 }
 
-/// Craft words this dialog replaces: its third button keeps the settings with the document.
-const RENAMED: &[(&str, &str)] = &[("printDialog.done", "Save")];
-
 /// The draft's field for what the dialog has to say that is no refusal, in the interface language. An edit takes it away.
 pub(in crate::dialogs) const NOTICE: &str = "notice";
 
 /// Draft fields that no row has under their own name: the hosted dialog gets the others. The printer options' rows have
 /// one key each ([`advanced::row_key`]).
-const OWN_FIELDS: [&str; 19] = [
+const OWN_FIELDS: [&str; 18] = [
     NOTICE,
     "driverOptions",
     "printers",
@@ -75,7 +67,6 @@ const OWN_FIELDS: [&str; 19] = [
     PRINTER_CHOSEN,
     settings::OPENED,
     destination::FIELD,
-    image_quality::KEY,
     presets::FIELD,
     presets::TAKEN,
     preview::SHEET,
@@ -94,12 +85,17 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     app.print_dialog = host;
 }
 
-/// The rows over the sections: the preset menu's entry, what the job covers, the search for printers, and what there is to say.
+/// The rows over the sections: the printer's driver, the preset menu's entry, what the job covers, the search for printers, and
+/// what there is to say.
 /// `in_notice` when the dialog shows `status` already.
 fn header(app: &DesignApp, d: &Dialog, lang: &str, captions: Vec<String>, status: &str, in_notice: bool) -> Vec<Param> {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let mut header: Vec<Param> = captions.into_iter().enumerate().map(|(at, caption)| Param::content_line(format!("scope.{at}"), caption)).collect();
     header.insert(0, presets::define_row(app));
+    // Right under the printer.
+    if let Some(driver) = printer_info::row(lang, d) {
+        header.insert(0, driver);
+    }
     // A file needs no printer.
     if !destination::to_file(d) {
         if d.print_printers.list.failed() {
@@ -117,7 +113,6 @@ fn header(app: &DesignApp, d: &Dialog, lang: &str, captions: Vec<String>, status
     }
     if !status.is_empty() && !in_notice {
         header.push(notice_row("status", status.to_owned()));
-        header.extend(failed::row(lang, d));
     }
     let notice = d.s(NOTICE);
     if !notice.is_empty() {
@@ -138,9 +133,6 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     }
     if let Some(said) = separations::settle(app, &mut d) {
         announce(ctx, said, Politeness::Polite);
-    }
-    if pass_through::settle(&mut d, &host.declined) {
-        announce(ctx, tr("Printer takes PDF directly"), Politeness::Polite);
     }
     let status = shown_refusal(app, &d, &d.s("status"));
     let notice = d.s(NOTICE);
@@ -172,7 +164,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         host.preview = Preview::default();
     }
     let Some(hosted) = host.dialogs.get_mut::<HostedPrint>() else { return };
-    // A refusal of Print or Save already stands under the rows.
+    // A refusal of Print or Done already stands under the rows.
     let in_notice = matches!(hosted.held_state(), Some(HeldOk::Refused(reason)) if reason.as_str() == status);
     let to_file = destination::to_file(&d);
     let header = header(app, &d, &lang, captions, &status, in_notice);
@@ -184,7 +176,6 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     hosted.set_presets(rows, held, built_in);
     // Its Setup… button; `Properties` would name it after another button.
     hosted.set_driver(if craft_print::HAS_DRIVER_SETTINGS_DIALOG && !to_file { DriverControls::Page } else { DriverControls::None });
-    hosted.set_settings_valid(image_quality::resolutions_fit(&d));
     let state = hosted.state_mut();
     state.printers = printers(&d, &lang);
     state.settings.destination = Destination::Printer(destination::chosen(&d));
@@ -193,7 +184,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     host.preview.show_in(app, ctx, &mut d, hosted);
     general::note_refusal(&lang, ctx, &mut d, host.preview.refusal());
 
-    let words = crate::framework_host::words_with(&lang, if to_file { destination::RENAMED } else { RENAMED });
+    let words = crate::framework_host::words_with(&lang, if to_file { destination::RENAMED } else { &[] });
     let direction = if crate::i18n::is_rtl(&lang) { Direction::Rtl } else { Direction::Ltr };
     // The area only gives the dialog a parent: it mounts its own modal layer.
     egui::Area::new(egui::Id::unique("designcraft_print_host")).order(egui::Order::Foreground).show(ctx, |ui| {
@@ -231,8 +222,6 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         for said in specs.iter().filter_map(|spec| (spec.announcement)(&lang, &before, &d)) {
             announce(ctx, said, Politeness::Polite);
         }
-        pass_through::remember(&before, &d, &mut host.declined);
-        pdf_preset::follow(app, &before, &mut d);
         edited(&mut d);
     }
     // Read from the settings: craft-print's sections layout doesn't report the pick (`take_printer_chosen`).
@@ -256,9 +245,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     if hosted.take_setup() {
         d.print_driver.requested = true;
     }
-    if let Some(id) = hosted.requests_mut().take_action()
-        && !failed::act(app, ctx, &mut d, &id)
-    {
+    if let Some(id) = hosted.requests_mut().take_action() {
         // Before the action, which may have something of its own to say.
         edited(&mut d);
         if !presets::act(app, &mut d, &id) {
@@ -292,8 +279,6 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     if answer.is_some() {
         let result = crate::dialogs::confirm(app);
         match (result, app.ui.dialog.as_ref().is_some_and(|d| d.id == ID)) {
-            // The message stands above the sections, with its buttons.
-            (Err(_), true) if app.ui.dialog.as_ref().is_some_and(failed::is_shown) => hosted.release_ok(),
             (Err(why), true) => {
                 let said = app.ui.dialog.clone().map_or_else(|| shown_error(&lang, &why), |d| shown_refusal(app, &d, &why));
                 hosted.answer_ok(Err(said.into()));
@@ -316,12 +301,12 @@ pub(super) fn sections(
     keep: impl Fn(&Param) -> bool,
 ) -> (DialogFields, Vec<PrintSection>) {
     let lang = app.ui.language.clone();
-    // The rows show the settings as the job has them; the draft keeps its own.
-    let sent = pass_through::as_sent(d);
-    let mut fields = fields_of(&sent);
+    // As it is before the rows put their numbers and defaults into it.
+    let shown = d.clone();
+    let mut fields = fields_of(&shown);
     let mut sections = Vec::with_capacity(specs.len());
     for spec in specs {
-        let mut rows = pass_through::dim(&lang, d, destination::dim(&lang, d, (spec.rows)(app, &sent)));
+        let mut rows = destination::dim(&lang, d, (spec.rows)(app, &shown));
         rows.retain(&keep);
         for row in &mut rows {
             show_value(row, d, &mut fields);
@@ -331,7 +316,7 @@ pub(super) fn sections(
         sections.push(PrintSection::new(crate::i18n::tr(&lang, spec.label).to_owned(), rows));
     }
     for (key, value) in fields.iter().filter(|(key, _)| advanced::keyword_of(key).is_none()) {
-        if sent.fields.get(key).is_none_or(Value::is_null) {
+        if shown.fields.get(key).is_none_or(Value::is_null) {
             d.fields.insert(key.to_owned(), serde_json::to_value(value).unwrap_or_default());
         }
     }
@@ -405,7 +390,7 @@ pub(super) fn no_printers(d: &Dialog) -> bool {
 }
 
 /// The printers of the menu. The draft's own printer is always one of them: a queue that isn't
-/// listed, or none, for the system's default queue. Print is enabled for every one. Save as PDF comes last.
+/// listed, or none, for the system's default queue. Print is enabled for every one. PDF File comes last.
 fn printers(d: &Dialog, lang: &str) -> Vec<Printer> {
     let default = d.fields.get("defaultPrinter").and_then(Value::as_str);
     let names = d.fields.get("printers").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);

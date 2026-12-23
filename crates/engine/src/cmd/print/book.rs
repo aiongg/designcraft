@@ -286,7 +286,6 @@ fn print_with(
     let finish = |job: craft_print::Job| run::with_driver_settings(job, driver_settings);
     #[cfg(not(windows))]
     let finish = |job: craft_print::Job| job;
-    s.print_failure = None;
     let Made { ready, mut result, file, dry } = named(ID, make(s, p, backend, finish))?;
     let mut submissions = Vec::new();
     match &file {
@@ -298,7 +297,7 @@ fn print_with(
             result["path"] = json!(file.path());
         }
         None if dry => {}
-        None => submissions = run::submit_all(s, &ready, submit)?,
+        None => submissions = run::submit_all(&ready, submit)?,
     }
     result["submissions"] = json!(submissions);
     Ok(result)
@@ -327,11 +326,11 @@ fn make(
     let (members, mut warnings) = members(s, targets)?;
     // PREFLIGHT GATE (Prepress): `book::book_preflight_gate(s, ID, given, &documents)?` goes here, with the `index` of each
     // of `members`, and its text goes first into `warnings`.
+    let pages = member_pages(s, &members, &settings)?;
     if let Some(file) = &settings.file {
         let linked = members.iter().zip(&pages).map(|(member, pages)| (Some(member.file.as_str()), pages.linked.as_slice()));
         file.check_target(ID, s, linked)?;
     }
-    let pages = member_pages(s, &members, &settings)?;
     if pages.iter().any(|member| member.book_toc) {
         warnings.extend(old_toc(s)?);
     }

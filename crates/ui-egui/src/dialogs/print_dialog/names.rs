@@ -7,7 +7,7 @@ use crate::dialogs::{Dialog, parameter_names};
 use crate::i18n::tr;
 
 /// The parameters whose row has another key.
-const ROWS: [(&str, &str); 24] = [
+const ROWS: [(&str, &str); 23] = [
     ("guides", "guidesOn"),
     ("guides.rulers", "guidesOn"),
     ("guides.baselineGrid", "guidesOn"),
@@ -26,7 +26,6 @@ const ROWS: [(&str, &str); 24] = [
     ("marks.type", "marksType"),
     ("marks.weight", "marksWeight"),
     ("marks.offset", "marksOffset"),
-    ("compression", "imageQuality"),
     ("handling", "colorHandling"),
     ("colorManagement.handling", "colorHandling"),
     ("colorManagement.profile", "printerProfile"),
@@ -65,7 +64,8 @@ const LABELS: [(&str, &str); 29] = [
     ("allSpotsToProcess", "Convert All Spots to Process"),
     ("flip", "Flip:"),
     ("negative", "Negative"),
-    ("passThrough", "Send PDF as is (the printer decides colors)"),
+    // The row stands under a heading and is called Preset.
+    ("flatten", "Transparency Flattener"),
     ("colorManagement", "Color Management"),
     ("driverOptions", "Printer Options"),
 ];

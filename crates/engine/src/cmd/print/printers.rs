@@ -25,8 +25,8 @@ pub(super) fn printer_media(_s: &mut Session, p: &Value) -> Result<Value> {
 /// Whether the queue `printer` takes a PDF as it is; `None` when that isn't known.
 ///
 /// Stands in for `craft_print::printer_accepts_pdf` (craft-libs#10683) until the pinned craft-libs has it, and asks no
-/// printer. The real one may wait for a printer on the network, so it runs off the UI thread.
-pub fn printer_accepts_pdf(_printer: &str) -> Option<bool> {
+/// printer. The real one may wait for a printer on the network.
+fn printer_accepts_pdf(_printer: &str) -> Option<bool> {
     None
 }
 

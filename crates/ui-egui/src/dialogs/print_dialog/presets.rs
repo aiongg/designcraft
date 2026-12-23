@@ -21,8 +21,8 @@ use serde_json::{Map, Value, json};
 use super::names::Names;
 use super::setup::{PaperChoice, paper_choice};
 use super::{
-    BOOKKEEPING, CARRIED, SectionSpec, blame, defaults, destination, document, draft, edited, general, host, kept_params, named_section, refusal,
-    say, separations, settings,
+    BOOKKEEPING, CARRIED, SectionSpec, blame, defaults, destination, document, draft, edited, general, host, kept_params, named_section, refusal, say,
+    separations, settings,
 };
 use crate::DesignApp;
 use crate::dialogs::{Dialog, marks_bleed};
@@ -47,13 +47,12 @@ const KIND: Kind<PrintOutput> = Kind::NEW;
 
 /// The draft's fields that are chosen for one job or say what the dialog shows. The others are settings, which choosing a
 /// preset replaces.
-const OF_THE_JOB: [&str; 16] = [
+const OF_THE_JOB: [&str; 15] = [
     "printer",
     "printers",
     "defaultPrinter",
     "driverOptions",
     "destination",
-    "passThrough",
     "section",
     "range",
     "pages",

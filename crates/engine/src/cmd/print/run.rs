@@ -133,7 +133,6 @@ pub(super) fn print_within(
 ) -> Result<Value> {
     #[cfg(windows)]
     let driver_settings = s.take_print_driver_settings();
-    s.print_failure = None;
     // After the staged settings are taken, so a refused `preset` consumes them too.
     let preset = Named::of(s, p);
     let base = separation::base(s, p);
@@ -158,15 +157,15 @@ pub(super) fn print_within(
     // In groups of `pagesPerJob`.
     let jobs = visible_jobs(d, &s.cache, p, &opts, &order)?;
     if let Some(file) = &file {
+        PdfFile::check_jobs("file.print", p, jobs.list.len())?;
         let st = s.doc()?;
         file.check_target("file.print", s, [(st.path.as_deref(), linked_paths(&st.doc).as_slice())])?;
-        PdfFile::check_jobs("file.print", p, jobs.list.len())?;
     }
     let mut parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    groups::tell_apart(&mut parts);
     // The document's pages that print; null for all of them.
     let printed: Option<Vec<Vec<usize>>> = parts.iter().map(|(_, pages)| pages.clone()).collect();
     let printed = json!(printed.map(|jobs| jobs.concat().into_iter().map(|page| page + 1).collect::<Vec<_>>()));
-    groups::tell_apart(&mut parts);
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let ink_doc = colors.document(d);
     let inks = separation.inks("file.print", &ink_doc)?;
@@ -223,12 +222,12 @@ pub(super) fn print_within(
     }
     if ready.is_empty() && matches!(separation.pages, Pages::Plates | Pages::Proof) {
         return Err(bad("file.print", "no page has ink on a plate that prints"));
+    }
     let mut content = p.clone();
     if let Some(content) = content.as_object_mut() {
         content.insert("pages".into(), printed);
     }
     found.tell(export::content_warnings(d, &s.cache, &content)?);
-    }
     let Found { replaced, subset_fallbacks, mut warnings } = found;
     let Pictures { bitmap_pages, plate_pages, .. } = maker.pictures;
     let mut submissions = Vec::new();
@@ -239,7 +238,7 @@ pub(super) fn print_within(
         }
         out["path"] = json!(file.path());
     } else if !dry {
-        submissions = submit_all(s, &ready, submit)?;
+        submissions = submit_all(&ready, submit)?;
     }
     warnings.extend(driver::layout_warnings(&base_job.options, separation.mode == color::ColorMode::Separations));
     warnings.extend(content_notes(replaced, dry, send, bitmap.is_some(), base_job.grayscale));
@@ -296,7 +295,6 @@ pub(super) fn with_driver_settings(job: craft_print::Job, settings: Option<craft
 /// Sends the PDFs of `ready` to the spooler in order, up to the first it refuses, and says what it answered to each.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn submit_all(
-    s: &mut Session,
     ready: &[(Vec<u8>, craft_print::Job)],
     mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
 ) -> Result<Vec<Value>> {
@@ -304,7 +302,7 @@ pub(super) fn submit_all(
     for (pdf, job) in ready {
         match submit(pdf, job) {
             Ok(receipt) => submissions.push(json!({"title": job.title, "receipt": receipt})),
-            Err(error) => return Err(failure::sending(s, &error, job, submissions.len(), ready.len())),
+            Err(error) => return Err(failure::sending(&error, job.printer.as_deref(), submissions.len(), ready.len())),
         }
     }
     Ok(submissions)

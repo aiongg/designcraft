@@ -134,7 +134,7 @@ pub fn read_own_options(printer: &str) -> std::result::Result<Vec<PrinterOption>
 }
 
 /// How many groups `options` stand in; one outside a group is in none.
-pub fn option_groups(options: &[PrinterOption]) -> usize {
+fn option_groups(options: &[PrinterOption]) -> usize {
     options.iter().map(|option| option.group.as_str()).filter(|group| !group.is_empty()).collect::<std::collections::BTreeSet<_>>().len()
 }
 

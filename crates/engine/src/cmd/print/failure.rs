@@ -1,8 +1,20 @@
 //! What a print that failed says: the step that failed, the cause where it is a known one, and what to try next.
 
-#[cfg(not(target_arch = "wasm32"))]
-use super::places;
-use crate::{EngineError, Session};
+use crate::EngineError;
+
+/// How many characters of a system's text a message has at most.
+const LONGEST: usize = 1000;
+
+/// `text`, which another program gave, on one line: without control characters and those that turn the reading direction, and
+/// cut when it is very long.
+fn one_line(text: &str) -> String {
+    let turns = |c: char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let mut start: String = text.chars().take(LONGEST).filter(|c| !turns(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if text.chars().nth(LONGEST).is_some() {
+        start.push('\u{2026}');
+    }
+    start.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 /// The step of a print that failed.
 #[cfg(not(target_arch = "wasm32"))]
@@ -60,12 +72,11 @@ const CAUSES: [Cause; 4] = [
 ];
 
 /// The message for a failure of `stage` on `printer` (`None`: the system's default one) that the system or the export
-/// reported as `raw`. The text of a print system comes last, without file paths and network addresses.
+/// reported as `raw`. The text of a print system comes last, in its own words.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn describe_failure(stage: PrintStage, printer: Option<&str>, raw: &str) -> String {
-    let raw = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let printer = printer.filter(|name| !name.trim().is_empty());
-    let shown = printer.map(places::printer_name);
+    let raw = one_line(raw);
+    let shown = printer.filter(|name| !name.trim().is_empty()).map(one_line);
     let of = |named: &str, default: &str| shown.as_ref().map_or_else(|| default.to_owned(), |name| named.replace("{name}", name));
     let lead = match stage {
         PrintStage::Preparing => return unprepared(&raw),
@@ -79,36 +90,17 @@ pub fn describe_failure(stage: PrintStage, printer: Option<&str>, raw: &str) -> 
             }
         }
     };
-    lead + &details(printer, &raw)
+    lead + &details(&raw)
 }
 
-/// The system's own words, to end a message with.
+/// The system's own words `raw`, to end a message with.
 #[cfg(not(target_arch = "wasm32"))]
-fn details(printer: Option<&str>, raw: &str) -> String {
-    let raw = places::hide(raw, printer, "");
-    if raw.is_empty() { raw } else { format!(" Details: {raw}") }
-}
-
-/// A job the system's print queue didn't take.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PrintFailure {
-    /// What `file.print` answered.
-    pub message: String,
-    /// What a user can pass on to whoever helps: the step, the printer, the job's title, how the job was sent and the message.
-    /// It has nothing of the pages in it, and no file path or network address that `places` knows.
-    pub details: String,
-}
-
-impl Session {
-    /// Why the last `file.print` couldn't send its job, once; `None` when it didn't get that far or the job went out.
-    pub fn take_print_failure(&mut self) -> Option<PrintFailure> {
-        self.print_failure.take()
-    }
+fn details(raw: &str) -> String {
+    if raw.is_empty() { String::new() } else { format!(" Details: {raw}") }
 }
 
 fn unprepared(raw: &str) -> String {
-    let raw = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("The pages could not be prepared for printing: {raw}")
+    format!("The pages could not be prepared for printing: {}", one_line(raw))
 }
 
 /// The error of a print whose pages can't be made.
@@ -120,26 +112,15 @@ pub(super) fn preparing(error: EngineError) -> EngineError {
     EngineError::Other(unprepared(&raw))
 }
 
-/// The error of a print whose `job` the queue refused with `error` after it took `sent` of the print's `total` jobs. The
-/// session keeps what [`Session::take_print_failure`] gives.
+/// The error of a print whose job for `printer` (`None`: the system's default one) the queue refused with `error` after it took
+/// `sent` of the print's `total` jobs.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn sending(s: &mut Session, error: &craft_print::Error, job: &craft_print::Job, sent: usize, total: usize) -> EngineError {
-    let printer = job.printer.as_deref().filter(|name| !name.trim().is_empty());
+pub(super) fn sending(error: &craft_print::Error, printer: Option<&str>, sent: usize, total: usize) -> EngineError {
     let raw = error.to_string();
-    let message = if sent == 0 {
+    EngineError::Other(if sent == 0 {
         describe_failure(PrintStage::Sending, printer, &raw)
     } else {
-        let raw = raw.split_whitespace().collect::<Vec<_>>().join(" ");
         let taken = "jobs were accepted before the error. Check the queue before printing again, to avoid duplicates.";
-        format!("{sent} of {total} {taken}{}", details(printer, &raw))
-    };
-    let quoted = |arg: &String| if arg.is_empty() || arg.contains(char::is_whitespace) { format!("\"{arg}\"") } else { arg.clone() };
-    let command = craft_print::command_preview(job).unwrap_or_default().iter().map(quoted).collect::<Vec<_>>().join(" ");
-    let text = format!(
-        "Step: Sending to the printer\nPrinter: {}\nJob: {}\nCommand: {command}\nMessage: {message}",
-        printer.unwrap_or("System default"),
-        job.title
-    );
-    s.print_failure = Some(PrintFailure { message: message.clone(), details: places::hide(&text, printer, &job.title) });
-    EngineError::Other(message)
+        format!("{sent} of {total} {taken}{}", details(&one_line(&raw)))
+    })
 }

@@ -1,4 +1,4 @@
-//! The document's stored print settings: read when the dialog opens, written by Save and by a
+//! The document's stored print settings: read when the dialog opens, written by Done and by a
 //! successful Print. They go through `document.outputSettings`, which adds one undo step when they
 //! differ from the stored ones and none when they are the same.
 //!
@@ -132,7 +132,7 @@ pub(super) fn note_opened(d: &mut Dialog) {
 }
 
 /// What the draft `d` stands for: its parameters, with the ink settings its color mode has no use for. They are those of its
-/// controls, whether or not a file or a printer that takes PDF has a use for them, so where the job goes changes no group.
+/// controls, whether or not a file has a use for them, so where the job goes changes no group.
 pub(super) fn result(d: &Dialog) -> Value {
     let mut params = settings_params(d);
     super::separations::stored(d, &mut params);

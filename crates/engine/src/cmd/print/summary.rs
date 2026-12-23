@@ -236,7 +236,7 @@ fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some(craft_print::Duplex::ShortEdge) => "Short edge",
     };
     let printer = match cx.file {
-        Some(_) => Line::new("printer", "Printer", "Save as PDF"),
+        Some(_) => Line::new("printer", "Printer", "PDF File"),
         None => Line::named_or("printer", "Printer", job.printer.as_deref(), "System default"),
     };
     Ok(vec![
@@ -406,14 +406,6 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some("a2b") => "PDF/A-2b",
         _ => "None",
     };
-    let flatten = |value: &str| Line::new("flatten", "Transparency flattener", value);
-    let flatten = match cx.flatten {
-        None => flatten("None"),
-        // The built-in presets are named in brackets; the dialog names them without.
-        Some((name, _)) if name.starts_with('[') => flatten(name.trim_matches(['[', ']'])),
-        Some((name, _)) if name == "inline" && cx.params["flatten"].is_object() => flatten("Custom"),
-        Some((name, _)) => Line::named("flatten", "Transparency flattener", name.as_str()),
-    };
     let color = match cx.colors.mode {
         _ if cx.checked.pass_through => "Printer decides",
         ColorMode::Unchanged => match (cx.colors.sent.pictures, &cx.colors.sent.pages) {
@@ -433,7 +425,7 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     }
     lines.extend(lines_separation(cx)?);
     lines.extend(image_quality::lines(cx));
-    lines.extend([Line::new("standard", "Standard", standard), flatten]);
+    lines.push(Line::new("standard", "Standard", standard));
     // Settings stored with the document that have no control in the dialog still print.
     let others: Vec<&str> = ["output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
     if !others.is_empty() {
@@ -512,15 +504,23 @@ fn lines_color_management(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 
 fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let mut lines = Vec::new();
-    let changed = cx.params.get("driverOptions").and_then(Value::as_object).map_or(0, |options| options.len());
-    if changed > 0 {
-        lines.push(Line::new("driverOptions", "Printer options changed", changed.to_string()));
-    }
     if let Some(dpi) = cx.checked.bitmap {
         lines.push(Line::new("asBitmap", "Print as Bitmap", format!("{dpi} dpi")));
     }
     if let Some(pages) = cx.checked.per_job {
         lines.push(Line::new("pagesPerJob", "Pages in each job", pages.to_string()));
+    }
+    let flatten = |value: &str| Line::new("flatten", "Transparency flattener", value);
+    lines.push(match cx.flatten {
+        None => flatten("None"),
+        // The built-in presets are named in brackets; the dialog names them without.
+        Some((name, _)) if name.starts_with('[') => flatten(name.trim_matches(['[', ']'])),
+        Some((name, _)) if name == "inline" && cx.params["flatten"].is_object() => flatten("Custom"),
+        Some((name, _)) => Line::named("flatten", "Transparency flattener", name.as_str()),
+    });
+    let changed = cx.params.get("driverOptions").and_then(Value::as_object).map_or(0, |options| options.len());
+    if changed > 0 {
+        lines.push(Line::new("driverOptions", "Printer options changed", changed.to_string()));
     }
     Ok(lines)
 }

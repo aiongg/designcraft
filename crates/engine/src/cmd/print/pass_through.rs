@@ -17,7 +17,7 @@ fn on(v: &Value) -> bool {
 /// the values that do. `passThrough` refuses them, in this order. A setting that shapes the PDF itself (marks, slug, the
 /// standard, compression, fonts), chooses its pages or puts them on sheets (paper, scale, tiles, thumbnails) doesn't belong
 /// here: the colours and vectors of the pages stay as they are.
-const NEEDS_APP_PAGES: &[(&str, Changes)] = &[
+pub(super) const NEEDS_APP_PAGES: &[(&str, Changes)] = &[
     // Colour.
     ("colorMode", |v| v != "unchanged"),
     ("grayscale", on),
@@ -49,9 +49,4 @@ pub(super) fn parse(id: &str, p: &Value) -> Result<bool> {
         Some((key, _)) if pass_through => Err(bad(id, format!("`{key}` needs DesignCraft to change the pages; turn `passThrough` off"))),
         _ => Ok(pass_through),
     }
-}
-
-/// The parameters of `file.print` that a job with `passThrough` leaves out, for the Print dialog; one may come twice.
-pub fn print_app_page_keys() -> impl Iterator<Item = &'static str> {
-    NEEDS_APP_PAGES.iter().filter_map(|(key, _)| key.split('.').next())
 }
