@@ -2,7 +2,7 @@
 
 use craft_ui_widgets::contract::{Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Divider, Picture, PictureSize, Shade, Text};
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::list::{ThumbAspect, ThumbPoints, ThumbSize};
 use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::table::{MetadataGroup, MetadataRow, MetadataTable};
@@ -59,18 +59,11 @@ pub(super) fn section(app: &DesignApp, ui: &mut egui::Ui, listed: &Listed, picke
     if !app.ui.links_info_shown {
         return;
     }
-    let count = picked.keys().len();
     let top = ui.cursor().top();
     Divider::horizontal().id_salt("links_info_rule").show(ui);
     let title = tr(lang, "Link Info").to_owned();
-    // A row of the framework: an egui row shows taller than the framework measures it, which cuts off the panel's last line.
-    Row::new().id_salt("links_info_title").wrap(true).show(ui, |ui, _| {
-        Text::new(title.clone()).role(TypeRole::BodyStrong).show(ui);
-        if count > 1 {
-            let picked = tr(lang, "{n} links selected").replace("{n}", &count.to_string());
-            Text::new(picked).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-        }
-    });
+    // Not in a row of egui's: that shows taller than the framework measures it, which cuts off the panel's last line.
+    Text::new(title.clone()).role(TypeRole::BodyStrong).show(ui);
     let shown = lead_of(picked).and_then(|key| Some((key, listed.model.find(key)?.asset, listed.model.value(key)?)));
     let Some((key, asset, value)) = shown else {
         let hint = tr(lang, "Select a link to see its details.").to_owned();

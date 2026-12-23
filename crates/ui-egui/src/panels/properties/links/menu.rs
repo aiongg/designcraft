@@ -351,7 +351,7 @@ impl<'a> Actions<'a> {
 
     /// A graphic is updated only when its file changed; a linked text file can always be imported again, and linked content
     /// taken from its parent again.
-    fn update(&self) -> Entry {
+    pub fn update(&self) -> Entry {
         let sifted = self.sift_all(|pick| match (pick.row.key, pick.status) {
             (LinkKey::Page(_), _) => Some(FILES_ONLY),
             (LinkKey::LinkedItem(_) | LinkKey::LinkedStory(_), "missing") => Some(PARENT_MISSING),

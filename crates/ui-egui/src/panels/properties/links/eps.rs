@@ -112,7 +112,7 @@ mod tests {
         ] {
             let model = Model::new(&std::sync::Arc::new(vec![value.clone()]), None, "");
             let shown = &model.rows[0];
-            assert!(shown.caption("").contains(says) && shown.tip().contains(says) && shown.accessible.contains(says), "{shown:?}");
+            assert!(shown.caption().contains(says) && shown.tip().contains(says) && shown.accessible.contains(says), "{shown:?}");
             assert_eq!(shown.drawn.as_ref().unwrap().warning, warning, "{shown:?}");
             let info: Vec<_> = groups(&value, LinkKey::Asset(AssetId(1)), "").into_iter().flat_map(|group| group.rows).collect();
             let field = |name: &str| info.iter().find(|row| row.name == name).map(|row| row.value.as_str());

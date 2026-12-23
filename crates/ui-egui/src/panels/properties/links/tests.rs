@@ -355,7 +355,7 @@ fn ui223_links_empty_list_drops_the_selected_link_before_undo_restores_it() {
     h.state_mut().run("edit.undo", json!({})).unwrap();
     idle(&mut h, 3);
     assert_eq!(rows(&h).len(), 3, "the same links have returned");
-    assert!(picked(&h).is_empty() && h.query_by_label("1 selected").is_none(), "the empty list retired the old selection");
+    assert!(picked(&h).is_empty() && h.query_by_label("1 Selected").is_none(), "the empty list retired the old selection");
     assert!(button(&h, "Go To Link").facts.as_ref().unwrap().disabled, "restoring the links does not select one");
 
     pick(&mut h, "photo.svg — studio-b");
@@ -596,7 +596,7 @@ fn ui_links_headers_sort_the_list_and_leave_the_document_alone() {
     press_header(&mut h, "Name");
     assert!(listed(&h, [b, a, e]), "by name, descending: {:?}", rows(&h));
     press_header(&mut h, "Name");
-    assert!(listed(&h, [a, b, e]), "a third press returns to the document's order: {:?}", rows(&h));
+    assert!(listed(&h, [e, a, b]), "a third press sorts up again: {:?}", rows(&h));
 
     // The selected row stays selected across a sort.
     pick(&mut h, b);
@@ -1060,7 +1060,7 @@ fn ui_links_copy_info_copies_the_selected_paths_in_the_order_shown() {
     frame(&mut h, Some(Event::ModifiersChanged(Modifiers::NONE)));
     idle(&mut h, 3);
     assert_eq!(picked(&h).len(), 3);
-    assert!(h.query_by_label("3 links selected").is_some(), "Link Info says it shows one of them");
+    assert!(h.query_by_label("3 Selected").is_some());
     let copied = h.state_mut().run("links.copyInfo", json!({"form": "full"})).unwrap();
     assert_eq!(copied["copied"], 2);
     assert_eq!(clip.borrow().text.as_deref(), Some("studio-b/photo.svg\nstudio-a/photo.svg"));

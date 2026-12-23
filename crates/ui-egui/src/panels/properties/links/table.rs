@@ -82,7 +82,7 @@ fn column_specs(lang: &str) -> Vec<ColumnSpec> {
             Column::Page => spec = spec.header_icon(crate::icons::id("page")),
             _ => {}
         }
-        if column.starts_descending() { spec.first_descending() } else { spec }
+        spec
     };
     Column::ALL.into_iter().map(spec).collect()
 }
@@ -110,8 +110,8 @@ struct Look<'a> {
     selected_ink: Color32,
 }
 
-/// Shows the list and takes what the user did in it into `draft`. Returns what a row's menu runs, or Go To Link for the
-/// row a double click, Enter or its page number activated, and the actions of the rows selected after it.
+/// Shows the list and takes what the user did in it into `draft`. Returns what a row's menu or a double click on a row
+/// runs, or Go To Link for the row Enter or its page number activated, and the actions of the rows selected after it.
 fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut Draft, lang: &str) -> (Option<Run>, Actions<'m>) {
     let (doc, model) = (listed.doc, &*listed.model);
     let look = Look {
@@ -175,7 +175,18 @@ fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut 
         }
     }
     let actions = Actions::of(app, picked.keys(), picked.lead().copied(), model);
-    let activated = take_events(draft, model, std::mem::take(&mut out.events)).or(page_pressed).filter(|_| applies(ui.ctx())).map(Run::GoTo);
+    let activated = match take_events(draft, model, std::mem::take(&mut out.events)) {
+        // A key has no clicks.
+        Some(key) if out.activation_clicks > 0 => {
+            let pointer = ui.ctx().pointer_interact_pos();
+            let cells = out.shown.iter().filter(|row| row.key == key).flat_map(|row| &row.cells);
+            let status = Column::Status.key();
+            let on_status = cells.filter(|(column, _)| *column == status).any(|(_, rect)| pointer.is_some_and(|at| rect.contains(at)));
+            double_click(app, model, key, on_status)
+        }
+        key => key.or(page_pressed).map(Run::GoTo),
+    };
+    let activated = activated.filter(|_| applies(ui.ctx()));
     // Made only once the menu is open.
     let mut parts = None;
     let row_menu =
@@ -189,6 +200,15 @@ fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut 
     let (chosen, by_name) = shown.inner.unwrap_or_default();
     draft.name_a_row = by_name;
     (chosen.or(activated), actions)
+}
+
+/// What a double click on the row `key` alone runs, whatever else was selected: on the Modified icon Update Link, which
+/// asks first where the button does, and elsewhere showing or hiding Link Info.
+fn double_click(app: &DesignApp, model: &Model, key: LinkKey, on_status: bool) -> Option<Run> {
+    let actions = Actions::of(app, &[key], Some(key), model);
+    let modified = || model.find(key).and_then(|row| row.status.as_ref()).is_some_and(|(status, _)| matches!(status, LinkStatus::Modified));
+    let update = (on_status && modified()).then(|| actions.update().run.ok()).flatten();
+    update.or_else(|| actions.info_disclosure().0.run.ok())
 }
 
 /// Takes what the list reported into the panel's view. Returns the activated row.
@@ -213,7 +233,7 @@ fn take_events(draft: &mut Draft, model: &Model, events: Vec<CollectionEvent<Lin
                     }
                 }
             }
-            CollectionEvent::Column(ColumnEvent::Sort { key, .. }) => view.sort = next_sort(view.sort.as_ref(), &key),
+            CollectionEvent::Column(ColumnEvent::Sort { key, .. }) => view.sort = Some(next_sort(view.sort.as_ref(), &key)),
             CollectionEvent::Column(ColumnEvent::Unsorted) => view.sort = None,
             // The header's own reset shows every column; the panel's default hides some.
             CollectionEvent::Column(ColumnEvent::Reset) => draft.columns = None,
@@ -230,7 +250,7 @@ fn row<'r>(line: &Line<'_>, look: &Look<'_>, selected: bool, page_pressed: &Rc<C
     if !data.children.is_empty() {
         row = row.group(line.open);
     }
-    let caption = data.caption(look.lang);
+    let caption = data.caption();
     if !caption.is_empty() {
         row = row.detail(caption).detail_after();
     }

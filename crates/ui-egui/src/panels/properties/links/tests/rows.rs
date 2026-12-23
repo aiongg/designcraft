@@ -77,7 +77,7 @@ fn links_files_of_one_name_are_told_apart_also_when_one_is_listed_twice() {
     let listed = |id: u64, path: &str| json!({"asset": id, "name": "catalog.pdf", "path": path, "status": "ok", "uses": [{"id": id + 10, "page": "1", "pageIndex": 0}]});
     let values = vec![listed(1, "/a/art/catalog.pdf"), listed(2, "/a/art/catalog.pdf"), listed(3, "/b/art/catalog.pdf")];
     let model = Model::new(&Arc::new(values), None, "");
-    let caption = |id: u64| model.find(LinkKey::Asset(AssetId(id))).unwrap().caption("");
+    let caption = |id: u64| model.find(LinkKey::Asset(AssetId(id))).unwrap().caption();
     assert_ne!(caption(1), caption(3), "two different files read the same");
 }
 
@@ -158,6 +158,71 @@ fn links_a_press_on_a_page_number_goes_to_the_graphic_of_its_row() {
     assert_last_command(h.state(), "links.goTo", json!({"item": items[1].0}));
     assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[1]]);
     assert_eq!(picked(&h), [LinkKey::Asset(assets[1])]);
+}
+
+/// Two clicks at `at`, close enough in time to be a double click: each click's press and release share a frame.
+fn double_click(h: &mut Harness<'_, DesignApp>, at: egui::Pos2) {
+    frame(h, Some(Event::PointerMoved(at)));
+    for _ in 0..2 {
+        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.input_mut().events.push(button(true));
+        frame(h, Some(button(false)));
+    }
+    idle(h, 3);
+}
+
+/// A double click on a row shows or hides Link Info, also on a group and on one of several selected rows; on the page
+/// number it goes to the graphic, as one click does.
+#[test]
+fn links_a_double_click_on_a_row_hides_or_shows_link_info_and_goes_nowhere() {
+    let (app, items, assets) = grouped();
+    let mut h = harness(app);
+    let doc = doc_id(&h);
+    let went = command_count(h.state(), "links.goTo");
+    let shown = |h: &Harness<'_, DesignApp>| h.state().ui.links_info_shown;
+    let was = shown(&h);
+
+    let single = row(&h, "embedded.svg");
+    double_click(&mut h, single.center());
+    assert_eq!((shown(&h), picked(&h)), (!was, vec![LinkKey::Asset(assets[2])]), "a row that wasn't selected");
+
+    h.state_mut().ui.lists.links.of(doc).set(vec![LinkKey::Asset(assets[2]), LinkKey::Asset(assets[0])]);
+    idle(&mut h, 3);
+    let group = row(&h, "photo.svg");
+    double_click(&mut h, group.center());
+    assert_eq!((shown(&h), picked(&h)), (was, vec![LinkKey::Asset(assets[0])]), "a group, one of two selected rows");
+    assert_eq!(command_count(h.state(), "links.goTo"), went);
+    assert!(h.state().session.active().unwrap().selection.items.is_empty());
+
+    let line = row(&h, "photo.svg");
+    let page = h.query_all_by_role(Role::Link).map(|n| n.rect()).find(|rect| line.contains(rect.center())).expect("the page is a link");
+    double_click(&mut h, page.center());
+    assert_eq!(shown(&h), was, "the page number is no part of the row's double click");
+    assert!(command_count(h.state(), "links.goTo") > went);
+    assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[0]]);
+}
+
+/// A double click on the Modified icon updates that link alone, also while others are selected; once it is up to date the
+/// same spot shows or hides Link Info.
+#[test]
+fn links_a_double_click_on_the_modified_icon_updates_that_link() {
+    let (app, _, a, b) = linked_stories();
+    let mut h = harness(app);
+    let doc = doc_id(&h);
+    h.state_mut().ui.lists.links.of(doc).set(vec![LinkKey::LinkedStory(a), LinkKey::LinkedStory(b)]);
+    idle(&mut h, 3);
+    let (was, steps) = (h.state().ui.links_info_shown, undo(h.state()));
+    let mut lines: Vec<egui::Rect> = h.query_all_by_role(Role::TreeItem).map(|n| n.rect()).collect();
+    lines.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    let icon = egui::pos2(header(&h, "Status").unwrap().center().x, lines[1].center().y);
+    double_click(&mut h, icon);
+    assert_last_command(h.state(), "content.update", json!({"ids": [b.0]}));
+    assert_eq!((text(h.state(), a).as_str(), text(h.state(), b).as_str()), ("Original", "Revised"));
+    assert_eq!((undo(h.state()), h.state().ui.links_info_shown), (steps + 1, was));
+
+    idle(&mut h, 3);
+    double_click(&mut h, icon);
+    assert_eq!((undo(h.state()), h.state().ui.links_info_shown), (steps + 1, !was));
 }
 
 /// The question about edited text was asked of one document; answered over another one with the same ids, it must not
