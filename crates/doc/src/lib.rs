@@ -857,7 +857,7 @@ impl Default for SmartTextReflow {
             enabled: true,
             add_pages_to: AddPagesTo::EndOfStory,
             limit_to_primary: true,
-            preserve_facing_spreads: true,
+            preserve_facing_spreads: false,
             delete_empty_pages: true,
         }
     }
