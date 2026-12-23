@@ -59,13 +59,8 @@ fn a_rule_and_a_border_move_only_under_the_current_rules() {
 #[test]
 fn paragraphs_with_the_same_border_and_shading_share_one_box() {
     let boxes = |revision: u32, merge: bool, leading: f64| {
-        let para = ParaAttrs {
-            shading_on: Some(true),
-            border_on: Some(true),
-            border_merge: Some(merge),
-            space_after: Some(6.0),
-            ..Default::default()
-        };
+        let para =
+            ParaAttrs { shading_on: Some(true), border_on: Some(true), border_merge: Some(merge), space_after: Some(6.0), ..Default::default() };
         let ft = set(revision, "One\n\nThree", para, lead(leading));
         let mut v: Vec<Rect> = ft.decos.iter().filter(|d| d.tint < 0.5).map(|d| d.rect).collect();
         v.sort_by(|a, b| a.y0.total_cmp(&b.y0));

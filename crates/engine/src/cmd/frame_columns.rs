@@ -38,11 +38,7 @@ impl ColumnEdits {
             Some(Value::Bool(b)) => Some(*b),
             Some(v) => return Err(bad(ID, format!("columnRuleOverprint must be true or false, not {v}"))),
         };
-        Ok(ColumnEdits {
-            max_width,
-            rule_type: frame_choice_param(p, "columnRuleType", "solid|dashed|dotted")?,
-            rule_overprint,
-        })
+        Ok(ColumnEdits { max_width, rule_type: frame_choice_param(p, "columnRuleType", "solid|dashed|dotted")?, rule_overprint })
     }
 
     pub(crate) fn apply(&self, o: &mut TextFrameOptions) {
