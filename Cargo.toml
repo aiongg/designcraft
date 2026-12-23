@@ -139,6 +139,7 @@ craft-cms = { version = "0.1.0", git = "https://github.com/aiongg/craft-libs", r
 # so resolves a second `craft-pdf` beside the app's pinned one (xtask's pdf-deps gate allows exactly one). These
 # crates pull none of that.
 craft-ui-widgets = { git = "https://github.com/aiongg/craft-libs", rev = "a56c0426b52dd67c02c7e88dbb36d615c554644d" }
+craft-layers = { git = "https://github.com/aiongg/craft-libs", rev = "a56c0426b52dd67c02c7e88dbb36d615c554644d" }
 craft-ui-panels = { git = "https://github.com/aiongg/craft-libs", rev = "a56c0426b52dd67c02c7e88dbb36d615c554644d" }
 # The shell's title bar, which draws the application bar's frame and moves the window by it.
 craft-ui-shell = { git = "https://github.com/aiongg/craft-libs", rev = "a56c0426b52dd67c02c7e88dbb36d615c554644d" }

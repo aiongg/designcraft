@@ -1764,6 +1764,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-layers"
+version = "0.1.0"
+source = "git+https://github.com/aiongg/craft-libs?rev=a56c0426b52dd67c02c7e88dbb36d615c554644d#a56c0426b52dd67c02c7e88dbb36d615c554644d"
+dependencies = [
+ "craft-behavior",
+ "craft-i18n",
+ "craft-keymap",
+ "craft-theme",
+ "craft-ui",
+ "egui",
+ "serde",
+]
+
+[[package]]
 name = "craft-markdown"
 version = "0.1.0"
 source = "git+https://github.com/aiongg/craft-libs?rev=a56c0426b52dd67c02c7e88dbb36d615c554644d#a56c0426b52dd67c02c7e88dbb36d615c554644d"
@@ -3083,6 +3097,7 @@ dependencies = [
  "craft-host",
  "craft-i18n",
  "craft-keymap",
+ "craft-layers",
  "craft-menu",
  "craft-objects",
  "craft-pdf",
