@@ -262,11 +262,24 @@ impl FrameGesture {
     }
 
     pub(crate) fn release(mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
+        let mut out = self.finish(cx, ev);
+        // A hold that shows only now never composed as it went. What the release says itself stands.
+        out.retain(|a| !matches!(a, Action::Status(text, _) if text == LIVE));
+        out.splice(0..0, self.end_status());
+        out
+    }
+
+    /// Takes [`LIVE`] off the status line when the gesture ends, however it ends.
+    pub(crate) fn end_status(&self) -> Option<Action> {
+        matches!(self.kind, Kind::Resize(Resize::Live)).then(|| say(""))
+    }
+
+    fn finish(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
         if self.drag.is_some() {
             // Shift or Alt pressed or released since the last drag event changes what the release commits.
             let mut out = self.drag(cx, ev);
-            if let Kind::Resize(Resize::Outline(shown)) = self.kind {
-                let Some((_, params)) = shown.filter(|(_, p)| p["from"] != p["to"]) else { return vec![] };
+            if let Kind::Resize(Resize::Outline(shown)) = &mut self.kind {
+                let Some((_, params)) = shown.take().filter(|(_, p)| p["from"] != p["to"]) else { return vec![] };
                 return vec![Action::Begin("Resize Frame".into()), Action::Preview("transform.resize".into(), params), Action::Commit];
             }
             if self.state == State::Begun {

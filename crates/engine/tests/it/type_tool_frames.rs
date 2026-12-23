@@ -224,10 +224,19 @@ fn a_handle_held_for_a_second_resizes_at_every_step() {
     send(&mut s, PointerKind::Drag, to, CMD, 1300.0);
     assert!(near(corners(&s, id)[2], to));
     send(&mut s, PointerKind::Up, to, CMD, 1400.0);
+    assert_eq!(said(&mut s), [""], "the status line is free again");
     let live = doc(&s).item(id).cloned();
     assert_eq!(undo_steps(&s), steps + 1);
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(*doc(&s), *before);
+    // Escape gives the old size back, and the status line.
+    press(&mut s, handle, CMD);
+    send(&mut s, PointerKind::Drag, to, CMD, 1200.0);
+    said(&mut s);
+    s.tool_key(ToolKey::Escape, PLAIN, VIEW).unwrap();
+    assert_eq!(said(&mut s), [""]);
+    assert_eq!(*doc(&s), *before);
+    send(&mut s, PointerKind::Up, to, PLAIN, 1300.0);
     // Moving first and holding later stays an outline, and ends at the same size.
     press(&mut s, handle, CMD);
     drag(&mut s, handle, to, CMD);

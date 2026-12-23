@@ -999,7 +999,8 @@ impl Tool for TypeTool {
             && let Some(gesture) = self.frame.take()
         {
             self.start = None;
-            return vec![if gesture.begun() { Action::Cancel } else { Action::Handled }];
+            let end = if gesture.begun() { Action::Cancel } else { Action::Handled };
+            return gesture.end_status().into_iter().chain([end]).collect();
         }
         if key == ToolKey::Escape
             && let Some(c) = self.corner.take()
