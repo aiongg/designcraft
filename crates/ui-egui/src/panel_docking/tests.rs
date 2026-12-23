@@ -1711,7 +1711,7 @@ fn a_rejected_command_keeps_a_saved_float_only_entry() {
     assert!(super::floating_rect(h.state(), "tabs").is_some(), "Tabs still floats in the default layout");
 }
 
-/// A panel's title can change while it is open (the Story Editor's word count): the spec model shows the changing title
+/// A panel's title can change while it is open (the start of a Story Editor window's text): the spec model shows the changing title
 /// in place of the panel's name, and the dock gets a new model only when the language or a title changed.
 #[test]
 fn a_changing_panel_title_makes_a_new_spec_model_only_when_it_changes() {

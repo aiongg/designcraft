@@ -1183,7 +1183,7 @@ fn shown_workspace(app: &DesignApp) -> Result<Arc<Workspace<String>>, String> {
 }
 
 /// The spec model in `language` with the panels' changing `titles`, the same one while they stay: a title that changes
-/// (the Story Editor's word count) makes a new one, which the dock reads again.
+/// (the start of a Story Editor window's text) makes a new one, which the dock reads again.
 fn specs(language: &str, titles: Vec<(String, String)>) -> Arc<Tracked<Specs>> {
     SPECS.with(|specs| {
         let mut specs = specs.borrow_mut();

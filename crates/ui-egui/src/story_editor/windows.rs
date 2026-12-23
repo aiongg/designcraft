@@ -45,7 +45,7 @@ const CASCADE: f32 = 24.0;
 const FULL: &str = "Close a Story Editor window before opening another.";
 const NO_TEXT: &str = "Select a text frame or place the cursor in text.";
 /// The most characters of a story's text its window's title shows.
-const TITLE_CHARS: usize = 24;
+const TITLE_CHARS: usize = 20;
 
 /// `panel` is one of the Story Editor's.
 pub(crate) fn is_panel(panel: &str) -> bool {
@@ -72,7 +72,7 @@ pub struct EditorWindow {
     title: Title,
 }
 
-/// A window's title and its story's counts, worked out from one state of the document.
+/// How a window's story starts and its counts, worked out from one state of the document.
 #[derive(Default)]
 struct Title {
     /// The document they were worked out from, while it was the active one. Its revision would not do: moving the caret
@@ -144,23 +144,22 @@ pub(super) fn windows_showing(app: &DesignApp) -> Vec<usize> {
     out
 }
 
-/// The title of the window in `panel`: the start of its story's text and the word count, and the window's number while
-/// another window is open on the story.
+/// The title of the window in `panel` ([`name`]).
 pub(crate) fn title(app: &DesignApp, panel: &str) -> Option<String> {
-    let window = in_panel(app, panel).and_then(|k| app.story_editors.get(k))?;
-    let words = window.title.words.to_string();
-    let title = crate::i18n::tr(&app.ui.language, "{title} — {count} words").replace("{count}", &words);
-    Some(title.replace("{title}", &name(app, window)))
+    in_panel(app, panel).and_then(|k| app.story_editors.get(k)).map(|window| name(app, window))
 }
 
-/// What a window is called: the start of its story's text, with its number while another window shows the story.
+/// What a window is called, in its title and in the Window menu: its document as the document's tab names it and the
+/// start of its story's text, with the window's number while another window shows the story.
 fn name(app: &DesignApp, window: &EditorWindow) -> String {
+    let file = app.session.documents().iter().find(|d| d.uid == window.target.doc).map(|d| d.title()).unwrap_or_default();
     let story = if window.title.story.is_empty() { crate::i18n::tr(&app.ui.language, "Untitled story") } else { &window.title.story };
     let alone = app.story_editors.iter().filter(|w| w.target == window.target).count() < 2;
-    if alone { story.to_owned() } else { format!("{story} : {}", window.n) }
+    if alone { format!("{file}: {story}") } else { format!("{file}: {story} : {}", window.n) }
 }
 
-/// How `text` starts, on one line: a paragraph break, a tab or another run of white space is one space.
+/// How `text` starts, on one line and with an ellipsis where it goes on: a paragraph break, a tab or another run of
+/// white space is one space.
 fn title_text(text: &str) -> String {
     let mut start = String::new();
     let mut gap = false;
@@ -171,6 +170,7 @@ fn title_text(text: &str) -> String {
         } else if !c.is_control() {
             let wanted = if gap { 2 } else { 1 };
             if left < wanted {
+                start.push('…');
                 break;
             }
             left -= wanted;
@@ -628,18 +628,13 @@ pub(super) fn sync_panels(app: &mut DesignApp) {
     refresh_titles(app);
 }
 
-/// The Window menu's rows for the open windows, after a separator: `Story Editor: {title}`, or for a window of a
-/// document that is not the active one `{document}: {title}`.
+/// The Window menu's rows for the open windows, each with its window's title, after a separator.
 pub fn window_items(app: &DesignApp) -> Vec<Item> {
-    let active = app.session.active().map(|st| st.uid);
-    let row = |window: &EditorWindow| {
-        let title = name(app, window);
-        let doc = app.session.documents().iter().find(|d| d.uid == window.target.doc).filter(|d| active != Some(d.uid));
-        let label = match doc {
-            Some(doc) => format!("{}: {title}", doc.doc.title),
-            None => crate::i18n::tr(&app.ui.language, "Story Editor: {title}").replace("{title}", &title),
-        };
-        Item::Cmd { label, id: "app.storyEditorWindow".into(), params: json!({ "n": window.n }), shortcut: None }
+    let row = |window: &EditorWindow| Item::Cmd {
+        label: name(app, window),
+        id: "app.storyEditorWindow".into(),
+        params: json!({ "n": window.n }),
+        shortcut: None,
     };
     let mut out: Vec<Item> = app.story_editors.iter().map(row).collect();
     if !out.is_empty() {

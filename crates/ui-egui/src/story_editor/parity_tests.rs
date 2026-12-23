@@ -110,10 +110,11 @@ fn each_story_opens_one_window_up_to_the_limit() {
     assert_eq!(app.session.active().unwrap().history.undo.len(), steps, "windows add no undo step");
 }
 
-/// Windows opened by separate commands lie as far apart as those of one command, and a title reads as one line.
+/// Windows opened by separate commands lie as far apart as those of one command, and a title names the document as its
+/// tab does and the start of the story, on one line and cut where that goes on.
 #[test]
 fn no_window_opens_exactly_on_another() {
-    let (mut app, stories) = app(&["One\nTwo\t\n three", "\n\nSecond", "Third"]);
+    let (mut app, stories) = app(&["One\nTwo\t\n three", "\n\nSecond", "Shared story in two windows"]);
     app.canvas_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 900.0)));
     let corners = |app: &DesignApp| -> Vec<egui::Pos2> {
         app.story_editors.iter().map(|w| crate::panel_docking::floating_rect(app, w.panel()).expect("a floating window").min).collect()
@@ -132,8 +133,12 @@ fn no_window_opens_exactly_on_another() {
     apart(&app, 3);
     app.run("app.storyEditor", json!({"story": stories[2]})).unwrap();
     apart(&app, 4);
-    let titles: Vec<&str> = app.story_editors.iter().map(|w| w.title.story.as_str()).collect();
-    assert_eq!(titles, ["One Two three", "Second", "One Two three", "Third"]);
+    let file = app.session.active().unwrap().title();
+    let titles: Vec<String> = app.story_editors.iter().filter_map(|w| super::title(&app, w.panel())).collect();
+    let expected = ["One Two three : 1", "Second", "One Two three : 3", "Shared story in two…"].map(|story| format!("{file}: {story}"));
+    assert_eq!(titles, expected);
+    app.session.doc_mut().unwrap().path = Some("/tmp/Brochure.designcraft".to_owned());
+    assert_eq!(super::title(&app, super::PANEL).unwrap(), "Brochure.designcraft: One Two three : 1", "a saved document's file name");
 }
 
 /// A selection made with the keys in the editor is the document's; one made elsewhere moves the editor's, so that what
@@ -300,7 +305,9 @@ fn the_window_in_the_dock_keeps_its_caret_and_gives_the_focus_to_the_canvas() {
 
     let title = h.get_by(|n| n.role() == Role::MenuItem && n.label().as_deref() == Some("Window")).rect().center();
     click(&mut h, title);
-    assert!(h.query_by(|n| n.label().as_deref() == Some("Story Editor: one twothree")).is_some(), "the menu lists the window");
+    let listed = super::title(&h.state().app, super::PANEL).unwrap();
+    let row = |n: &egui_kittest::Node<'_>| matches!(n.role(), Role::MenuItem | Role::MenuItemCheckBox) && n.label().as_deref() == Some(listed.as_str());
+    assert!(h.query_by(|n| row(n)).is_some(), "the menu lists the window");
 }
 
 /// A Shift-click in another block takes the selection to the edge of its own block and leaves the keyboard there.
