@@ -9,7 +9,7 @@ use designcraft_pdf::{
 };
 
 use super::pdf::{options_for, pages_param};
-use super::settings::{PER_JOB_KEYS, effective_params, keys, numbering};
+use super::settings::{PER_JOB_KEYS, QUEUE_KEYS, effective_params, keys, numbering};
 use super::{EngineError, Result, Session, Value, bad, json, str_param};
 use crate::cmd::print::color::ColorPlan;
 use crate::cmd::print::presets::Named;
@@ -96,7 +96,8 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
         let mut dropped = Vec::new();
         m.retain(|k, v| {
             let used = given(p, k) || (uses(k, print) && !converts(k, v));
-            if !used && !v.is_null() {
+            // The printer a preset names is no setting of a booklet that isn't printed.
+            if !used && !v.is_null() && !QUEUE_KEYS.contains(&k.as_str()) {
                 dropped.push(format!("`{k}`"));
             }
             used

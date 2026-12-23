@@ -2,11 +2,12 @@
 
 use std::sync::Arc;
 
+use designcraft_doc::OutputKind;
 use serde_json::{Map, Value, json};
 
 use super::presets::{DEFAULT_PRESET, DOCUMENT_SETTINGS};
 use crate::Session;
-use crate::cmd::export::PRINT_KEYS;
+use crate::cmd::export::{PRINT_KEYS, effective_params};
 use crate::presets::Place;
 
 fn session() -> Session {
@@ -172,6 +173,66 @@ fn a_print_takes_its_settings_from_the_preset_it_names() {
         call["preset"] = json!(name);
         print(&mut s, call).unwrap();
     }
+}
+
+/// A preset's printer and the paper of its own go under the keys of the call: the paper goes with its printer, and a file has no
+/// use for either. A document keeps neither.
+#[test]
+fn a_print_goes_to_the_printer_of_its_preset() {
+    let mut s = session();
+    save(&mut s, "Big", &json!({"printer": "Press", "media": "Tabloid", "copies": 2}));
+    let runs_with = |s: &Session, given: Value| {
+        let mut given = given;
+        given["preset"] = json!("Big");
+        let params = effective_params(s, "file.print", OutputKind::Print, &given).unwrap();
+        assert_eq!(params["copies"], 2);
+        (params["printer"].clone(), params["media"].clone())
+    };
+    let none = Value::Null;
+    for (given, expected) in [
+        (json!({}), (json!("Press"), json!("Tabloid"))),
+        (json!({"printer": "Press"}), (json!("Press"), json!("Tabloid"))),
+        (json!({"printer": "Office"}), (json!("Office"), none.clone())),
+        (json!({"printer": null}), (none.clone(), none.clone())),
+        (json!({"media": "A4"}), (json!("Press"), json!("A4"))),
+        (json!({"paper": {"size": "a4"}}), (json!("Press"), none.clone())),
+        (json!({"path": "out.pdf"}), (none.clone(), none.clone())),
+    ] {
+        assert_eq!(runs_with(&s, given.clone()), expected, "{given}");
+    }
+    assert!(s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"printer": "Press"}})).is_err());
+    for settings in [json!({"media": "Tabloid"}), json!({"printer": ""}), json!({"printer": 3})] {
+        let saved = s.execute("preset.save", &json!({"kind": "print", "name": "Bad", "settings": settings}));
+        assert!(saved.is_err(), "{settings}");
+        save_kept(&mut s, "Bad", &settings);
+        let why = effective_params(&s, "file.print", OutputKind::Print, &json!({"preset": "Bad"})).unwrap_err().to_string();
+        assert!(why.contains("(from the print preset `Bad`)"), "{why}");
+    }
+}
+
+/// Settings that `file.print` takes one by one but not together are no preset, and a print that finds them in one, or stored
+/// with the document, says where they come from. The call can set one of them right, and a file has no use for these.
+#[test]
+fn settings_that_clash_are_refused_with_their_source() {
+    let mut s = session();
+    for (settings, instead) in [
+        (json!({"copies": 3, "pagesPerJob": 2}), json!({"collate": false})),
+        (json!({"colorMode": "separations", "asBitmap": true}), json!({"asBitmap": false})),
+    ] {
+        let saved = s.execute("preset.save", &json!({"kind": "print", "name": "Clash", "settings": settings}));
+        assert!(saved.is_err(), "{settings}");
+        save_kept(&mut s, "Clash", &settings);
+        let why = print(&mut s, json!({"preset": "Clash"})).unwrap_err();
+        assert!(why.contains("(from the print preset `Clash`)"), "{why}");
+        let mut call = instead;
+        call["preset"] = json!("Clash");
+        print(&mut s, call).unwrap();
+    }
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"copies": 3, "pagesPerJob": 2}})).unwrap();
+    let why = print(&mut s, json!({"useDocumentSettings": true})).unwrap_err();
+    assert!(why.contains("(from the document's stored print settings)"), "{why}");
+    let to_file = json!({"useDocumentSettings": true, "path": "out.pdf"});
+    effective_params(&s, "file.print", OutputKind::Print, &to_file).unwrap();
 }
 
 /// An option of a later version is left out of the job, which says so, in a book too.

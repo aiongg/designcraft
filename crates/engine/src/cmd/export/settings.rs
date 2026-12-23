@@ -108,6 +108,9 @@ pub(crate) const PER_JOB_KEYS: &[&str] = &[
     "useDocumentSettings",
 ];
 
+/// The keys of `file.print` that a print preset keeps and a document doesn't: the printer, and the paper of its own.
+pub(crate) const QUEUE_KEYS: &[&str] = &["printer", "media"];
+
 /// The keys of `file.print` a document or preset keeps ([`PRINT_KEYS`]): what a dialog or a preset store takes of a job's
 /// parameters.
 pub fn print_stored_keys() -> &'static [&'static str] {
@@ -297,7 +300,7 @@ pub(crate) fn book_print_params(s: &Session, p: &Value) -> Result<Value> {
 }
 
 /// The settings of the preset `name` for command `id`: a built-in PDF preset's, else for a print those of the print preset
-/// that this build knows, checked as the document's stored ones are.
+/// that this build knows, checked as the document's stored ones are, with its printer as far as `given` leaves it.
 fn named_preset(stored: Stored<'_>, id: &str, kind: OutputKind, name: &str, given: &Map<String, Value>) -> Result<Map<String, Value>> {
     if let Some(preset) = pdf_preset(name) {
         return Ok(preset.0);
@@ -305,9 +308,49 @@ fn named_preset(stored: Stored<'_>, id: &str, kind: OutputKind, name: &str, give
     match stored {
         Stored::Document(s, _) | Stored::Book(Some(s)) if kind == OutputKind::Print => {
             let preset = crate::cmd::print::presets::Named::get(s, id, name)?;
-            stored_base(s, kind, id, &format!("the print preset `{}`", preset.name), &preset.settings, given)
+            let from = format!("the print preset `{}`", preset.name);
+            let (mut printer, settings) = split_printer(preset.settings);
+            settle_printer(&mut printer, given);
+            check_printer(id, &printer).map_err(|e| naming_source(e, id, &from))?;
+            let mut base = stored_base(s, kind, id, &from, &settings, given)?;
+            base.extend(printer);
+            Ok(base)
         }
         _ => Err(bad(id, format!("unknown PDF preset `{name}` (one of {})", preset_names()))),
+    }
+}
+
+/// The [`QUEUE_KEYS`] of a preset's `settings`, and the others.
+pub(crate) fn split_printer(settings: Map<String, Value>) -> (Map<String, Value>, Map<String, Value>) {
+    settings.into_iter().partition(|(key, _)| QUEUE_KEYS.contains(&key.as_str()))
+}
+
+/// Refuses, for command `id`, a preset's `printer` settings ([`split_printer`]) that name no printer, or a paper without one.
+pub(crate) fn check_printer(id: &str, printer: &Map<String, Value>) -> Result<()> {
+    let named = |key: &str| match printer.get(key) {
+        None | Some(Value::Null) => Ok(false),
+        Some(v) if v.as_str().is_some_and(|name| !name.trim().is_empty()) => Ok(true),
+        Some(_) => Err(bad(id, format!("`{key}` must be a name"))),
+    };
+    if named("media")? && !named("printer")? {
+        return Err(bad(id, "`media` is a paper of one printer: name it with `printer`"));
+    }
+    named("printer").map(|_| ())
+}
+
+/// Takes out of a preset's `printer` settings what the job's own keys `given` choose another way. The paper belongs to the
+/// printer it was chosen for, and a job written to a file has no use for either.
+fn settle_printer(printer: &mut Map<String, Value>, given: &Map<String, Value>) {
+    let has = |key: &str| given.get(key).is_some_and(|v| !v.is_null());
+    if has("path") {
+        printer.clear();
+        return;
+    }
+    if given.get("printer").is_some_and(|name| Some(name) != printer.get("printer")) {
+        printer.clear();
+    }
+    if has("media") || given.get("paper").is_some_and(|paper| paper.get("size").is_some_and(|size| !size.is_null())) {
+        printer.remove("media");
     }
 }
 
@@ -374,7 +417,8 @@ fn resolve(
 /// fewer of them and leaves the others out itself, so they can't stop it. A stored value
 /// this build refuses (a profile that isn't installed, say) is refused only while it stays in
 /// effect: when `given`'s keys of `kind` replace or remove it, the stored settings are the base as
-/// they are, and the later merge of `given` leaves the result valid.
+/// they are, and the later merge of `given` leaves the result valid. Print settings are also refused here for what
+/// `file.print` takes of each alone but not of them together.
 fn stored_base(
     s: &Session,
     kind: OutputKind,
@@ -387,7 +431,20 @@ fn stored_base(
         OutputKind::PdfExport => "file.exportPdf",
         OutputKind::Print => "file.print",
     };
-    let err = match from_params(s, kind, command, &Value::Object(stored.clone()), Unknown::Refuse) {
+    let to_file = given.get("path").is_some_and(|path| !path.is_null());
+    let together = |settings: &OutputParams| match kind {
+        OutputKind::Print => {
+            let settings = Value::Object(settings.0.clone());
+            // A file has no use for some of them.
+            crate::cmd::check_print_parts(&if to_file { crate::cmd::print_file_params(&settings) } else { settings })
+        }
+        OutputKind::PdfExport => Ok(()),
+    };
+    let checked = |settings: Map<String, Value>| {
+        let settings = from_params(s, kind, command, &Value::Object(settings), Unknown::Refuse)?;
+        together(&settings).map(|()| settings)
+    };
+    let err = match checked(stored.clone()) {
         Ok(settings) => return Ok(settings.0),
         Err(e) => e,
     };
@@ -404,7 +461,7 @@ fn stored_base(
         let print = given.get("print") == Some(&Value::Bool(true));
         trial.retain(|k, _| super::booklet::uses(k, print));
     }
-    match from_params(s, kind, command, &Value::Object(trial), Unknown::Refuse) {
+    match checked(trial) {
         Ok(_) => Ok(stored.clone()),
         Err(_) => Err(naming_source(err, id, from)),
     }

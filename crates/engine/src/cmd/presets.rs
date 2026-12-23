@@ -34,7 +34,7 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(json!({"name": found.name, "source": found.source, "settings": found.settings}))
         }),
         cmd!(noundo "preset.save", "Save Preset", [], None,
-        "{kind, name, settings, replace?: bool = true, keep?: [keys], from?: {settings}} → {name}: saves a user preset; `replace: false` refuses a name a user preset has. Built-in names are refused, except print's [Default], which the user's then stands for. The settings of a print preset are the keys document.outputSettings stores for print, each a value file.print accepts. `keep` names settings that are saved as `from` has them, unchecked, and left out where it has none: for options taken from a preset or document of a later version",
+        "{kind, name, settings, replace?: bool = true, keep?: [keys], from?: {settings}} → {name}: saves a user preset; `replace: false` refuses a name a user preset has. Built-in names are refused, except print's [Default], which the user's then stands for. The settings of a print preset are the keys document.outputSettings stores for print, and `printer` with `media`, a paper of that printer; file.print must accept them together. `keep` names settings that are saved as `from` has them, unchecked, and left out where it has none: for options taken from a preset or document of a later version",
         always, |s, p| {
             const CMD: &str = "preset.save";
             let k = kind_param(p, CMD)?;

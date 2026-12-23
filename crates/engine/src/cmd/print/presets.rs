@@ -1,7 +1,7 @@
 //! Print presets: `file.print`'s settings under a name, kept by `preset.*` as the kind `print` and used with the
 //! parameter `preset`.
 //!
-//! A preset holds the keys a document stores for print jobs, so either can become the other. An option this build doesn't
+//! A preset holds the keys a document stores for print jobs, and the printer with the paper of its own. An option this build doesn't
 //! know, or refuses, stays in the preset: reading one refuses only what is chosen per job. A job leaves an unknown option
 //! out and names it, and is refused for a value the command can't use.
 
@@ -11,13 +11,14 @@ use serde_json::{Map, Value, json};
 
 use super::color::ColorMode;
 use super::graphics::SendData;
+use super::groups::check_print_parts;
 use super::summary;
-use crate::cmd::export::{self, PER_JOB_KEYS, PRINT_KEYS, Unknown, options_for, pdf_preset, pdf_presets};
+use crate::cmd::export::{self, PER_JOB_KEYS, PRINT_KEYS, QUEUE_KEYS, Unknown, options_for, pdf_preset, pdf_presets};
 use crate::cmd::{bad, str_param};
 use crate::presets::{self, PresetKind, Source};
 use crate::{EngineError, Result, Session};
 
-/// The name the Print dialog gives the settings stored with the document, which no preset takes.
+/// The name Print Booklet gives the settings stored with the document, which no preset takes.
 pub const DOCUMENT_SETTINGS: &str = "Current Document Settings";
 /// The preset every option of which is at its default, until a user preset takes the name.
 pub const DEFAULT_PRESET: &str = "[Default]";
@@ -41,7 +42,8 @@ impl PresetKind for PrintOutput {
     }
 
     fn check(&mut self) -> std::result::Result<(), String> {
-        if let Some(key) = self.0.keys().find(|key| PER_JOB_KEYS.contains(&key.as_str())) {
+        let per_job = |key: &str| PER_JOB_KEYS.contains(&key) && !QUEUE_KEYS.contains(&key);
+        if let Some(key) = self.0.keys().find(|key| per_job(key)) {
             return Err(format!("`{key}` is chosen per job and isn't stored"));
         }
         if let Value::Object(settings) = export::without_nulls(&Value::Object(std::mem::take(&mut self.0))) {
@@ -61,7 +63,11 @@ impl PresetKind for PrintOutput {
     }
 
     fn check_saved(&self, s: &Session) -> std::result::Result<(), String> {
-        export::from_params(s, OutputKind::Print, "preset.save", &Value::Object(self.0.clone()), Unknown::Refuse).map(|_| ()).map_err(message)
+        let (printer, settings) = export::split_printer(self.0.clone());
+        export::check_printer("preset.save", &printer).map_err(message)?;
+        let settings = export::from_params(s, OutputKind::Print, "preset.save", &Value::Object(settings), Unknown::Refuse).map_err(message)?;
+        // Each is one that `file.print` takes; it must take them together too.
+        check_print_parts(&Value::Object(settings.0)).map_err(message)
     }
 
     fn summary(&self) -> Vec<(&'static str, String)> {
@@ -71,6 +77,9 @@ impl PresetKind for PrintOutput {
         let settings = Value::Object(self.0.clone());
         let has = |key: &str| self.0.contains_key(key);
         let mut lines = Vec::new();
+        if let Some(printer) = settings["printer"].as_str() {
+            lines.push(("Printer", printer.to_owned()));
+        }
         if let Some(copies) = settings["copies"].as_f64() {
             lines.push(("Copies", if copies == 1.0 { "1 copy".to_owned() } else { format!("{copies} copies") }));
         }
@@ -161,7 +170,7 @@ impl Named {
 
 /// The options of a preset's `settings` that this build doesn't know.
 fn unknown_options(settings: &Map<String, Value>) -> impl Iterator<Item = &String> {
-    settings.keys().filter(|key| !PRINT_KEYS.contains(&key.as_str()))
+    settings.keys().filter(|key| !PRINT_KEYS.contains(&key.as_str()) && !QUEUE_KEYS.contains(&key.as_str()))
 }
 
 fn unknown_warning(key: &str) -> String {
