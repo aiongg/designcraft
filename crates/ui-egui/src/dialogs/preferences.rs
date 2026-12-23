@@ -117,9 +117,11 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Transformations are Totals",
             "Page Numbering",
             "Absolute Numbering (instead of Section Numbering)",
+            "Content-Aware Fit",
+            "Make Content-Aware Fit the Default Frame Fitting Option",
         ],
         general,
-        &["scaleStrokes", "whenScaling", "dimensionsIncludeStroke", "transformationsAreTotals", "absolutePageNumbers"],
+        &["scaleStrokes", "whenScaling", "dimensionsIncludeStroke", "transformationsAreTotals", "absolutePageNumbers", "defaultContentAwareFit"],
     ),
     page(
         "interface",
@@ -910,7 +912,8 @@ fn color(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
     });
 }
 
-/// General: Interface Language (each language by its own name), then When Scaling, Transform and Page Numbering.
+/// General: Interface Language (each language by its own name), then When Scaling, Transform, Page Numbering and
+/// Content-Aware Fit.
 fn general(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
@@ -950,6 +953,9 @@ fn general(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         check(ui, d, "transformationsAreTotals", &tr("Transformations are Totals"));
     });
     group(ui, &tr("Page Numbering"), |ui| check(ui, d, "absolutePageNumbers", &tr("Absolute Numbering (instead of Section Numbering)")));
+    group(ui, &tr("Content-Aware Fit"), |ui| {
+        check(ui, d, "defaultContentAwareFit", &tr("Make Content-Aware Fit the Default Frame Fitting Option"));
+    });
 }
 
 /// Interface: the suite's Appearance group (a pick shows at once; OK keeps it, Cancel goes back to what Preferences

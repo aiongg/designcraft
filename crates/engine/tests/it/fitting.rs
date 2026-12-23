@@ -83,6 +83,46 @@ fn content_aware_fit_keeps_the_subject_in_view_and_fills_the_frame() {
     assert!(covers(content, frame) && centred(content, frame), "nothing stands out: {content:?}");
 }
 
+/// The preference changes how a picture first goes into an empty frame, and nothing else: not the frame's options, a
+/// frame that shows a picture, one whose object style sets a fitting, or a new frame made for the picture.
+#[test]
+fn content_aware_fit_is_the_default_of_empty_frames_when_preferred() {
+    let (wide, red) = (picture(400, 200, 300..360), (0.75, 0.9));
+    let frame = [100.0, 100.0, 200.0, 200.0];
+    let mut s = session();
+    let off = placed(&mut s, frame, &wide, "wide.png");
+    s.execute("prefs.set", &json!({"defaultContentAwareFit": true})).unwrap();
+    let on = placed(&mut s, frame, &wide, "wide.png");
+    let (inner, content) = frame_and_content(&s, on);
+    assert!(covers(content, inner) && shown(&s, on, red) > shown(&s, off, red) + 0.5, "{content:?} in {inner:?}");
+    assert_eq!(graphic(&s, on).fitting_options(), Default::default(), "fitted once");
+
+    let png = json!({"base64": base64_encode(&wide), "name": "wide.png"});
+    let place = |s: &mut Session, more: Value| {
+        let mut p = png.clone();
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        s.execute("file.place", &p).unwrap()
+    };
+    let before = graphic(&s, off).xf;
+    place(&mut s, json!({"frame": off}));
+    assert_eq!(graphic(&s, off).xf, before, "over the picture it replaces");
+
+    s.execute("style.object.create", &json!({"name": "Photo", "fromSelection": false, "frameFitting": {"fitting": "fillProportionally"}})).unwrap();
+    let styled = s.execute("frame.create", &json!({"rect": frame})).unwrap()["id"].as_u64().unwrap();
+    s.execute("style.object.apply", &json!({"name": "Photo", "ids": [styled]})).unwrap();
+    place(&mut s, json!({"frame": styled}));
+    assert!(shown(&s, styled, red) < shown(&s, on, red) - 0.5, "its style says how");
+
+    place(&mut s, json!({"loadCursor": true, "replace": false}));
+    let dropped = s.execute("frame.create", &json!({"rect": frame})).unwrap()["id"].as_u64().unwrap();
+    s.execute("place.drop", &json!({"frame": dropped})).unwrap();
+    assert_eq!(graphic(&s, dropped).xf, graphic(&s, on).xf, "from the place cursor too");
+
+    let new = place(&mut s, json!({"x": 10, "y": 10}))["id"].as_u64().unwrap();
+    let (inner, content) = frame_and_content(&s, new);
+    assert!(covers(content, inner) && covers(inner, content), "a frame made for it: {content:?} in {inner:?}");
+}
+
 /// With Auto-Fit, a resized frame and a relinked picture keep the subject in view too.
 #[test]
 fn auto_fit_with_content_aware_fit_follows_a_resized_frame() {
