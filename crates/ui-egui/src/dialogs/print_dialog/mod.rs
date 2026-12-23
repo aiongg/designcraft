@@ -48,6 +48,8 @@ mod scope;
 mod separations;
 mod settings;
 pub(super) mod setup;
+#[cfg(any(windows, test))]
+mod setup_notice;
 #[cfg(test)]
 mod setup_tests;
 mod summary;

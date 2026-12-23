@@ -15,6 +15,8 @@ use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
+#[cfg(any(windows, test))]
+use super::setup_notice;
 use super::{
     CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, blame, color, destination, edited, forget_printer, general,
     listed, names, presets, printer_info, same_document, say, scope, separations, settings, setup, system_printer,
@@ -243,7 +245,14 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     }
     #[cfg(windows)]
     if hosted.take_setup() {
-        d.print_driver.requested = true;
+        setup_notice::ask(&mut d);
+    }
+    #[cfg(any(windows, test))]
+    if setup_notice::answer(&lang, ctx, &mut d) {
+        #[cfg(windows)]
+        {
+            d.print_driver.requested = true;
+        }
     }
     if let Some(id) = hosted.requests_mut().take_action() {
         // Before the action, which may have something of its own to say.

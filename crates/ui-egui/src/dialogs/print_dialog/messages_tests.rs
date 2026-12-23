@@ -1,4 +1,4 @@
-//! What the Print dialog says of the printer and of a range without a page.
+//! What the Print dialog says of the printer, of a range without a page, and before the driver's own dialog opens.
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::super::table_layout_kit as kit;
 use super::tests::{spooler, two_printers};
+use super::setup_notice;
 use crate::DesignApp;
 
 const BUTTON: &[Role] = &[Role::Button];
@@ -84,4 +85,23 @@ fn the_driver_of_the_printer_shows_once_it_is_known() {
     d.print_queue = QueueDraft::answered("Office", Vec::new());
     kit::steps(&mut h, 3);
     assert!(!says(&h, "Driver:"), "nothing is known of it");
+}
+
+/// The notice before the driver's own dialog stands over Print until it is answered, and leaves the draft alone.
+#[test]
+fn the_notice_before_the_drivers_dialog_closes_with_ok_or_escape() {
+    const NOTICE: &str = "can conflict with it";
+    let mut h = kit::harness(open(1));
+    for escape in [false, true] {
+        setup_notice::ask(h.state_mut().ui.dialog.as_mut().unwrap());
+        kit::steps(&mut h, 3);
+        assert!(says(&h, NOTICE));
+        if escape {
+            kit::key(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+        } else {
+            kit::click(&mut h, BUTTON, "OK", 0);
+        }
+        kit::steps(&mut h, 3);
+        assert!(!says(&h, NOTICE) && kit::draft(&h).s("printer") == "Office", "escape: {escape}");
+    }
 }
