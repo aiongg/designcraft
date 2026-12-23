@@ -105,9 +105,9 @@ function freshBlock() {
 const WORK_STATES = ['building', 'in review', 'ready for hand test', 'review fixes', 'owner hand test', 'thread audit', 'merging', 'merged'];
 function workOf(id) {
   const p = (S.plan && S.plan.features && S.plan.features[id]) || (S.plan && S.plan[id]);
-  return p && typeof p === 'object' && p.pr && WORK_STATES.includes(p.work) ? p : null;
+  return p && typeof p === 'object' && (p.work === 'in progress' || (p.pr && WORK_STATES.includes(p.work))) ? p : null;
 }
-// Features with a PR that is not merged yet.
+// Features being worked on: with a PR that is not merged yet, or marked in progress before their PR opens.
 function inProgress(fs) { return fs.filter((f) => { const w = workOf(f.id); return w && w.work !== 'merged'; }).length; }
 // asLink is false inside a row that is already a link (links may not nest).
 function planBadges(id, asLink = false) {
@@ -117,7 +117,8 @@ function planBadges(id, asLink = false) {
   if (p.priority != null && p.priority !== '') h += `<span class="chip plan">Priority ${esc(p.priority)}</span>`;
   if (p.milestone) h += `<span class="chip plan">${esc(p.milestone)}</span>`;
   const w = workOf(id);
-  if (w) {
+  if (w && !w.pr) h += '<span class="chip plan work">in progress</span>';
+  else if (w) {
     const n = Number(w.pr), t = `${w.rollup ? esc(w.rollup) + ': ' : ''}${esc(w.work)} · PR #${n}`;
     h += asLink ? `<a class="chip plan work" href="https://github.com/storytold/designcraft/pull/${n}" target="_blank" rel="noopener">${t}</a>`
       : `<span class="chip plan work">${t}</span>`;
@@ -707,7 +708,7 @@ function viewMethod() {
       </div>` : ''}
       <div class="sec"><h2>Data</h2>
         <p>Graded against DesignCraft at commit <a href="${REPO}/tree/${esc(d.dc_rev)}" rel="noreferrer"><code>${esc(d.dc_rev)}</code></a>, ${esc(fmtDate(d.graded || d.generated))}. Built ${esc(fmtDate(d.generated))}. The full data is <a href="parity.json">parity.json</a>.</p>
-        <p>When a pull request that delivers a package merges, its features are regraded from the package's spec without a new code reading: a feature the spec lists as delivered becomes present, one the spec delivers only in part becomes partial, and one the spec does not settle is marked as needing a regrade. Grades never go down this way. Work states (the PR chips) are refreshed from GitHub every 15 minutes.</p>
+        <p>When a pull request that delivers a package merges, its features are regraded from the package's spec without a new code reading: a feature the spec lists as delivered becomes present, one the spec delivers only in part becomes partial, and one the spec does not settle is marked as needing a regrade. Grades never go down this way. Work states (the PR chips) are refreshed from GitHub every 15 minutes. A feature marked “in progress” without a PR number is being worked on and its pull request isn't open yet.</p>
       </div>
     </section>
   </div>`;
