@@ -126,15 +126,6 @@ pub(crate) fn story_edit(story: &Story, range: &Range<usize>, edit: (usize, usiz
     (a + range.start, b + range.start, text)
 }
 
-/// The paragraphs the style column names beside the text over `range`: the one `range` starts in, then each that
-/// starts after it up to `range.end` (a text that ends in a return shows the empty row after it). The text field lays
-/// out one paragraph start per entry.
-pub(crate) fn label_paras(story: &Story, range: &Range<usize>) -> Range<usize> {
-    let first = story.para_at(range.start);
-    let breaks = story.text.get(range.clone()).map_or(0, |t| t.matches('\n').count());
-    first..first + breaks + 1
-}
-
 /// The owning cells of `table` in the order the editor lists them: row by row, a merged cell at its top-left
 /// position, covered positions left out.
 pub(crate) fn shown_cells(table: &Table) -> Vec<(usize, usize)> {

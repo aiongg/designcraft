@@ -160,7 +160,7 @@ fn name(app: &DesignApp, window: &EditorWindow) -> String {
 
 /// How `text` starts, on one line and with an ellipsis where it goes on: a paragraph break, a tab or another run of
 /// white space is one space.
-fn title_text(text: &str) -> String {
+pub(super) fn title_text(text: &str) -> String {
     let mut start = String::new();
     let mut gap = false;
     let mut left = TITLE_CHARS;

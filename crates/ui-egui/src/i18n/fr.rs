@@ -346,7 +346,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Step and Repeat", "Exécuter et répéter"),
     ("Stop Preview", "Arrêter l'aperçu"),
     ("Story Column Direction", "Sens des colonnes de l'article"),
-    ("Story Editor — {count} words", "Mode éditeur — {count} mots"),
     ("Story {story} ← story {parent}", "Article {story} ← article {parent}"),
     ("Straight Double Quotation Marks", "Guillemets droits doubles"),
     ("Straight Single Quotation Mark (Apostrophe)", "Guillemet droit simple (apostrophe)"),

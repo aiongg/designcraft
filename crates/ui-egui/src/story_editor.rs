@@ -16,7 +16,10 @@ use serde_json::json;
 use craft_ui_widgets::contract::{Politeness, announce};
 use designcraft_compose::ComposedStory;
 use designcraft_compose::vars::{RunningIndex, has_running, page_of};
-use designcraft_doc::{CellAddr, Document, MAX_TABLE_NESTING, Story, StoryId, Table, TextDirection};
+use designcraft_compose::xref::{XrefIndex, any_xrefs};
+use designcraft_doc::generated::ListLabels;
+use designcraft_doc::numbering::ListCounters;
+use designcraft_doc::{CellAddr, Document, MAX_TABLE_NESTING, ParaFormat, Story, StoryId, Table, TextDirection};
 
 use crate::DesignApp;
 use crate::theme::Tokens;
@@ -33,7 +36,15 @@ const STYLE_BAR_WIDTH: f32 = 6.0;
 const RULER_WIDTH: f32 = 34.0;
 /// Least distance between two of the depth ruler's labels, in screen points.
 const RULER_LABEL_GAP: f32 = 10.0;
-/// Color of the overset line and label.
+/// Length of the depth ruler's dash beside each line, and of the one with a label, in screen points.
+const RULER_DASH: f32 = 6.0;
+const RULER_LONG_DASH: f32 = 26.0;
+/// Beside overset text, one line of so many has the depth ruler's label for it.
+const OVERSET_LABEL_ROWS: usize = 5;
+/// Width of the bar beside the lines that don't fit, and of the margin before the text that holds it, in screen points.
+const OVERSET_BAR: f32 = 3.0;
+const OVERSET_MARGIN: f32 = 5.0;
+/// Color of the bar beside the lines that don't fit.
 const OVERSET_RED: egui::Color32 = egui::Color32::from_rgb(230, 40, 40);
 /// Size of a style name in the column, and its row's height, in screen points.
 const LABEL_SIZE: f32 = 11.0;
@@ -46,7 +57,7 @@ const PARAGRAPH_MARK: &str = "¶";
 
 /// Rows the text of a story without tables shows at least.
 const TEXT_ROWS: usize = 20;
-/// How far a table's cells are indented from its header, in screen points.
+/// How far a table in a cell is indented from the table around it, in screen points.
 const INDENT: f32 = 16.0;
 /// The most owning cells a table has for its block to start expanded: a larger one starts collapsed, so that opening
 /// the editor on a long price list stays fast.
@@ -64,7 +75,7 @@ mod field_keys;
 mod look;
 mod windows;
 
-use decor::{AtomLook, DecorCx, DecorKind, Decoration, Variables};
+use decor::{AtomLook, DecorCx, Decoration, Variables};
 use display::{Display, DisplayOptions, Side, edit_at};
 pub(crate) use field_keys::install;
 pub(crate) use look::{Caret, Theme};
@@ -283,9 +294,6 @@ struct WindowView {
     typed: Option<(Stop, String)>,
     /// The field that last started over from the story's text, and a number that is new each time one does.
     restarted: Option<(Stop, u64)>,
-    /// Text of the story runs right to left, so paragraph marks need room on both sides; with whether a paragraph had
-    /// that direction when it was worked out.
-    both_sides: Option<(bool, bool)>,
     /// The words and characters of the selection, for the document and selection they were counted from.
     selected: Option<(Arc<Document>, Selected, (usize, usize))>,
 }
@@ -309,10 +317,65 @@ struct KeptDecor {
     story: StoryId,
     lang: String,
     found: Vec<Decoration>,
-    /// A paragraph has the right-to-left direction.
-    marked: bool,
+    paras: Paras,
+    /// A paragraph of the story, or of one of its cells or footnotes, has the right-to-left direction.
+    both_ways: bool,
     /// What running headers show, while a variable of the story is one.
     running: Option<Arc<RunningIndex>>,
+    /// The pages of the text anchors, while the story holds a cross-reference.
+    xrefs: Option<Arc<XrefIndex>>,
+}
+
+/// What the editor shows of a text's paragraphs beside their text, one entry for each paragraph.
+struct Paras {
+    /// The bullet or number a list gives it.
+    labels: Vec<Option<String>>,
+    /// It has the right-to-left direction.
+    rtl: Vec<bool>,
+    /// Where the named lists start in each cell of the text's tables, by table id.
+    cell_starts: HashMap<u64, Vec<Option<Arc<ListCounters>>>>,
+}
+
+impl Paras {
+    /// The paragraphs of `text`, its named lists going on from `from`.
+    fn of(doc: &Document, text: &Story, from: Option<&ListCounters>, variables: &Variables) -> Paras {
+        let ranges = text.para_ranges();
+        let mut lists = ListLabels::new(doc, text, &ranges);
+        if let Some(from) = from {
+            lists = lists.starting_from(from);
+        }
+        let mut labels = Vec::with_capacity(ranges.len());
+        for (k, range) in ranges.iter().enumerate() {
+            let label = lists.next(k, range, true, &|| variables.starts(doc)).unwrap_or_default().replace(char::is_control, " ");
+            labels.push(Some(label.trim().to_owned()).filter(|label| !label.is_empty()));
+        }
+        let cell_starts = text.tables.keys().map(|&id| (id, lists.cell_starts(id).to_vec())).collect();
+        Paras { labels, rtl: right_to_left(doc, text), cell_starts }
+    }
+}
+
+/// Whether each paragraph of `text` has the right-to-left direction.
+fn right_to_left(doc: &Document, text: &Story) -> Vec<bool> {
+    // Paragraphs of one format mostly follow one another.
+    let mut before: Option<(&ParaFormat, bool)> = None;
+    let mut out = Vec::with_capacity(text.paras.len());
+    for para in &text.paras {
+        let rtl = match before {
+            Some((same, rtl)) if same.style == para.style && same.para == para.para => rtl,
+            _ => doc.styles.resolve_para(para).0.direction == TextDirection::RightToLeft,
+        };
+        before = Some((para, rtl));
+        out.push(rtl);
+    }
+    out
+}
+
+/// A paragraph of `text`, or of a table cell or footnote in it, `depth` levels deep, has the right-to-left direction.
+fn any_right_to_left(doc: &Document, text: &Story, depth: usize) -> bool {
+    let inside = |text: &Story| depth <= MAX_TABLE_NESTING && any_right_to_left(doc, text, depth + 1);
+    right_to_left(doc, text).contains(&true)
+        || text.tables.values().any(|table| table.cells.iter().any(|cell| inside(&cell.text)))
+        || text.notes.iter().any(|note| inside(&note.text))
 }
 
 /// The owning cells of the editor's tables in the order each lists them, worked out at one revision of the document.
@@ -443,12 +506,12 @@ struct View {
     /// View › Story Editor › Show Paragraph Break Marks: a ¶ after each paragraph's last row, as Type › Show Hidden
     /// Characters marks paragraph ends on the canvas.
     marks: bool,
-    /// Paragraph marks keep room on the left too: text of the story runs right to left. It is worked out when the
-    /// window opens and when a paragraph's direction changes, not from what is typed, so that typing never moves the
-    /// text (issue 3531).
+    /// Paragraph marks keep room on the left too: a paragraph has the right-to-left direction. What is typed does not
+    /// count, so that typing never moves the text (issue 3531).
     both_sides: bool,
-    /// A paragraph of the story has the right-to-left direction.
-    marked: bool,
+    /// The label where the text stops fitting, and the depth ruler's for the lines after it.
+    overset: String,
+    overset_short: String,
     theme: Theme,
     caret: Caret,
     /// The caret blinks.
@@ -472,28 +535,38 @@ struct Field {
     display: Display,
     /// What is drawn in it.
     decor: Vec<Drawn>,
-    /// The style name of each paragraph it lays out, in the interface language.
+    /// The style name of each paragraph it lays out, in the interface language, after the paragraph's bullet or number.
     styles: Vec<String>,
-    /// The first byte that does not fit.
-    overset: Option<usize>,
+    /// Whether each paragraph it lays out has the right-to-left direction.
+    rtl: Vec<bool>,
+    /// The part of it that does not fit.
+    overset: Option<Overset>,
     /// The depth ruler's values, while the ruler shows beside it.
     depths: Option<Vec<(usize, f64)>>,
     /// Its accessible name: `Story Editor` for the story's text, a cell's label line for a cell's, followed by
     /// `, after table {number}` in a text block after a table.
     name: String,
-    /// The line above the text that names it (a cell's row and column, above the cell's first text block).
-    caption: Option<String>,
+    /// The dashed line above the first text of a table cell, with the caption on it: the row's (or column's) in its
+    /// first cell, none in the others.
+    rule: Option<String>,
     /// How far it is indented from the editor's text column, in screen points.
     indent: f32,
     /// It refuses edits: a nested cell that `Document::text_story` does not resolve.
     read_only: bool,
 }
 
+/// The text of a field that does not fit: all from byte `at` of the shown text.
+struct Overset {
+    at: usize,
+    /// The accessible name of the mark where the overset text starts; `None` in a field after that place.
+    name: Option<String>,
+}
+
 /// A decoration in a field's shown text.
 #[derive(Clone, Debug, PartialEq)]
 struct Drawn {
     shown: std::ops::Range<usize>,
-    kind: DecorKind,
+    look: AtomLook,
     tip: Option<String>,
     name: Option<String>,
     note: Option<u64>,
@@ -510,17 +583,19 @@ struct NoteItem {
 
 /// A cell of a table block.
 enum CellItem {
-    /// A cell of text: its blocks, the first text block captioned with its name.
+    /// A cell of text: its blocks, the first text block under the cell's rule.
     Text(Vec<Item>),
-    /// A graphic cell: its name.
-    Graphic(String),
+    /// A graphic cell: its name and the caption on its rule.
+    Graphic { name: String, rule: String },
 }
 
-/// A cell a table block lists: its grid position.
+/// A cell a table block lists: its grid position, and whether it is the first listed of its row (its column in a table
+/// arranged by columns).
 #[derive(Clone, Copy, Debug)]
 struct CellSpot {
     row: usize,
     col: usize,
+    first: bool,
 }
 
 /// A table of the story or of a cell's text, as the editor lists it. Its cells' fields are built while they show
@@ -532,8 +607,8 @@ struct TableItem {
     header: String,
     /// The style name of the anchor's paragraph.
     style: String,
-    /// The text it is anchored in stops fitting at the table.
-    overset: bool,
+    /// The text it is anchored in stops fitting at the table: the accessible name of the mark there.
+    overset: Option<String>,
     view: TableView,
     /// The owning cells it lists while expanded, in the order it lists them; none while collapsed.
     cells: Arc<[CellSpot]>,
@@ -549,18 +624,15 @@ struct TableItem {
     editable: bool,
     /// The page the table's anchor is on, for the variables in its cells.
     page: Option<usize>,
+    /// Where the named lists start in each cell ([`Paras::cell_starts`]).
+    lists: Vec<Option<Arc<ListCounters>>>,
     fallback: Fallback,
 }
 
 impl TableItem {
-    /// How far its header row is indented from the editor's text column, in screen points.
+    /// How far its header row and its cells are indented from the editor's text column, in screen points.
     fn indent(&self) -> f32 {
         INDENT * self.depth.saturating_sub(1) as f32
-    }
-
-    /// How far its cells are indented: one step more than its header row.
-    fn cell_indent(&self) -> f32 {
-        INDENT * self.depth as f32
     }
 }
 
@@ -652,7 +724,12 @@ impl Lister<'_> {
         let cells = match memo.orders.get(&table.id).filter(|(at, _)| *at == arrange) {
             Some((_, cells)) => cells.clone(),
             None => {
-                let cells: Arc<[CellSpot]> = arranged(table, arrange).into_iter().map(|(row, col)| CellSpot { row, col }).collect();
+                let mut before = None;
+                let spot = |(row, col): (usize, usize)| {
+                    let line = if arrange == Arrange::Rows { row } else { col };
+                    CellSpot { row, col, first: before.replace(line) != Some(line) }
+                };
+                let cells: Arc<[CellSpot]> = arranged(table, arrange).into_iter().map(spot).collect();
                 memo.orders.insert(table.id, (arrange, cells.clone()));
                 cells
             }
@@ -665,8 +742,11 @@ impl Lister<'_> {
 /// A text whose blocks the editor lists: its story, or the text of a table cell.
 struct HostText<'a> {
     story: &'a Story,
-    /// The cell and its label line; `None` for the editor's story.
+    paras: &'a Paras,
+    /// The cell and its accessible name; `None` for the editor's story.
     cell: Option<(CellAddr, &'a str)>,
+    /// The caption on a table cell's rule.
+    rule: &'a str,
     /// Its text blocks refuse edits.
     read_only: bool,
     /// How deep the tables anchored in it are nested: 1 in the editor's story.
@@ -675,6 +755,8 @@ struct HostText<'a> {
     cs: Option<&'a ComposedStory>,
     /// The first byte of it that does not fit.
     overset: Option<usize>,
+    /// The text that does not fit starts in it, not in a text before it.
+    overset_starts: bool,
     /// The depth ruler's values, beside the story's own text while the ruler shows.
     depths: Option<&'a [(usize, f64)]>,
     /// The story's text block before the outermost table, and its length; `None` in the story itself.
@@ -725,8 +807,9 @@ fn list_blocks(l: &Lister, h: &HostText) -> Vec<Item> {
                 if let Some((addr, name)) = h.cell {
                     field.cell = Some(addr);
                     field.name = name.to_owned();
-                    field.caption = (texts == 0).then(|| name.to_owned());
-                    field.indent = INDENT * h.depth.saturating_sub(1) as f32;
+                    field.rule = (texts == 0).then(|| h.rule.to_owned());
+                    // As far as the table the cell is in.
+                    field.indent = INDENT * h.depth.saturating_sub(2) as f32;
                     field.read_only = h.read_only;
                 }
                 // A text block after a table is told apart from the ones before it by the tables it follows.
@@ -758,13 +841,18 @@ fn note_item(l: &Lister, id: u64, reference: &Decoration, text: &Story, fallback
     let header = reference.name.clone().unwrap_or_default();
     let addr = CellAddr::footnote(id);
     let page = l.page_at(reference.story.start);
+    // A footnote goes where its reference does.
+    let overset = l.cs.overset_at.filter(|&at| at <= reference.story.start).map(|_| 0);
     let host = HostText {
         story: text,
+        paras: &Paras::of(l.doc, text, None, l.variables),
         cell: Some((addr, header.as_str())),
+        rule: "",
         read_only: false,
         depth: 1,
         cs: None,
-        overset: None,
+        overset,
+        overset_starts: false,
         depths: None,
         root: Some(fallback.root),
         page,
@@ -794,10 +882,6 @@ struct Snapshot {
     memo: std::cell::Cell<Memo>,
     /// The document's revision.
     revision: u64,
-    /// The story's own text.
-    text: String,
-    /// The first byte of the story's text that does not fit its frames.
-    overset: Option<usize>,
     view: View,
     /// The words and characters of the story.
     counts: (usize, usize),
@@ -817,19 +901,15 @@ impl Snapshot {
         let lang = app.ui.language.as_str();
         let kept = window.view.decor.as_ref().filter(|kept| kept.story == sid && kept.lang == lang && Arc::ptr_eq(&kept.doc, &st.doc));
         let decor = kept.cloned().unwrap_or_else(|| Arc::new(KeptDecor::of(app, &st.doc, story, &cs)));
-        let both_sides = app.ui.story_editor_paragraph_marks
-            && match window.view.both_sides {
-                Some((before, both)) if before == decor.marked => both,
-                _ => decor.marked || reads_right_to_left(&story.text),
-            };
         let view = View {
             unit: st.doc.settings.vertical_units,
             style_width: app.ui.story_editor_style_column.then(|| style_column_width(app.ui.story_editor_style_width)),
             ruler: app.ui.story_editor_depth_ruler,
             size: app.ui.story_editor_size.clamp(8.0, 36.0),
             marks: app.ui.story_editor_paragraph_marks,
-            marked: decor.marked,
-            both_sides,
+            both_sides: app.ui.story_editor_paragraph_marks && decor.both_ways,
+            overset: crate::i18n::tr(lang, "Overset").to_owned(),
+            overset_short: crate::i18n::tr(lang, "OV").to_owned(),
             theme: Theme::named(&app.ui.story_editor_theme),
             caret: Caret::named(&app.ui.story_editor_caret),
             blink: app.ui.story_editor_caret_blink,
@@ -853,15 +933,13 @@ impl Snapshot {
             sid,
             doc: st.doc.clone(),
             lang: lang.to_owned(),
-            variables: Variables::new(decor.running.clone()),
-            decor,
+            variables: Variables::new(decor.running.clone(), decor.xrefs.clone()),
+            decor: decor.clone(),
             notes: Notes { all: app.ui.story_editor_footnotes, own: window.notes.clone() },
             views,
             orders,
             memo,
             revision: st.revision,
-            text: story.text.clone(),
-            overset: cs.overset_at,
             cs: cs.clone(),
             view,
             counts: window.counts(),
@@ -869,11 +947,14 @@ impl Snapshot {
         };
         let host = HostText {
             story,
+            paras: &decor.paras,
             cell: None,
+            rule: "",
             read_only: false,
             depth: 1,
             cs: Some(&*cs),
             overset: cs.overset_at,
+            overset_starts: true,
             depths: depths.as_deref(),
             root: None,
             page: None,
@@ -898,11 +979,6 @@ impl Snapshot {
         }
     }
 
-    /// The characters of the text after the overset point.
-    fn overset_chars(&self, overset: usize) -> usize {
-        self.text[overset.min(self.text.len())..].chars().count()
-    }
-
     /// The story is one text block, which fills the panel rather than being listed in a scroll container.
     fn is_one_text(&self) -> bool {
         matches!(self.items.as_slice(), [Item::Text(_)])
@@ -913,22 +989,45 @@ impl KeptDecor {
     fn of(app: &DesignApp, doc: &Arc<Document>, story: &Story, cs: &ComposedStory) -> KeptDecor {
         let lang = app.ui.language.clone();
         let running = has_running(doc, story).then(|| app.session.cache.running_index(doc));
-        let variables = Variables::new(running.clone());
+        let xrefs = any_xrefs(story).then(|| app.session.cache.xref_index(doc));
+        let variables = Variables::new(running.clone(), xrefs.clone());
         let cx = DecorCx { doc, sid: story.id, cell: None, text: story, cs: Some(cs), page: None, lang: &lang, variables: &variables };
         let found = decor::decorate(&cx);
-        let marked = story.paras.iter().any(|p| doc.styles.resolve_para(p).0.direction == TextDirection::RightToLeft);
-        KeptDecor { doc: doc.clone(), story: story.id, found, marked, running, lang }
+        let paras = Paras::of(doc, story, None, &variables);
+        KeptDecor { doc: doc.clone(), story: story.id, found, paras, both_ways: any_right_to_left(doc, story, 1), running, xrefs, lang }
     }
 }
 
-/// A paragraph of `text` reads right to left by its letters.
-fn reads_right_to_left(text: &str) -> bool {
-    !text.is_ascii() && text.split('\n').any(|para| unicode_bidi::get_base_direction(para) == unicode_bidi::Direction::Rtl)
+/// What the style name column shows for paragraph `para` of `story`: its style's name in the interface language, after
+/// its bullet or number.
+fn style_label(lang: &str, story: &Story, paras: &Paras, para: usize) -> String {
+    let style = story.paras.get(para).map_or("", |para| crate::i18n::style_name(lang, &para.style));
+    match paras.labels.get(para) {
+        Some(Some(label)) => format!("{label} {style}"),
+        _ => style.to_owned(),
+    }
 }
 
-/// The style names of `story`'s paragraphs `paras`, in the interface language.
-fn style_names(lang: &str, story: &Story, paras: std::ops::Range<usize>) -> Vec<String> {
-    story.paras.get(paras).unwrap_or_default().iter().map(|para| crate::i18n::style_name(lang, &para.style).to_owned()).collect()
+/// The paragraph of `story` that each paragraph `display` lays out starts in, `display` showing the text over `range`.
+/// The mark for hidden text takes the returns in that text with it, and a text that ends in a return shows the empty
+/// row after it.
+fn laid_paras(story: &Story, range: &std::ops::Range<usize>, display: &Display) -> Vec<usize> {
+    let mut from = range.start;
+    let mut para = story.para_at(from);
+    let mut out = vec![para];
+    for (at, _) in display.text.match_indices('\n') {
+        let to = range.start + display.to_story(at + 1);
+        para += story.text.get(from..to).map_or(0, |text| text.matches('\n').count());
+        from = to;
+        out.push(para);
+    }
+    out
+}
+
+/// The accessible name of the mark where text stops fitting, `rest` being how the overset text starts.
+fn overset_name(lang: &str, rest: &str) -> String {
+    let tr = |text: &str| crate::i18n::tr(lang, text).to_owned();
+    if rest.is_empty() { tr("Overset") } else { tr("Overset from “{text}”").replace("{text}", rest) }
 }
 
 /// The field of the text block over `range` of `h`: its text with `found`, the decorations that touch it, and the overset
@@ -937,16 +1036,25 @@ fn text_block(l: &Lister, h: &HostText, range: &std::ops::Range<usize>, last: bo
     let inside = |at: usize| range.contains(&at) || (last && at == range.end);
     let display = Display::new(&h.story.text[range.clone()], decor::substitutes(&found, range), l.options);
     let shown = |at: usize| display.to_shown(at.clamp(range.start, range.end) - range.start, Side::Before);
+    let overset = h.overset.and_then(|at| {
+        if inside(at) {
+            let rest = || windows::title_text(h.story.text.get(at..).unwrap_or_default());
+            return Some(Overset { at: shown(at), name: h.overset_starts.then(|| overset_name(l.lang, &rest())) });
+        }
+        (at < range.start).then_some(Overset { at: 0, name: None })
+    });
+    let paras = laid_paras(h.story, range, &display);
     Field {
         cell: None,
         range: range.clone(),
-        styles: style_names(l.lang, h.story, blocks::label_paras(h.story, range)),
-        overset: h.overset.filter(|&at| inside(at)).map(shown),
+        styles: paras.iter().map(|&para| style_label(l.lang, h.story, h.paras, para)).collect(),
+        rtl: paras.iter().map(|&para| h.paras.rtl.get(para).copied().unwrap_or(false)).collect(),
+        overset,
         depths: h.depths.map(|depths| depths.iter().filter(|(at, _)| inside(*at)).map(|&(at, depth)| (shown(at), depth)).collect()),
         decor: drawn(&display, range, found),
         display,
         name: crate::i18n::tr(l.lang, "Story Editor").to_owned(),
-        caption: None,
+        rule: None,
         indent: 0.0,
         read_only: false,
     }
@@ -963,15 +1071,12 @@ fn drawn(display: &Display, range: &std::ops::Range<usize>, found: Vec<Decoratio
     let mut out: Vec<Drawn> = Vec::with_capacity(found.len());
     for d in found {
         let story = d.story.start.max(range.start) - range.start..d.story.end.clamp(range.start, range.end) - range.start;
-        let shown = match &d.kind {
-            DecorKind::Atom { .. } => match pieces.get_mut(&story).and_then(VecDeque::pop_front) {
-                Some(shown) => shown,
-                None => continue,
-            },
-            DecorKind::Mark { .. } => display.to_shown(story.start, Side::After)..display.to_shown(story.end, Side::Before),
-        };
-        if shown.start < shown.end {
-            out.push(Drawn { shown, kind: d.kind, tip: d.tip, name: d.name, note: d.note });
+        let Some(shown) = pieces.get_mut(&story).and_then(VecDeque::pop_front).filter(|shown| shown.start < shown.end) else { continue };
+        let Decoration { look, tip, mut name, note, .. } = d;
+        if let AtomLook::Between(label) = look {
+            out.extend(decor::ends(&shown, label).into_iter().map(|(shown, look)| Drawn { shown, look, tip: tip.clone(), name: name.take(), note }));
+        } else {
+            out.push(Drawn { shown, look, tip, name, note });
         }
     }
     out.sort_by_key(|d| d.shown.start);
@@ -982,15 +1087,14 @@ fn drawn(display: &Display, range: &std::ops::Range<usize>, found: Vec<Decoratio
 /// While expanded it lists the owning cells in its arrangement, with the composition of each placed cell.
 fn table_item(l: &Lister, h: &HostText, range: &std::ops::Range<usize>, (id, para): (u64, usize), fallback: Fallback) -> TableItem {
     let tr = |text: &str| crate::i18n::tr(l.lang, text).to_owned();
-    let style = style_names(l.lang, h.story, para..para + 1).pop().unwrap_or_default();
-    let overset = h.overset.is_some_and(|at| range.contains(&at));
+    let style = style_label(l.lang, h.story, h.paras, para);
     let deep = h.depth > MAX_TABLE_NESTING;
     let mut item = TableItem {
         id,
         table: None,
         header: String::new(),
         style,
-        overset,
+        overset: None,
         view: TableView::default(),
         cells: Arc::from(Vec::new()),
         placements: HashMap::new(),
@@ -999,6 +1103,7 @@ fn table_item(l: &Lister, h: &HostText, range: &std::ops::Range<usize>, (id, par
         deep,
         editable: true,
         page: if h.cell.is_none() { l.page_at(range.start) } else { h.page },
+        lists: h.paras.cell_starts.get(&id).cloned().unwrap_or_default(),
         fallback,
     };
     let Some(table) = h.story.tables.get(&id) else { return item };
@@ -1007,6 +1112,9 @@ fn table_item(l: &Lister, h: &HostText, range: &std::ops::Range<usize>, (id, par
         tr("Table: {rows} rows, {columns} columns").replace("{rows}", &table.nrows().to_string()).replace("{columns}", &table.ncols().to_string());
     if deep {
         item.header.push_str(&tr(" (nested too deep to show)"));
+    }
+    if h.overset_starts && h.overset.is_some_and(|at| range.contains(&at)) {
+        item.overset = Some(overset_name(l.lang, &item.header));
     }
     item.view = l.view(table, h.depth);
     // The story's own tables always resolve; only a nested one is looked up.
@@ -1035,21 +1143,39 @@ fn cell_item(l: &Lister, item: &TableItem, spot: CellSpot) -> Option<CellItem> {
         None => item.clipped.then_some(0),
     };
     let name = cell_label(l.lang, blocks::cell_name(table, spot.row, spot.col), overset.is_some());
+    let rule = if spot.first { rule_caption(l.lang, table, item.view.arrange, spot) } else { String::new() };
     if cell.graphic.is_some() {
-        return Some(CellItem::Graphic(name));
+        return Some(CellItem::Graphic { name, rule });
     }
+    let from = item.lists.get(spot.row * table.ncols() + spot.col).and_then(|from| from.as_deref());
     let host = HostText {
         story: &cell.text,
+        paras: &Paras::of(l.doc, &cell.text, from, l.variables),
+        rule: &rule,
         cell: Some((CellAddr { table: item.id, row: spot.row, col: spot.col }, name.as_str())),
         read_only: !item.editable,
         depth: item.depth + 1,
         cs: placed.map(|cs| &**cs),
         overset,
+        overset_starts: placed.is_some(),
         depths: None,
         root: Some(item.fallback.root),
         page: item.page,
     };
     Some(CellItem::Text(list_blocks(l, &host)))
+}
+
+/// The caption on the line above the first cell of a row, or of a column while `table` is arranged by columns. Header
+/// and footer rows count apart from the rows between them.
+fn rule_caption(lang: &str, table: &Table, arrange: Arrange, spot: CellSpot) -> String {
+    let (headers, footers) = (table.header_rows(), table.nrows().saturating_sub(table.footer_rows()));
+    let (text, n) = match arrange {
+        Arrange::Columns => ("Column {n}", spot.col),
+        Arrange::Rows if spot.row < headers => ("Header {n}", spot.row),
+        Arrange::Rows if spot.row >= footers => ("Footer {n}", spot.row - footers),
+        Arrange::Rows => ("Row {n}", spot.row - headers),
+    };
+    crate::i18n::tr(lang, text).replace("{n}", &(n + 1).to_string())
 }
 
 /// The body's focus stops in focus order, nested tables included: graphic cells take no focus.
@@ -1079,7 +1205,7 @@ fn text_stops(l: &Lister, story: &Story, cell: Option<CellAddr>, depth: usize, o
                 if !view.expanded {
                     continue;
                 }
-                for &CellSpot { row, col } in l.cells(table, view.arrange).iter() {
+                for &CellSpot { row, col, .. } in l.cells(table, view.arrange).iter() {
                     let Some(cell) = table.cell(row, col).filter(|cell| cell.graphic.is_none()) else { continue };
                     text_stops(l, &cell.text, Some(CellAddr { table: id, row, col }), depth + 1, out);
                 }
@@ -1088,7 +1214,7 @@ fn text_stops(l: &Lister, story: &Story, cell: Option<CellAddr>, depth: usize, o
     }
 }
 
-/// A cell's label line and accessible name: `Row {row}, Column {column}`, a merged cell's rows and columns, ` (header)`
+/// A cell's accessible name: `Row {row}, Column {column}`, a merged cell's rows and columns, ` (header)`
 /// or ` (footer)` in those rows, and ` (overset)` while its text does not fit.
 fn cell_label(lang: &str, name: blocks::CellName, overset: bool) -> String {
     let tr = |text: &str| crate::i18n::tr(lang, text).to_owned();
@@ -1195,10 +1321,6 @@ fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
         window.view.mirrors = changes.selection.is_some() || changes.typed.is_some();
         window.view.held = changes.held;
         window.view.restarted = changes.restarted.or(window.view.restarted);
-        window.view.both_sides = s.view.marks.then_some((window.view.both_sides, s.view.both_sides)).map(|(kept, both)| {
-            // The choice stands until a paragraph's direction makes another one.
-            kept.filter(|&(before, _)| before == s.view.marked).unwrap_or((s.view.marked, both))
-        });
     }
     if let Some(w) = width {
         let _ = app.run("view.storyEditorStyleColumn", json!({"width": w}));
@@ -1284,7 +1406,8 @@ fn apply_edit(app: &mut DesignApp, k: usize, s: &Snapshot, at: (Option<CellAddr>
     let (a, b, text) = blocks::story_edit(text, range, edit);
     // Returns put in around the typed text do not move the caret from its end.
     let caret = a + text.find(&typed).unwrap_or(0) + typed.len();
-    let params = with_cell(json!({"story": sid.0, "start": a, "end": b, "text": text}), cell);
+    // Text typed beside hidden text is not hidden with it: the mark for that would swallow it.
+    let params = with_cell(json!({"story": sid.0, "start": a, "end": b, "text": text, "visible": true}), cell);
     if app.run("story.replaceRange", params).is_ok() {
         select_in_document(app, sid, (cell, caret, caret));
     }
@@ -1742,29 +1865,42 @@ fn minimal_edit(old: &str, new: &str) -> Option<(usize, usize, String)> {
 }
 
 /// The depth ruler of the field over `text` in `bar`, beside the text laid out as `galley` from screen y `top`: its
-/// strip, and a tick and a label at the row each mark's line starts on.
+/// strip, a short dash at the foot of each line, and a longer one with a label at the row each mark's line starts on.
+/// From row `overset` on, whose text does not fit, the labels are the sign `sign`.
 fn paint_ruler(
     painter: &egui::Painter,
     unit: designcraft_geom::Unit,
-    text: &str,
-    depths: &[(usize, f64)],
+    (text, depths): (&str, &[(usize, f64)]),
     bar: egui::Rect,
     (galley, top): (&egui::Galley, f32),
+    (overset, sign): (usize, &str),
     t: &Tokens,
 ) {
     painter.rect_filled(bar, 0.0, t.ruler);
+    let clip = painter.clip_rect().y_range();
+    let dash = |y: f32, length: f32| {
+        painter.line_segment([pos2(bar.max.x - length, y), pos2(bar.max.x, y)], egui::Stroke::new(1.0, t.ruler_tick));
+    };
+    let mark = |y: f32, label: &str| {
+        dash(y, RULER_LONG_DASH);
+        painter.text(pos2(bar.min.x + 2.0, y - 1.0), egui::Align2::LEFT_BOTTOM, label, egui::FontId::proportional(RULER_LABEL_SIZE), t.ruler_text);
+    };
+    for (at, row) in galley.rows.iter().enumerate() {
+        let y = top + row.max_y();
+        if !clip.contains(y) {
+            continue;
+        }
+        if at >= overset && (at - overset).is_multiple_of(OVERSET_LABEL_ROWS) {
+            mark(y, sign);
+        } else {
+            dash(y, RULER_DASH);
+        }
+    }
     let ticks = depth_ticks(depths, unit.ruler_ticks(1.0).0);
     let rows = start_rows(galley, &char_offsets(text, ticks.iter().map(|tick| tick.0)));
     let marks = ticks.iter().zip(rows).map(|(&(_, depth), row)| (top + row.1, depth));
     for (y, depth) in spaced_marks(marks, RULER_LABEL_GAP) {
-        painter.line_segment([pos2(bar.max.x - 8.0, y), pos2(bar.max.x, y)], egui::Stroke::new(1.0, t.ruler_tick));
-        painter.text(
-            pos2(bar.min.x + 2.0, y - 1.0),
-            egui::Align2::LEFT_BOTTOM,
-            crate::canvas::fmt_tick(unit.from_pt(depth)),
-            egui::FontId::proportional(RULER_LABEL_SIZE),
-            t.ruler_text,
-        );
+        mark(y, &crate::canvas::fmt_tick(unit.from_pt(depth)));
     }
 }
 
@@ -1776,15 +1912,16 @@ pub(crate) fn style_column_width(width: f32) -> f32 {
 
 /// Where the paragraph break marks go, in galley coordinates, with the corner of the mark at that
 /// point: just after the last row of every paragraph that a paragraph break ends, past any spaces at
-/// its end. A right-to-left paragraph ends on the left, so its mark goes left of the row.
-fn paragraph_mark_spots(galley: &egui::Galley) -> Vec<(egui::Pos2, egui::Align2)> {
-    galley
-        .rows
-        .iter()
-        .filter(|row| row.ends_with_newline)
-        .map(|row| {
+/// its end. `rtl` says which paragraphs have the right-to-left direction: those end on the left,
+/// whichever way their letters run and the row is laid out.
+fn paragraph_mark_spots(galley: &egui::Galley, rtl: &[bool]) -> Vec<(egui::Pos2, egui::Align2)> {
+    let last_rows = galley.rows.iter().filter(|row| row.ends_with_newline);
+    let sides = rtl.iter().copied().chain(std::iter::repeat(false));
+    last_rows
+        .zip(sides)
+        .map(|(row, rtl)| {
             let rect = row.rect();
-            if row.rtl_paragraph {
+            if rtl {
                 (pos2(rect.min.x - 1.0, rect.min.y), egui::Align2::RIGHT_TOP)
             } else {
                 (pos2(rect.max.x + 1.0, rect.min.y), egui::Align2::LEFT_TOP)
@@ -1901,6 +2038,26 @@ fn start_rows(galley: &egui::Galley, cis: &[usize]) -> Vec<(f32, f32)> {
     out
 }
 
+/// Where character `ci` of `galley` is: its row, and, unless it is the row's first, how far across it starts (galley
+/// coordinates): at its left, or its right in a row laid out from the right.
+fn char_place(galley: &egui::Galley, ci: usize) -> (usize, Option<f32>) {
+    let mut start = 0;
+    let last = galley.rows.len().saturating_sub(1);
+    for (at, row) in galley.rows.iter().enumerate() {
+        let end = start + row.char_count_including_newline().0;
+        if ci < end || at == last {
+            let x = match row.glyphs.get(ci.saturating_sub(start)) {
+                Some(glyph) => row.pos.x + if row.rtl_paragraph { glyph.max_x() } else { glyph.pos.x },
+                None if row.rtl_paragraph => row.rect().min.x,
+                None => row.rect().max.x,
+            };
+            return (at, (ci > start).then_some(x));
+        }
+        start = end;
+    }
+    (0, None)
+}
+
 /// Character indices of the byte offsets `bytes` (ascending) in `text`, for the editor's cursors.
 fn char_offsets(text: &str, bytes: impl Iterator<Item = usize>) -> Vec<usize> {
     let mut chars = text.char_indices().peekable();
@@ -1931,20 +2088,19 @@ fn paragraph_start_offsets(rows: impl Iterator<Item = (f32, bool)>) -> Vec<f32> 
 }
 
 /// The editor's body on the craft UI framework, while it is installed. Each text field is one app-defined component that
-/// holds its text part and paints the style name column, its bar, the depth ruler and the overset line beside the rows
+/// holds its text part and paints the style name column, its bar, the depth ruler and the overset marks beside the rows
 /// the text part laid out. A story without tables is one such field filling the panel; a story with tables lists its
-/// blocks in a scroll container: text blocks, and for each table its header line, its cell fields and a closing rule.
-/// The OVERSET line under them is framework text.
+/// blocks in a scroll container: text blocks, and for each table its header line, its cell fields, each under a dashed
+/// rule, and a closing rule. The counts under them are framework text.
 mod framework {
     use super::{
-        Arrange, AtomLook, CHUNK_CELLS, Caret, CellAddr, CellItem, CellSpot, Changes, DecorKind, Drawn, Fallback, Field, FieldEdit, HeldField, Item,
-        LABEL_HEIGHT, LABEL_SIZE, Lister, NoteItem, OVERSET_RED, PendingFocus, RULER_WIDTH, Reveal, STYLE_BAR_WIDTH, Snapshot, Stop, TEXT_ROWS,
-        TableItem, View, blocks, caret_byte, caret_edges, cell_item, char_offsets, decor, edit_at, paint_ruler, paragraph_start_offsets, start_rows,
-        style_column_width,
+        Arrange, AtomLook, CHUNK_CELLS, Caret, CellAddr, CellItem, CellSpot, Changes, Drawn, Fallback, Field, FieldEdit, HeldField, Item,
+        LABEL_HEIGHT, LABEL_SIZE, Lister, NoteItem, OVERSET_BAR, OVERSET_MARGIN, OVERSET_RED, PendingFocus, RULER_LABEL_SIZE, RULER_WIDTH, Reveal,
+        STYLE_BAR_WIDTH, Snapshot, Stop, TEXT_ROWS, TableItem, View, blocks, caret_byte, caret_edges, cell_item, char_offsets, char_place, edit_at,
+        paint_ruler, paragraph_start_offsets, style_column_width,
     };
     use crate::DesignApp;
     use craft_behavior::{CursorIcon, Metrics, MoveMods, NavMove, PartKey, PlainText, PressPhase, Proposal, Sense};
-    use craft_theme::variant::Tone;
     use craft_ui_widgets::contract::{
         Access, Bind, BindMut, Common, Component, Cx, Edit as _, EditResponse, Entry, Focus as _, Input, Lazy, MeasureCx, Name, NoValue, Outcome,
         PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Scroll, Show as _, ShowContainer as _, Sizing, ThemeScope,
@@ -1953,15 +2109,16 @@ mod framework {
     use craft_ui_widgets::display::{Shade, Text};
     use craft_ui_widgets::layout_components::{Row, Stack};
     use craft_ui_widgets::menu::Menu;
-    use craft_ui_widgets::primitives::{ColorRange, RangeInk, TextKey, TextLayout, TextOptions, TextRun, Wrap};
+    use craft_ui_widgets::primitives::{TextKey, TextLayout, TextOptions, TextRun, Wrap};
     use craft_ui_widgets::runtime::focus::{FocusRequest, KeepKeys, KeyUse};
     use craft_ui_widgets::style::{ComponentStyle, StyleCx, TypeRole};
-    use egui::{FontId, Pos2, Rect, Response, Stroke, Vec2, pos2, vec2};
+    use egui::{FontId, Pos2, Rangef, Rect, Response, Stroke, Vec2, pos2, vec2};
 
     const TEXT: PartKey = PartKey::new("text");
     const BAR: PartKey = PartKey::new("bar");
     const STYLE: PartKey = PartKey::new("style");
     const DECOR: PartKey = PartKey::new("decor");
+    const OVERSET: PartKey = PartKey::new("overset");
     /// The least room the text takes beside the columns, in screen points.
     const LEAST_TEXT: Vec2 = Vec2::new(120.0, 60.0);
     /// Room a text field takes beyond its laid-out rows: the text part's one-point margin above and below.
@@ -1972,8 +2129,13 @@ mod framework {
     const LINE_TEXT_SIZE: f32 = 13.0;
     /// Side of the table icon on a header line, in screen points.
     const ICON: f32 = 16.0;
-    /// Height of the rule that closes a table block, the rule centred in it, in screen points.
+    /// Height of a dashed rule of a table block without a caption, the rule centred in it, in screen points.
     const RULE_ROOM: f32 = 7.0;
+    /// How far from the start of a line the caption on it stands: on a table's rule, and on the overset line.
+    const RULE_LEAD: f32 = 24.0;
+    const OVERSET_LEAD: f32 = 4.0;
+    /// How wide the accessible node of the overset label is, in screen points.
+    const OVERSET_LABEL: f32 = 60.0;
 
     fn text_key() -> TextKey<String> {
         TextKey::new(TEXT)
@@ -2025,6 +2187,35 @@ mod framework {
         decor: usize,
         /// It is the decoration's first row.
         first: bool,
+        /// The row is laid out from the right.
+        rtl: bool,
+    }
+
+    /// Where a field's overset text starts, in screen points.
+    #[derive(Clone, Copy, Debug)]
+    struct OversetPlace {
+        /// The top and the foot of the row it starts on.
+        top: f32,
+        bottom: f32,
+        /// How far across the row it starts, unless with the row.
+        step: Option<f32>,
+        /// The row is laid out from the right. Not the paragraph's direction: the line follows the letters on the screen.
+        rtl: bool,
+        /// The first row that does not fit whole.
+        whole: usize,
+    }
+
+    impl OversetPlace {
+        /// The y of the line that stands under the last text that fits, or over the row when none on it does.
+        fn line(&self) -> f32 {
+            if self.step.is_some() { self.bottom } else { self.top }
+        }
+
+        /// The label's place, on the line where rows start, `across` being the width of the text.
+        fn label(&self, across: Rangef) -> Rect {
+            let x = if self.rtl { across.max - OVERSET_LABEL } else { across.min };
+            Rect::from_min_size(pos2(x, self.line() - LABEL_HEIGHT / 2.0), vec2(OVERSET_LABEL, LABEL_HEIGHT))
+        }
     }
 
     impl Outcome for StoryTextOutput {
@@ -2066,16 +2257,69 @@ mod framework {
         Geometry { column, bar, ruler, text }
     }
 
-    /// The height of a field's label line: a cell's name above its text.
-    fn caption_height(field: &Field) -> f32 {
-        if field.caption.is_some() { LABEL_HEIGHT } else { 0.0 }
+    /// The height of the dashed rule above a table cell, with its caption on it.
+    fn rule_height(rule: Option<&str>) -> f32 {
+        match rule {
+            None => 0.0,
+            Some("") => RULE_ROOM,
+            Some(_) => LABEL_HEIGHT,
+        }
     }
 
-    /// Where the text part goes in the text column `column` of a field showing `value`: under the label line, and, while
-    /// paragraph marks show, clear of the gutter they are drawn in.
+    /// A line across `across` at screen y `y`, dashed or solid, broken by the small caption `caption`, which stands `lead`
+    /// in from the left end, or from the right one with `rtl`.
+    fn paint_rule(
+        painter: &egui::Painter,
+        (across, y): (Rangef, f32),
+        caption: &str,
+        (lead, rtl): (f32, bool),
+        (color, dashed): (egui::Color32, bool),
+    ) {
+        let stroke = Stroke::new(1.0, color);
+        let line = |from: f32, to: f32| {
+            let ends = [pos2(from, y), pos2(to, y)];
+            if from >= to {
+                return;
+            }
+            if dashed {
+                painter.extend(egui::Shape::dashed_line(&ends, stroke, 4.0, 3.0));
+            } else {
+                painter.line_segment(ends, stroke);
+            }
+        };
+        if caption.is_empty() {
+            line(across.min, across.max);
+            return;
+        }
+        let galley = painter.layout_no_wrap(caption.to_owned(), FontId::proportional(RULER_LABEL_SIZE), color);
+        let size = galley.size();
+        let x = if rtl { across.max - lead - size.x } else { across.min + lead };
+        line(across.min, (x - 2.0).min(across.max));
+        line((x + size.x + 2.0).max(across.min), across.max);
+        painter.galley(pos2(x, y - size.y / 2.0), galley, color);
+    }
+
+    /// The line where text stops fitting, labelled `label`: over the rest of the row at `place`, down before its first
+    /// character that does not fit, and under the start of the row; or straight across over a row none of which fits.
+    fn paint_overset(painter: &egui::Painter, place: &OversetPlace, across: Rangef, label: &str, color: egui::Color32) {
+        let stroke = Stroke::new(1.0, color);
+        let mut under = across;
+        if let Some(x) = place.step {
+            let x = x.min(across.max).max(across.min);
+            let end = if place.rtl { across.min } else { across.max };
+            painter.line_segment([pos2(x, place.top), pos2(end, place.top)], stroke);
+            painter.line_segment([pos2(x, place.top), pos2(x, place.bottom)], stroke);
+            under = if place.rtl { Rangef::new(x, across.max) } else { Rangef::new(across.min, x) };
+        }
+        paint_rule(painter, (under, place.line()), label, (OVERSET_LEAD, place.rtl), (color, false));
+    }
+
+    /// Where the text part goes in the text column `column` of a field showing `value`: under the cell's rule, after the
+    /// margin for the overset bar, and, while paragraph marks show, clear of the gutter they are drawn in.
     fn text_rect(view: &View, field: &Field, column: Rect) -> Rect {
         let mut text_rect = column;
-        text_rect.min.y = (text_rect.min.y + caption_height(field)).min(text_rect.max.y);
+        text_rect.min.y = (text_rect.min.y + rule_height(field.rule.as_deref())).min(text_rect.max.y);
+        text_rect.min.x = (text_rect.min.x + OVERSET_MARGIN).min(text_rect.max.x);
         if view.marks {
             let gutter = view.size.round();
             text_rect.max.x = (text_rect.max.x - gutter).max(text_rect.min.x);
@@ -2112,7 +2356,8 @@ mod framework {
                     let across = glyphs.map(|g| (g.pos.x, g.max_x())).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
                     let Some((left, right)) = across else { continue };
                     let x = origin.x + row.pos.x;
-                    out.push(Place { rect: Rect::from_x_y_ranges(x + left..=x + right, top..=bottom), decor, first: from >= start });
+                    let rect = Rect::from_x_y_ranges(x + left..=x + right, top..=bottom);
+                    out.push(Place { rect, decor, first: from >= start, rtl: row.rtl_paragraph });
                 }
             }
             start = end;
@@ -2153,12 +2398,6 @@ mod framework {
         field.styles.iter().zip(starts).map(move |(name, y)| (name, origin.y + y))
     }
 
-    /// The overset line across the text, and the ruler when it shows, at screen y `y`.
-    fn paint_overset(painter: &egui::Painter, g: &Geometry, y: f32) {
-        let x0 = g.ruler.map_or(g.text.min.x, |ruler| ruler.min.x);
-        painter.line_segment([pos2(x0, y), pos2(g.text.max.x, y)], Stroke::new(1.5, OVERSET_RED));
-    }
-
     /// A text field of the editor: a text block of the story, or a table cell's text, beside its paragraphs' style names
     /// and, for the story's text, its depth ruler. The text part is the framework's multi-line text at the editor's text
     /// size; the columns are painted at the rows it laid out this pass. The bar between the names and the text resizes
@@ -2187,43 +2426,67 @@ mod framework {
     }
 
     impl StoryText<'_> {
-        /// Draws the decorations at `places`: the marks under their text, and the names and chips over theirs, a chip in
-        /// the selection `selected` (bytes of the shown text) with a heavier edge.
+        /// Where the text laid out as `galley` at `origin` stops fitting.
+        fn overset_place(&self, galley: &egui::Galley, origin: Pos2) -> Option<OversetPlace> {
+            let byte = self.field.overset.as_ref()?.at;
+            let char = char_offsets(&self.field.display.text, std::iter::once(byte)).first().copied().unwrap_or(0);
+            let (at, step) = char_place(galley, char);
+            let row = galley.rows.get(at)?;
+            Some(OversetPlace {
+                top: origin.y + row.min_y(),
+                bottom: origin.y + row.max_y(),
+                step: step.map(|x| origin.x + x),
+                rtl: row.rtl_paragraph,
+                whole: at + usize::from(step.is_some()),
+            })
+        }
+
+        /// How far the overset line runs, `column` being the text column: beside the margin that holds the bar.
+        fn overset_span(&self, column: Rect) -> Rangef {
+            let text = text_rect(self.view, self.field, column);
+            Rangef::new((column.min.x + OVERSET_BAR).min(text.max.x), text.max.x)
+        }
+
+        /// Draws the names and chips at `places` over their text, one in the selection `selected` (bytes of the shown
+        /// text) with a heavier edge.
         fn paint_decor(&self, painter: &egui::Painter, places: &[Place], selected: Option<(usize, usize)>) {
             let t = self.view.tokens(painter.ctx());
             let size = self.view.size;
             for place in places {
-                let Some(Drawn { shown, kind, .. }) = self.field.decor.get(place.decor) else { continue };
+                let Some(Drawn { shown, look, .. }) = self.field.decor.get(place.decor) else { continue };
                 let rect = place.rect;
                 let held = selected.is_some_and(|(a, b)| a.min(b) <= shown.start && shown.end <= a.max(b) && a != b);
                 let edge = |color: egui::Color32| Stroke::new(if held { 2.0 } else { 1.0 }, if held { t.accent } else { color });
                 let body = rect.shrink2(vec2(0.5, (rect.height() * 0.05).max(0.5)));
-                match kind {
-                    DecorKind::Mark { muted, underline } => {
-                        let color = if *muted { t.text_dim } else { t.accent };
-                        let y = rect.max.y - 1.5;
-                        let line = [pos2(rect.min.x, y), pos2(rect.max.x, y)];
-                        match underline {
-                            decor::Underline::Solid => {
-                                painter.line_segment(line, Stroke::new(1.0, color));
-                            }
-                            decor::Underline::Dotted => {
-                                painter.extend(egui::Shape::dotted_line(&line, color, 3.0, 0.75));
-                            }
-                        }
-                    }
-                    DecorKind::Atom { look: AtomLook::Chip(label), .. } => {
+                match look {
+                    AtomLook::Chip(label) => {
                         painter.rect(body, 3.0, t.button, edge(t.text_dim), egui::StrokeKind::Inside);
                         let font = FontId::proportional((size * 0.75).max(7.0));
                         painter.text(body.center(), egui::Align2::CENTER_CENTER, label, font, t.text);
                     }
-                    DecorKind::Atom { look: AtomLook::Name(color), .. } => {
+                    AtomLook::End { label, opens } => {
+                        // The mark points at the text it belongs to.
+                        let right = *opens != place.rtl;
+                        let (flat, tip) = if right { (body.min.x, body.max.x) } else { (body.max.x, body.min.x) };
+                        let neck = tip + (flat - tip).clamp(-body.height() * 0.4, body.height() * 0.4);
+                        let (top, middle, bottom) = (body.min.y, body.center().y, body.max.y);
+                        let mut outline = vec![pos2(flat, top), pos2(neck, top), pos2(tip, middle), pos2(neck, bottom), pos2(flat, bottom)];
+                        if !right {
+                            // egui fills clockwise outlines.
+                            outline.reverse();
+                        }
+                        painter.add(egui::Shape::convex_polygon(outline, t.button, edge(t.accent)));
+                        let font = FontId::proportional((size * 0.7).max(7.0));
+                        painter.text(pos2((flat + neck) / 2.0, middle), egui::Align2::CENTER_CENTER, label, font, t.text);
+                    }
+                    AtomLook::Name(color) => {
                         let color = color.map_or(t.text_dim, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
                         painter.rect(body, 3.0, color.gamma_multiply(0.15), edge(color), egui::StrokeKind::Inside);
                     }
-                    DecorKind::Atom { look: AtomLook::Result, .. } => {
+                    AtomLook::Variable => {
                         painter.rect(body, 2.0, t.accent.gamma_multiply(0.18), edge(t.accent.gamma_multiply(0.5)), egui::StrokeKind::Inside);
                     }
+                    AtomLook::Between(_) | AtomLook::Plain => {}
                 }
             }
         }
@@ -2306,7 +2569,9 @@ mod framework {
             let scale = if base > 0.0 { self.view.size / base } else { 1.0 };
             let line = cx.layout_at(&TextRun::new("M").role(TypeRole::Body).size_scale(scale), f32::INFINITY).size().y;
             let tall = cx.layout_at(&TextRun::new(value).role(TypeRole::Body).size_scale(scale).wrap(Wrap::Wrap), wrap_at).size().y;
-            vec2(width, caption_height(self.field) + tall.max(line) + TEXT_SLACK)
+            // The label of an overset line under the last row stands half below it.
+            let label = if self.field.overset.as_ref().is_some_and(|o| o.name.is_some()) { LABEL_HEIGHT / 2.0 } else { 0.0 };
+            vec2(width, rule_height(self.field.rule.as_deref()) + tall.max(line) + TEXT_SLACK + label)
         }
 
         fn height_follows_width(&self) -> bool {
@@ -2332,16 +2597,6 @@ mod framework {
             options.own_menu = true;
             options.caret = self.caret;
             options.edit_target = Some(egui::IdSalt::new(self.restarts));
-            let marks = self.field.decor.iter().filter_map(|d| match d.kind {
-                DecorKind::Mark { muted, .. } => Some(ColorRange::new(d.shown.clone(), if muted { RangeInk::Muted } else { RangeInk::Accent })),
-                DecorKind::Atom { .. } => None,
-            });
-            let marks: Vec<ColorRange> = marks.collect();
-            if !marks.is_empty() {
-                // A draft the story does not hold yet has other places.
-                let len = self.field.display.text.len();
-                options.color_ranges = Some(std::sync::Arc::new(move |text: &str| if text.len() == len { marks.clone() } else { Vec::new() }));
-            }
             if let Some(value) = cx.value() {
                 let rect = text_rect(self.view, self.field, g.text);
                 cx.text(text_key(), rect, &PlainText, value, &options);
@@ -2403,9 +2658,9 @@ mod framework {
                 let line = Rect::from_center_size(bar.center(), vec2(1.0, bar.height()));
                 painter.rect_filled(line, 0.0, if lit { t.text_dim } else { t.section_divider });
             }
-            if let Some(caption) = &self.field.caption {
-                let galley = crate::rtl::truncated(painter.ctx(), caption, FontId::proportional(LABEL_SIZE), t.text_dim, g.text.width());
-                painter.galley(pos2(g.text.min.x, cx.content_rect.min.y), galley, t.text_dim);
+            if let Some(caption) = self.field.rule.as_deref() {
+                let y = cx.content_rect.min.y + rule_height(Some(caption)) / 2.0;
+                paint_rule(painter, (g.text.x_range(), y), caption, (RULE_LEAD, cx.env.direction().is_rtl()), (t.text_dim, true));
             }
             let Some(outcome) = cx.text(&text_key()) else { return };
             let Some(layout) = outcome.layout.as_ref() else { return };
@@ -2416,32 +2671,36 @@ mod framework {
                     painter.galley(pos2(column.min.x, y), galley, t.text_dim);
                 }
             }
-            // The ruler and the overset line place the composed story's offsets on the rows: not in a pass whose typing
+            // The ruler and the overset marks place the composed story's offsets on the rows: not in a pass whose typing
             // the story does not hold yet, whose rows show other text.
             let Some(places) = &self.places else { return };
             let text = self.field.display.text.as_str();
             let selection = if cx.is_focused() { field_selection(painter.ctx(), text) } else { None };
             self.paint_decor(&painter.with_clip_rect(painter.clip_rect().intersect(outcome.rect)), places, selection);
-            let overset_y = self.field.overset.map(|o| {
-                let at = char_offsets(text, std::iter::once(o));
-                origin.y + start_rows(&layout.galley, &at).first().map_or(0.0, |row| row.0)
-            });
+            let overset = self.overset_place(&layout.galley, origin);
+            let end = origin.y + layout.galley.size().y;
+            let whole = overset.map_or(usize::MAX, |place| place.whole);
             if let (Some(ruler), Some(depths)) = (g.ruler, self.field.depths.as_ref()) {
-                let bottom = overset_y.unwrap_or(origin.y + layout.galley.size().y);
-                let bar = Rect::from_min_max(pos2(ruler.min.x, origin.y), pos2(ruler.max.x, bottom));
-                paint_ruler(painter, self.view.unit, text, depths, bar, (&layout.galley, origin.y), &t);
+                let bar = Rect::from_min_max(pos2(ruler.min.x, origin.y), pos2(ruler.max.x, end));
+                let sign = (whole, self.view.overset_short.as_str());
+                paint_ruler(painter, self.view.unit, (text, depths), bar, (&layout.galley, origin.y), sign, &t);
             }
             // A ¶ past each paragraph's last row, in the faint text, while the View menu shows them.
             if self.view.marks {
                 let font = FontId::proportional(self.view.size);
                 let marks = painter.with_clip_rect(g.text);
-                for (at, align) in super::paragraph_mark_spots(&layout.galley) {
+                for (at, align) in super::paragraph_mark_spots(&layout.galley, &self.field.rtl) {
                     marks.text(origin + at.to_vec2(), align, super::PARAGRAPH_MARK, font.clone(), t.text_dim);
                 }
             }
-            // The overset line: across the text, and the ruler when it shows, above the first character that doesn't fit.
-            if let Some(y) = overset_y {
-                paint_overset(painter, &g, y);
+            // A bar beside the rows that don't fit, and the line where they start.
+            if let Some(row) = layout.galley.rows.get(whole) {
+                let x = g.text.min.x;
+                let bar = Rect::from_min_max(pos2(x, origin.y + row.min_y()), pos2(x + OVERSET_BAR, end));
+                painter.rect_filled(bar, 0.0, OVERSET_RED);
+            }
+            if let Some(place) = overset.filter(|_| self.field.overset.as_ref().is_some_and(|o| o.name.is_some())) {
+                paint_overset(painter, &place, self.overset_span(g.text), &self.view.overset, t.text_dim);
             }
             let own = own_caret(self.view) && cx.is_focused() && (!self.view.blink || outcome.caret_visible);
             if let Some(caret) = focused_text(painter.ctx()).filter(|_| own).and_then(|(_, state)| Some(state.cursor.char_range()?.primary)) {
@@ -2449,7 +2708,8 @@ mod framework {
             }
         }
 
-        /// The first field's bar, each style name the column shows and each decoration with a name, as nodes of their own.
+        /// The first field's bar, each style name the column shows, each decoration with a name and the place where the
+        /// text stops fitting, as nodes of their own.
         fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
             let g = geometry(self.view, cx.content_rect, self.field.indent);
             if let (Some(bar), Some(divider)) = (g.bar, self.divider.as_ref()) {
@@ -2463,8 +2723,19 @@ mod framework {
                 node.name = Name::Text(name.clone());
                 node.bounds(place.rect.intersect(cx.rect));
             }
-            let (Some(column), Some(outcome)) = (g.column, cx.text(&text_key())) else { return };
+            let Some(outcome) = cx.text(&text_key()) else { return };
             let Some(layout) = outcome.layout.as_ref() else { return };
+            if let Some(name) = self.field.overset.as_ref().and_then(|o| o.name.as_ref()).filter(|_| self.places.is_some())
+                && let Some(place) = self.overset_place(&layout.galley, outcome.origin)
+            {
+                let node = access.node(OVERSET, Role::LABEL);
+                node.name = Name::Text(name.clone());
+                let label = place.label(self.overset_span(g.text));
+                // Scrolled out of the field, it is at the edge nearest to it.
+                let at = cx.rect.clamp(label.min);
+                node.bounds(if label.intersects(cx.rect) { label.intersect(cx.rect) } else { Rect::from_min_size(at, Vec2::ZERO) });
+            }
+            let Some(column) = g.column else { return };
             for (at, (name, y)) in labels(self.field, layout, outcome.origin).enumerate() {
                 let rect = Rect::from_min_size(pos2(column.min.x, y), vec2(column.width(), LABEL_HEIGHT));
                 if !rect.intersects(cx.rect) {
@@ -2482,24 +2753,18 @@ mod framework {
         }
     }
 
-    /// A line laid out on the editor's columns, in the faint text: a graphic cell's name above `Graphic cell`, or a
-    /// nested table's reason line with no label line.
+    /// A line laid out on the editor's columns, in the faint text: a graphic cell under its rule, or a nested table's
+    /// reason line.
     #[derive(craft_ui_widgets::contract::Component, craft_ui_widgets::contract::Props)]
     #[component(content_painter)]
     pub(super) struct BlockLine<'a> {
         #[common]
         common: Common,
         view: &'a View,
-        /// The label line above the text, at the label size; none when empty.
-        caption: &'a str,
+        /// The dashed rule above a cell, with its caption.
+        rule: Option<&'a str>,
         text: &'a str,
         indent: f32,
-    }
-
-    impl BlockLine<'_> {
-        fn caption_height(&self) -> f32 {
-            if self.caption.is_empty() { 0.0 } else { LABEL_HEIGHT }
-        }
     }
 
     impl Component for BlockLine<'_> {
@@ -2524,7 +2789,7 @@ mod framework {
         }
 
         fn measure(&mut self, _: &MeasureCx<'_, Self>) -> Vec2 {
-            vec2(LEAST_TEXT.x, self.caption_height() + LINE_HEIGHT)
+            vec2(LEAST_TEXT.x, rule_height(self.rule) + LINE_HEIGHT)
         }
 
         fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
@@ -2533,11 +2798,12 @@ mod framework {
             let t = self.view.tokens(painter.ctx());
             let rect = cx.content_rect;
             let g = geometry(self.view, rect, self.indent);
-            if !self.caption.is_empty() {
-                let caption = crate::rtl::truncated(painter.ctx(), self.caption, FontId::proportional(LABEL_SIZE), t.text_dim, g.text.width());
-                painter.galley(pos2(g.text.min.x, rect.min.y), caption, t.text_dim);
+            let height = rule_height(self.rule);
+            if let Some(caption) = self.rule {
+                let y = rect.min.y + height / 2.0;
+                paint_rule(painter, (g.text.x_range(), y), caption, (RULE_LEAD, cx.env.direction().is_rtl()), (t.text_dim, true));
             }
-            let top = rect.min.y + self.caption_height();
+            let top = rect.min.y + height;
             let row = Rect::from_x_y_ranges(g.text.x_range(), top..=rect.max.y.max(top));
             let galley = crate::rtl::truncated(painter.ctx(), self.text, FontId::proportional(LINE_TEXT_SIZE), t.text_dim, row.width());
             painter.galley(pos2(row.min.x, row.center().y - galley.size().y / 2.0), galley, t.text_dim);
@@ -2606,7 +2872,8 @@ mod framework {
         expanded: bool,
         /// It cannot expand.
         fixed: bool,
-        overset: bool,
+        /// The text stops fitting at it: the accessible name of the mark there.
+        overset: Option<&'a str>,
     }
 
     /// The header row of a table block or an expanded footnote: the disclosure triangle, an icon and the table's size or
@@ -2629,8 +2896,19 @@ mod framework {
     }
 
     impl BlockHeader<'_> {
+        /// The height of the overset line above the row.
+        fn overset_height(&self) -> f32 {
+            if self.row.overset.is_some() { LABEL_HEIGHT } else { 0.0 }
+        }
+
+        /// The row itself in `rect`, under the overset line.
+        fn row_rect(&self, mut rect: Rect) -> Rect {
+            rect.min.y = (rect.min.y + self.overset_height()).min(rect.max.y);
+            rect
+        }
+
         fn places(&self, cx: &Cx<'_, Self>) -> (Geometry, HeaderPlaces) {
-            let g = geometry(self.view, cx.content_rect, self.row.indent);
+            let g = geometry(self.view, self.row_rect(cx.content_rect), self.row.indent);
             let ink = self.view.tokens(&cx.ctx).text;
             let places = header_places(&cx.ctx, g.text, self.row.label, ink, cx.env.direction().is_rtl());
             (g, places)
@@ -2658,7 +2936,7 @@ mod framework {
         }
 
         fn measure(&mut self, _: &MeasureCx<'_, Self>) -> Vec2 {
-            vec2(LEAST_TEXT.x, LINE_HEIGHT)
+            vec2(LEAST_TEXT.x, self.overset_height() + LINE_HEIGHT)
         }
 
         fn update(&mut self, cx: &mut Cx<'_, Self>) {
@@ -2687,9 +2965,16 @@ mod framework {
             }
         }
 
-        fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {
+        fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
             if !self.row.fixed {
                 access.expanded(self.set.unwrap_or(self.row.expanded));
+            }
+            if let Some(name) = self.row.overset {
+                let mut line = cx.content_rect;
+                line.max.y = self.row_rect(line).min.y;
+                let node = access.node(OVERSET, Role::LABEL);
+                node.name = Name::Text(name.to_owned());
+                node.bounds(line);
             }
         }
 
@@ -2698,7 +2983,7 @@ mod framework {
             let content = ui.content_painter(cx);
             let painter = &content.painter;
             let t = self.view.tokens(painter.ctx());
-            let rect = cx.content_rect;
+            let rect = self.row_rect(cx.content_rect);
             if let Some(column) = g.column {
                 let galley = crate::rtl::truncated(painter.ctx(), self.row.style, FontId::proportional(LABEL_SIZE), t.text_dim, column.width());
                 painter.galley(pos2(column.min.x, rect.center().y - galley.size().y / 2.0), galley, t.text_dim);
@@ -2710,8 +2995,9 @@ mod framework {
             }
             crate::icons::paint_with(&content, places.icon, self.row.icon, t.text_dim);
             painter.galley(places.label, places.galley, t.text);
-            if self.row.overset {
-                paint_overset(painter, &g, rect.min.y + 1.0);
+            if self.row.overset.is_some() {
+                let y = rect.min.y - self.overset_height() / 2.0;
+                paint_rule(painter, (g.text.x_range(), y), &self.view.overset, (OVERSET_LEAD, cx.env.direction().is_rtl()), (t.text_dim, false));
             }
         }
 
@@ -2720,7 +3006,7 @@ mod framework {
         }
     }
 
-    /// The rule that closes a table block, across the text column from the block's indent.
+    /// The dashed rule that closes a table block, across the text column from the block's indent.
     #[derive(craft_ui_widgets::contract::Component, craft_ui_widgets::contract::Props)]
     #[component(content_painter)]
     pub(super) struct BlockRule<'a> {
@@ -2761,7 +3047,7 @@ mod framework {
             let t = self.view.tokens(content.painter.ctx());
             let g = geometry(self.view, cx.content_rect, self.indent);
             let y = cx.content_rect.center().y;
-            content.painter.line_segment([pos2(g.text.min.x, y), pos2(g.text.max.x, y)], Stroke::new(1.0, t.section_divider));
+            paint_rule(&content.painter, (g.text.x_range(), y), "", (0.0, false), (t.text_dim, true));
         }
 
         fn finish(self, cx: Cx<'_, Self>) -> Response {
@@ -2947,10 +3233,10 @@ mod framework {
             })
     }
 
-    /// The height a cell's field is taken to have before it first shows: its label line and one row of text, a row being
-    /// about 1.25 times the text size.
+    /// The height a cell's field is taken to have before it first shows: its rule and one row of text, a row being about
+    /// 1.25 times the text size.
     fn cell_estimate(view: &View) -> f32 {
-        LABEL_HEIGHT + view.size * 1.25 + TEXT_SLACK
+        RULE_ROOM + view.size * 1.25 + TEXT_SLACK
     }
 
     /// The header row `row`, under the id `salt`, asking for the focus while `asked`.
@@ -3033,7 +3319,7 @@ mod framework {
                 indent: table.indent(),
                 expanded: table.view.expanded,
                 fixed: table.deep,
-                overset: table.overset,
+                overset: table.overset.as_deref(),
             };
             let header = block_header(ui, view, row, ("story_editor_table_header", table.id), asked);
             if header.focused {
@@ -3052,7 +3338,7 @@ mod framework {
             }
             if !table.editable {
                 let reason = (cx.tr)("Edit nested tables in Layout view");
-                BlockLine { common: Common::new(), view, caption: "", text: &reason, indent: table.cell_indent() }
+                BlockLine { common: Common::new(), view, rule: None, text: &reason, indent: table.indent() }
                     .label(reason.clone())
                     .id_salt(("story_editor_table_reason", table.id))
                     .show(ui);
@@ -3099,8 +3385,8 @@ mod framework {
         }
     }
 
-    /// The cell `spot` of `table`: a field for each text block of its text, captioned with the cell's name above the
-    /// first, and a table block for each table nested in it; or a graphic cell's line.
+    /// The cell `spot` of `table`: a field for each text block of its text, the cell's rule above the first, and a table
+    /// block for each table nested in it; or a graphic cell's line.
     fn cell_block(ui: &mut egui::Ui, s: &Snapshot, l: &Lister, table: &TableItem, spot: CellSpot, cx: &ShowCx<'_>, changes: &mut Changes) {
         match cell_item(l, table, spot) {
             Some(CellItem::Text(items)) => {
@@ -3120,9 +3406,9 @@ mod framework {
                     }
                 }
             }
-            Some(CellItem::Graphic(name)) => {
+            Some(CellItem::Graphic { name, rule }) => {
                 let line = (cx.tr)("Graphic cell");
-                BlockLine { common: Common::new(), view: &s.view, caption: &name, text: &line, indent: table.cell_indent() }
+                BlockLine { common: Common::new(), view: &s.view, rule: Some(&rule), text: &line, indent: table.indent() }
                     .label(format!("{name}: {line}"))
                     .id_salt(("story_editor_graphic_cell", table.id, spot.row, spot.col))
                     .show(ui);
@@ -3137,7 +3423,7 @@ mod framework {
         Stack::new().id_salt(("story_editor_note", note.id)).label(note.header.clone()).fill_width().show(ui, |ui, _| {
             let stop = Stop::Note(note.id);
             let asked = cx.pending.is_some_and(|p| p.stop == stop);
-            let row = HeaderRow { label: &note.header, style: "", icon: "panel-notes", indent: 0.0, expanded: true, fixed: false, overset: false };
+            let row = HeaderRow { label: &note.header, style: "", icon: "panel-notes", indent: 0.0, expanded: true, fixed: false, overset: None };
             let header = block_header(ui, view, row, ("story_editor_note_header", note.id), asked);
             if header.focused {
                 changes.focused = Some((stop, note.fallback));
@@ -3177,8 +3463,8 @@ mod framework {
     }
 
     /// The body of window `k`: the story's text with its columns, filling the panel, or, for a story with tables or
-    /// expanded footnotes, its blocks in a scroll container; under it the OVERSET line while text does not fit, and the
-    /// counts of the story and of the selection, `selected` words and characters.
+    /// expanded footnotes, its blocks in a scroll container; under it the counts of the story and of the
+    /// selection, `selected` words and characters.
     pub(super) fn body(app: &DesignApp, k: usize, ui: &mut egui::Ui, s: &Snapshot, selected: Option<(usize, usize)>) -> Changes {
         let lang = app.ui.language.as_str();
         let tr = |text: &str| crate::i18n::tr(lang, text).to_owned();
@@ -3238,12 +3524,6 @@ mod framework {
                     fallback: Fallback::default(),
                 };
                 show_field(ui, &s.view, field, slot, &cx, &mut changes);
-            }
-            if let Some(o) = s.overset {
-                Row::new().id_salt("story_editor_overset").show(ui, |ui, _| {
-                    Text::new(tr("OVERSET")).role(TypeRole::BodyStrong).tone(Tone::Bad).show(ui);
-                    Text::new(tr("{count} characters don't fit").replace("{count}", &s.overset_chars(o).to_string())).shade(Shade::Muted).show(ui);
-                });
             }
             let line = |text: &str, (words, characters): (usize, usize)| {
                 tr(text).replace("{words}", &words.to_string()).replace("{characters}", &characters.to_string())
@@ -3413,6 +3693,24 @@ mod tests {
         let rows = super::start_rows(&galley, &[0, 4, 5, 9, 50]);
         let (first, second) = ((galley.rows[0].min_y(), galley.rows[0].max_y()), (galley.rows[1].min_y(), galley.rows[1].max_y()));
         assert_eq!(rows, vec![first, first, second, second, (galley.rows.last().unwrap().min_y(), galley.rows.last().unwrap().max_y())]);
+    }
+
+    /// Text that stops fitting inside an editor row stops at that character; at a row's start there is no step.
+    #[test]
+    fn a_character_inside_a_row_has_a_place_across_it() {
+        let ctx = egui::Context::default();
+        let mut galley = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            galley = Some(ui.fonts_mut(|f| f.layout("aaaa bbbb".into(), egui::FontId::proportional(14.0), egui::Color32::WHITE, 40.0)));
+        });
+        output.textures_delta.clear();
+        let galley = galley.expect("laid out");
+        assert_eq!(galley.rows.len(), 2, "the fixture wraps once");
+        assert_eq!((super::char_place(&galley, 0), super::char_place(&galley, 5)), ((0, None), (1, None)));
+        let (row, x) = super::char_place(&galley, 7);
+        let (start, end) = (galley.rows[1].rect().min.x, galley.rows[1].rect().max.x);
+        assert!(row == 1 && x.is_some_and(|x| x > start && x < end), "{x:?} in {start}..{end}");
+        assert_eq!(super::char_place(&galley, 50), (1, Some(end)), "past the end is the end");
     }
 
     /// View › Story Editor › Show/Hide Depth Ruler: the ruler sits between the style column and the
@@ -3832,16 +4130,34 @@ mod framework_tests {
         h.state().session.journal.iter().filter(|(id, _)| id == "story.replaceRange").map(|(_, params)| params.clone()).collect()
     }
 
-    /// The overset lines painted this frame.
-    fn overset_lines(h: &Window) -> usize {
-        fn count(shape: &egui::epaint::Shape) -> usize {
+    /// The bars beside overset rows painted this frame.
+    fn overset_bars(h: &Window) -> Vec<egui::Rect> {
+        fn bars(shape: &egui::epaint::Shape, out: &mut Vec<egui::Rect>) {
             match shape {
-                egui::epaint::Shape::Vec(shapes) => shapes.iter().map(count).sum(),
-                egui::epaint::Shape::LineSegment { stroke, .. } if stroke.color == super::OVERSET_RED => 1,
-                _ => 0,
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|s| bars(s, out)),
+                egui::epaint::Shape::PaintChunk(chunk) => chunk.iter().for_each(|s| bars(&s.shape, out)),
+                egui::epaint::Shape::Rect(rect) if rect.fill == super::OVERSET_RED => out.push(rect.rect),
+                _ => {}
             }
         }
-        h.output().shapes.iter().map(|clipped| count(&clipped.shape)).sum()
+        let mut out = Vec::new();
+        h.output().shapes.iter().for_each(|clipped| bars(&clipped.shape, &mut out));
+        out
+    }
+
+    /// Where each text painted this frame that reads exactly `text` is.
+    fn painted(h: &Window, text: &str) -> Vec<egui::Rect> {
+        fn found(shape: &egui::epaint::Shape, text: &str, out: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|s| found(s, text, out)),
+                egui::epaint::Shape::PaintChunk(chunk) => chunk.iter().for_each(|s| found(&s.shape, text, out)),
+                egui::epaint::Shape::Text(t) if t.galley.text() == text => out.push(t.visual_bounding_rect()),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        h.output().shapes.iter().for_each(|clipped| found(&clipped.shape, text, &mut out));
+        out
     }
 
     /// A key typed in the text reaches the story as one range replacement of what changed: an insert at the caret,
@@ -3986,12 +4302,34 @@ mod framework_tests {
     fn overset_text_shows_the_overset_line_and_label() {
         let mut h = open(&"First line\nSecond line\nThird line\n".repeat(4), [72.0, 72.0, 372.0, 172.0], vec2(560.0, 520.0));
         steps(&mut h, 2);
-        assert!(h.query_by_label("OVERSET").is_some(), "the OVERSET label shows");
-        assert_eq!(overset_lines(&h), 1, "one overset line");
+        let label = painted(&h, "Overset");
+        assert_eq!(label.len(), 1, "the line where the text stops fitting is labelled");
+        let bars = overset_bars(&h);
+        assert_eq!(bars.len(), 1, "one bar");
+        assert!(bars[0].min.y > label[0].min.y && bars[0].min.y < label[0].max.y, "it starts at the line: {bars:?}, {label:?}");
+        assert!(!painted(&h, "OV").is_empty(), "the ruler has a sign beside the rows that don't fit");
+        let named = |n: &egui_kittest::Node<'_>| n.label().is_some_and(|label| label.starts_with("Overset"));
+        assert!(h.query_by(|n| named(n) && n.label().is_some_and(|label| label.contains(" line"))).is_some(), "the mark says where");
         let mut fits = open("Fits", [72.0, 72.0, 372.0, 672.0], vec2(560.0, 520.0));
         steps(&mut fits, 2);
-        assert!(fits.query_by_label("OVERSET").is_none());
-        assert_eq!(overset_lines(&fits), 0);
+        assert!(fits.query_by(named).is_none());
+        assert!(overset_bars(&fits).is_empty() && painted(&fits, "OV").is_empty());
+    }
+
+    /// Each row of a table has one caption, on the line above its first cell; arranged by columns, each column has one.
+    #[test]
+    fn a_tables_rows_or_columns_have_one_caption_each() {
+        let (mut h, table) = open_with_table();
+        let (rows, columns) = {
+            let table = &story(&h).tables[&table];
+            assert!(table.header_rows() == 0 && table.footer_rows() == 0, "the fixture has body rows only");
+            (table.nrows(), table.ncols())
+        };
+        let captions = |h: &Window, kind: &str| (1..=4).map(|n| painted(h, &format!("{kind} {n}")).len()).sum::<usize>();
+        assert_eq!((captions(&h, "Row"), captions(&h, "Column")), (rows, 0));
+        h.state_mut().run("app.storyEditorTable", json!({"table": table, "arrange": "columns"})).unwrap();
+        steps(&mut h, 4);
+        assert_eq!((captions(&h, "Row"), captions(&h, "Column")), (0, columns));
     }
 }
 

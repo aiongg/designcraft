@@ -1113,7 +1113,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Numbering and Formatting", "Számozás és formázás"),
     ("OK", "OK"),
     ("OK changes all: text and paragraph/character styles.", "Az OK mindenhol cserél: a szövegben, valamint a bekezdés- és karakterstílusokban is."),
-    ("OVERSET", "TÚLCSORDULT SZÖVEG"),
     ("Object", "Objektum"),
     ("Object & Layout", "Objektum és elrendezés"),
     ("Object Constraints:", "Objektum méret- és helyzetkötései:"),
@@ -1946,7 +1945,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("warnings", "figyelmeztetés"),
     ("words", "szó"),
     ("x Height", "x-magasság"),
-    ("{count} characters don't fit", "{count} karakter nem fér el"),
     ("{count} glyphs — click to insert at the text cursor", "{count} karakterjel — kattintással beszúrható a szövegkurzornál"),
     ("{pages} Pages in {spreads} Spreads", "{pages} oldal, {spreads} oldalpáron"),
     (

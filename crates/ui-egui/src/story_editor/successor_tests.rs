@@ -18,7 +18,7 @@ fn depth_marks_wait_for_composition_after_editing() {
         match shape {
             egui::epaint::Shape::Vec(shapes) => shapes.iter().map(|s| marks(s, tick)).sum(),
             egui::epaint::Shape::LineSegment { points, stroke }
-                if stroke.color == super::OVERSET_RED || (stroke.color == tick && (points[1].x - points[0].x - 8.0).abs() < 0.01) =>
+                if stroke.color == tick && (points[1].x - points[0].x - super::RULER_LONG_DASH).abs() < 0.01 =>
             {
                 1
             }
@@ -49,7 +49,7 @@ fn depth_marks_wait_for_composition_after_editing() {
     h.run_steps(4);
     let tick = crate::theme::Tokens::get(&h.ctx).ruler_tick;
     let count = |h: &egui_kittest::Harness<'_, DesignApp>| h.output().shapes.iter().map(|s| marks(&s.shape, tick)).sum::<usize>();
-    assert!(count(&h) >= 2, "the fixture paints ruler ticks and an overset line");
+    assert!(count(&h) >= 2, "the fixture paints ruler marks beside text that fits and text that does not");
     h.get_by(|n| n.role() == egui::accesskit::Role::MultilineTextInput && !n.is_hidden()).focus();
     h.run_steps(2);
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Home);
@@ -135,8 +135,13 @@ fn rtl_paragraph_break_marks_stay_inside_the_story_text_column() {
     let mut app = DesignApp::new(designcraft_engine::Session::new(), Default::default());
     app.run("file.new", json!({})).unwrap();
     let rtl = "אבגדהוזחטיכלמנסעפצקרשת".repeat(2);
-    let text = format!("{rtl}\nEnglish paragraph\nLast");
+    let text = format!("{rtl}\nEnglish paragraph\nEnglish from the right\nLast");
     let story = app.run("frame.create", json!({"rect": [72, 72, 372, 620], "content": "text", "text": text})).unwrap()["story"].clone();
+    // The first and the third paragraph have the right-to-left direction, whichever way their letters run.
+    for at in [0, text.find("from").unwrap()] {
+        app.run("text.select", json!({"story": story, "anchor": at, "focus": at})).unwrap();
+        app.run("type.para", json!({"attrs": {"direction": "rightToLeft"}})).unwrap();
+    }
     app.run("app.storyEditor", json!({"story": story})).unwrap();
     app.ui.story_editor_style_column = true;
     app.ui.story_editor_depth_ruler = true;
@@ -164,13 +169,13 @@ fn rtl_paragraph_break_marks_stay_inside_the_story_text_column() {
             .filter(|(t, _)| t.galley.text() == super::PARAGRAPH_MARK)
             .map(|(t, clip)| (t.visual_bounding_rect(), clip))
             .collect();
-        assert_eq!(marks.len(), 2, "both newline-terminated paragraphs paint their mark");
+        assert_eq!(marks.len(), 3, "every newline-terminated paragraph paints its mark");
         assert!(marks[0].0.top() < marks[1].0.top(), "RTL paragraph mark is first");
         for &(rect, clip) in &marks {
             assert!(rect.left() >= left - 0.5, "mark at {rect:?} overlaps the side columns ending at {left}");
             assert!(clip.contains_rect(rect), "mark at {rect:?} is clipped by {clip:?}");
         }
-        (marks[0].0, marks[1].0)
+        (marks[0].0, marks[1].0, marks[2].0)
     };
     check_marks(&h);
 
@@ -194,11 +199,13 @@ fn rtl_paragraph_break_marks_stay_inside_the_story_text_column() {
     assert!(row.rtl_paragraph && row.ends_with_newline, "the full-width row must be RTL and end at the paragraph break");
     assert!((0.0..=4.0).contains(&slack), "the RTL terminal row leaves {slack} points of unused wrap width");
 
-    let (rtl_mark, ltr_mark) = check_marks(&h);
+    let (rtl_mark, ltr_mark, turned_mark) = check_marks(&h);
     let rtl_row = row.rect().translate(origin.to_vec2());
     let ltr_row = galley.rows[1].rect().translate(origin.to_vec2());
+    let turned_row = galley.rows[2].rect().translate(origin.to_vec2());
     assert!(rtl_mark.right() <= rtl_row.left(), "RTL mark {rtl_mark:?} must sit to the left of row {rtl_row:?}");
     assert!(ltr_mark.left() >= ltr_row.right(), "LTR mark {ltr_mark:?} must sit to the right of row {ltr_row:?}");
+    assert!(turned_mark.right() <= turned_row.left(), "the direction decides, not the letters: {turned_mark:?} beside {turned_row:?}");
 }
 
 #[test]

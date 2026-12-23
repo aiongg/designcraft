@@ -728,7 +728,6 @@ fn interface_strings() -> HashSet<&'static str> {
         "Ruby Adjusts Leading",
         "Sort Entries in Alphabetical Order",
         "Story {story} ← story {parent}",
-        "Story Editor — {count} words",
         "Text Anchor",
         "Transparency Flattener",
         "Use Document Style Definition",

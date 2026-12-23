@@ -1,7 +1,7 @@
 //! The Story Editor's windows, the text it shows for markers and footnotes, and the selection it shares with the
 //! document, driven by key events in the body of its first window.
 
-use designcraft_doc::{CellAddr, FOOTNOTE_REF, StoryId, TextSel};
+use designcraft_doc::{CellAddr, Condition, FOOTNOTE_REF, Hyperlink, HyperlinkDest, HyperlinkSource, StoryId, TextSel};
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::Harness;
@@ -307,7 +307,7 @@ fn the_window_in_the_dock_keeps_its_caret_and_gives_the_focus_to_the_canvas() {
     click(&mut h, title);
     let listed = super::title(&h.state().app, super::PANEL).unwrap();
     let row = |n: &egui_kittest::Node<'_>| matches!(n.role(), Role::MenuItem | Role::MenuItemCheckBox) && n.label().as_deref() == Some(listed.as_str());
-    assert!(h.query_by(|n| row(n)).is_some(), "the menu lists the window");
+    assert!(h.query_by(row).is_some(), "the menu lists the window");
 }
 
 /// A Shift-click in another block takes the selection to the edge of its own block and leaves the keyboard there.
@@ -335,4 +335,89 @@ fn a_shift_click_in_another_block_selects_to_the_blocks_edge() {
     assert!(h.state().ui.status_announce.is_some() || !h.state().ui.status.is_empty(), "the status line says why");
     type_text(&mut h, "X");
     assert_eq!(text_of(&h, stories[0], None), "aX\ncd", "typing replaces the selection");
+}
+
+/// What the window's one text field shows, its fixed spaces as plain ones.
+fn shown(h: &Window) -> String {
+    let field = h.get_by(|n| n.role() == Role::MultilineTextInput);
+    field.value().unwrap_or_default().replace('\u{A0}', " ")
+}
+
+fn named(h: &Window, name: &str) -> bool {
+    h.query_by(|n| n.role() == Role::Label && n.label().as_deref() == Some(name)).is_some()
+}
+
+/// Hidden text shows as one mark, returns included: the caret steps over it, the text around it is edited as ever, and
+/// what is typed right after it shows and is not hidden with it.
+#[test]
+fn hidden_text_is_one_mark_and_typing_beside_it_shows() {
+    let (mut app, stories) = app(&["one two\nthree"]);
+    app.session
+        .edit(|doc, _| {
+            doc.conditions.push(Condition { name: "Draft".into(), color: [0, 0, 0], visible: false });
+            doc.story_mut(StoryId(stories[0])).unwrap().format_chars(4..10, |f| f.over.conditions = Some(vec!["Draft".into()]));
+            Ok(())
+        })
+        .unwrap();
+    app.run("text.select", json!({"story": stories[0], "anchor": 10, "focus": 10})).unwrap();
+    app.run("app.storyEditor", json!({})).unwrap();
+    let mut h = harness(app);
+    let value = shown(&h);
+    assert!(value.starts_with("one ") && value.ends_with("ree") && !value.contains("two") && !value.contains('\n'), "{value:?}");
+    assert!(named(&h, "Hidden text: Draft"));
+    press(&mut h, Key::ArrowLeft, Modifiers::NONE);
+    assert_eq!(selection(&h), Some((None, 4, 4)), "one arrow key steps over it");
+    press(&mut h, Key::ArrowRight, Modifiers::NONE);
+    type_text(&mut h, "X");
+    assert_eq!(text_of(&h, stories[0], None), "one two\nthXree");
+    assert!(shown(&h).ends_with("Xree"), "{:?}", shown(&h));
+}
+
+/// A hyperlink's source has a mark at each end, a link in another one inside its marks, and none of it is in the story.
+#[test]
+fn a_hyperlink_has_a_mark_at_each_end() {
+    let (mut app, stories) = app(&["one two three"]);
+    app.session
+        .edit(|doc, _| {
+            for (id, start, end, to) in [(9001, 4, 7, "inner"), (9002, 0, 7, "outer")] {
+                let source = HyperlinkSource::Text { story: StoryId(stories[0]), start, end };
+                doc.hyperlinks.push(Hyperlink { id, name: to.into(), source, dest: HyperlinkDest::Url(to.into()), visible: false });
+            }
+            Ok(())
+        })
+        .unwrap();
+    app.run("text.select", json!({"story": stories[0], "anchor": 13, "focus": 13})).unwrap();
+    app.run("app.storyEditor", json!({})).unwrap();
+    let mut h = harness(app);
+    assert_eq!(shown(&h), " H one  H two H  H  three");
+    for name in ["Hyperlink to outer", "Hyperlink to inner", "End of hyperlink to inner", "End of hyperlink to outer"] {
+        assert!(named(&h, name), "{name}");
+    }
+    type_text(&mut h, "!");
+    assert_eq!(text_of(&h, stories[0], None), "one two three!");
+}
+
+/// A variable shows its name; its result is in its accessible name.
+#[test]
+fn a_variable_shows_its_name() {
+    let (mut app, stories) = app(&["ab"]);
+    app.run("variables.define", json!({"name": "Motto", "type": "custom", "text": "two words"})).unwrap();
+    app.run("text.select", json!({"story": stories[0], "anchor": 1, "focus": 1})).unwrap();
+    app.run("variables.insert", json!({"name": "Motto"})).unwrap();
+    app.run("app.storyEditor", json!({"story": stories[0]})).unwrap();
+    let h = harness(app);
+    assert_eq!(shown(&h), "a Motto b");
+    assert!(named(&h, "Variable Motto: two words"));
+}
+
+/// The style name column shows a list paragraph's number before the style's name, counted as the page counts it.
+#[test]
+fn a_list_paragraphs_number_is_in_the_style_column() {
+    let (mut app, stories) = app(&["one\ntwo\nthree"]);
+    app.run("text.select", json!({"story": stories[0], "anchor": 0, "focus": 7})).unwrap();
+    app.run("type.para", json!({"attrs": {"listType": "numbers"}})).unwrap();
+    app.run("app.storyEditor", json!({"story": stories[0]})).unwrap();
+    let h = harness(app);
+    let labels = |start: &str| h.query_all_by(|n| n.role() == Role::Label && n.label().is_some_and(|label| label.starts_with(start))).count();
+    assert_eq!((labels("1. "), labels("2. "), labels("3. ")), (1, 1, 0));
 }
