@@ -653,8 +653,9 @@ fn run_action(app: &mut DesignApp, kind: &'static dyn KindOps, action: Action, k
                     return;
                 }
             };
-            // The user's preset takes the place of a built-in one the kind lets it shadow: it keeps the name.
-            let copy = if source == Source::BuiltIn && kind.shadows_builtins() { Some(name.clone()) } else { kind.copy_name(&app.session, &name) };
+            // The user's preset takes the place of a built-in one whose name the kind lets it have: it keeps the name.
+            let keeps = source == Source::BuiltIn && kind.check_name(&name).is_ok();
+            let copy = if keeps { Some(name.clone()) } else { kind.copy_name(&app.session, &name) };
             match copy {
                 Some(copy) => (editor.copy)(app, &settings, &copy),
                 None => {
@@ -1151,6 +1152,23 @@ mod tests {
             kit::steps(&mut h, 2);
             let selected = super::selected_key(kit::draft(&h), "document").unwrap_or_default();
             assert!(selected.starts_with("user:") && selected != format!("user:{name}"), "{name}: {selected}");
+        }
+    }
+
+    /// Edit a Copy… opens the editor with a name that can be saved: a built-in's own only where the user's preset may take
+    /// its place.
+    #[test]
+    fn a_copy_of_a_built_in_preset_opens_with_a_name_it_can_have() {
+        for (kind, name, keeps) in [("pdfExport", "[Default]", true), ("pdfExport", "Commercial Printing", false), ("print", "[Default]", true)] {
+            let mut app = kit::app(1, false);
+            app.run("app.managePresets", json!({"kind": kind, "select": name})).unwrap();
+            let ops = designcraft_engine::presets::kind(kind).unwrap();
+            super::run_action(&mut app, ops, super::Action::Edit, Some(format!("builtIn:{name}")));
+            let editor = app.ui.dialog.as_ref().expect("the editor");
+            assert_ne!(editor.id, super::ID, "{kind} {name}: {}", app.ui.status);
+            let named = ["presetName", "name"].iter().map(|field| editor.s(field)).find(|n| !n.is_empty()).unwrap_or_default();
+            assert_eq!(ops.check_name(&named).as_ref(), Ok(&named), "{kind} {name}");
+            assert_eq!(named == name, keeps, "{kind} {name}: {named}");
         }
     }
 
