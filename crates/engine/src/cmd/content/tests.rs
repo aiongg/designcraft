@@ -633,18 +633,21 @@ fn every_kind_of_style_looks_as_it_is_here() {
     .unwrap();
     for (map, rule, size) in [(true, false, 3.0), (false, false, 2.0), (true, true, 4.0)] {
         if rule {
-            for kind in StyleKind::ALL {
+            for kind in StyleKind::ALL.into_iter().filter(|kind| *kind != StyleKind::Object) {
                 run(&mut s, "style.mapping.set", json!({"source": source, "kind": kind.id(), "rules": [{"from": "Look", "to": "Other"}]}));
             }
         }
         let case = format!("Map Styles {map}, rule {rule}");
+        let mut want = shown(size);
+        // Object styles take no rule: the one of the same name is used.
+        want.iter_mut().filter(|(kind, ..)| rule && *kind == StyleKind::Object).for_each(|(_, size, _)| *size = 3.0);
         let placed = run(&mut s, "conveyor.place", json!({"x": 0, "y": 0, "link": true, "mapStyles": map, "keep": true}))["ids"].clone();
         let copies: Vec<ItemId> = placed.as_array().unwrap().iter().map(|id| ItemId(id.as_u64().unwrap())).collect();
-        assert_eq!(sizes_shown(&s, &copies), shown(size), "{case}");
+        assert_eq!(sizes_shown(&s, &copies), want, "{case}");
         let edits = |s: &mut Session| run(s, "content.links", json!({})).as_array().unwrap().iter().any(|row| row["localEdits"] != json!([]));
         assert!(!edits(&mut s), "{case}: what came from a style is no local edit");
         run(&mut s, "content.update", json!({"ids": placed}));
-        assert_eq!(sizes_shown(&s, &copies), shown(size), "{case}, updated");
+        assert_eq!(sizes_shown(&s, &copies), want, "{case}, updated");
         run(&mut s, "edit.undo", json!({}));
         run(&mut s, "edit.undo", json!({}));
     }
@@ -727,6 +730,9 @@ fn custom_rules_choose_the_styles_of_linked_content() {
         let e = set(&mut s, rules).unwrap_err().to_string();
         assert!(e.contains(why), "{e}");
     }
+    let object = json!({"source": source, "kind": "object", "rules": [{"from": "Look", "to": "[Basic Text Frame]"}]});
+    let e = s.execute("style.mapping.set", &object).unwrap_err().to_string();
+    assert!(e.contains("by name only"), "{e}");
     assert_eq!(run(&mut s, "style.mapping.list", json!({}))["mappings"], json!([]));
     set(&mut s, json!([{"from": "Head", "to": "Body"}])).unwrap();
     let r = run(&mut s, "conveyor.place", json!({"x": 0, "y": 0, "link": true}));

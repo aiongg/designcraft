@@ -1470,7 +1470,7 @@ fn a_canvas_click_leaves_an_open_flyout_open() {
 fn panel_icons_come_from_the_app_icon_set() {
     use super::PanelSpecs as _;
     use craft_ui::primitives::IconSource;
-    let specs = super::Specs { language: "en".into(), titles: Vec::new() };
+    let specs = super::Specs { language: "en".into(), titles: Vec::new(), conveyor_width: 0.0 };
     for (panel, _, icon) in crate::dock::all_panels() {
         let source = specs.spec(&panel.to_string()).icon.map(|spec| spec.source);
         assert_eq!(source, Some(IconSource::Svg(crate::icons::boxed_id(icon))), "{panel}");
@@ -1717,14 +1717,14 @@ fn a_rejected_command_keeps_a_saved_float_only_entry() {
 fn a_changing_panel_title_makes_a_new_spec_model_only_when_it_changes() {
     use super::PanelSpecs as _;
     let titles = vec![("tabs".to_string(), "Tabs · 3 stops".to_string())];
-    let specs = super::specs("en", titles.clone());
+    let specs = super::specs("en", titles.clone(), 0.0);
     assert!(format!("{:?}", specs.spec(&"tabs".to_string()).label).contains("Tabs · 3 stops"), "the changing title shows");
     assert!(format!("{:?}", specs.spec(&"pages".to_string()).label).contains("Pages"), "other panels keep their names");
-    assert!(std::sync::Arc::ptr_eq(&specs, &super::specs("en", titles)), "the same titles keep the same model");
-    let changed = super::specs("en", vec![("tabs".to_string(), "Tabs · 4 stops".to_string())]);
+    assert!(std::sync::Arc::ptr_eq(&specs, &super::specs("en", titles, 0.0)), "the same titles keep the same model");
+    let changed = super::specs("en", vec![("tabs".to_string(), "Tabs · 4 stops".to_string())], 0.0);
     assert!(!std::sync::Arc::ptr_eq(&specs, &changed), "a changed title makes a new model");
     assert!(format!("{:?}", changed.spec(&"tabs".to_string()).label).contains("Tabs · 4 stops"));
-    let plain = super::specs("en", Vec::new());
+    let plain = super::specs("en", Vec::new(), 0.0);
     assert!(!std::sync::Arc::ptr_eq(&changed, &plain), "and so does a title that ends");
     assert!(format!("{:?}", plain.spec(&"tabs".to_string()).label).contains("Tabs"));
 }

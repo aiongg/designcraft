@@ -4383,7 +4383,7 @@ How to read an entry:
 **Custom Style Mapping**
 
 ```text
-{source?: the link id of the document the content comes from (content.links' parent.documentId, or style.mapping.list); empty or left out: this document, sourceName?, kind: paragraph|character|object|cell|table, rules: [{from, to, group?: bool (both are style groups: each style of `from` takes the one of its name in `to`)}] (at most 200; an empty list removes them)} or {mappings: [several of these, all of them set or none]} — the styles that content linked or placed from there takes here, instead of the ones of its names; replaces that source's rules for the kind. A rule needs a style or group of this document to map to → {rules}
+{source?: the link id of the document the content comes from (content.links' parent.documentId, or style.mapping.list); empty or left out: this document, sourceName?, kind: paragraph|character|cell|table (object styles are matched by name only), rules: [{from, to, group?: bool (both are style groups: each style of `from` takes the one of its name in `to`)}] (at most 200; an empty list removes them)} or {mappings: [several of these, all of them set or none]} — the styles that content linked or placed from there takes here, instead of the ones of its names; replaces that source's rules for the kind. A rule needs a style or group of this document to map to → {rules}
 ```
 
 ### `style.object.apply`

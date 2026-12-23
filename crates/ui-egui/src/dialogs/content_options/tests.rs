@@ -36,21 +36,19 @@ fn only_what_was_touched_changes_on_every_link_in_one_step() {
     }
 }
 
-/// Without a document the dialog sets what new links start with, and existing links keep theirs.
+/// Without a document the dialog sets what new links start with, in every document.
 #[test]
-fn new_links_start_with_the_options_set_for_them() {
-    let (mut app, ids, _) = over_two();
-    let before = options(&mut app, ids[1]);
-    open(&mut app, &json!({"newLinks": true})).unwrap();
-    let mut d = app.ui.dialog.take().unwrap();
-    d.fields.insert("preserve.sizeShape".into(), json!(true));
-    confirm(&mut app, d).unwrap();
-    assert_eq!(options(&mut app, ids[1]), before);
-    let new = app.run("content.placeAndLink", json!({"ids": [ids[1]], "x": 300, "y": 10})).unwrap()["ids"][0].as_u64().unwrap();
-    assert_eq!(options(&mut app, new)["preserve"]["sizeShape"], true);
+fn without_a_document_it_sets_what_new_links_start_with() {
+    let (mut app, _, _) = over_two();
     while app.session.active().is_some() {
         app.session.execute("file.close", &json!({"force": true})).unwrap();
     }
-    open(&mut app, &json!({})).unwrap();
-    assert_eq!(app.ui.dialog.as_ref().map(|d| d.b("preserve.sizeShape")), Some(true));
+    open(&mut app, &json!({"ids": []})).unwrap();
+    let mut d = app.ui.dialog.take().unwrap();
+    d.fields.insert("preserve.sizeShape".into(), json!(true));
+    confirm(&mut app, d).unwrap();
+    app.run("file.new", json!({})).unwrap();
+    let parent = app.run("frame.create", json!({"rect": [10, 10, 60, 40]})).unwrap()["id"].as_u64().unwrap();
+    let new = app.run("content.placeAndLink", json!({"ids": [parent], "x": 300, "y": 10})).unwrap()["ids"][0].as_u64().unwrap();
+    assert_eq!(options(&mut app, new)["preserve"]["sizeShape"], true);
 }

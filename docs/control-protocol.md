@@ -164,7 +164,8 @@ has `inPage`, that item, beside its `asset` or `story`.
 ### Content Conveyor
 
 `app.contentConveyor` brings the panel into view, `app.collectSelection` collects what is selected, and `app.loadConveyor`,
-`app.linkOptions {ids?, newLinks?}` and `app.customStyleMapping {source?}` open dialogs. The `conveyor.*`, `content.*` and
+`app.linkOptions {ids?}` and `app.customStyleMapping {source?}` open dialogs (`app.linkOptions` without a document: the
+options new links start with). The `conveyor.*`, `content.*` and
 `style.mapping.*` commands do all of it without the window, and never ask before an update replaces local edits.
 
 `ui.inspect` reports the conveyor as `conveyor`, also while the panel is hidden: what `conveyor.state` returns, and `tool`,

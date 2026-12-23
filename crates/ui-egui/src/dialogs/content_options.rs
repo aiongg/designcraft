@@ -61,10 +61,6 @@ fn defaults(app: &DesignApp) -> Value {
     serde_json::to_value(&app.session.prefs.link_options).unwrap_or_default()
 }
 
-pub(crate) fn title(d: &Dialog) -> &'static str {
-    if d.fields.get(IDS).is_none_or(Value::is_null) { "Link Options for New Links" } else { "Link Options" }
-}
-
 /// The linked objects and stories the dialog would act on: the rows selected in the Links panel, else what is selected
 /// on the page.
 pub(crate) fn targets(app: &DesignApp) -> Vec<u64> {
@@ -80,10 +76,10 @@ pub(crate) fn targets(app: &DesignApp) -> Vec<u64> {
     items.chain(caret.map(|id| id.0)).collect()
 }
 
-/// `app.linkOptions {ids?, newLinks?}`: opens the dialog for the links `ids`, else for those selected; with `newLinks`, or
-/// without a document, for what new links start with.
+/// `app.linkOptions {ids?}`: opens the dialog for the links `ids`, else for those selected; without a document, for what
+/// new links start with.
 pub(crate) fn open(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    if p["newLinks"] == true || app.session.active().is_none() {
+    if app.session.active().is_none() {
         let options = defaults(app);
         return Ok(show(app, Value::Null, &[options], false));
     }
@@ -187,6 +183,8 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                     let reason = (stories && part != "frameContent").then_some("A linked story has its text alone");
                     check(ui, d, &part_field(part), tr_context(&lang, name, "links").to_owned(), reason, &lang);
                 }
+                let kept = tr(&lang, "An update keeps your edits to what is checked here.").to_owned();
+                Text::new(kept).id_salt("content_options_kept").shade(Shade::Muted).show(ui);
             });
         });
         check(ui, d, NO_BREAKS, tr(&lang, "Remove Forced Line Breaks from Story").to_owned(), None, &lang);

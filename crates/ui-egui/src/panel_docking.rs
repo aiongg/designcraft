@@ -30,6 +30,9 @@ const AREA: &str = "Panels";
 /// The dock area a headless app floats into, before it ever drew a frame.
 const HEADLESS_AREA: Rect = Rect::from_min_max(egui::Pos2::ZERO, pos2(1400.0, 900.0));
 
+/// The least width of a floating or docked panel.
+const LEAST_WIDTH: f32 = 220.0;
+
 /// Where the context records that the craft UI runtime is installed on it.
 fn runtime_key() -> egui::Id {
     egui::Id::unique("designcraft-craft-ui-runtime")
@@ -941,16 +944,28 @@ fn float_only_panel(app: &mut DesignApp, id: &str, panel: &str, params: &Value) 
     if open && !float {
         return shared_command(app, "window.panel.activate", &json!({"panel": panel}));
     }
-    let at = pos2(number(params, "x", 400.0)?, number(params, "y", 160.0)?);
+    let mut at = pos2(number(params, "x", 400.0)?, number(params, "y", 160.0)?);
     if open {
         let size = txn.workspace.layout().floating.iter().find(|w| w.contains(&key)).map_or(floating_size(panel), |w| w.rect.size());
         let mut txn = txn;
         txn.apply(Action::move_floating(key.clone(), Rect::from_min_size(at, size)))?;
         return Ok(txn.commit(app, Vec::new(), Some(key)));
     }
+    let mut size = floating_size(panel);
+    if panel == crate::panels::conveyor::PANEL {
+        size.x = crate::panels::conveyor::opening_width(app).unwrap_or(size.x);
+        let bounds = app.egui_ctx.as_ref().map_or(HEADLESS_AREA, |ctx| float_bounds(app, ctx));
+        size = size.min(bounds.size());
+        if params.get("x").is_none() {
+            at.x = at.x.min(bounds.max.x - size.x).max(bounds.min.x);
+        }
+        if params.get("y").is_none() {
+            at.y = at.y.min(bounds.max.y - size.y).max(bounds.min.y);
+        }
+    }
     let mut layout = txn.workspace.layout().clone();
     let window = layout.fresh_window_id();
-    layout.floating.push(Floating::single(window, vec![key.clone()], 0, Rect::from_min_size(at, floating_size(panel))));
+    layout.floating.push(Floating::single(window, vec![key.clone()], 0, Rect::from_min_size(at, size)));
     layout.validate().map_err(|e| e.to_string())?;
     let hidden: Vec<(String, Location<String>)> = txn.workspace.hidden().iter().filter(|(p, _)| *p != key).cloned().collect();
     let floated = txn.workspace.floated().to_vec();
@@ -1113,6 +1128,8 @@ struct Specs {
     language: String,
     /// The titles panels show in place of their names while they say something that changes (`dock::panel_titles`).
     titles: Vec<(String, String)>,
+    /// The least width at which the Content Conveyor's toolbar shows in full.
+    conveyor_width: f32,
 }
 
 impl PanelSpecs<String> for Specs {
@@ -1135,9 +1152,10 @@ impl PanelSpecs<String> for Specs {
         } else {
             DockHeights::new(OPEN_PANEL_HEIGHT).compact(80.0).fill(OPEN_PANEL_HEIGHT)
         };
+        let least = if panel == crate::panels::conveyor::PANEL { self.conveyor_width.max(LEAST_WIDTH) } else { LEAST_WIDTH };
         // A flyout is as tall as its panel's body, as the old dock's: the heights above size the docked groups only.
         let spec = spec
-            .limits(craft_ui::contract::SizeLimits::at_least(vec2(220.0, 80.0)))
+            .limits(craft_ui::contract::SizeLimits::at_least(vec2(least, 80.0)))
             .float_size(floating_size(panel))
             .heights(heights)
             .flyout_height(FlyoutHeight::Content);
@@ -1179,14 +1197,15 @@ fn shown_workspace(app: &DesignApp) -> Result<Arc<Workspace<String>>, String> {
 }
 
 /// The spec model in `language` with the panels' changing `titles`, the same one while they stay: a title that changes
-/// (the Story Editor's word count) makes a new one, which the dock reads again.
-fn specs(language: &str, titles: Vec<(String, String)>) -> Arc<Tracked<Specs>> {
+/// (the Story Editor's word count) makes a new one, which the dock reads again. `conveyor_width` is
+/// [`Specs::conveyor_width`].
+fn specs(language: &str, titles: Vec<(String, String)>, conveyor_width: f32) -> Arc<Tracked<Specs>> {
     SPECS.with(|specs| {
         let mut specs = specs.borrow_mut();
-        match specs.as_ref().filter(|kept| kept.language == language && kept.titles == titles) {
+        match specs.as_ref().filter(|kept| kept.language == language && kept.titles == titles && kept.conveyor_width == conveyor_width) {
             Some(kept) => Arc::clone(kept),
             None => {
-                let made = Arc::new(Tracked::new(Specs { language: language.to_owned(), titles }));
+                let made = Arc::new(Tracked::new(Specs { language: language.to_owned(), titles, conveyor_width }));
                 *specs = Some(Arc::clone(&made));
                 made
             }
@@ -1272,6 +1291,7 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     }
     end_switched_gesture(app, ui.ctx());
     measure_names(app, ui.ctx());
+    crate::panels::conveyor::measure_toolbar(app, ui);
     let workspace = match shown_workspace(app) {
         Ok(workspace) => workspace,
         Err(error) => {
@@ -1285,7 +1305,7 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     if modal_open(app) || egui::Popup::is_any_open(&ctx) || released_over_float_only(app, &ctx) {
         cancel_gesture(&ctx);
     }
-    let specs = specs(&app.ui.language, crate::dock::panel_titles(app));
+    let specs = specs(&app.ui.language, crate::dock::panel_titles(app), crate::panels::conveyor::least_width(app));
     let mut flyout = app.ui.docking_flyout.clone().filter(|panel| in_iconic_column(workspace.layout(), panel));
     let offered = flyout.clone();
     let opened_before = app.ui.docking_opened.clone();
@@ -1454,7 +1474,8 @@ fn floating_size(panel: &str) -> egui::Vec2 {
         // Tall enough for the panel strip, the controls (on two rows where Leader and Align On wrap) and the whole ruler.
         "tabs" => egui::vec2(560.0, 210.0),
         crate::story_editor::PANEL => egui::vec2(560.0, 520.0),
-        crate::panels::conveyor::PANEL => egui::vec2(440.0, 360.0),
+        // A row of tiles over the toolbar on one line. A window opens it at the width it measured (`float_only_panel`).
+        crate::panels::conveyor::PANEL => egui::vec2(820.0, 200.0),
         _ => egui::vec2(280.0, 360.0),
     }
 }
@@ -1520,11 +1541,12 @@ impl DockPanels<String> for PanelContent<'_> {
         Some(rect.height())
     }
 
-    /// The Pages, Links or Library panel's own menu, before its tab strip: its commands. The dock's own rows (Float, Dock Panel,
+    /// The Pages, Links, Library or Content Conveyor panel's own menu, before its tab strip: its commands. The dock's own rows (Float, Dock Panel,
     /// Move Panel To, Close, Collapse to Icons) are in the group's menu at the end of the strip. Its button is the
     /// small control the group's menu button is: the header's room past it is the tab strip's, and at the standard
     /// size the strip was short of the least of Properties · Pages · Layers, so Layers went to the overflow menu.
     fn group_header(&mut self, panels: &[String], active: usize, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
+        use crate::panels::conveyor;
         use crate::panels::library::{menu as library_menu, run as library_run};
         use crate::panels::properties::links_menu;
         use craft_ui::contract::{Props as _, Remember as _, Show as _, ShowContainer as _};
@@ -1533,12 +1555,14 @@ impl DockPanels<String> for PanelContent<'_> {
             "pages" => ("Pages Panel Menu", "designcraft-pages-panel-menu"),
             "links" => ("Links Panel Menu", "designcraft-links-panel-menu"),
             "library" => ("Library Panel Menu", "designcraft-library-panel-menu"),
+            conveyor::PANEL => ("Content Conveyor Menu", "designcraft-conveyor-panel-menu"),
             _ => return,
         };
         /// What a row of a menu made of framework rows runs.
         enum Chosen {
             Links(links_menu::Run),
             Library(library_run::Run),
+            Conveyor(conveyor::Run),
         }
         /// What the app looked like as far as the menu's rows can change it: the journal's length, the page count and
         /// the dialog open.
@@ -1565,8 +1589,8 @@ impl DockPanels<String> for PanelContent<'_> {
                 .label(label.clone())
                 .tooltip(label.clone())
                 .show(ui);
-            // The host owns the open state, as a framework menu bound to it expects: the opener toggles it. The Links
-            // and Library rows are framework rows, which close the menu. The Pages panel's are its own egui rows, which close only
+            // The host owns the open state, as a framework menu bound to it expects: the opener toggles it. The Links,
+            // Library and conveyor rows are framework rows, which close the menu. The Pages panel's are its own egui rows, which close only
             // their egui menu, and some run their command on a later pass, so a row that ran is seen by what it did since
             // the menu opened (a command in the journal, a page more or less, a dialog it opened), and that closes the
             // menu.
@@ -1586,6 +1610,7 @@ impl DockPanels<String> for PanelContent<'_> {
                 .show(ui, |ui, _| match panel {
                     "links" => links_menu::show(ui, &links_menu::panel_parts(app)).map(Chosen::Links),
                     "library" => crate::panels::action_menu::show(ui, &library_menu::panel_parts(app)).map(Chosen::Library),
+                    conveyor::PANEL => crate::panels::action_menu::show(ui, &conveyor::panel_parts(app)).map(Chosen::Conveyor),
                     _ => {
                         crate::panels::pages::panel_menu(app, ui);
                         None
@@ -1602,6 +1627,7 @@ impl DockPanels<String> for PanelContent<'_> {
         match shown.inner.flatten() {
             Some(Chosen::Links(run)) => links_menu::run(app, run),
             Some(Chosen::Library(run)) => library_run::run(app, ui.ctx(), run),
+            Some(Chosen::Conveyor(run)) => conveyor::run_row(app, run),
             None => {}
         }
     }

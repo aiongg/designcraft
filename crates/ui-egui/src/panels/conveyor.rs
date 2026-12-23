@@ -3,25 +3,26 @@
 
 use std::borrow::Cow;
 
-use craft_behavior::{DisplayOrder, IconId, ItemSource, Selection, SelectionChange};
-use craft_ui_widgets::buttons::{Button, IconButton};
+use craft_behavior::{DisplayOrder, ItemSource, Proposal, Selection, SelectionChange};
+use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::choice::{Checkbox, Segmented};
 use craft_ui_widgets::contract::{
-    Bind, CollectionEvent, Entry, Props, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, Trigger,
+    Bind, CollectionEvent, Entry, Props, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec, WrapWidth,
 };
-use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::layout_components::Stack;
-use craft_ui_widgets::list::ThumbAspect;
-use craft_ui_widgets::menu::{Menu, MenuItem};
-use craft_ui_widgets::pickers::Select;
+use craft_ui_widgets::display::{Divider, Shade, Text};
+use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::list::{ThumbAspect, ThumbPoints, ThumbSize};
+use craft_ui_widgets::menu::Menu;
 use craft_ui_widgets::primitives::IconSpec;
-use craft_ui_widgets::tile_grid::{Tile, TileGrid};
+use craft_ui_widgets::runtime::{env::Env, measure};
+use craft_ui_widgets::tile_grid::{CaptionPlace, CardMark, ColumnRule, Tile, TileGrid};
 use egui::{Rect, Ui, pos2};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
 use crate::dialogs::frame_forms::unless;
 use crate::i18n::tr;
+use crate::panels::action_menu::{self, Part};
 
 mod thumbs;
 
@@ -34,6 +35,12 @@ const NO_DOCUMENT: &str = "Open a document first";
 const EMPTY: &str = "The conveyor is empty";
 /// Why there is nothing to collect: the engine's own words.
 const NOTHING: &str = designcraft_engine::cmd::NOTHING_TO_LINK;
+/// Why Collect All Threaded Frames is off.
+const PLACING: &str = "Choose the Content Collector to change this";
+/// The side of an item's picture, in points.
+const PICTURE: u16 = 64;
+/// The longest the counter gets: the conveyor takes 500 items.
+const LONGEST_COUNT: &str = "500/500";
 
 /// What the panel keeps between passes. Never saved.
 #[derive(Default)]
@@ -43,6 +50,31 @@ pub(crate) struct State {
     restored: bool,
     /// One of the conveyor's tools was chosen when it was last looked at.
     tool: bool,
+    /// The current item the strip was last scrolled to.
+    scrolled_to: Option<u64>,
+    /// The menu of a tile is open, and the item it acts on.
+    menu_open: bool,
+    menu_on: Option<u64>,
+    widths: Option<Widths>,
+}
+
+/// How wide the panel has to be, in the language and at the control height it was measured for.
+struct Widths {
+    language: String,
+    control: f32,
+    /// The toolbar on one line.
+    line: f32,
+    /// The widest group of the toolbar.
+    group: f32,
+}
+
+/// What a row of the panel's menu runs.
+#[derive(Clone, Debug)]
+pub(crate) enum Run {
+    Collect,
+    Place(usize),
+    Remove(usize),
+    Clear,
 }
 
 /// What a control of the panel asks for.
@@ -50,9 +82,8 @@ enum Act {
     Tool(&'static str),
     Options(Value),
     Browse(Value),
-    Place,
-    Remove(usize),
-    Run(&'static str, Value),
+    Command(&'static str),
+    Menu(Run),
 }
 
 /// Gives the engine the options saved with the app, before the first command runs.
@@ -138,11 +169,12 @@ struct Pass {
     no_place: Option<&'static str>,
     no_collect: Option<&'static str>,
     document: bool,
-    menu: bool,
+    /// What the counter shows instead of the current item's place, while its widest text is measured.
+    count: Option<&'static str>,
 }
 
 impl Pass {
-    fn of(app: &DesignApp, ui: &Ui) -> Self {
+    fn of(app: &DesignApp) -> Self {
         let conveyor = &app.session.conveyor;
         let items = conveyor.entries().iter().map(|e| Item { id: e.id, name: e.name.clone(), objects: e.objects(), set: e.set }).collect::<Vec<_>>();
         let document = app.session.active();
@@ -154,7 +186,7 @@ impl Pass {
             no_place: without.or(items.is_empty().then_some(EMPTY)),
             no_collect: without.or((!selected).then_some(NOTHING)),
             document: document.is_some(),
-            menu: ui.data(|d| d.get_temp(menu_id())).unwrap_or_default(),
+            count: None,
             items,
         }
     }
@@ -167,34 +199,42 @@ impl Pass {
         self.items.is_empty().then_some(EMPTY)
     }
 
-    /// "3 of 7"; "0 of 0" while there is nothing.
-    fn place(&self) -> String {
-        let n = if self.items.is_empty() { 0 } else { self.current + 1 };
-        self.tr("{n} of {m}").replace("{n}", &n.to_string()).replace("{m}", &self.items.len().to_string())
+    fn no_document(&self) -> Option<&'static str> {
+        (!self.document).then_some(NO_DOCUMENT)
     }
-}
 
-fn menu_id() -> egui::Id {
-    egui::Id::unique("content_conveyor_menu")
+    fn current_id(&self) -> Option<u64> {
+        self.items.get(self.current).map(|item| item.id)
+    }
+
+    fn at(&self, id: u64) -> Option<usize> {
+        self.items.iter().position(|item| item.id == id)
+    }
+
+    /// The number of the current item, from 1; 0 while there is nothing.
+    fn number(&self) -> usize {
+        if self.items.is_empty() { 0 } else { self.current + 1 }
+    }
 }
 
 pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     restore_options(app);
-    let measuring = ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx());
+    let measuring = ui.is_sizing_pass() || measure::active(ui.ctx());
     if !measuring {
         app.conveyor_panel.thumbs.update(ui.ctx(), app.session.conveyor.entries());
     }
-    let pass = Pass::of(app, ui);
+    let pass = Pass::of(app);
     let mut acts = Vec::new();
-    let mut menu = pass.menu;
+    let mut menu = (app.conveyor_panel.menu_open, app.conveyor_panel.menu_on);
     Stack::new().id_salt("content_conveyor").fill_width().show(ui, |ui, _| {
-        tools(app, ui, &pass, &mut acts);
-        options(app, ui, &pass, &mut acts);
-        browse(ui, &pass, &mut menu, &mut acts);
-        tiles(app, ui, &pass, &mut acts);
+        tiles(app, ui, &pass, &mut menu, &mut acts);
+        Row::new().id_salt("conveyor_toolbar").fill_width().wrap(true).wrap_width(WrapWidth::Room).show(ui, |ui, _| {
+            toolbar(app, ui, &pass, &mut acts);
+        });
     });
-    if menu != pass.menu {
-        ui.data_mut(|d| d.insert_temp(menu_id(), menu));
+    if !measuring {
+        (app.conveyor_panel.menu_open, app.conveyor_panel.menu_on) = menu;
+        app.conveyor_panel.scrolled_to = pass.current_id();
     }
     for act in acts {
         run(app, act);
@@ -202,151 +242,230 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     super::interactive::bottom_inset(ui);
 }
 
+/// Measures the toolbar for [`opening_width`] and [`least_width`], once per language and control height.
+pub(crate) fn measure_toolbar(app: &mut DesignApp, ui: &Ui) {
+    let env = Env::of(ui);
+    let (control, pad) = {
+        let tokens = env.tokens.tokens();
+        (tokens.size.control.md, tokens.space.pad.regular)
+    };
+    if app.conveyor_panel.widths.as_ref().is_some_and(|w| w.language == app.ui.language && w.control == control) {
+        return;
+    }
+    let mut pass = Pass::of(app);
+    pass.count = Some(LONGEST_COUNT);
+    let (line, group) = measure::run(ui.ctx(), || {
+        let line = Row::new().id_salt("conveyor_line").measure_in(ui, Proposal::Ideal, |ui, _| toolbar(app, ui, &pass, &mut Vec::new())).x;
+        let widths = GROUPS.iter().enumerate().map(|(at, group)| {
+            let mut row = Row::new().id_salt(("conveyor_group_width", at));
+            row.measure_in(ui, Proposal::Ideal, |ui, _| group_row(app, ui, &pass, (at, *group), &mut Vec::new())).x
+        });
+        (line, widths.fold(0.0, f32::max))
+    });
+    // The body's room on both sides, and as much again for its scroll bar and for rounding.
+    let around = 3.0 * pad;
+    app.conveyor_panel.widths =
+        Some(Widths { language: app.ui.language.clone(), control, line: (line + around).ceil(), group: (group + around).ceil() });
+}
+
+/// The width the panel opens at: the toolbar on one line. `None` before a window measured it.
+pub(crate) fn opening_width(app: &DesignApp) -> Option<f32> {
+    app.conveyor_panel.widths.as_ref().map(|w| w.line)
+}
+
+/// The least width of the panel, at which every group of the toolbar still shows in full.
+pub(crate) fn least_width(app: &DesignApp) -> f32 {
+    app.conveyor_panel.widths.as_ref().map_or(0.0, |w| w.group)
+}
+
+type Group = fn(&DesignApp, &mut Ui, &Pass, &mut Vec<Act>);
+
+/// The toolbar's groups in their order. It wraps between them only.
+const GROUPS: [Group; 6] = [tools, linking, placing, browsing, collecting, loading];
+
+fn toolbar(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
+    for (at, group) in GROUPS.iter().enumerate() {
+        Row::new().id_salt(("conveyor_group", at)).show(ui, |ui, _| group_row(app, ui, pass, (at, *group), acts));
+    }
+}
+
+/// A group and the divider to the one after it: at its end, so that every line of a wrapped toolbar starts with a control.
+fn group_row(app: &DesignApp, ui: &mut Ui, pass: &Pass, (at, group): (usize, Group), acts: &mut Vec<Act>) {
+    group(app, ui, pass, acts);
+    if at + 1 < GROUPS.len() {
+        Divider::vertical().show(ui);
+    }
+}
+
+fn icon(name: &'static str) -> IconSpec<'static> {
+    IconSpec::svg(crate::icons::id(name))
+}
+
 /// The tools, as the toolbox has them: one of the two, or neither.
 fn tools(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
-    let entries = [Entry::new(COLLECTOR, pass.tr("Content Collector")), Entry::new(PLACER, pass.tr("Content Placer"))];
+    let entries = [
+        Entry::new(COLLECTOR, pass.tr("Content Collector")).icon(icon("tool-collector")),
+        Entry::new(PLACER, pass.tr("Content Placer")).icon(icon("tool-placer")),
+    ];
     let shown = Segmented::new(pass.tr("Conveyor Tools"), Bind::given(app.session.tool_id()), &entries).id_salt("conveyor_tools").show(ui);
     if let Some(tool) = shown.events.committed() {
         acts.push(Act::Tool(tool));
     }
 }
 
-fn check(ui: &mut Ui, pass: &Pass, key: &'static str, label: &str, on: bool, acts: &mut Vec<Act>) {
-    let shown = Checkbox::new(Bind::given(on)).label(pass.tr(label)).id_salt(("conveyor_check", key)).show(ui);
+/// The check box `label` of the option `key`; it is off with a `reason`.
+fn check(ui: &mut Ui, pass: &Pass, (key, label): (&'static str, &str), on: bool, reason: Option<&str>, acts: &mut Vec<Act>) {
+    let shown = unless(Checkbox::new(Bind::given(on)).label(pass.tr(label)).id_salt(("conveyor_check", key)), reason, &pass.lang).show(ui);
     if let Some(now) = shown.events.committed().copied() {
         acts.push(Act::Options(json!({key: now})));
     }
 }
 
-fn options(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
-    use designcraft_engine::cmd::conveyor::AfterPlacing;
+fn linking(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
     let options = app.session.conveyor.options;
-    ui.horizontal_wrapped(|ui| {
-        check(ui, pass, "createLink", "Create Link", options.create_link, acts);
-        check(ui, pass, "mapStyles", "Map Styles", options.map_styles, acts);
-        let label = pass.tr("Edit Custom Style Mapping");
-        let button =
-            icon_button(ui, crate::icons::id("panel-pstyles"), "conveyor_mapping", label, (!pass.document).then_some(NO_DOCUMENT), &pass.lang);
-        if button {
-            acts.push(Act::Run("app.customStyleMapping", json!({})));
-        }
-    });
-    let places = [
-        (AfterPlacing::Remove, "remove", "Remove Items from Conveyor After Placing"),
-        (AfterPlacing::Multiple, "multiple", "Place the Current Item Multiple Times"),
-        (AfterPlacing::Next, "next", "Place the Item and Move to the Next"),
+    check(ui, pass, ("createLink", "Create Link"), options.create_link, None, acts);
+    check(ui, pass, ("mapStyles", "Map Styles"), options.map_styles, None, acts);
+    if icon_button(ui, pass, "style-map", "Edit Custom Style Mapping", pass.no_document()) {
+        acts.push(Act::Command("app.customStyleMapping"));
+    }
+}
+
+/// What happens to an item once it is placed: one of three.
+fn placing(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
+    use designcraft_engine::cmd::conveyor::AfterPlacing;
+    let held = match app.session.conveyor.options.place {
+        AfterPlacing::Remove => "remove",
+        AfterPlacing::Multiple => "multiple",
+        AfterPlacing::Next => "next",
+    };
+    let entries = [
+        Entry::new("remove", pass.tr("Remove Items from Conveyor After Placing")).icon(icon("conveyor-remove")),
+        Entry::new("multiple", pass.tr("Place the Current Item Multiple Times")).icon(icon("conveyor-multiple")),
+        Entry::new("next", pass.tr("Place the Item and Move to the Next")).icon(icon("conveyor-next")),
     ];
-    let held = places.iter().find(|(place, ..)| *place == options.place).map_or("remove", |(_, id, _)| *id);
-    let entries: Vec<Entry<&'static str>> = places.iter().map(|(_, id, label)| Entry::new(*id, pass.tr(label))).collect();
-    let shown = Select::new(pass.tr("Place Options"), Bind::given(held), &entries).id_salt("conveyor_place").show(ui);
+    let shown = Segmented::new(pass.tr("Place Options"), Bind::given(held), &entries).id_salt("conveyor_place").show(ui);
     if let Some(place) = shown.events.committed().filter(|place| **place != held) {
         acts.push(Act::Options(json!({"place": place})));
     }
-    check(ui, pass, "collectThreaded", "Collect All Threaded Frames", options.collect_threaded, acts);
+}
+
+fn browsing(_: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
+    let (n, m) = (pass.number(), pass.items.len());
+    let said = pass.tr("{n} of {m}").replace("{n}", &n.to_string()).replace("{m}", &m.to_string());
+    let count = pass.count.map_or_else(|| format!("{n}/{m}"), str::to_owned);
+    Text::new(count).id_salt("conveyor_count").description(said).show(ui);
+    let last = m.saturating_sub(1);
+    let at_start = pass.empty().or((pass.current == 0).then_some("This is the first item"));
+    let at_end = pass.empty().or((pass.current >= last).then_some("This is the last item"));
+    // The app's icons never flip by themselves.
+    let rtl = Env::of(ui).view().direction().is_rtl();
+    let [first, prev, next, end] = if rtl { ["last", "next", "prev", "first"] } else { ["first", "prev", "next", "last"] };
+    for (icon, label, reason, to) in [
+        (first, "First Item", at_start, json!({"index": 0})),
+        (prev, "Previous Item", at_start, json!({"delta": -1})),
+        (next, "Next Item", at_end, json!({"delta": 1})),
+        (end, "Last Item", at_end, json!({"index": last})),
+    ] {
+        if icon_button(ui, pass, icon, label, reason) {
+            acts.push(Act::Browse(to));
+        }
+    }
+}
+
+fn collecting(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
+    let reason = (app.session.tool_id() == PLACER).then_some(PLACING);
+    let on = app.session.conveyor.options.collect_threaded;
+    check(ui, pass, ("collectThreaded", "Collect All Threaded Frames"), on, reason, acts);
+}
+
+fn loading(_: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
+    if icon_button(ui, pass, "conveyor-load", "Load Conveyor…", pass.no_document()) {
+        acts.push(Act::Command("app.loadConveyor"));
+    }
 }
 
 /// Whether the icon button `label` was pressed; it is off with a `reason`.
-fn icon_button(ui: &mut Ui, icon: IconId, salt: &'static str, label: String, reason: Option<&str>, lang: &str) -> bool {
-    let button = IconButton::new(IconSpec::svg(icon)).id_salt(salt).label(label.clone());
-    let button = if reason.is_some() { unless(button, reason, lang) } else { button.tooltip(TooltipSpec::new(label)) };
+fn icon_button(ui: &mut Ui, pass: &Pass, picture: &'static str, label: &'static str, reason: Option<&str>) -> bool {
+    let button = IconButton::new(icon(picture)).id_salt(("conveyor_button", label)).label(pass.tr(label));
+    let button = if reason.is_some() { unless(button, reason, &pass.lang) } else { button.tooltip(TooltipSpec::new(pass.tr(label))) };
     button.show(ui).clicked()
 }
 
-fn text_button(ui: &mut Ui, pass: &Pass, salt: &'static str, label: &str, reason: Option<&str>) -> bool {
-    unless(Button::new(pass.tr(label)).id_salt(salt), reason, &pass.lang).show(ui).clicked()
+/// The rows of the panel's menu in the window's header: they act on the current item.
+pub(crate) fn panel_parts(app: &DesignApp) -> Vec<Part<Run>> {
+    let pass = Pass::of(app);
+    parts(&pass, pass.current)
 }
 
-fn browse(ui: &mut Ui, pass: &Pass, menu: &mut bool, acts: &mut Vec<Act>) {
-    ui.horizontal_wrapped(|ui| {
-        for (by, icon, label) in [(-1, "prev", "Previous Item"), (1, "next", "Next Item")] {
-            let at_end = if by < 0 { pass.current == 0 } else { pass.current + 1 >= pass.items.len() };
-            let reason = pass.empty().or(at_end.then_some(if by < 0 { "This is the first item" } else { "This is the last item" }));
-            if icon_button(ui, crate::icons::id(icon), label, pass.tr(label), reason, &pass.lang) {
-                acts.push(Act::Browse(json!({"delta": by})));
-            }
-        }
-        Text::new(pass.place()).id_salt("conveyor_place_of").show(ui);
-        if text_button(ui, pass, "conveyor_load", "Load Conveyor…", (!pass.document).then_some(NO_DOCUMENT)) {
-            acts.push(Act::Run("app.loadConveyor", json!({})));
-        }
-        if text_button(ui, pass, "conveyor_clear", "Clear", pass.empty()) {
-            acts.push(Act::Run("conveyor.clear", json!({})));
-        }
-        if text_button(ui, pass, "conveyor_place_current", "Place Current Item", pass.no_place) {
-            acts.push(Act::Place);
-        }
-        panel_menu(ui, pass, menu, acts);
-    });
+/// What can be done with the conveyor and its item `at`, also without the tools.
+fn parts(pass: &Pass, at: usize) -> Vec<Part<Run>> {
+    let row = |id: &'static str, label: &str, reason: Option<&str>, run: Run| {
+        Part::Row(action_menu::Entry::new(id, pass.tr(label), reason.map_or(Ok(run), |reason| Err(pass.tr(reason)))))
+    };
+    vec![
+        row("collect", "Collect Selection", pass.no_collect, Run::Collect),
+        row("place", "Place Current Item", pass.no_place, Run::Place(at)),
+        row("remove", "Remove Item", pass.empty(), Run::Remove(at)),
+        row("clear", "Clear Conveyor", pass.empty(), Run::Clear),
+    ]
 }
 
-/// The panel's menu: what else can be done with the conveyor, also without the tools.
-fn panel_menu(ui: &mut Ui, pass: &Pass, open: &mut bool, acts: &mut Vec<Act>) {
-    let label = pass.tr("Content Conveyor Menu");
-    let opener = IconButton::new(IconSpec::svg(crate::icons::id("menu")))
-        .id_salt("conveyor_menu")
-        .label(label.clone())
-        .tooltip(TooltipSpec::new(label.clone()))
-        .show(ui);
-    if opener.clicked() {
-        *open = !*open;
-    }
-    let shown = Menu::new(label).open(Bind::bound(open)).opened_by(&opener, Trigger::Click).show(ui, |ui, _| {
-        let mut chosen = None;
-        let mut row = |ui: &mut Ui, label: &str, reason: Option<&str>, act: Act| {
-            let mut item = MenuItem::new(pass.tr(label)).id_salt(label.to_owned());
-            if let Some(reason) = reason {
-                item = item.disabled_reason(pass.tr(reason));
-            }
-            if item.show(ui).ran {
-                chosen = Some(act);
-            }
-        };
-        row(ui, "Collect Selection", pass.no_collect, Act::Run("app.collectSelection", json!({})));
-        row(ui, "Load Conveyor…", (!pass.document).then_some(NO_DOCUMENT), Act::Run("app.loadConveyor", json!({})));
-        row(ui, "Clear Conveyor", pass.empty(), Act::Run("conveyor.clear", json!({})));
-        row(ui, "Remove Item", pass.empty(), Act::Remove(pass.current));
-        row(ui, "Link Options for New Links…", None, Act::Run("app.linkOptions", json!({"newLinks": true})));
-        chosen
-    });
-    acts.extend(shown.inner.flatten());
-}
-
-/// The items: one stop of the Tab order, whose arrows move along them. The selected tile is the current item.
-fn tiles(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
-    if pass.items.is_empty() {
+/// The items in one row that scrolls sideways: one stop of the Tab order, whose arrows move along them. The selected tile
+/// is the current item. A right click opens the panel's menu for the tile under it: `menu` holds whether it is open and
+/// the item it acts on.
+fn tiles(app: &DesignApp, ui: &mut Ui, pass: &Pass, menu: &mut (bool, Option<u64>), acts: &mut Vec<Act>) {
+    let Some(current) = pass.current_id() else {
         let hint = "Click objects with the Content Collector, or load the conveyor, to place copies of them.";
         Text::new(pass.tr(hint)).id_salt("conveyor_empty").shade(Shade::Muted).show(ui);
+        *menu = (false, None);
         return;
-    }
-    let current = pass.items.get(pass.current).map(|item| item.id);
-    let selection = current.map_or_else(|| Selection::new(Vec::new(), None, None), Selection::single);
-    let shown = TileGrid::<u64>::new(pass.tr("Content Conveyor"))
-        .id_salt("conveyor_items")
-        .card()
-        .detail_line()
-        .select(SelectMode::Single)
-        .deletable(true)
-        .aspect(1.0)
-        .selection(Bind::given(selection))
-        .natural_height(true)
-        .show_items(ui, &Items(&pass.items), &mut |id, _| match pass.items.iter().find(|item| item.id == *id) {
-            Some(item) => tile(app, pass, item, current == Some(item.id)),
+    };
+    let mut out = None;
+    Stack::new().id_salt("conveyor_strip").label(pass.tr("Content Conveyor")).scroll(Scroll::horizontal()).show(ui, |ui, _| {
+        let mut grid = TileGrid::<u64>::new(pass.tr("Content Conveyor"))
+            .id_salt("conveyor_items")
+            .thumb_size(ThumbSize::Custom(ThumbPoints::new(PICTURE)))
+            .card_columns(pass.items.len())
+            .column_rule(ColumnRule::Zoom)
+            .sizing(Sizing::Content)
+            .caption(CaptionPlace::None)
+            .card()
+            .card_mark(CardMark::Card)
+            .select(SelectMode::Single)
+            .deletable(true)
+            .aspect(1.0)
+            .selection(Bind::given(Selection::single(current)))
+            .natural_height(true);
+        if app.conveyor_panel.scrolled_to != Some(current) {
+            grid = grid.reveal(current);
+        }
+        let shown = grid.show_items(ui, &Items(&pass.items), &mut |id, _| match pass.items.iter().find(|item| item.id == *id) {
+            Some(item) => tile(app, pass, item, current == item.id),
             None => Tile::new(String::new()),
         });
-    let at = |id: u64| pass.items.iter().position(|item| item.id == id);
-    for event in shown.response.events {
+        out = Some(shown.response);
+    });
+    let Some(out) = out else { return };
+    for event in out.events {
         match event {
             CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
-                acts.extend(keys.last().and_then(|id| at(*id)).filter(|at| *at != pass.current).map(|at| Act::Browse(json!({"index": at}))));
+                let at = keys.last().and_then(|id| pass.at(*id)).filter(|at| *at != pass.current);
+                acts.extend(at.map(|at| Act::Browse(json!({"index": at}))));
             }
-            CollectionEvent::Activate(id) => {
-                acts.extend(at(id).map(|at| Act::Browse(json!({"index": at}))));
-                acts.push(Act::Place);
-            }
-            CollectionEvent::Delete(ids) => acts.extend(ids.first().and_then(|id| at(*id)).map(Act::Remove)),
+            CollectionEvent::Activate(id) => acts.extend(pass.at(id).map(|at| Act::Menu(Run::Place(at)))),
+            CollectionEvent::Delete(ids) => acts.extend(ids.first().and_then(|id| pass.at(*id)).map(|at| Act::Menu(Run::Remove(at)))),
+            CollectionEvent::ContextMenu(request) => menu.1 = Some(request.key),
             _ => {}
         }
     }
+    let on = menu.1.and_then(|id| pass.at(id));
+    // Its item is gone.
+    menu.0 &= menu.1.is_none() || on.is_some();
+    let shown = Menu::context(pass.tr("Content Conveyor Menu"), &out.response)
+        .id(egui::Id::unique("content_conveyor_tile_menu"))
+        .open(Bind::bound(&mut menu.0))
+        .show(ui, |ui, _| action_menu::show(ui, &parts(pass, on.unwrap_or(pass.current))));
+    acts.extend(shown.inner.flatten().map(Act::Menu));
 }
 
 fn tile(app: &DesignApp, pass: &Pass, item: &Item, current: bool) -> Tile<'static> {
@@ -355,10 +474,7 @@ fn tile(app: &DesignApp, pass: &Pass, item: &Item, current: bool) -> Tile<'stati
     let now = current.then(|| pass.tr("Current"));
     let name = [Some(item.name.clone()), said, now].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let tile = Tile::new(item.name.clone()).accessible_name(name.clone()).tooltip(name);
-    let tile = match objects {
-        Some(objects) => tile.detail(objects),
-        None => tile,
-    };
+    let tile = if objects.is_some() { tile.stack(item.objects) } else { tile };
     match app.conveyor_panel.thumbs.get(item.id) {
         Some(texture) => tile.thumb(ThumbAspect::SQUARE, move |cx, slot| {
             let size = texture.size_vec2();
@@ -375,13 +491,31 @@ fn run(app: &mut DesignApp, act: Act) {
         Act::Tool(tool) => app.select_tool(tool),
         Act::Options(options) => drop(app.run("conveyor.options", options)),
         Act::Browse(to) => drop(app.run("conveyor.browse", to)),
-        Act::Remove(index) => drop(app.run("conveyor.remove", json!({"index": index}))),
-        Act::Place => place_current(app),
-        Act::Run(id, params) => {
-            if let Err(e) = app.run(id, params) {
+        Act::Command(id) => {
+            if let Err(e) = app.run(id, json!({})) {
                 app.status_announced(e);
             }
         }
+        Act::Menu(row) => run_row(app, row),
+    }
+}
+
+/// Runs a row of the panel's menu.
+pub(crate) fn run_row(app: &mut DesignApp, row: Run) {
+    let refused = match row {
+        Run::Collect => app.run("app.collectSelection", json!({})),
+        Run::Place(at) => {
+            let current = app.run("conveyor.browse", json!({"index": at}));
+            if current.is_ok() {
+                place_current(app);
+            }
+            current
+        }
+        Run::Remove(at) => app.run("conveyor.remove", json!({"index": at})),
+        Run::Clear => app.run("conveyor.clear", json!({})),
+    };
+    if let Err(e) = refused {
+        app.status_announced(e);
     }
 }
 
