@@ -140,7 +140,7 @@ fn the_toolbar_is_never_cut_off() {
         let window = layout.floating.iter_mut().find(|window| window.contains(&PANEL.to_owned())).unwrap();
         window.rect = Rect::from_min_size(window.rect.min, vec2(least, 500.0));
         h.run_steps(8);
-        assert!(panel(&h).width() < line.iter().map(|rect| rect.width()).sum(), "{language}: too narrow for one line");
+        assert!(panel(&h).width() < line.iter().map(|rect| rect.width()).sum::<f32>(), "{language}: too narrow for one line");
         controls(&h);
     }
 }

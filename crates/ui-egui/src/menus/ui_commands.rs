@@ -166,7 +166,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.linkOptions",
         "Link Options…",
         None,
-        "{ids?: [ids of linked objects and stories] (default: those selected in the Links panel, else on the page), newLinks?: bool (the options new links start with; also what it opens without a document)} — opens the Link Options dialog; content.setOptions and prefs.set {linkOptions} do the same without it",
+        "{ids?: [ids of linked objects and stories] (default: those selected in the Links panel, else on the page)} — opens the Link Options dialog, without a document for the options new links start with; content.setOptions and prefs.set {linkOptions} do the same without it",
     ),
     (
         "app.customStyleMapping",

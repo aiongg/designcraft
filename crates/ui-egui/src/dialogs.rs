@@ -3816,7 +3816,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::title(&d.id)),
         relink_forms::EXTENSION | relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, relink_forms::title(&d.id)),
         links_options::ID => crate::i18n::tr(&app.ui.language, links_options::TITLE),
-        content_options::ID => crate::i18n::tr(&app.ui.language, content_options::title(d)),
+        content_options::ID => crate::i18n::tr(&app.ui.language, "Link Options"),
         load_conveyor::ID => crate::i18n::tr(&app.ui.language, "Load Conveyor"),
         style_mapping::ID => crate::i18n::tr(&app.ui.language, "Custom Style Mapping"),
         id if library_forms::title(id).is_some() => crate::i18n::tr(&app.ui.language, library_forms::title(id).unwrap_or_default()),
