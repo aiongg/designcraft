@@ -249,7 +249,7 @@ pub(crate) fn window_error(language: &str, e: &str) -> String {
     if e.contains(BOOK_MISSING) {
         return crate::i18n::tr(
             language,
-            "The book file is missing, so no document was updated. In the Book panel, choose Save Book, or Save Book As… if its folder is missing too. Then update again.",
+            "The book file is missing, so no document was updated. In the Book panel, choose Save Book, or Save Book As… if that fails. Then update again.",
         )
         .to_string();
     }

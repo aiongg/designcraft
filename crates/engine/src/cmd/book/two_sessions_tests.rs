@@ -18,6 +18,8 @@ enum BookFile {
     Deleted,
     /// Deleted with the folder it was in.
     FolderDeleted,
+    /// Its folder deleted, and a file made in the folder's place.
+    FileForFolder,
     /// Opened through a link, and the file it leads to deleted.
     LinkTargetDeleted,
     /// Opened through a link, and the folder it leads into deleted.
@@ -26,11 +28,26 @@ enum BookFile {
     Replaced,
     /// Something this session can't compare: a folder in the file's place.
     Unreadable,
+    /// The same: a link to itself in the file's place.
+    LinkLoop,
 }
 
 impl BookFile {
+    const ALL: [Self; 10] = [
+        Self::Unchanged,
+        Self::Changed,
+        Self::Deleted,
+        Self::FolderDeleted,
+        Self::FileForFolder,
+        Self::LinkTargetDeleted,
+        Self::LinkFolderDeleted,
+        Self::Replaced,
+        Self::Unreadable,
+        Self::LinkLoop,
+    ];
+
     fn missing(self) -> bool {
-        matches!(self, Self::Deleted | Self::FolderDeleted | Self::LinkTargetDeleted | Self::LinkFolderDeleted)
+        matches!(self, Self::Deleted | Self::FolderDeleted | Self::FileForFolder | Self::LinkTargetDeleted | Self::LinkFolderDeleted)
     }
 }
 
@@ -66,7 +83,8 @@ fn session_book(s: &Session) -> TestResult<(Value, bool)> {
 /// path as opened, and the file behind it.
 fn reopen_for(f: &mut BookFixture, state: BookFile) -> TestResult<Option<(PathBuf, PathBuf)>> {
     let plain = f.dir.join("test.dcbook");
-    if !matches!(state, BookFile::FolderDeleted | BookFile::LinkTargetDeleted | BookFile::LinkFolderDeleted) {
+    let in_folder = matches!(state, BookFile::FolderDeleted | BookFile::FileForFolder);
+    if !in_folder && !matches!(state, BookFile::LinkTargetDeleted | BookFile::LinkFolderDeleted) {
         return Ok(Some((plain.clone(), plain)));
     }
     let folder = f.dir.join("books");
@@ -74,7 +92,7 @@ fn reopen_for(f: &mut BookFixture, state: BookFile) -> TestResult<Option<(PathBu
     std::fs::create_dir(&folder)?;
     let chapters = ["toc", "head", "tail"].map(|n| f.dir.join(format!("{n}.designcraft")));
     std::fs::write(&file, serde_json::to_vec_pretty(&json!({"documents": chapters}))?)?;
-    let opened = if state == BookFile::FolderDeleted { file.clone() } else { f.dir.join("link.dcbook") };
+    let opened = if in_folder { file.clone() } else { f.dir.join("link.dcbook") };
     if opened != file && !link(&file, &opened)? {
         return Ok(None);
     }
@@ -82,17 +100,52 @@ fn reopen_for(f: &mut BookFixture, state: BookFile) -> TestResult<Option<(PathBu
     Ok(Some((opened, file)))
 }
 
+/// Brings the book file into `state`, with the book open in `s`; false where a test can't. `book` is its path as opened,
+/// `file` the file behind it.
+fn bring_about(state: BookFile, s: &mut Session, book: &Path, file: &Path) -> TestResult<bool> {
+    use BookFile::{Changed, Deleted, FileForFolder, FolderDeleted, LinkFolderDeleted, LinkLoop, LinkTargetDeleted, Replaced, Unchanged, Unreadable};
+    match state {
+        Unchanged => {}
+        Changed | Replaced => {
+            let mut other = open(book)?;
+            other.execute("book.move", &json!({"from": 2, "to": 0}))?;
+            other.execute("book.save", &json!({}))?;
+            if state == Replaced {
+                s.execute("book.save", &json!({"overwrite": true}))?;
+            }
+        }
+        Deleted | LinkTargetDeleted => std::fs::remove_file(file)?,
+        FolderDeleted | LinkFolderDeleted | FileForFolder => {
+            let folder = file.parent().ok_or("folder")?;
+            std::fs::remove_dir_all(folder)?;
+            if state == FileForFolder {
+                std::fs::write(folder, "a file")?;
+            }
+        }
+        Unreadable => {
+            std::fs::remove_file(book)?;
+            std::fs::create_dir(book)?;
+        }
+        LinkLoop => {
+            std::fs::remove_file(book)?;
+            return link(book, book);
+        }
+    }
+    Ok(true)
+}
+
 /// Every command that writes the chapters refuses, with nothing changed, when the book file is another version or can't
 /// be compared. A missing one stops only the commands that record a table of contents in the book. What the refusal
-/// advises works.
+/// advises works. Automation roots around the whole project change none of it.
 #[test]
 fn the_updating_commands_go_by_the_book_file_this_session_knows() -> TestResult {
-    use BookFile::{Changed, Deleted, FolderDeleted, LinkFolderDeleted, LinkTargetDeleted, Replaced, Unchanged, Unreadable};
+    use BookFile::{Changed, Deleted, LinkLoop, LinkTargetDeleted, Unreadable};
     let root = tempfile::tempdir()?;
-    // The last one updates the open contents document and writes the other chapters.
-    for (command, contents_open) in [("book.paginate", false), ("book.syncStyles", false), ("book.refreshToc", false), ("toc.update", true)] {
-        for state in [Unchanged, Changed, Deleted, FolderDeleted, LinkTargetDeleted, LinkFolderDeleted, Replaced, Unreadable] {
-            let case = format!("{command}-{state:?}");
+    // The last two update the open contents document and write the other chapters.
+    let commands = [("book.paginate", false), ("book.syncStyles", false), ("book.refreshToc", false), ("toc.update", true), ("toc.generate", true)];
+    for (command, contents_open) in commands {
+        for (state, confined) in BookFile::ALL.into_iter().flat_map(|state| [(state, false), (state, true)]) {
+            let case = format!("{command}-{state:?}-{confined}");
             let docs = vec![("toc", toc_document(160.0, 140.0, true, "\t")), ("head", chapter("Head", 4, 1)?), ("tail", chapter("Tail", 3, 1)?)];
             let mut f = BookFixture::new(root.path(), &case, docs)?;
             if !contents_open {
@@ -100,35 +153,27 @@ fn the_updating_commands_go_by_the_book_file_this_session_knows() -> TestResult 
             }
             let Some((book, file)) = reopen_for(&mut f, state)? else { continue };
             let chapters = ["toc", "head", "tail"].map(|n| f.dir.join(format!("{n}.designcraft")));
+            let roots = if confined { AutomationRoots::new(&[&f.dir], &[&f.dir])? } else { None };
+            let run = |s: &mut Session, id: &str, params: &Value| confine(roots.as_ref(), || s.execute(id, params));
             // This session: head, tail, toc, not saved. The other one: tail, toc, head.
             f.s.execute("book.move", &json!({"from": 0, "to": 2}))?;
-            match state {
-                Unchanged => {}
-                Changed | Replaced => {
-                    let mut other = open(&book)?;
-                    other.execute("book.move", &json!({"from": 2, "to": 0}))?;
-                    other.execute("book.save", &json!({}))?;
-                    if state == Replaced {
-                        f.s.execute("book.save", &json!({"overwrite": true}))?;
-                    }
-                }
-                Deleted | LinkTargetDeleted => std::fs::remove_file(&file)?,
-                FolderDeleted | LinkFolderDeleted => std::fs::remove_dir_all(file.parent().ok_or("folder")?)?,
-                Unreadable => {
-                    std::fs::remove_file(&book)?;
-                    std::fs::create_dir(&book)?;
-                }
+            if !bring_about(state, &mut f.s, &book, &file)? {
+                continue;
             }
             let (before, book_before, session_before) = (contents(&chapters)?, std::fs::read(&book).ok(), session_book(&f.s)?);
             let open_before: Option<Arc<Document>> = f.s.active().map(|st| st.doc.clone());
             // In a folder of its own the book has every chapter outside it.
-            let params = json!({"allowOutside": true});
+            let mut params = json!({"allowOutside": true});
+            if command == "toc.generate" {
+                params["scope"] = json!("entireBook");
+                params["styles"] = json!(["Head"]);
+            }
 
-            let mut result = f.s.execute(command, &params);
+            let mut result = run(&mut f.s, command, &params);
 
             assert_eq!(std::fs::read(&book).ok(), book_before, "{case}: only Save Book writes the book file");
-            let records_contents = matches!(command, "book.refreshToc" | "toc.update");
-            if matches!(state, Changed | Unreadable) || (state.missing() && records_contents) {
+            let records_contents = matches!(command, "book.refreshToc" | "toc.update" | "toc.generate");
+            if matches!(state, Changed | Unreadable | LinkLoop) || (state.missing() && records_contents) {
                 let e = result.err().ok_or_else(|| format!("{case}: not refused"))?.to_string();
                 assert!(e.contains(NOT_UPDATED), "{case}: {e}");
                 assert_eq!(e.contains(CHANGED_ON_DISK), state == Changed, "{case}: {e}");
@@ -141,15 +186,15 @@ fn the_updating_commands_go_by_the_book_file_this_session_knows() -> TestResult 
                 };
                 assert!(same, "{case}: the open document changed");
                 if state == Changed {
-                    f.s.execute("book.save", &json!({"overwrite": true}))?;
-                } else if matches!(state, Deleted | LinkTargetDeleted) {
-                    f.s.execute("book.save", &json!({}))?;
+                    run(&mut f.s, "book.save", &json!({"overwrite": true}))?;
+                } else if state == Deleted || (state == LinkTargetDeleted && !confined) {
+                    run(&mut f.s, "book.save", &json!({}))?;
                 } else {
                     assert!(e.contains("book.saveAs"), "{case}: {e}");
-                    assert!(f.s.execute("book.save", &json!({})).is_err(), "{case}: only another file helps");
-                    f.s.execute("book.saveAs", &json!({"path": f.dir.join("again.dcbook")}))?;
+                    assert!(run(&mut f.s, "book.save", &json!({})).is_err(), "{case}: only another file helps");
+                    run(&mut f.s, "book.saveAs", &json!({"path": f.dir.join("again.dcbook")})).map_err(|e| format!("{case}: {e}"))?;
                 }
-                result = f.s.execute(command, &params);
+                result = run(&mut f.s, command, &params);
             }
             result.map_err(|e| format!("{case}: {e}"))?;
             assert!(std::fs::read(&chapters[1])? != before[1], "{case}: nothing was written");
@@ -200,24 +245,37 @@ fn numbering_and_synchronize_need_the_book_file_readable_or_writable_not_both() 
         Deleted,
         /// Deleted with the folder it was in.
         FolderDeleted,
+        /// Its folder deleted, and a file made in the folder's place.
+        FileForFolder,
+        /// Opened through a link, and the file it leads to deleted.
+        LinkTargetDeleted,
     }
     for command in ["book.paginate", "book.syncStyles"] {
         for (folder, comparable) in [("read", true), ("write", true), ("neither", false)] {
-            for state in [Book::Unchanged, Book::Changed, Book::Deleted, Book::FolderDeleted] {
+            for state in [Book::Unchanged, Book::Changed, Book::Deleted, Book::FolderDeleted, Book::FileForFolder, Book::LinkTargetDeleted] {
                 let case = format!("{command}-{folder}-{state:?}");
                 let chapters = ["a", "b"].map(|n| at("chapters").join(format!("{case}-{n}.designcraft")));
                 std::fs::write(&chapters[0], designcraft_format::save(&toc_document(160.0, 140.0, true, "\t"))?)?;
                 std::fs::write(&chapters[1], designcraft_format::save(&chapter("B", 1, 1)?)?)?;
                 let book_folder = at(folder).join(&case);
                 std::fs::create_dir(&book_folder)?;
-                let book = book_folder.join("test.dcbook");
-                std::fs::write(&book, serde_json::to_vec(&json!({"documents": chapters}))?)?;
+                let file = book_folder.join("test.dcbook");
+                std::fs::write(&file, serde_json::to_vec(&json!({"documents": chapters}))?)?;
+                let book = if state == Book::LinkTargetDeleted { book_folder.join("link.dcbook") } else { file.clone() };
+                if book != file && !link(&file, &book)? {
+                    continue;
+                }
                 let mut s = open(&book)?;
                 match state {
                     Book::Unchanged => {}
                     Book::Changed => std::fs::write(&book, serde_json::to_vec(&json!({"documents": [chapters[1], chapters[0]]}))?)?,
-                    Book::Deleted => std::fs::remove_file(&book)?,
-                    Book::FolderDeleted => std::fs::remove_dir_all(&book_folder)?,
+                    Book::Deleted | Book::LinkTargetDeleted => std::fs::remove_file(&file)?,
+                    Book::FolderDeleted | Book::FileForFolder => {
+                        std::fs::remove_dir_all(&book_folder)?;
+                        if state == Book::FileForFolder {
+                            std::fs::write(&book_folder, "a file")?;
+                        }
+                    }
                 }
                 let before = contents(&chapters)?;
                 // The chapters are outside the book's folder.
@@ -229,7 +287,9 @@ fn numbering_and_synchronize_need_the_book_file_readable_or_writable_not_both() 
                     let e = result.err().ok_or_else(|| format!("{case}: not refused"))?.to_string();
                     assert!(e.contains(NOT_UPDATED), "{case}: {e}");
                     assert_eq!(e.contains(CHANGED_ON_DISK), comparable, "{case}: {e}");
-                    assert_eq!(e.contains("outside the read root"), !comparable, "{case}: {e}");
+                    let refused = e.contains("outside the read root") || (state == Book::LinkTargetDeleted && e.contains("leads nowhere"));
+                    let refused = refused || (state == Book::FileForFolder && e.contains("cannot resolve"));
+                    assert_eq!(refused, !comparable, "{case}: {e}");
                     assert!(contents(&chapters)? == before, "{case}: a chapter was written");
                 }
             }

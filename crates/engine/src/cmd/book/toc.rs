@@ -2,8 +2,8 @@
 use super::super::bad;
 use super::super::toc::{book_toc, one_book_toc};
 use super::{
-    Book, ChapterBatch, MAX_BATCH_CHAPTERS, Numbering, allowed_outside, chapters, identity, load, missing_manifest, no_book, refuse_changed_manifest,
-    within_batch_limit, writable_chapter, written_outside,
+    BOOK_MISSING, Book, ChapterBatch, MAX_BATCH_CHAPTERS, NOT_UPDATED, Numbering, allowed_outside, chapters, identity, load, no_book,
+    refuse_changed_manifest, within_batch_limit, writable_chapter, written_outside,
 };
 use crate::{EngineError, Result, Session};
 use designcraft_doc::{Document, Toc, TocScope};
@@ -98,6 +98,12 @@ fn outside_consent(s: &Session, command: &str, p: &Value) -> Result<()> {
     allowed_outside(command, &written_outside(b, REFRESH), p)
 }
 
+/// [`refuse_changed_manifest`], and refuse a missing book file too: the book records the table of contents, so unlike
+/// Update Numbering this needs the file.
+fn require_known_manifest(b: &Book) -> Result<()> {
+    if refuse_changed_manifest(b, REFRESH)? { Ok(()) } else { Err(bad(REFRESH, format!("{NOT_UPDATED}: {BOOK_MISSING}"))) }
+}
+
 struct Chapter {
     /// As the manifest stores it: the freshness checkpoint names chapters by it, not by their location on this computer.
     name: String,
@@ -157,10 +163,10 @@ impl Snapshot {
         if book.documents.len() > MAX_BATCH_CHAPTERS {
             return Err(bad(REFRESH, "at most 4096 Book documents are supported"));
         }
-        let book_identity = match crate::io::canonicalize(&book.path) {
-            Err(e) if writing && e.kind() == std::io::ErrorKind::NotFound => return Err(missing_manifest(REFRESH)),
-            _ => identity(&book.path)?,
-        };
+        if writing {
+            require_known_manifest(&book)?;
+        }
+        let book_identity = identity(&book.path)?;
         let mut chapters_out = Vec::new();
         let mut by_identity = HashMap::new();
         let mut toc_identity = None;
@@ -439,10 +445,7 @@ impl Prepared {
         }
         // Final preflight happens after serialization/staging, before any Book/chapter mutation.
         snapshot.verify(s)?;
-        // The book records the table of contents, so unlike Update Numbering this needs the book file.
-        if !refuse_changed_manifest(&snapshot.book, REFRESH)? {
-            return Err(missing_manifest(REFRESH));
-        }
+        require_known_manifest(&snapshot.book)?;
         let mut book = snapshot.book.clone();
         book.toc_state = None;
         // A write that fails partway leaves some chapters renumbered, so the numbering is owed from here on; only the
