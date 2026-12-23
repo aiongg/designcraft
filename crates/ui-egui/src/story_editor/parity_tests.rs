@@ -110,6 +110,32 @@ fn each_story_opens_one_window_up_to_the_limit() {
     assert_eq!(app.session.active().unwrap().history.undo.len(), steps, "windows add no undo step");
 }
 
+/// Windows opened by separate commands lie as far apart as those of one command, and a title reads as one line.
+#[test]
+fn no_window_opens_exactly_on_another() {
+    let (mut app, stories) = app(&["One\nTwo\t\n three", "\n\nSecond", "Third"]);
+    app.canvas_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1400.0, 900.0)));
+    let corners = |app: &DesignApp| -> Vec<egui::Pos2> {
+        app.story_editors.iter().map(|w| crate::panel_docking::floating_rect(app, w.panel()).expect("a floating window").min).collect()
+    };
+    let apart = |app: &DesignApp, count: usize| {
+        let at = corners(app);
+        assert_eq!(at.len(), count);
+        for (k, a) in at.iter().enumerate() {
+            assert!(at[..k].iter().all(|b| (*a - *b).length() > 10.0), "{at:?}");
+        }
+    };
+    app.run("app.storyEditor", json!({"story": stories[0]})).unwrap();
+    app.run("app.storyEditor", json!({"story": stories[1]})).unwrap();
+    apart(&app, 2);
+    app.run("app.storyEditorNewWindow", json!({"n": 1})).unwrap();
+    apart(&app, 3);
+    app.run("app.storyEditor", json!({"story": stories[2]})).unwrap();
+    apart(&app, 4);
+    let titles: Vec<&str> = app.story_editors.iter().map(|w| w.title.story.as_str()).collect();
+    assert_eq!(titles, ["One Two three", "Second", "One Two three", "Third"]);
+}
+
 /// A selection made with the keys in the editor is the document's; one made elsewhere moves the editor's, so that what
 /// is typed replaces it; and Edit in Layout leaves it as it is.
 #[test]

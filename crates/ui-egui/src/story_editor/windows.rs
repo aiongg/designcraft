@@ -160,6 +160,29 @@ fn name(app: &DesignApp, window: &EditorWindow) -> String {
     if alone { story.to_owned() } else { format!("{story} : {}", window.n) }
 }
 
+/// How `text` starts, on one line: a paragraph break, a tab or another run of white space is one space.
+fn title_text(text: &str) -> String {
+    let mut start = String::new();
+    let mut gap = false;
+    let mut left = TITLE_CHARS;
+    for c in without_markers(text) {
+        if c.is_whitespace() {
+            gap = !start.is_empty();
+        } else if !c.is_control() {
+            let wanted = if gap { 2 } else { 1 };
+            if left < wanted {
+                break;
+            }
+            left -= wanted;
+            if std::mem::take(&mut gap) {
+                start.push(' ');
+            }
+            start.push(c);
+        }
+    }
+    start
+}
+
 /// Brings every window's title and counts up to its document.
 fn refresh_titles(app: &mut DesignApp) {
     for k in 0..app.story_editors.len() {
@@ -170,13 +193,13 @@ fn refresh_titles(app: &mut DesignApp) {
             continue;
         }
         let text = st.doc.story(story).map_or("", |s| s.text.as_str());
-        let start: String = without_markers(text).filter(|c| !c.is_control() && *c != '\u{2028}').take(TITLE_CHARS).collect();
+        let start = title_text(text);
         // The counts read the composition, which only the active document has at hand.
         let active = app.session.active().is_some_and(|active| active.uid == doc);
         let counts = if active { app.session.story_counts(story, None, None) } else { None };
         let kept = (window.title.words, window.title.characters);
         let (words, characters) = counts.map_or(kept, |c| (c.words, c.characters));
-        let title = Title { doc: active.then(|| st.doc.clone()), story: start.trim().to_owned(), words, characters };
+        let title = Title { doc: active.then(|| st.doc.clone()), story: start, words, characters };
         if let Some(window) = app.story_editors.get_mut(k) {
             window.title = title;
         }
@@ -230,17 +253,16 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
     if app.story_editors.iter().filter(|w| w.shown).count() + more > PANELS.len() {
         return Err(refuse(app, FULL));
     }
-    let mut at = opening_place(app);
     let mut opened = Vec::new();
     for &story in &stories {
         let k = match shown_first(app, target(story)) {
             Some(k) => k,
             None => {
                 let k = add(app, target(story)).ok_or_else(|| refuse(app, FULL))?;
+                let place = opening_place(app).map(|at| free_place(app, at, SIZE));
                 if let Some(window) = app.story_editors.get_mut(k) {
-                    window.place = at;
+                    window.place = place;
                 }
-                at = at.map(|at| inside_canvas(app, at + Vec2::splat(CASCADE), SIZE));
                 k
             }
         };
@@ -352,6 +374,25 @@ fn opening_place(app: &DesignApp) -> Option<Pos2> {
     Some(inside_canvas(app, pos2(canvas.min.x + MARGIN, canvas.max.y - SIZE.y - MARGIN), SIZE))
 }
 
+/// The first place in steps right and down from `at` where no other window lies, as far as a window of `size`
+/// there stays inside the canvas.
+fn free_place(app: &DesignApp, mut at: Pos2, size: Vec2) -> Pos2 {
+    let taken: Vec<Pos2> = app
+        .story_editors
+        .iter()
+        .filter(|w| w.shown)
+        .filter_map(|w| crate::panel_docking::floating_rect(app, w.panel()).map(|r| r.min).or(w.place))
+        .collect();
+    // Each window is in the way of at most one step.
+    for _ in &taken {
+        if !taken.iter().any(|t| (*t - at).abs().max_elem() < CASCADE / 2.0) {
+            break;
+        }
+        at = inside_canvas(app, at + Vec2::splat(CASCADE), size);
+    }
+    at
+}
+
 /// `at` moved so that a window of `size` there is inside the canvas, as far as its size lets it.
 fn inside_canvas(app: &DesignApp, at: Pos2, size: Vec2) -> Pos2 {
     let Some(canvas) = app.canvas_rect else { return at };
@@ -411,8 +452,8 @@ pub(crate) fn new_window_command(app: &mut DesignApp, p: &Value) -> Result<Value
     let rect = crate::panel_docking::floating_rect(app, panel);
     let k = add(app, target).ok_or_else(|| refuse(app, FULL))?;
     let place = match rect {
-        Some(rect) => Some(inside_canvas(app, rect.min + Vec2::splat(CASCADE), rect.size())),
-        None => opening_place(app),
+        Some(rect) => Some(free_place(app, rect.min, rect.size())),
+        None => opening_place(app).map(|at| free_place(app, at, SIZE)),
     };
     let mut n = 0;
     if let Some(window) = app.story_editors.get_mut(k) {
