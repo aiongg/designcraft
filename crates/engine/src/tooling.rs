@@ -402,12 +402,6 @@ impl Session {
         self.tool.busy()
     }
 
-    /// The [`PointerEvent::time`] until which the tool waits to see whether the press is held still. The
-    /// canvas sends a drag event then, though the pointer hasn't moved.
-    pub fn tool_hold_until(&self) -> Option<f64> {
-        self.temp_tool.as_deref().unwrap_or(self.tool.as_ref()).hold_until()
-    }
-
     pub fn wants_text(&mut self) -> bool {
         self.with_ctx(ViewInfo::at_zoom(1.0), |s, cx| s.gesture_tool().wants_text(cx)).unwrap_or(false)
     }

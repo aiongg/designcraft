@@ -216,25 +216,20 @@ fn a_handle_held_for_a_second_resizes_at_every_step() {
     let (before, steps) = (doc(&s), undo_steps(&s));
     let (handle, to) = (Point::new(300.0, 200.0), Point::new(220.0, 160.0));
     press(&mut s, handle, CMD);
-    said(&mut s);
     // The first event after the hold is already a move.
     send(&mut s, PointerKind::Drag, Point::new(260.0, 180.0), CMD, 1200.0);
-    assert_eq!(said(&mut s), ["Live recompose"]);
     assert!(near(corners(&s, id)[2], Point::new(260.0, 180.0)));
     send(&mut s, PointerKind::Drag, to, CMD, 1300.0);
     assert!(near(corners(&s, id)[2], to));
     send(&mut s, PointerKind::Up, to, CMD, 1400.0);
-    assert_eq!(said(&mut s), [""], "the status line is free again");
     let live = doc(&s).item(id).cloned();
     assert_eq!(undo_steps(&s), steps + 1);
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(*doc(&s), *before);
-    // Escape gives the old size back, and the status line.
+    // Escape gives the old size back.
     press(&mut s, handle, CMD);
     send(&mut s, PointerKind::Drag, to, CMD, 1200.0);
-    said(&mut s);
     s.tool_key(ToolKey::Escape, PLAIN, VIEW).unwrap();
-    assert_eq!(said(&mut s), [""]);
     assert_eq!(*doc(&s), *before);
     send(&mut s, PointerKind::Up, to, PLAIN, 1300.0);
     // Moving first and holding later stays an outline, and ends at the same size.

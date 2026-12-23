@@ -186,7 +186,6 @@ impl DesignApp {
                 }
                 UiRequest::Dialog { id, params } => dialogs::replace_dialog(self, dialogs::Dialog::new(&id, params)),
                 UiRequest::View { params } => canvas::apply_view_request(self, &params),
-                UiRequest::Status { text, .. } if text.is_empty() => self.ui.status.clear(),
                 UiRequest::Status { text, params } => self.say(&text, &params),
                 UiRequest::TextPlaced { frames, pages, left, from_first_frame } => {
                     let said = canvas::text_placed_message(&self.ui.language, frames, pages, left, from_first_frame);
@@ -284,10 +283,13 @@ impl DesignApp {
     /// Says what a text command did beyond the change on the page.
     fn text_notice(&mut self, id: &str, result: &Value) {
         match id {
-            // The document keeps its earlier composition rules, which don't end a line there.
             "text.insertBreak" if result.get("notApplied").is_some() => {
-                let said =
-                    "This document uses earlier composition rules; the break takes effect after Document Setup › Use current composition rules.";
+                let said = if result["notApplied"][0]["reason"] == designcraft_engine::cmd::text::FOOTNOTE_NOT_SPLIT {
+                    "Footnotes don't split yet, so the break doesn't move the text after it to the next column."
+                } else {
+                    // The document keeps its earlier composition rules, which don't end a line there.
+                    "This document uses earlier composition rules; the break takes effect after Document Setup › Use current composition rules."
+                };
                 self.status_announced(crate::i18n::tr(&self.ui.language, said).to_owned());
             }
             "type.onPath" => self.path_type_notice(),

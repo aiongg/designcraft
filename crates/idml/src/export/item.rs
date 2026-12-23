@@ -110,7 +110,7 @@ impl<'a> Ex<'a> {
         let mut el = with_props(el, props);
         self.append_transparency(&mut el, it, os);
         if let Content::Text(t) = &it.content {
-            el.push(self.text_frame_pref(&t.options));
+            el.push(text_frame_pref(&t.options, &self.sw(&t.options.column_rule_color)));
             if let Some(g) = t.options.baseline_grid {
                 el.push(
                     El::new("BaselineFrameGridOption")
@@ -168,18 +168,6 @@ impl<'a> Ex<'a> {
             _ => {}
         }
         el
-    }
-
-    /// The `TextFramePreference` of a frame's or an object style's options. IDML has no length for
-    /// column rules: one as long as the columns gets a warning.
-    pub(super) fn text_frame_pref(&mut self, o: &TextFrameOptions) -> El {
-        if o.column_rule && o.column_rule_length == designcraft_doc::ColumnRuleLength::Column {
-            let warning = "Column rules as long as their columns are not written to IDML: they run along the text there";
-            if !self.warnings.iter().any(|w| w == warning) {
-                self.warnings.push(warning.to_string());
-            }
-        }
-        text_frame_pref(o, &self.sw(&o.column_rule_color))
     }
 
     /// Whether object style `name`, a style it is based on, or `[None]` (which an import reads
@@ -598,7 +586,8 @@ fn text_wrap_pref(w: &designcraft_doc::TextWrap) -> El {
     el
 }
 
-fn text_frame_pref(o: &TextFrameOptions, rule_color: &str) -> El {
+/// The `TextFramePreference` of a frame's or an object style's options.
+pub(super) fn text_frame_pref(o: &TextFrameOptions, rule_color: &str) -> El {
     let mut el = crate::xml::from_craft(
         craft_idml::model::TextFramePreferences {
             column_count: Some(f64::from(o.columns.max(1))),

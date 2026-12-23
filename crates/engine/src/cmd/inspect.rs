@@ -73,7 +73,6 @@ fn item_json(it: &Item) -> Value {
                 v["columnRuleOffset"] = json!(t.options.column_rule_offset);
                 v["columnRuleTopInset"] = json!(t.options.column_rule_top_inset);
                 v["columnRuleBottomInset"] = json!(t.options.column_rule_bottom_inset);
-                v["columnRuleLength"] = json!(t.options.column_rule_length);
                 v["columnRuleType"] = json!(t.options.column_rule_type);
                 v["columnRuleOverprint"] = json!(t.options.column_rule_overprint);
             }

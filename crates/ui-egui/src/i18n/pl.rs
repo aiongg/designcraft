@@ -927,7 +927,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tint %", "Tinta %"),
     ("Top Inset", "Margines wewnętrzny górny"),
     ("Bottom Inset", "Margines wewnętrzny dolny"),
-    ("Horizontal Offset", "Przesunięcie poziome"),
     ("Condition Options…", "Opcje warunku…"),
     ("Convert to Liquid Guide", "Zamień na płynną linię pomocniczą"),
     ("Convert to Object", "Zamień na obiekt"),

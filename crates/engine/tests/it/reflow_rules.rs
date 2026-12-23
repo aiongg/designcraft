@@ -135,6 +135,7 @@ impl Random {
 fn random_document(r: &mut Random, facing: bool) -> (Session, StoryId, Model) {
     let story_pages = 1 + r.below(4);
     let mut s = Session::new();
+    s.execute("prefs.set", &json!({"documentDefaults": {"smartTextReflow": {"preserveFacingSpreads": true}}})).unwrap();
     s.execute("file.new", &json!({"pages": story_pages, "facingPages": facing, "primaryTextFrame": true})).unwrap();
     let sid = doc(&s).settings.primary_story.unwrap();
     let mut m = Model {

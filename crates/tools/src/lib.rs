@@ -650,11 +650,6 @@ pub trait Tool: Send {
     fn busy(&self) -> bool {
         false
     }
-    /// The [`PointerEvent::time`] until which the tool waits to see whether the press is held still:
-    /// then it wants a drag event, though the pointer hasn't moved. `None`: it waits for nothing.
-    fn hold_until(&self) -> Option<f64> {
-        None
-    }
     /// Active document changed: drop tool-local transient gesture state (such as `TypeTool`
     /// press/selection drags) without discarding an open document-mutating interaction or IME
     /// composition. Returns `true` if the tool cleared a selection-only interaction that the

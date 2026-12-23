@@ -2683,7 +2683,6 @@ pub(crate) fn text_frame_fields(
         "columnRule": o.column_rule, "columnRuleWeight": format_measure(o.column_rule_weight, Unit::Points), "columnRuleColor": o.column_rule_color,
         "columnRuleTint": percent(o.column_rule_tint), "columnRuleTopInset": fm(o.column_rule_top_inset),
         "columnRuleBottomInset": fm(o.column_rule_bottom_inset), "columnRuleOffset": fm(o.column_rule_offset),
-        "columnRuleLength": serde_json::to_value(o.column_rule_length).unwrap_or_default(),
         "columnRuleType": serde_json::to_value(o.column_rule_type).unwrap_or_default(), "columnRuleOverprint": o.column_rule_overprint,
         "autoSize": serde_json::to_value(o.auto_size).unwrap_or(Value::Null),
         "autoSizeReference": designcraft_engine::autosize::REFERENCES.get(usize::from(o.auto_size_ref)).copied().unwrap_or("topCenter"),
@@ -3085,10 +3084,8 @@ fn column_rule_params(d: &Dialog, bad: &dyn Fn(&str) -> String) -> Result<Map<St
             p.insert(key.into(), json!(d.b(key)));
         }
     }
-    for key in ["columnRuleLength", "columnRuleType"] {
-        if edited(d, key) {
-            p.insert(key.into(), json!(d.s(key)));
-        }
+    if edited(d, "columnRuleType") {
+        p.insert("columnRuleType".into(), json!(d.s("columnRuleType")));
     }
     if edited(d, "columnRuleWeight") {
         p.insert("columnRuleWeight".into(), json!(d.pt("columnRuleWeight").ok_or_else(|| bad("the column rule weight is not a measure"))?));
@@ -3100,8 +3097,8 @@ fn column_rule_params(d: &Dialog, bad: &dyn Fn(&str) -> String) -> Result<Map<St
         p.insert("columnRuleTint".into(), json!(d.n("columnRuleTint").ok_or_else(|| bad("the column rule tint is not a number"))? / 100.0));
     }
     for (key, what) in [
-        ("columnRuleTopInset", "the column rule top inset is not a measure"),
-        ("columnRuleBottomInset", "the column rule bottom inset is not a measure"),
+        ("columnRuleTopInset", "the column rule start is not a measure"),
+        ("columnRuleBottomInset", "the column rule end is not a measure"),
         ("columnRuleOffset", "the column rule offset is not a measure"),
     ] {
         if edited(d, key) {

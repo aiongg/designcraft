@@ -3878,6 +3878,26 @@ fn right_indent_tab_leaders_do_not_draw_when_the_gap_cannot_fit_a_pattern() {
     }
 }
 
+/// A footnote stays whole in its column, so the text after a break in it goes on below the break. In
+/// an earlier document that text is not set.
+#[test]
+fn a_break_in_a_footnote_loses_no_text_under_the_current_rules() {
+    let baselines = |revision: u32, note: &str| {
+        let (mut d, sid, _) = doc_with("Body text", Rect::new(36.0, 36.0, 300.0, 236.0), ParaAttrs::default());
+        d.settings.composition_revision = revision;
+        d.story_mut(sid).unwrap().insert_note(4, note, ParaFormat::default());
+        let cs = compose_story(&d, sid, &ComposeOptions::default());
+        cs.frames[0].notes[0].text.frames[0].lines.iter().map(|l| l.baseline).collect::<Vec<_>>()
+    };
+    let plain = baselines(2, "Before\nAfter");
+    assert_eq!(plain.len(), 2);
+    // As the command inserts it, and without the return after it.
+    for note in ["Before\u{E002}\nAfter", "Before\u{E002}After"] {
+        assert_eq!(baselines(2, note), plain, "{note:?}");
+        assert_eq!(baselines(1, note).len(), 1, "{note:?}");
+    }
+}
+
 #[test]
 fn footnotes_sit_at_the_column_bottom_and_push_text() {
     // A short frame: without footnotes the text fills it; with two footnotes the body text
@@ -11894,11 +11914,11 @@ fn shading_clips_to_the_frame_and_can_stay_off_print() {
 }
 
 /// A paragraph's shaded box runs from the font's typographic ascender above the first baseline to
-/// its typographic descender below the last, and every shaded paragraph gets a box of its own,
-/// whatever the space between them.
+/// its typographic descender below the last, and with merging off every shaded paragraph gets a box
+/// of its own.
 #[test]
 fn shading_is_a_box_per_paragraph_from_the_font_ascender_to_its_descender() {
-    let para = ParaAttrs { shading_on: Some(true), space_after: Some(10.0), ..Default::default() };
+    let para = ParaAttrs { shading_on: Some(true), border_merge: Some(false), space_after: Some(10.0), ..Default::default() };
     let (d, sid, fid) = doc_with("One\nTwo\nThree", Rect::new(36.0, 36.0, 300.0, 300.0), para);
     let cs = compose_story(&d, sid, &ComposeOptions::default());
     let ft = cs.frame(fid).unwrap();
@@ -11948,14 +11968,14 @@ fn a_glyph_advance_starts_at_its_pen_position() {
     assert!((super::advance_start(&g) - start).abs() < 1e-9, "the advance starts at the pen position");
 }
 
-/// Every shaded paragraph of a long story gets its own box, in the frame's decorations before the
-/// others, whatever the number of paragraphs (the boxes are found from an index of each
+/// Every shaded paragraph of a long story gets its own box with merging off, in the frame's
+/// decorations before the others, whatever the number of paragraphs (the boxes are found from an index of each
 /// paragraph's lines, not by scanning the story once per box).
 #[test]
 fn a_long_run_of_shaded_paragraphs_gets_a_box_each() {
     let n = 400;
     let text = vec!["Line"; n].join("\n");
-    let para = ParaAttrs { shading_on: Some(true), ..Default::default() };
+    let para = ParaAttrs { shading_on: Some(true), border_merge: Some(false), ..Default::default() };
     let (d, sid, fid) = doc_with(&text, Rect::new(36.0, 36.0, 300.0, 100_000.0), para);
     let cs = compose_story(&d, sid, &ComposeOptions::default());
     let decos = &cs.frame(fid).unwrap().decos;

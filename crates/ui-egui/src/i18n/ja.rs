@@ -2162,7 +2162,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Descent", "ディセント"),
     ("Em Box Bottom", "仮想ボディの下"),
     ("Display Border if Paragraph Splits Across Frames/Columns", "段落がフレームや段をまたぐときに囲み罫を表示"),
-    ("Merge Consecutive Borders and Shading", "連続する囲み罫と背景色を結合"),
+    ("Merge Consecutive Borders and Shading with Same Settings", "連続する囲み罫と背景色を結合"),
     ("Clip to Frame", "フレームでクリップ"),
     ("Do not Print or Export", "印刷・書き出ししない"),
     ("Space Before Span:", "段抜き前のアキ:"),

@@ -21,10 +21,10 @@ pub(crate) struct ParaBox {
     shading: Option<Shading>,
     border: Option<Border>,
     merge: bool,
-    /// Composition revision 2: the box runs from the font's typographic ascender to its descender,
-    /// a border's stroke is centred on the box edge and only borders merge. Holds that ascender and
-    /// descender (points from the baseline) of the paragraph mark, for a line with no visible
-    /// character. `None` at revision 1.
+    /// Composition revision 2: the box runs from the font's typographic ascender to its descender
+    /// and a border's stroke is centred on the box edge. Holds that ascender and descender (points
+    /// from the baseline) of the paragraph mark, for a line with no visible character. `None` at
+    /// revision 1.
     typo: Option<(f64, f64)>,
 }
 
@@ -105,12 +105,11 @@ impl ParaBox {
         Some(ParaBox { shading, border, merge: pp.border_merge, typo })
     }
 
-    /// Whether `next`, the paragraph after this one, continues this one's box.
+    /// Whether `next`, the paragraph after this one, continues this one's box: both merge, and
+    /// their shading and border settings are the same. The font of their paragraph marks (`typo`)
+    /// isn't a setting of the box.
     fn joins(&self, next: &ParaBox) -> bool {
-        if self.typo.is_none() {
-            return self.merge && self == next;
-        }
-        self.merge && next.merge && self.border.is_some() && self.border == next.border
+        self.merge && next.merge && self.shading == next.shading && self.border == next.border
     }
 }
 
@@ -150,18 +149,7 @@ pub(crate) fn draw(out: &mut ComposedStory, boxes: &[Option<ParaBox>], frames: &
             while boxes.get(end + 1).and_then(Option::as_ref).is_some_and(|n| b.joins(n)) {
                 end += 1;
             }
-            let decos = if b.typo.is_none() {
-                group_decos(&index, boxes, pi..=end, (b.shading.as_ref(), b.border.as_ref()), frames)
-            } else {
-                // Each paragraph's shading is a box of its own, so the page shows between two of
-                // them; the border goes around them all.
-                let shadings = (pi..=end).flat_map(|p| {
-                    let shading = boxes.get(p).and_then(Option::as_ref).and_then(|b| b.shading.as_ref());
-                    group_decos(&index, boxes, p..=p, (shading, None), frames)
-                });
-                shadings.chain(group_decos(&index, boxes, pi..=end, (None, b.border.as_ref()), frames)).collect()
-            };
-            for (fi, is_under, d) in decos {
+            for (fi, is_under, d) in group_decos(&index, boxes, pi..=end, b, frames) {
                 let list = if is_under { under.get_mut(fi) } else { over.get_mut(fi) };
                 if let Some(list) = list {
                     list.push(d);
@@ -256,13 +244,12 @@ fn border_decos(bd: &Border, part: &Part<'_>, first_part: bool, last_part: bool,
     }
 }
 
-/// The decorations of paragraphs `paras` sharing the box of `shading` and `border`: (frame, drawn
-/// under the rest, deco).
+/// The decorations of paragraphs `paras` sharing the box `b`: (frame, drawn under the rest, deco).
 fn group_decos(
     index: &[HashMap<usize, Vec<&Line>>],
     boxes: &[Option<ParaBox>],
     paras: std::ops::RangeInclusive<usize>,
-    (shading, border): (Option<&Shading>, Option<&Border>),
+    b: &ParaBox,
     frames: &[FrameSpec],
 ) -> Vec<(usize, bool, Deco)> {
     let mut parts: Vec<Part<'_>> = Vec::new();
@@ -276,12 +263,12 @@ fn group_decos(
     let mut decos = Vec::new();
     for (k, part) in parts.iter().enumerate() {
         let (first_part, last_part) = (k == 0, k + 1 == n);
-        if let Some(s) = shading
+        if let Some(s) = &b.shading
             && let Some(deco) = shading_deco(s, part, frames, first_part, last_part)
         {
             decos.push((part.fi, true, deco));
         }
-        if let Some(bd) = border {
+        if let Some(bd) = &b.border {
             border_decos(bd, part, first_part, last_part, &mut decos);
         }
     }

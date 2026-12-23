@@ -2958,7 +2958,6 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
     ("Tint %", ["Farbton %", "Teinte %", "Matiz %", "濃淡 %", "色调 %"]),
     ("Top Inset", ["Oberer Einzug", "Retrait supérieur", "Sangría superior", "上インセット", "顶部内边距"]),
     ("Bottom Inset", ["Unterer Einzug", "Retrait inférieur", "Sangría inferior", "下インセット", "底部内边距"]),
-    ("Horizontal Offset", ["Horizontaler Versatz", "Décalage horizontal", "Desplazamiento horizontal", "水平オフセット", "水平偏移"]),
     ("Condition Options…", ["Condition Options…", "Options de condition…", "Condition Options…", "Condition Options…", "条件选项…"]),
     (
         "Convert to Liquid Guide",
@@ -4976,7 +4975,7 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
         ],
     ),
     (
-        "Merge Consecutive Borders and Shading",
+        "Merge Consecutive Borders and Shading with Same Settings",
         [
             "Aufeinanderfolgende Rahmen und Schattierungen zusammenführen",
             "Fusionner les contours et trames consécutifs",

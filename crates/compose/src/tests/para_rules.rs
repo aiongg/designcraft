@@ -53,26 +53,61 @@ fn a_rule_and_a_border_move_only_under_the_current_rules() {
     assert!(close(line.baseline, old.lines[0].baseline), "the text stays");
 }
 
-/// Three paragraphs, one of them empty, with the same border and shading: the border goes around
-/// all three, and each has a shading of its own whose height the leading does not change. An
-/// earlier document has one shading around them all.
+/// Three paragraphs, one of them empty, with the same border and shading share one box, the space
+/// between them included; with merging off each has its own, whose height the leading does not
+/// change under the current rules.
 #[test]
-fn a_merged_border_holds_a_shading_for_each_paragraph() {
-    let para = ParaAttrs { shading_on: Some(true), border_on: Some(true), border_merge: Some(true), space_after: Some(6.0), ..Default::default() };
-    let shadings = |revision: u32, leading: f64| {
-        let ft = set(revision, "One\n\nThree", para.clone(), lead(leading));
-        assert_eq!(ft.decos.iter().filter(|d| d.tint > 0.5).count(), 4, "one border: an edge on each side");
+fn paragraphs_with_the_same_border_and_shading_share_one_box() {
+    let boxes = |revision: u32, merge: bool, leading: f64| {
+        let para = ParaAttrs {
+            shading_on: Some(true),
+            border_on: Some(true),
+            border_merge: Some(merge),
+            space_after: Some(6.0),
+            ..Default::default()
+        };
+        let ft = set(revision, "One\n\nThree", para, lead(leading));
         let mut v: Vec<Rect> = ft.decos.iter().filter(|d| d.tint < 0.5).map(|d| d.rect).collect();
         v.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+        assert_eq!(ft.decos.iter().filter(|d| d.tint > 0.5).count(), 4 * v.len(), "a border around each shading");
         v
     };
-    assert_eq!(shadings(1, 14.0).len(), 1);
-    let (tight, loose) = (shadings(2, 14.0), shadings(2, 30.0));
-    assert_eq!((tight.len(), loose.len()), (3, 3));
+    for revision in [1, 2] {
+        assert_eq!((boxes(revision, true, 14.0).len(), boxes(revision, false, 14.0).len()), (1, 3), "revision {revision}");
+    }
+    let (joined, tight, loose) = (boxes(2, true, 14.0)[0], boxes(2, false, 14.0), boxes(2, false, 30.0));
     for r in tight.iter().chain(&loose) {
         assert!((r.height() - tight[0].height()).abs() < 1e-6, "{r:?}, the first {:?}", tight[0]);
     }
     assert!(tight.windows(2).all(|p| p[0].y1 < p[1].y0), "the page shows between them: {tight:?}");
+    assert!((joined.y0 - tight[0].y0).abs() < 1e-6 && (joined.y1 - tight[2].y1).abs() < 1e-6, "{joined:?} around {tight:?}");
+}
+
+/// Two shaded paragraphs join only where both merge and all their border and shading settings are
+/// the same; the font of their paragraph marks doesn't count.
+#[test]
+fn only_paragraphs_with_equal_settings_join() {
+    let shadings = |revision: u32, change: ParaAttrs, size: Option<f64>| {
+        let para = ParaAttrs { shading_on: Some(true), border_merge: Some(true), ..Default::default() };
+        let ft = set(revision, "One\nTwo", para, |d, sid, _| {
+            let story = d.story_mut(sid).unwrap();
+            story.paras[1].para.merge(&change);
+            let end = story.text.len();
+            story.format_chars(4..end, |f: &mut CharFormat| f.over.merge(&CharAttrs { size, ..Default::default() }));
+        });
+        ft.decos.iter().filter(|d| d.tint < 0.5).count()
+    };
+    let same = ParaAttrs::default();
+    let bordered = ParaAttrs { border_on: Some(true), ..Default::default() };
+    let tinted = ParaAttrs { shading_tint: Some(0.4), ..Default::default() };
+    let apart = ParaAttrs { border_merge: Some(false), ..Default::default() };
+    for revision in [1, 2] {
+        assert_eq!(shadings(revision, same.clone(), None), 1, "revision {revision}: shading alone joins");
+        assert_eq!(shadings(revision, same.clone(), Some(24.0)), 1, "revision {revision}: another font size");
+        for change in [&bordered, &tinted, &apart] {
+            assert_eq!(shadings(revision, change.clone(), None), 2, "revision {revision}: {change:?}");
+        }
+    }
 }
 
 /// Keep In Frame at the top of a frame: the text moves down until the rule is under the frame's top

@@ -1,7 +1,7 @@
 //! `text.insertBreak`: what each kind puts in the text, and where a break that moves text on is refused.
 
 use designcraft_engine::Session;
-use designcraft_engine::cmd::text::{BREAKS, NO_BREAK_HERE};
+use designcraft_engine::cmd::text::{BREAKS, FOOTNOTE_NOT_SPLIT, NO_BREAK_HERE};
 use serde_json::{Value, json};
 
 fn framed(text: &str) -> (Session, u64) {
@@ -73,7 +73,8 @@ fn places_without_flow() -> [(&'static str, Session); 4] {
 fn breaks_that_move_text_on_are_refused_where_text_does_not_flow() {
     for (place, mut s) in places_without_flow() {
         let before = at_caret(&s);
-        for (kind, ch, _) in BREAKS {
+        // A footnote takes the column break: see below.
+        for (kind, ch, _) in BREAKS.into_iter().filter(|(kind, ..)| (place, *kind) != ("footnote", "column")) {
             let done = s.execute("text.insertBreak", &json!({"kind": kind}));
             if designcraft_doc::is_break_char(ch) {
                 assert_eq!(done.unwrap_err().to_string(), NO_BREAK_HERE, "{kind} in a {place}");
@@ -84,6 +85,17 @@ fn breaks_that_move_text_on_are_refused_where_text_does_not_flow() {
         let typed: String = BREAKS.iter().map(|(_, ch, _)| *ch).filter(|ch| !designcraft_doc::is_break_char(*ch)).collect();
         assert!(at_caret(&s).0.contains(&typed), "{place}: {:?}", at_caret(&s).0);
     }
+}
+
+/// A column break in a footnote says where the footnote splits. Footnotes stay whole, which the result says.
+#[test]
+fn a_footnote_takes_a_column_break_and_says_that_it_does_not_split() {
+    let (mut s, story) = framed("Body text");
+    select(&mut s, story, Value::Null, 4, 4);
+    s.execute("footnote.insert", &json!({"text": "A source."})).unwrap();
+    let r = s.execute("text.insertBreak", &json!({"kind": "column"})).unwrap();
+    assert_eq!(r["notApplied"][0]["reason"], FOOTNOTE_NOT_SPLIT, "{r}");
+    assert!(at_caret(&s).0.contains("\u{E002}\n"), "{:?}", at_caret(&s).0);
 }
 
 /// The endnote frame's text is made from the endnotes after each edit, so no break would stay in it.

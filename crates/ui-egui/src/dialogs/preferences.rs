@@ -1170,13 +1170,11 @@ fn type_options(ui: &mut Ui, d: &mut Dialog, lang: &str) {
     });
 }
 
-/// Smart Text Reflow: the switch, and its options, which it dims while it is off. `sections`: the document has more
+/// Smart Text Reflow, a setting of the document: the switch, and its options, which it dims while it is off. `sections`: the document has more
 /// than one, so their ends differ from the document's; `facing`: it has facing pages.
 fn smart_text_reflow(ui: &mut Ui, d: &mut Dialog, lang: &str, sections: bool, facing: bool) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     group(ui, &tr("Smart Text Reflow"), |ui| {
-        // Only this group is the document's.
-        scope(ui, d, lang);
         check(ui, d, "smartTextReflow.enabled", &tr("Smart Text Reflow"));
         let on = d.b("smartTextReflow.enabled");
         let key = "smartTextReflow.addPagesTo";

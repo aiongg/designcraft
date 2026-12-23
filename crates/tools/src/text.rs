@@ -999,8 +999,7 @@ impl Tool for TypeTool {
             && let Some(gesture) = self.frame.take()
         {
             self.start = None;
-            let end = if gesture.begun() { Action::Cancel } else { Action::Handled };
-            return gesture.end_status().into_iter().chain([end]).collect();
+            return vec![if gesture.begun() { Action::Cancel } else { Action::Handled }];
         }
         if key == ToolKey::Escape
             && let Some(c) = self.corner.take()
@@ -1137,10 +1136,6 @@ impl Tool for TypeTool {
 
     fn busy(&self) -> bool {
         self.drawing || self.border.is_some() || self.corner.is_some() || self.edge.is_some() || self.frame.is_some()
-    }
-
-    fn hold_until(&self) -> Option<f64> {
-        self.frame.as_ref()?.hold_until()
     }
 
     fn clear_document_gesture(&mut self) -> bool {

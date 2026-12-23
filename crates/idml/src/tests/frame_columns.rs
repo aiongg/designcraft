@@ -1,7 +1,7 @@
 //! Flexible Width columns and the column rule options `craft_idml`'s model has no fields for.
 
 use super::*;
-use designcraft_doc::{ColumnRuleLength, ColumnRuleType, ColumnsKind, TextFrameOptions};
+use designcraft_doc::{ColumnRuleType, ColumnsKind, TextFrameOptions};
 
 fn flexible() -> TextFrameOptions {
     TextFrameOptions {
@@ -35,19 +35,6 @@ fn flexible_columns_and_rule_type_and_overprint_round_trip() {
         assert!(style.general_eq(&want), "{style:?}");
         assert_eq!((style.column_rule_type, style.column_rule_overprint), (rule, want.column_rule_overprint));
     }
-}
-
-/// The format has no rule length: the export says so, once however many frames have one.
-#[test]
-fn a_rule_as_long_as_the_columns_is_reported() {
-    let mut d = small_doc();
-    let ids: Vec<_> = d.spreads.iter().flat_map(|s| s.items.iter()).filter(|i| i.is_text_frame()).map(|i| i.id).collect();
-    assert!(ids.len() > 1);
-    for id in ids {
-        d.item_mut(id).unwrap().text_frame_mut().unwrap().options = TextFrameOptions { column_rule_length: ColumnRuleLength::Column, ..flexible() };
-    }
-    let (_, warnings) = export_idml_report(&d, &ExportOptions::default());
-    assert_eq!(warnings.iter().filter(|w| w.contains("olumn rule")).count(), 1, "{warnings:?}");
 }
 
 #[test]

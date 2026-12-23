@@ -519,7 +519,6 @@ fn column_rules_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 .collect()
         })
         .unwrap_or_default();
-    let lengths = captioned(lang, &[("text", "Text"), ("column", "Column")]);
     let type_caption = crate::i18n::tr_context(lang, "Type", "kind").to_string();
     let types = captioned(lang, &[("solid", "Solid"), ("dashed", "Dashed"), ("dotted", "Dotted")]);
     let columns = if d.s("columnsKind") == "flexibleWidth" { shown_column_count(d) } else { d.s("columns") };
@@ -529,29 +528,35 @@ fn column_rules_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
         // Null: some of the frames have rules.
         let on = !single && (d.b("columnRule") || d.fields.get("columnRule").is_some_and(Value::is_null));
         FieldGroup::new(tr("Column Rules")).id_salt("frame_rules_fields").show(ui, |ui, _| {
-            field(ui, &tr("Length"), "rule_length", |ui| select(ui, d, "columnRuleLength", &tr("Length"), &lengths, on));
             field(ui, &tr("Weight"), "rule_weight", |ui| {
                 text(ui, d, "columnRuleWeight", &tr("Weight"), on);
             });
             field(ui, &type_caption, "rule_type", |ui| select(ui, d, "columnRuleType", &type_caption, &types, on));
             field(ui, &tr("Color"), "rule_color", |ui| select(ui, d, "columnRuleColor", &tr("Color"), &colors, on));
-            for (caption, key) in [
-                ("Tint %", "columnRuleTint"),
-                ("Top Inset", "columnRuleTopInset"),
-                ("Bottom Inset", "columnRuleBottomInset"),
-                ("Horizontal Offset", "columnRuleOffset"),
-            ] {
-                field(ui, &tr(caption), key, |ui| {
-                    let ended = text(ui, d, key, &tr(caption), on);
-                    // A rule ends inside its column: an inset typed below 0 goes back to the one before.
-                    if key != "columnRuleOffset"
-                        && let Some((Some(before), after)) = ended
-                        && parse_measure(&after, d.unit).is_ok_and(|inset| inset < 0.0)
-                    {
-                        d.fields.insert(key.into(), json!(before));
-                    }
+            field(ui, &tr("Tint %"), "columnRuleTint", |ui| {
+                text(ui, d, "columnRuleTint", &tr("Tint %"), on);
+            });
+        });
+        GroupBox::new(tr("Rule Length"), None).id_salt("frame_rules_length_box").show(ui, |ui, _| {
+            FieldGroup::new(tr("Rule Length")).id_salt("frame_rules_length").show(ui, |ui, _| {
+                for (caption, key) in [("Start", "columnRuleTopInset"), ("End", "columnRuleBottomInset")] {
+                    field(ui, &tr(caption), key, |ui| {
+                        // A rule ends inside its text: a value typed below 0 goes back to the one before.
+                        if let Some((Some(before), after)) = text(ui, d, key, &tr(caption), on)
+                            && parse_measure(&after, d.unit).is_ok_and(|inset| inset < 0.0)
+                        {
+                            d.fields.insert(key.into(), json!(before));
+                        }
+                    });
+                }
+            });
+        });
+        GroupBox::new(tr("Horizontal Position"), None).id_salt("frame_rules_position_box").show(ui, |ui, _| {
+            FieldGroup::new(tr("Horizontal Position")).id_salt("frame_rules_position").show(ui, |ui, _| {
+                field(ui, &tr("Offset"), "columnRuleOffset", |ui| {
+                    text(ui, d, "columnRuleOffset", &tr("Offset"), on);
                 });
-            }
+            });
         });
         check(ui, d, "columnRuleOverprint", &tr("Overprint Stroke"), on);
         if single {

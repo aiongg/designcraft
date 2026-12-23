@@ -303,10 +303,11 @@ fn path_note_marks(st: &designcraft_doc::Story, ft: &FrameText, path: &BezPath, 
     note_anchors(st, ft).filter_map(|(l, g)| Some(map.place(g.x)? * note_hourglass(l, g.x))).collect()
 }
 
-/// Preferences › Composition › Highlight colours of single glyphs. Track Changes' added text is blue.
+/// Preferences › Composition › Highlight colours of single glyphs. The yellow of substituted glyphs
+/// is stronger than the ones of keep and H&J violations, which mark whole lines.
 const SUBSTITUTED_FONT_COLOR: [u8; 3] = [255, 166, 214];
 const CUSTOM_TRACKING_COLOR: [u8; 3] = [176, 236, 176];
-const SUBSTITUTED_GLYPH_COLOR: [u8; 3] = [208, 184, 255];
+const SUBSTITUTED_GLYPH_COLOR: [u8; 3] = [255, 240, 0];
 
 /// A band of `color` behind each glyph of the frame that `marked` picks: its advance wide, as
 /// tall as its line. The lines are in the space of the context's transform.

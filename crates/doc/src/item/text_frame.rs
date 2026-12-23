@@ -45,17 +45,6 @@ pub enum ColumnsKind {
     FlexibleWidth,
 }
 
-/// How far a column rule runs down its gutter.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ColumnRuleLength {
-    /// From the ascent of the frame's top line to the descent of its bottom line.
-    #[default]
-    Text,
-    /// The whole height of the columns.
-    Column,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ColumnRuleType {
@@ -123,11 +112,10 @@ pub struct TextFrameOptions {
     pub column_rule_tint: f32,
     /// Horizontal offset of each rule from the middle of its gutter.
     pub column_rule_offset: f64,
-    /// The rule starts this far below the column top and ends this far above its bottom.
+    /// The rule starts this far below the ascent of the frame's top line and ends this far above the
+    /// descent of its bottom line.
     pub column_rule_top_inset: f64,
     pub column_rule_bottom_inset: f64,
-    #[serde(deserialize_with = "lenient", skip_serializing_if = "is_default")]
-    pub column_rule_length: ColumnRuleLength,
     #[serde(deserialize_with = "lenient", skip_serializing_if = "is_default")]
     pub column_rule_type: ColumnRuleType,
     #[serde(deserialize_with = "lenient", skip_serializing_if = "is_default")]
@@ -336,7 +324,6 @@ impl Default for TextFrameOptions {
             column_rule_offset: 0.0,
             column_rule_top_inset: 0.0,
             column_rule_bottom_inset: 0.0,
-            column_rule_length: ColumnRuleLength::Text,
             column_rule_type: ColumnRuleType::Solid,
             column_rule_overprint: false,
             baseline_grid: None,
