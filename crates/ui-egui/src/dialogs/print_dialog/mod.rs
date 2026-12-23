@@ -58,6 +58,7 @@ mod tests;
 pub(super) mod textures;
 mod unused;
 
+pub(super) use advanced::queue_warnings;
 #[cfg(windows)]
 pub(super) use driver_choices::copy_back;
 
@@ -595,6 +596,7 @@ fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String
 fn notes(app: &mut DesignApp, d: &Dialog, result: &Value) -> Vec<String> {
     let warnings = result["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str);
     let mut notes: Vec<String> = warnings.map(|warning| names::in_words(app, d, warning)).collect();
+    notes.extend(queue_warnings(d));
     let hidden = result["skippedHidden"].as_u64().unwrap_or(0);
     if hidden > 0 {
         let said = crate::i18n::tr(&app.ui.language, "Pages left out because their spread is hidden: {count}");

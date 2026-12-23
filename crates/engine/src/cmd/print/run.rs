@@ -1,6 +1,8 @@
 //! `file.print`: the PDF of each job, then its submission to the spooler.
 
 #[cfg(not(target_arch = "wasm32"))]
+use craft_print::submission::Failure;
+#[cfg(not(target_arch = "wasm32"))]
 use designcraft_compose::Cache;
 #[cfg(not(target_arch = "wasm32"))]
 use designcraft_doc::Document;
@@ -52,7 +54,13 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
         Err(bad("file.print", "printing isn't available on the web: export a PDF and print it"))
     }
     #[cfg(not(target_arch = "wasm32"))]
-    print_with(s, p, craft_print::submit)
+    print_with(s, p, send)
+}
+
+/// Sends `pdf` to the system's print queue and returns what that answered.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn send(pdf: &[u8], job: &craft_print::Job) -> std::result::Result<String, Failure> {
+    craft_print::submit_cancellable_with_receipt(pdf, job, &mut |_, _| {}, &craft_print::Cancel::new()).map(|receipt| receipt.message)
 }
 
 /// What [`check`] reads.
@@ -102,7 +110,7 @@ impl Session {
 pub(super) fn print_with(
     s: &mut Session,
     p: &Value,
-    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, Failure>,
 ) -> Result<Value> {
     print_with_backend(s, p, craft_print::backend(), submit)
 }
@@ -112,7 +120,7 @@ pub(super) fn print_with_backend(
     s: &mut Session,
     p: &Value,
     backend: Option<craft_print::Backend>,
-    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, Failure>,
 ) -> Result<Value> {
     print_within(s, p, backend, PICTURE_LIMIT, submit)
 }
@@ -129,7 +137,7 @@ pub(super) fn print_within(
     p: &Value,
     backend: Option<craft_print::Backend>,
     limit: usize,
-    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, Failure>,
 ) -> Result<Value> {
     #[cfg(windows)]
     let driver_settings = s.take_print_driver_settings();
@@ -192,6 +200,7 @@ pub(super) fn print_within(
     for (title, resolved_pages) in parts {
         let mut job = craft_print::Job { title: title.clone(), ..base_job.clone() };
         let mut pdf = maker.make(&mut job, resolved_pages.clone(), &mut found)?;
+        let mut sheet_count = pdf.pages;
         // On paper, unless none of the job's pages has ink.
         if let Some(sheets) = sheets.as_ref().filter(|_| pdf.pages > 0) {
             let opts = designcraft_pdf::PdfOptions { pages: resolved_pages, ..opts.clone() };
@@ -199,6 +208,7 @@ pub(super) fn print_within(
             let made = sheets.make((d, &opts, separation.film), printed.as_deref(), &mut pdf, &mut job)?;
             found.tell(std::mem::take(&mut pdf.warnings));
             total_sheets += made.sheets;
+            sheet_count = made.sheets;
             if paper.is_null() {
                 paper = made.paper;
             }
@@ -209,6 +219,7 @@ pub(super) fn print_within(
         if pdf.pages == 0 {
             continue;
         }
+        driver::keep_pages(&mut job, sheet_count, backend);
         // A file needs no spooler, so none is asked how it would send the job.
         let command = match &file {
             Some(_) => None,
@@ -270,7 +281,7 @@ pub(super) fn print_within(
     Ok(out)
 }
 
-/// Refuses a paper the job's queue doesn't have.
+/// Refuses a paper the job's queue doesn't have. A queue that is gone has no papers, so that is said instead.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn check_paper(job: &craft_print::Job) -> Result<()> {
     #[cfg(unix)]
@@ -278,11 +289,27 @@ pub(super) fn check_paper(job: &craft_print::Job) -> Result<()> {
         && let Some(printer) = &job.printer
         && !craft_print::cups::media_catalog(printer).sizes.iter().any(|paper| paper.key == *requested)
     {
-        return Err(bad("file.print", "`media`: the selected printer does not advertise this paper"));
+        let queues: Vec<String> = craft_print::printer_queues().into_iter().map(|queue| queue.name).collect();
+        // The list is empty as well when the print service doesn't answer.
+        let answers = || craft_print::cups::configured_servers().is_ok_and(|servers| craft_print::cups::queues_at(&servers, false).is_ok());
+        let queues = (!queues.is_empty() || answers()).then_some(queues);
+        return Err(paper_refusal(printer, queues.as_deref()));
     }
     #[cfg(not(unix))]
     let _ = job;
     Ok(())
+}
+
+/// Why a job for `printer` can't have the paper it asks for, when the system has `queues` (`None`: it doesn't answer).
+#[cfg(unix)]
+pub(super) fn paper_refusal(printer: &str, queues: Option<&[String]>) -> EngineError {
+    // An instance, a queue with settings of its own, stands after the queue's name.
+    let queue = printer.split_once('/').map_or(printer, |(queue, _)| queue);
+    match queues {
+        None => failure::no_service(),
+        Some(queues) if !queues.iter().any(|known| known == printer || known == queue) => failure::gone(printer),
+        Some(_) => bad("file.print", "`media`: the selected printer does not advertise this paper"),
+    }
 }
 
 /// `job` with the native dialog's settings, where they are its queue's.
@@ -296,7 +323,7 @@ pub(super) fn with_driver_settings(job: craft_print::Job, settings: Option<craft
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn submit_all(
     ready: &[(Vec<u8>, craft_print::Job)],
-    mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+    mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, Failure>,
 ) -> Result<Vec<Value>> {
     let mut submissions = Vec::new();
     for (pdf, job) in ready {

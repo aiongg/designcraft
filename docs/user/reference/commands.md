@@ -1477,7 +1477,7 @@ How to read an entry:
 **Printer Options**
 
 ```text
-{printer: name} → {printer, options: [{key, label, group, default, choices: [{value, label}]}]} (CUPS PPD job options; empty on other platforms)
+{printer: name} → {printer, options: [{key, label, group, default, choices: [{value, label}]}], warnings: [text]} (CUPS PPD job options; empty on other platforms). `warnings` names the defaults of the queue that rearrange the pages of every job which leaves them alone
 ```
 
 ### `file.printers`

@@ -271,14 +271,14 @@ fn named<T>(id: &str, result: Result<T>) -> Result<T> {
 
 /// `book.print`.
 pub(crate) fn print(s: &mut Session, p: &Value) -> Result<Value> {
-    print_with(s, p, craft_print::backend(), craft_print::submit)
+    print_with(s, p, craft_print::backend(), run::send)
 }
 
 fn print_with(
     s: &mut Session,
     p: &Value,
     backend: Option<craft_print::Backend>,
-    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::submission::Failure>,
 ) -> Result<Value> {
     #[cfg(windows)]
     let driver_settings = s.take_print_driver_settings();
@@ -349,7 +349,7 @@ fn make(
     for (at, (member, pages)) in members.iter().zip(&pages).enumerate() {
         press.print(at, member, pages)?;
     }
-    let (ready, result) = press.finish()?;
+    let (ready, result) = press.finish(backend)?;
     Ok(Made { ready, result, file: settings.file, dry })
 }
 
@@ -517,8 +517,8 @@ impl<'a> Press<'a> {
         self.plate_pages.extend(plate_pages.into_iter().map(of_member));
     }
 
-    /// Merges the runs of each job, puts their pages on sheets, and says what the print is.
-    fn finish(self) -> Result<(Vec<(Vec<u8>, craft_print::Job)>, Value)> {
+    /// Merges the runs of each job, puts their pages on sheets, and says what the print is. The jobs go to `backend`.
+    fn finish(self, backend: Option<craft_print::Backend>) -> Result<(Vec<(Vec<u8>, craft_print::Job)>, Value)> {
         let (settings, Checked { bitmap, separation, pass_through, .. }) = (self.settings, &self.settings.checked);
         let to_printer = settings.file.is_none();
         let (mut ready, mut command) = (Vec::new(), Value::Null);
@@ -544,18 +544,20 @@ impl<'a> Press<'a> {
                     pdf
                 }
             };
-            if let Some(sheets) = self.sheets {
+            let sheet_count = if let Some(sheets) = self.sheets {
                 let mut report = ExportReport { bytes: pdf, pages: count, warnings: Vec::new(), subset_fallbacks: Vec::new() };
                 let made = sheets.put(on_sheets, settings.opts.standard, &mut report, &mut job)?;
                 found.tell(report.warnings);
-                on_paper += made.sheets;
                 if paper.is_null() {
                     paper = made.paper;
                 }
                 pdf = report.bytes;
+                made.sheets
             } else {
-                on_paper += count;
-            }
+                count
+            };
+            on_paper += sheet_count;
+            driver::keep_pages(&mut job, sheet_count, backend);
             // A file needs no spooler, so none is asked how it would send the job.
             if to_printer {
                 command = json!(craft_print::command_preview(&job).map_err(|e| bad(ID, e.to_string()))?);

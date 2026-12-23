@@ -1927,6 +1927,38 @@ fn a_sent_job_stores_and_reports_and_a_failed_one_does_neither() {
     assert!(app.ui.dialog.is_none(), "nothing to report, nothing in the way");
 }
 
+/// A queue whose own default puts pages on the sheets in its way is warned of in the Summary and after the job, until the job
+/// sets that option itself. A file has nothing to do with it.
+#[cfg(unix)]
+#[test]
+fn a_queue_that_rearranges_pages_by_itself_is_warned_of() {
+    const SAID: &str = "The printer Office rearranges pages by its own setting Booklet=Left";
+    let choices = vec![("None".to_owned(), "Off".to_owned()), ("Left".to_owned(), "Left".to_owned())];
+    let booklet = craft_print::PrinterOption { key: "Booklet".into(), label: "Booklet".into(), group: String::new(), choices, default: "Left".into() };
+    for (chosen, file, warned) in [(None, false, true), (Some("None"), false, false), (None, true, false)] {
+        let mut app = kit::app(1, false);
+        crate::dialogs::open_print(&mut app);
+        let d = app.ui.dialog.as_mut().unwrap();
+        d.set_field("printer", json!("Office"));
+        d.print_queue = super::super::print_controls::QueueDraft::answered("Office", vec![booklet.clone()]);
+        if let Some(chosen) = chosen {
+            super::advanced::set_option(d, "Booklet", &json!(chosen));
+        }
+        if file {
+            d.fields.insert(super::destination::FIELD.into(), json!("pdf"));
+        }
+        d.fields.insert("section".into(), json!("summary"));
+        let d = d.clone();
+        let rows = (super::summary::SECTION.rows)(&mut app, &d);
+        let summary = rows.iter().any(|row| format!("{row:?}").contains(SAID));
+        assert_eq!(summary, warned, "{chosen:?}, file: {file}");
+        if !file {
+            finish(&mut app, Ok(sent(&json!({})))).unwrap();
+            assert_eq!(app.ui.status_announce.take().unwrap().contains(SAID), warned, "{chosen:?}");
+        }
+    }
+}
+
 /// A printer or a layout may be named like one of our words: the Summary leaves names as they are.
 #[test]
 fn the_summary_leaves_names_alone() {

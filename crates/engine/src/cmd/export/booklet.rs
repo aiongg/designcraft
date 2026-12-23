@@ -450,13 +450,13 @@ pub(super) fn print_booklet(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     return print_booklet_with(s, p);
     #[cfg(not(target_arch = "wasm32"))]
-    print_booklet_with(s, p, craft_print::submit)
+    print_booklet_with(s, p, crate::cmd::print::send)
 }
 
 fn print_booklet_with(
     s: &mut Session,
     p: &Value,
-    #[cfg(not(target_arch = "wasm32"))] mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+    #[cfg(not(target_arch = "wasm32"))] mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::submission::Failure>,
 ) -> Result<Value> {
     let rq = request(s, p)?;
     let st = s.doc()?;
@@ -489,6 +489,9 @@ fn print_booklet_with(
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(mut job) = job {
         let mut bytes = bytes;
+        warnings.extend(crate::cmd::print::layout_warnings(&job.options, false));
+        out["warnings"] = json!(warnings);
+        crate::cmd::print::keep_pages(&mut job, written.pages, craft_print::backend());
         if job.grayscale && !dry_run {
             bytes = crate::cmd::print::gray_pages(&bytes, &job.title, Default::default(), &[], &designcraft_pdf::RasterBudget::new(usize::MAX))
                 .map_err(|e| bad(ID, e))?;
@@ -497,7 +500,7 @@ fn print_booklet_with(
         }
         let command = craft_print::command_preview(&job).map_err(|e| bad(ID, e.to_string()))?;
         if !dry_run {
-            submit(&bytes, &job).map_err(|e| bad(ID, e.to_string()))?;
+            submit(&bytes, &job).map_err(|failure| crate::cmd::print::sending(&failure, job.printer.as_deref(), 0, 1))?;
         }
         out["printer"] = json!(job.printer);
         out["copies"] = json!(job.copies);
@@ -634,6 +637,34 @@ mod tests {
             })
             .unwrap();
             assert!(options.contains(&("media".to_string(), "A4".to_string())), "{options:?}");
+        }
+    }
+
+    /// A booklet the queue refuses says what Print says of it, and a driver option that rearranges its pages gives the same
+    /// warning.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_booklet_reports_like_a_print() {
+        use craft_print::submission::Failure;
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 8})).unwrap();
+        let why = super::print_booklet_with(&mut s, &json!({"print": true, "printer": "Office"}), |_, _| {
+            Err(Failure::NotSubmitted { message: "lp: The printer or class does not exist.".into(), status: None })
+        });
+        let why = why.unwrap_err().to_string();
+        assert!(why.starts_with("The printer Office is no longer available. Choose another printer and print again."), "{why}");
+        if craft_print::backend() == Some(craft_print::Backend::Cups) {
+            let mut sent = Vec::new();
+            let params = json!({"print": true, "printer": "Office", "driverOptions": {"number-up": "4"}});
+            let printed = super::print_booklet_with(&mut s, &params, |_, job| {
+                sent = craft_print::lp_args(job);
+                Ok("ok".into())
+            })
+            .unwrap();
+            let warnings = printed["warnings"].to_string();
+            assert!(warnings.contains("The printer option number-up rearranges pages"), "{warnings}");
+            let pages = format!("page-ranges=1-{}", printed["sheets"]);
+            assert!(sent.contains(&pages) && sent.contains(&"number-up=4".to_owned()) && !sent.contains(&"number-up=1".to_owned()), "{sent:?}");
         }
     }
 

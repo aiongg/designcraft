@@ -5,6 +5,11 @@ use serde_json::{Value, json};
 use super::run::{print_with, print_with_backend};
 use crate::Session;
 
+/// A job that never reached the queue, with the system's text `message`.
+pub(super) fn refused(message: &str) -> craft_print::submission::Failure {
+    craft_print::submission::Failure::NotSubmitted { message: message.to_owned(), status: None }
+}
+
 #[test]
 fn print_builds_the_spool_command() {
     let mut s = Session::new();
@@ -50,7 +55,8 @@ fn print_forwards_job_options_and_driver_options() {
         assert_eq!(job.duplex, Some(craft_print::Duplex::ShortEdge));
         assert_eq!(job.scaling, craft_print::Scaling::Exact);
         assert!(job.grayscale);
-        assert!(job.options.is_empty());
+        let pages = ["page-ranges", "page-set", "number-up", "mirror", "landscape", "fitplot"];
+        assert!(job.options.iter().all(|(key, _)| pages.contains(&key.as_str())), "{:?}", job.options);
         Ok("ok".into())
     })
     .unwrap();
@@ -74,7 +80,7 @@ fn print_forwards_job_options_and_driver_options() {
     });
     let mut captured_lp = Vec::new();
     print_with_backend(&mut s, &cups_params, Some(craft_print::Backend::Cups), |_pdf, job| {
-        assert_eq!(job.options, vec![("InputSlot".to_string(), "Tray2".to_string()), ("MediaType".to_string(), "Glossy".to_string())]);
+        assert_eq!(job.options[..2], [("InputSlot".to_string(), "Tray2".to_string()), ("MediaType".to_string(), "Glossy".to_string())]);
         captured_lp = craft_print::lp_args(job);
         Ok("ok".into())
     })
@@ -203,7 +209,7 @@ fn print_submits_the_selected_export_and_reports_refusal() {
     assert_eq!(r["pages"], 2);
     assert_eq!(r["submissions"].as_array().unwrap().len(), 1);
     assert_eq!(r["submissions"][0]["receipt"], "request id is Office-1");
-    let refusal = print_with(&mut s, &params, |_, _| Err(craft_print::Error::Spool("printer offline".into()))).unwrap_err();
+    let refusal = print_with(&mut s, &params, |_, _| Err(refused("printer offline"))).unwrap_err();
     assert!(refusal.to_string().contains("printer offline"));
     print_with(&mut s, &json!({"dryRun": true}), |_, _| panic!("dry runs must not spool")).unwrap();
     assert!(print_with(&mut s, &json!({"pages": "9"}), |_, _| panic!("invalid ranges must not spool")).is_err());
@@ -323,6 +329,25 @@ fn print_paper_key_needs_a_named_cups_queue_that_offers_it() {
     }
 }
 
+/// A paper is refused for what is wrong: the service doesn't answer, the queue is gone, or it lacks the paper. An instance of a
+/// queue, named after a slash, is there with its queue.
+#[cfg(unix)]
+#[test]
+fn a_paper_of_a_queue_that_is_gone_names_the_queue() {
+    let queues = ["Office".to_owned(), "Press/draft".to_owned()];
+    for (printer, queues, says) in [
+        ("Office", Some(queues.as_slice()), "does not advertise this paper"),
+        ("Office/photo", Some(queues.as_slice()), "does not advertise this paper"),
+        ("Press/draft", Some(queues.as_slice()), "does not advertise this paper"),
+        ("Old", Some(queues.as_slice()), "The printer Old is no longer available. Choose another printer"),
+        ("Office", Some([].as_slice()), "The printer Office is no longer available. Choose another printer"),
+        ("Office", None, "The print service can't be reached."),
+    ] {
+        let said = super::run::paper_refusal(printer, queues).to_string();
+        assert!(said.contains(says), "{printer} among {queues:?}: {said}");
+    }
+}
+
 #[test]
 fn print_layouts_together_or_as_a_job_each() {
     let mut s = Session::new();
@@ -347,7 +372,7 @@ fn print_layouts_together_or_as_a_job_each() {
     let mut calls = 0;
     let partial = print_with(&mut s, &json!({"layouts": [], "separateJobs": true}), |_, _| {
         calls += 1;
-        if calls == 1 { Ok("job-1".into()) } else { Err(craft_print::Error::Spool("driver disconnected".into())) }
+        if calls == 1 { Ok("job-1".into()) } else { Err(refused("driver disconnected")) }
     })
     .unwrap_err();
     assert_eq!(

@@ -48,7 +48,11 @@ mod summary;
 #[cfg(not(target_arch = "wasm32"))]
 mod tests;
 
-pub use driver::{PrinterAbout, PrinterDriverKind, own_options, read_own_options};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use driver::{keep_pages, layout_warnings};
+pub use driver::{PrinterAbout, PrinterDriverKind, own_options, queue_layout_warnings, read_own_options};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use failure::sending;
 #[cfg(not(target_arch = "wasm32"))]
 pub use failure::{PrintStage, describe_failure};
 #[cfg(not(target_arch = "wasm32"))]
@@ -60,6 +64,8 @@ pub use job::job_options;
 pub(crate) use order::PageOrder;
 pub use order::is_sequence_refusal;
 pub use pdf_file::{PRINTER_KEYS, file_params};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use run::send;
 
 /// The queries of a print work on the active document, or with `documents` on the open book.
 fn has_doc_or_book(s: &crate::Session) -> std::result::Result<(), String> {
@@ -103,7 +109,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Printer Options",
             [],
             None,
-            "{printer: name} → {printer, options: [{key, label, group, default, choices: [{value, label}]}]} (CUPS PPD job options; empty on other platforms)",
+            "{printer: name} → {printer, options: [{key, label, group, default, choices: [{value, label}]}], warnings: [text]} (CUPS PPD job options; empty on other platforms). `warnings` names the defaults of the queue that rearrange the pages of every job which leaves them alone",
             super::always,
             printers::printer_options
         ),

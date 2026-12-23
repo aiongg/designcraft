@@ -84,6 +84,17 @@ fn default_choice(option: &craft_print::PrinterOption) -> String {
     if option.choices.iter().any(|(value, _)| *value == option.default) { option.default.clone() } else { String::new() }
 }
 
+/// What to warn of about the chosen queue: the defaults, of those of its options that the job leaves alone, that rearrange the
+/// pages. None before the queue has listed its options, and for a file.
+pub(in crate::dialogs) fn queue_warnings(d: &Dialog) -> Vec<String> {
+    #[cfg(unix)]
+    if !super::destination::to_file(d) {
+        return designcraft_engine::cmd::print_queue_warnings(&d.s("printer"), d.print_queue.options(), d.fields.get(FIELD));
+    }
+    let _ = d;
+    Vec::new()
+}
+
 /// The menu of one driver option, the queue's default marked. Another section may show it too: the rows share one value.
 #[cfg(unix)]
 pub(super) fn option_row(lang: &str, option: &craft_print::PrinterOption) -> Param {

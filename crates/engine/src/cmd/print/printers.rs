@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use super::driver::queue_layout_warnings;
 use crate::cmd::{bad, str_param};
 use crate::{Result, Session};
 
@@ -58,7 +59,9 @@ pub(super) fn printer_options(_s: &mut Session, p: &Value) -> Result<Value> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| bad("file.printerOptions", "`printer` must be a non-empty printer name"))?;
-    let options: Vec<Value> = craft_print::printer_options(printer)
+    let options = craft_print::printer_options(printer);
+    let warnings = queue_layout_warnings(printer, &options, None);
+    let options: Vec<Value> = options
         .into_iter()
         .map(|opt| {
             let choices: Vec<Value> = opt.choices.into_iter().map(|(value, label)| json!({"value": value, "label": label})).collect();
@@ -71,5 +74,5 @@ pub(super) fn printer_options(_s: &mut Session, p: &Value) -> Result<Value> {
             })
         })
         .collect();
-    Ok(json!({"printer": printer, "options": options}))
+    Ok(json!({"printer": printer, "options": options, "warnings": warnings}))
 }

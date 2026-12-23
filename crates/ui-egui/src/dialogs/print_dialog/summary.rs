@@ -4,7 +4,7 @@ use craft_ui::patterns::form_dialogs::Param;
 use serde_json::Value;
 
 use super::setup::{paper_choice, papers};
-use super::{SectionSpec, add_paper, destination, names, presets, same_document};
+use super::{SectionSpec, add_paper, advanced, destination, names, presets, same_document};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::print_controls::paper;
@@ -52,6 +52,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
         }
     }
     let mut warnings: Vec<String> = list(&summary["warnings"]).iter().map(text).collect();
+    warnings.extend(advanced::queue_warnings(d));
     // The query gets the draft's settings, which leave out what no control shows.
     warnings.extend(presets::warnings(app, d));
     if !warnings.is_empty() {

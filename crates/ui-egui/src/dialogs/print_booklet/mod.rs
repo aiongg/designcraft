@@ -15,7 +15,7 @@ use designcraft_engine::cmd::{booklet_settings, is_booklet_job_setting};
 use designcraft_geom::units::parse_measure;
 use serde_json::{Map, Value, json};
 
-use super::print_dialog::{PRINTER_CHOSEN, booklet as print_settings, host::NOTICE, plain};
+use super::print_dialog::{PRINTER_CHOSEN, booklet as print_settings, host::NOTICE, plain, queue_warnings};
 use super::{Bound, Dialog, doc_unit, link_forms, page_numbering_param, with_path};
 use crate::DesignApp;
 use crate::i18n::tr;
@@ -576,7 +576,8 @@ fn finish(app: &mut DesignApp, d: Dialog, result: Result<Value, String>) -> Resu
         result["printer"].as_str().filter(|name| !name.is_empty()).unwrap_or_else(|| tr(&app.ui.language, "the default printer")).to_owned();
     let said = tr(&app.ui.language, "Sent to {printer}: {count} printer spreads");
     let said = said.replace("{count}", &result["sheets"].to_string()).replace("{printer}", &printer);
-    let warned: Vec<String> = warnings(&result).into_iter().map(|warning| names::in_words(app, &d, warning)).collect();
+    let mut warned: Vec<String> = warnings(&result).into_iter().map(|warning| names::in_words(app, &d, warning)).collect();
+    warned.extend(queue_warnings(&d));
     let whole = std::iter::once(said.as_str()).chain(warned.iter().map(String::as_str)).collect::<Vec<_>>().join(". ");
     if !warned.is_empty() {
         app.show_warnings("Print Warnings", &title, &json!({"warnings": warned}));

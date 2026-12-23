@@ -112,7 +112,7 @@ pub use print::{
 };
 pub use print::{
     PrinterAbout, PrinterDriverKind, is_sequence_refusal as is_print_sequence_refusal, own_options as own_printer_options,
-    read_own_options as read_printer_options,
+    queue_layout_warnings as print_queue_warnings, read_own_options as read_printer_options,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::{PrintStage, describe_failure as describe_print_failure};
