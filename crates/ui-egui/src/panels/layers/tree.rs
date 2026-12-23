@@ -92,14 +92,15 @@ pub(super) struct LayersModel {
     /// The rows shown selected, the lead last.
     pub(super) rows: Vec<LayerKey>,
     /// The rows whose square is filled: the selected objects, the top-level objects and the layers that hold them.
-    marked: HashSet<LayerKey>,
+    #[plain_data(assume = "built from `doc` and `selected` and never changed")]
+    marked: Arc<HashSet<LayerKey>>,
     /// The layers and groups the user opened or closed. A layer nobody touched is open while it is the active one.
     pub(super) open: HashMap<LayerKey, bool>,
 }
 
 impl LayersModel {
-    /// The model of `doc`, keeping `last`'s index of the spread while neither changed. `picked` are the layer rows
-    /// selected over the object selection.
+    /// The model of `doc`, keeping what `last` read from the document while the document, the spread and the selection are
+    /// the same. `picked` are the layer rows selected over the object selection.
     pub(super) fn new(
         last: Option<&LayersModel>,
         doc: Arc<Document>,
@@ -113,14 +114,26 @@ impl LayersModel {
             Some(last) if Arc::ptr_eq(&last.doc, &doc) && last.spread == spread => Arc::clone(&last.index),
             _ => Arc::new(SpreadIndex::of(&doc, spread)),
         };
-        let mut model = LayersModel { doc, spread, index, active, selected, rows: Vec::new(), marked: HashSet::new(), open };
-        for id in &model.selected {
-            if let Some(node) = model.index.nodes.get(id) {
-                model.marked.extend([LayerKey::Object(*id), model.top_of(*id), LayerKey::Layer(node.layer)]);
-            }
-        }
+        let mut model = LayersModel { doc, spread, index, active, selected, rows: Vec::new(), marked: Arc::default(), open };
+        model.marked = match last {
+            Some(last) if Arc::ptr_eq(&last.index, &model.index) && last.selected == model.selected => Arc::clone(&last.marked),
+            _ => Arc::new(model.marks()),
+        };
         model.rows = if picked.is_empty() { model.object_rows() } else { picked.iter().copied().map(LayerKey::Layer).collect() };
         model
+    }
+
+    /// The rows the selected objects fill the squares of; of an object on another spread that is its layer's.
+    fn marks(&self) -> HashSet<LayerKey> {
+        let mut marks = HashSet::new();
+        for id in &self.selected {
+            if let Some(node) = self.index.nodes.get(id) {
+                marks.extend([LayerKey::Object(*id), self.top_of(*id), LayerKey::Layer(node.layer)]);
+            } else if let Some(item) = self.doc.item(*id) {
+                marks.insert(LayerKey::Layer(item.layer));
+            }
+        }
+        marks
     }
 
     /// Whether `other` shows the same.
@@ -203,8 +216,9 @@ impl LayerTree for LayersModel {
             None => self.doc.layers.iter().map(|layer| LayerKey::Layer(layer.id)).collect(),
             Some(LayerKey::Layer(id)) => self.index.tops.get(id).cloned().unwrap_or_default(),
             Some(LayerKey::Object(id)) => {
-                let node = self.index.nodes.get(id);
-                node.iter().flat_map(|node| members(&node.item).iter().rev()).map(|item| LayerKey::Object(item.id)).collect()
+                let nodes = &self.index.nodes;
+                let items = nodes.get(id).into_iter().flat_map(|node| members(&node.item).iter().rev());
+                items.filter(|item| nodes.contains_key(&item.id)).map(|item| LayerKey::Object(item.id)).collect()
             }
         }
     }
@@ -267,6 +281,10 @@ impl LayerTree for LayersModel {
 
     fn top_level_takes(&self, rows: &[LayerRowKey<LayerKey>]) -> bool {
         rows.iter().all(|row| row.layer().is_layer())
+    }
+
+    fn top_level_only(&self, rows: &[LayerRowKey<LayerKey>]) -> bool {
+        self.top_level_takes(rows)
     }
 
     /// Layers move among layers; objects within their group, or to a layer.

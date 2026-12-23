@@ -18,7 +18,8 @@ use std::collections::HashMap;
 
 use craft_behavior::{Selection, SelectionChange};
 use craft_layers::ui::panel::{
-    Groups, LayerColumn, LayerDrop, LayerMove, LayerPosition, LayerToggle, LayersDrag, LayersEvent, LayersFooter, LayersPanel, RenameOn,
+    CellMenu, EyeAlt, Groups, LayerColumn, LayerDrop, LayerMove, LayerPosition, LayerToggle, LayersDrag, LayersEvent, LayersFooter, LayersPanel,
+    RenameOn,
 };
 use craft_layers::ui::tree::LayerTree as _;
 use craft_ui_panels::sections::{FooterAction, FooterBar};
@@ -111,6 +112,8 @@ type Command = (&'static str, Value);
 #[derive(Default)]
 pub(crate) struct LayersView {
     model: Option<Tracked<LayersModel>>,
+    /// The document `model` shows.
+    shown: Option<DocKey>,
     docs: HashMap<DocKey, DocView>,
     /// The rows' list and where it last showed: an Alt+Cmd press there arms select-by-name.
     list: Option<(egui::Id, Rect)>,
@@ -121,14 +124,15 @@ struct DocView {
     open: HashMap<LayerKey, bool>,
     /// The object selection the panel last revealed, so a selection scrolls into view once.
     revealed: Vec<ItemId>,
-    reveal: Option<LayerKey>,
+    /// The lead of a new object selection still has to scroll into view.
+    reveal: bool,
 }
 
 impl LayersView {
     /// Forgets the documents `live` no longer lists.
     pub(crate) fn retain_docs(&mut self, live: &[DocKey]) {
         self.docs.retain(|doc, _| live.contains(doc));
-        if live.is_empty() {
+        if self.shown.is_some_and(|doc| !live.contains(&doc)) {
             self.model = None;
         }
     }
@@ -149,8 +153,8 @@ fn update(app: &mut DesignApp) -> Option<DocKey> {
                 view.open.insert(LayerKey::Layer(layer), true);
             }
         }
-        view.reveal = selected.first().copied().map(LayerKey::Object);
         view.revealed.clone_from(&selected);
+        view.reveal = true;
     }
     // Picked layer rows stay shown until the object selection they were picked over or the active layer changes (a new
     // layer, Undo), so Delete Layer never takes rows the user no longer sees as the target.
@@ -168,6 +172,7 @@ fn update(app: &mut DesignApp) -> Option<DocKey> {
         Some(held) => **held = model,
         none => *none = Some(Tracked::new(model)),
     }
+    app.layers_view.shown = Some(key);
     Some(key)
 }
 
@@ -191,6 +196,8 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
             .thumbnail_size(ThumbSize::None)
             .tree_leaves(TreeLeaves::Aligned)
             .lock_column(true)
+            .cell_menu(CellMenu::Row)
+            .eye_alt(EyeAlt::Host)
             .rename_on(RenameOn::SlowClick)
             .drag_scope(DragScope::Siblings)
             .drag_copies(false)
@@ -237,7 +244,9 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
                 names.caption(ui);
                 commands.borrow_mut().extend(footer(app, model, picked, ui));
             })));
-        if let Some(row) = app.layers_view.docs.get(&key).and_then(|view| view.reveal) {
+        if app.layers_view.docs.get(&key).is_some_and(|view| view.reveal)
+            && let Some(row) = model.rows.last().copied().filter(|row| !row.is_layer())
+        {
             panel = panel.reveal(row, Groups::Keep);
         }
         panel.show(ui)
@@ -246,11 +255,12 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     if out.requests_taken
         && let Some(view) = app.layers_view.docs.get_mut(&key)
     {
-        view.reveal = None;
+        view.reveal = false;
     }
     // The press that arms select-by-name, and the Escape that ends it, change nothing.
     let mut commands = if held { Vec::new() } else { clicked.into_inner() };
     if !held {
+        commands.extend(app.layers_view.model.as_deref().into_iter().flat_map(|model| toggle_commands(model, &out.events)));
         for event in out.events {
             commands.extend(apply(app, ui.ctx(), key, event, &mut names, out.list));
         }
@@ -282,11 +292,6 @@ fn apply(
     let Some(model) = app.layers_view.model.as_deref().cloned() else { return Vec::new() };
     match event {
         LayersEvent::Select(select) => select_rows(app, &model, key, select.change).into_iter().collect(),
-        LayersEvent::Toggle(LayerToggle { rows, column, edit, .. }) => {
-            let Some(on) = edit.value().copied() else { return Vec::new() };
-            rows.iter().filter_map(|row| toggle_command(&model, *row.layer(), column, on)).collect()
-        }
-        LayersEvent::ShowOnly(row) => row.layer().layer().map(|id| ("layer.others", json!({"id": id.0, "hide": true}))).into_iter().collect(),
         LayersEvent::Open(change) => {
             let open = &mut app.layers_view.docs.entry(key).or_default().open;
             if change.all {
@@ -373,15 +378,35 @@ fn square_command(model: &LayersModel, row: LayerKey, add: bool) -> Command {
     ("selection.set", if row.is_layer() { json!({"ids": ids}) } else { json!({"ids": ids, "add": add}) })
 }
 
-/// The command a flipped eye or lock cell runs; none while the cell already holds the state it landed on.
-fn toggle_command(model: &LayersModel, row: LayerKey, column: LayerColumn, on: bool) -> Option<Command> {
+/// The commands the pass's flipped eye and lock cells run. A sweep that ends in the pass it crosses a row, with a release
+/// or with Escape, reports the row twice, and the last report counts. Alt on an eye flips that row alone.
+fn toggle_commands(model: &LayersModel, events: &[LayersEvent<LayerKey>]) -> Vec<Command> {
+    let mut cells: Vec<(LayerKey, LayerColumn, bool)> = Vec::new();
+    for event in events {
+        let (rows, column, on) = match event {
+            LayersEvent::Toggle(LayerToggle { rows, column, edit, .. }) => (rows.as_slice(), *column, edit.landed().copied()),
+            LayersEvent::CellClick { row, column, .. } => (std::slice::from_ref(row), *column, Some(!is_on(model, *row.layer(), *column))),
+            _ => continue,
+        };
+        let Some(on) = on else { continue };
+        for row in rows.iter().map(|row| *row.layer()) {
+            cells.retain(|cell| (cell.0, cell.1) != (row, column));
+            cells.push((row, column, on));
+        }
+    }
+    cells.retain(|(row, column, on)| is_on(model, *row, *column) != *on);
+    let command = |(row, column, on): (LayerKey, LayerColumn, bool)| match (row, column == LayerColumn::Visibility) {
+        (LayerKey::Layer(id), eye) => ("layer.set", json!({"id": id.0, if eye { "visible" } else { "locked" }: on})),
+        (LayerKey::Object(id), true) => ("object.setFlags", json!({"ids": [id.0], "hidden": !on})),
+        (LayerKey::Object(id), false) => ("object.setFlags", json!({"ids": [id.0], "locked": on})),
+    };
+    cells.into_iter().map(command).collect()
+}
+
+/// Whether the eye or lock cell of `row` is on.
+fn is_on(model: &LayersModel, row: LayerKey, column: LayerColumn) -> bool {
     let info = model.info(&row);
-    let eye = column == LayerColumn::Visibility;
-    (if eye { info.visible } else { info.locks.all } != on).then(|| match row {
-        LayerKey::Layer(id) => ("layer.set", json!({"id": id.0, if eye { "visible" } else { "locked" }: on})),
-        LayerKey::Object(id) if eye => ("object.setFlags", json!({"ids": [id.0], "hidden": !on})),
-        LayerKey::Object(id) => ("object.setFlags", json!({"ids": [id.0], "locked": on})),
-    })
+    if column == LayerColumn::Visibility { info.visible } else { info.locks.all }
 }
 
 /// The command a drop of rows runs.
@@ -457,7 +482,7 @@ fn menu_entries(app: &DesignApp, model: &LayersModel, picked: &ListSelection<Lay
 }
 
 /// The footer bar: the page and layer count at its start, Delete Layer and Create New Layer at its end. Delete Layer
-/// deletes the selected layer rows, else the active layer. A layer row dropped on Create New Layer is duplicated.
+/// deletes the selected layer rows, else the active layer. Layer rows dropped on Create New Layer are duplicated.
 fn footer(app: &DesignApp, model: &LayersModel, picked: &ListSelection<LayerId>, ui: &mut Ui) -> Vec<Command> {
     let tr = |text: &str| crate::i18n::tr(&app.ui.language, text).to_owned();
     let layers = crate::i18n::count_label(&app.ui.language, if model.doc.layers.len() == 1 { "layer" } else { "layers" }, model.doc.layers.len());
@@ -485,7 +510,8 @@ fn footer(app: &DesignApp, model: &LayersModel, picked: &ListSelection<LayerId>,
         && dropped.index == 1
         && let Some(drag) = dropped.payload::<LayersDrag<LayerKey>>()
     {
-        commands.extend(drag.layers().iter().filter_map(|row| row.layer()).map(|id| ("layer.duplicate", json!({"id": id.0}))));
+        let ids: Vec<u64> = drag.layers().iter().filter_map(|row| row.layer()).map(|id| id.0).collect();
+        commands.push(("layer.duplicate", json!({"ids": ids})));
     }
     commands
 }
@@ -909,12 +935,7 @@ mod framework_tests {
     }
 
     fn cmd_click(h: &mut Window, at: egui::Pos2) {
-        event(h, Event::ModifiersChanged(Modifiers::COMMAND));
-        event(h, Event::PointerMoved(at));
-        event(h, button(at, PointerButton::Primary, true, Modifiers::COMMAND));
-        event(h, button(at, PointerButton::Primary, false, Modifiers::COMMAND));
-        event(h, Event::ModifiersChanged(Modifiers::NONE));
-        steps(h, 3);
+        click_holding(h, at, Modifiers::COMMAND);
     }
 
     /// The layer rows `ui.inspect` reports selected in the Layers list.
@@ -1239,34 +1260,37 @@ mod framework_tests {
     }
 
     #[test]
-    fn a_stacking_key_moves_the_rows_of_its_rows_group_when_the_selection_spans_two() {
-        let mut app = app();
-        let [m1, m2, a] = [(); 3].map(|()| frame(&mut app));
-        for (id, label) in [(m1, "M1"), (m2, "M2"), (a, "A")] {
-            name(&mut app, id, label);
+    fn a_stacking_key_moves_the_rows_of_the_last_picked_rows_group_when_the_selection_spans_two() {
+        for a_last in [true, false] {
+            let mut app = app();
+            let [m1, m2, a] = [(); 3].map(|()| frame(&mut app));
+            for (id, label) in [(m1, "M1"), (m2, "M2"), (a, "A")] {
+                name(&mut app, id, label);
+            }
+            let group = ItemId(app.run("object.group", json!({"ids": [m1.0, m2.0]})).unwrap()["id"].as_u64().unwrap());
+            name(&mut app, group, "Pair");
+            app.run("selection.set", json!({"ids": []})).unwrap();
+            let mut h = open(app);
+            let order = |h: &Window| doc(h).spreads[0].items.iter().map(|i| i.id).collect::<Vec<_>>();
+            assert_eq!(order(&h), [group, a]);
+            let (first, last) = if a_last { ("M2", "A") } else { ("A", "M2") };
+            for label in ["Expand Pair", first] {
+                let at = center(&h, label);
+                click_at(&mut h, at);
+            }
+            let at = center(&h, last);
+            cmd_click(&mut h, at);
+            assert_eq!(h.state().session.active().unwrap().selection.items, if a_last { [m2, a] } else { [a, m2] });
+            send_row_to_back(&mut h);
+            let members: Vec<ItemId> = doc(&h).item(group).unwrap().children().iter().map(|i| i.id).collect();
+            if a_last {
+                assert_eq!(order(&h), [a, group], "A moves behind the group");
+                assert_eq!(members, [m1, m2], "M2 stays where it is");
+            } else {
+                assert_eq!(order(&h), [m2, group, a], "M2 leaves the group for the back of the layer, and A stays");
+                assert_eq!(members, [m1]);
+            }
         }
-        let group = ItemId(app.run("object.group", json!({"ids": [m1.0, m2.0]})).unwrap()["id"].as_u64().unwrap());
-        name(&mut app, group, "Pair");
-        app.run("selection.set", json!({"ids": []})).unwrap();
-        let mut h = open(app);
-        let order = |h: &Window| doc(h).spreads[0].items.iter().map(|i| i.id).collect::<Vec<_>>();
-        assert_eq!(order(&h), [group, a]);
-        for label in ["Expand Pair", "M2"] {
-            let at = center(&h, label);
-            click_at(&mut h, at);
-        }
-        let at = center(&h, "A");
-        event(&mut h, Event::ModifiersChanged(Modifiers::COMMAND));
-        event(&mut h, Event::PointerMoved(at));
-        event(&mut h, button(at, PointerButton::Primary, true, Modifiers::COMMAND));
-        event(&mut h, button(at, PointerButton::Primary, false, Modifiers::COMMAND));
-        event(&mut h, Event::ModifiersChanged(Modifiers::NONE));
-        steps(&mut h, 3);
-        assert_eq!(h.state().session.active().unwrap().selection.items, [m2, a]);
-        send_row_to_back(&mut h);
-        assert_eq!(order(&h), [a, group], "A moves behind the group");
-        let members: Vec<ItemId> = doc(&h).item(group).unwrap().children().iter().map(|i| i.id).collect();
-        assert_eq!(members, [m1, m2], "M2 stays where it is");
     }
 
     #[test]
@@ -1430,5 +1454,246 @@ mod framework_tests {
         click_at(&mut h, at);
         assert_eq!(layer_names(&h), ["Art"]);
         assert_eq!(layer_of(&h, a), art, "Layer 1's object moved into the active layer");
+    }
+
+    fn picked_names(h: &Window) -> Vec<String> {
+        picked_layers(h).iter().map(|id| doc(h).layer(*id).unwrap().name.clone()).collect()
+    }
+
+    fn click_holding(h: &mut Window, at: egui::Pos2, mods: Modifiers) {
+        event(h, Event::ModifiersChanged(mods));
+        event(h, Event::PointerMoved(at));
+        event(h, button(at, PointerButton::Primary, true, mods));
+        event(h, button(at, PointerButton::Primary, false, mods));
+        event(h, Event::ModifiersChanged(Modifiers::NONE));
+        steps(h, 3);
+    }
+
+    fn visible(h: &Window) -> Vec<bool> {
+        doc(h).layers.iter().map(|layer| layer.visible).collect()
+    }
+
+    #[test]
+    fn escape_during_an_eye_sweep_restores_every_row() {
+        let (app, _, _) = two_layers();
+        let mut h = open(app);
+        let (from, to) = (center(&h, "Visibility Art"), center(&h, "Visibility Layer 1"));
+        event(&mut h, Event::PointerMoved(from));
+        event(&mut h, button(from, PointerButton::Primary, true, Modifiers::NONE));
+        event(&mut h, Event::PointerMoved(to));
+        steps(&mut h, 2);
+        assert_eq!(visible(&h), [false, false], "the sweep hides the rows it crosses");
+        press_key(&mut h, Key::Escape);
+        event(&mut h, button(to, PointerButton::Primary, false, Modifiers::NONE));
+        steps(&mut h, 3);
+        assert_eq!(visible(&h), [true, true]);
+    }
+
+    #[test]
+    fn a_sweep_released_in_the_pass_it_crosses_a_row_runs_one_command_per_row() {
+        for passes in [&[2, 1][..], &[1, 2], &[3]] {
+            let (app, _, _) = two_layers();
+            let mut h = open(app);
+            let before = journal(&h, "layer.set");
+            let (from, to) = (center(&h, "Visibility Art"), center(&h, "Visibility Layer 1"));
+            event(&mut h, Event::PointerMoved(from));
+            steps(&mut h, 2);
+            let mut events = [
+                button(from, PointerButton::Primary, true, Modifiers::NONE),
+                Event::PointerMoved(to),
+                button(to, PointerButton::Primary, false, Modifiers::NONE),
+            ]
+            .into_iter();
+            for count in passes {
+                h.input_mut().events.extend(events.by_ref().take(*count));
+                steps(&mut h, 1);
+            }
+            steps(&mut h, 3);
+            assert_eq!(visible(&h), [false, false], "events per pass: {passes:?}");
+            assert_eq!(journal(&h, "layer.set") - before, 2, "events per pass: {passes:?}");
+        }
+    }
+
+    #[test]
+    fn a_right_click_on_an_eye_or_lock_cell_opens_the_rows_menu() {
+        for column in ["Visibility", "Lock"] {
+            let (mut h, _, _, _, _) = objects_on_two_layers();
+            let at = center(&h, &format!("{column} Art"));
+            click_with(&mut h, at, PointerButton::Secondary);
+            assert!(shows(&h, "Duplicate Layer \"Art\"") && !shows(&h, "No Color"), "{column} of a layer");
+            press_key(&mut h, Key::Escape);
+            let at = center(&h, &format!("{column} X"));
+            click_with(&mut h, at, PointerButton::Secondary);
+            assert!(shows(&h, list_select::SELECT_BY_NAME) && !shows(&h, "Delete Unused Layers"), "{column} of an object");
+        }
+    }
+
+    #[test]
+    fn alt_on_an_eye_flips_that_row_alone() {
+        let (mut h, _, x, art, _) = objects_on_two_layers();
+        for (label, is_layer) in [("Visibility Art", true), ("Visibility X", false)] {
+            for on in [false, true] {
+                let at = center(&h, label);
+                click_holding(&mut h, at, Modifiers::ALT);
+                let shown = if is_layer { doc(&h).layer(art).unwrap().visible } else { !doc(&h).item(x).unwrap().hidden };
+                assert_eq!(shown, on, "{label}");
+                assert!(doc(&h).layers[1].visible, "the other layer stays as it was");
+            }
+        }
+    }
+
+    #[test]
+    fn a_dragged_layer_lands_between_layers_wherever_it_is_dropped_on_one() {
+        // The lower half of a closed layer, and of the last object of an open one.
+        for (open_it, label) in [(false, "Layer 1"), (true, "A")] {
+            let (app, _, _) = two_layers();
+            let mut h = open(app);
+            if open_it {
+                let at = center(&h, "Expand Layer 1");
+                click_at(&mut h, at);
+            }
+            let from = center(&h, "Art");
+            let row = rect_of(&h, label);
+            drag(&mut h, from, row.center() + egui::vec2(0.0, 2.0));
+            assert_eq!(layer_names(&h), ["Layer 1", "Art"], "dropped on {label}");
+            assert_eq!(journal(&h, "layer.move"), 1);
+        }
+    }
+
+    #[test]
+    fn a_second_shift_click_extends_from_the_first_layer() {
+        let mut app = app();
+        for name in ["Three", "Two", "One"] {
+            app.run("layer.new", json!({"name": name})).unwrap();
+        }
+        let a = frame(&mut app);
+        name(&mut app, a, "A");
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        let mut h = open(app);
+        // The active layer is open: a range over its object leaves the object out.
+        assert!(shows(&h, "A"));
+        let at = center(&h, "One");
+        click_at(&mut h, at);
+        for (label, expected) in [("Two", &["One", "Two"][..]), ("Three", &["One", "Two", "Three"]), ("Two", &["One", "Two"])] {
+            let at = center(&h, label);
+            click_holding(&mut h, at, Modifiers::SHIFT);
+            assert_eq!(picked_names(&h), expected, "Shift+click on {label}");
+        }
+        let active = h.state().session.active().unwrap().active_layer;
+        assert_eq!(doc(&h).layer(active).unwrap().name, "Two", "the row clicked last is the active layer");
+    }
+
+    /// Two spreads with the first in view.
+    fn two_spreads() -> DesignApp {
+        let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
+        app.ui.language = "en".to_owned();
+        app.run("file.new", json!({"pages": 2, "facingPages": false})).unwrap();
+        app.canvas_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        app
+    }
+
+    #[test]
+    fn a_layers_square_stays_filled_for_a_selection_on_another_spread() {
+        let mut app = two_spreads();
+        let id = app.run("frame.create", json!({"spread": SpreadRef::Doc(1), "rect": [36, 36, 100, 100]})).unwrap()["id"].as_u64().unwrap();
+        let art = LayerId(app.run("layer.new", json!({"name": "Art"})).unwrap()["id"].as_u64().unwrap());
+        app.run("selection.set", json!({"ids": [id]})).unwrap();
+        crate::canvas::show_spread(&mut app, SpreadRef::Doc(0));
+        let mut h = open(app);
+        assert!(shows(&h, "Page: 1, 2 layers"));
+        let square = h.get_by_label("Select; drag to move the selection to another layer").rect().center();
+        let to = center(&h, "Art");
+        drag(&mut h, square, to);
+        assert_eq!(layer_of(&h, ItemId(id)), art);
+    }
+
+    #[test]
+    fn a_new_selection_scrolls_to_the_object_selected_last_on_the_spread_in_view() {
+        let mut app = two_spreads();
+        let ids: Vec<ItemId> = (0..60).map(|_| frame(&mut app)).collect();
+        for (at, id) in ids.iter().enumerate() {
+            name(&mut app, *id, &format!("Object {at}"));
+        }
+        let far = app.run("frame.create", json!({"spread": SpreadRef::Doc(1), "rect": [36, 36, 100, 100]})).unwrap()["id"].as_u64().unwrap();
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        crate::canvas::show_spread(&mut app, SpreadRef::Doc(0));
+        let mut h = open(app);
+        assert!(!shows(&h, "Object 30") && !shows(&h, "Object 0"), "the list is longer than the panel");
+        h.state_mut().run("selection.set", json!({"ids": [ids[59].0, ids[30].0, far]})).unwrap();
+        crate::canvas::show_spread(h.state_mut(), SpreadRef::Doc(0));
+        steps(&mut h, 6);
+        assert!(shows(&h, "Object 30"));
+    }
+
+    #[test]
+    fn several_layer_rows_drag_together_in_one_undo_step() {
+        let mut app = app();
+        for name in ["Three", "Two", "One"] {
+            app.run("layer.new", json!({"name": name})).unwrap();
+        }
+        let start = ["One", "Two", "Three", "Layer 1"];
+        let mut h = open(app);
+        let pick_two = |h: &mut Window| {
+            let at = center(h, "Two");
+            click_at(h, at);
+            let at = center(h, "One");
+            click_holding(h, at, Modifiers::SHIFT);
+        };
+        pick_two(&mut h);
+        let (from, last) = (center(&h, "Two"), rect_of(&h, "Layer 1"));
+        drag(&mut h, from, egui::pos2(last.center().x, last.bottom() - 1.0));
+        assert_eq!(layer_names(&h), ["Three", "Layer 1", "One", "Two"]);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(layer_names(&h), start);
+
+        steps(&mut h, 3);
+        pick_two(&mut h);
+        let (from, to) = (center(&h, "Two"), center(&h, "Create New Layer"));
+        drag(&mut h, from, to);
+        assert_eq!(layer_names(&h), ["One copy", "One", "Two copy", "Two", "Three", "Layer 1"]);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(layer_names(&h), start, "one undo step");
+    }
+
+    /// Each layer's objects topmost first, by name.
+    fn stacks(h: &Window) -> Vec<Vec<String>> {
+        let on = |layer: LayerId| doc(h).spreads[0].items.iter().rev().filter(move |item| item.layer == layer).map(|item| item.name.clone());
+        doc(h).layers.iter().map(|layer| on(layer.id).collect()).collect()
+    }
+
+    #[test]
+    fn stacking_keys_at_a_layers_edge() {
+        let far = Modifiers::COMMAND | Modifiers::SHIFT;
+        for (row, key, mods, upper, lower) in [
+            ("X", Key::OpenBracket, Modifiers::COMMAND, &["Y"][..], &["X", "B", "A"][..]),
+            ("Y", Key::OpenBracket, far, &["X"], &["B", "A", "Y"]),
+            ("B", Key::CloseBracket, Modifiers::COMMAND, &["Y", "X"], &["B", "A"]),
+            ("A", Key::CloseBracket, far, &["A", "Y", "X"], &["B"]),
+        ] {
+            let mut app = app();
+            for label in ["A", "B"] {
+                let id = frame(&mut app);
+                name(&mut app, id, label);
+            }
+            app.run("layer.new", json!({"name": "Art"})).unwrap();
+            for label in ["X", "Y"] {
+                let id = frame(&mut app);
+                name(&mut app, id, label);
+            }
+            app.run("selection.set", json!({"ids": []})).unwrap();
+            let mut h = open(app);
+            let at = center(&h, "Expand Layer 1");
+            click_at(&mut h, at);
+            assert_eq!(stacks(&h), [["Y", "X"], ["B", "A"]]);
+            let at = center(&h, row);
+            click_at(&mut h, at);
+            event(&mut h, Event::ModifiersChanged(mods));
+            for pressed in [true, false] {
+                event(&mut h, Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: mods });
+            }
+            event(&mut h, Event::ModifiersChanged(Modifiers::NONE));
+            steps(&mut h, 3);
+            assert_eq!(stacks(&h), [upper, lower], "{row} with {key:?} and {mods:?}");
+        }
     }
 }
