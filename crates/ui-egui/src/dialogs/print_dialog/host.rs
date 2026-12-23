@@ -87,13 +87,11 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     app.print_dialog = host;
 }
 
-/// The rows over the sections: the printer's driver, the preset menu's entry, what the job covers, the search for printers, and
-/// what there is to say.
+/// The rows over the sections: the printer's driver, what the job covers, the search for printers, and what there is to say.
 /// `in_notice` when the dialog shows `status` already.
 fn header(app: &DesignApp, d: &Dialog, lang: &str, captions: Vec<String>, status: &str, in_notice: bool) -> Vec<Param> {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let mut header: Vec<Param> = captions.into_iter().enumerate().map(|(at, caption)| Param::content_line(format!("scope.{at}"), caption)).collect();
-    header.insert(0, presets::define_row(app));
     // Right under the printer.
     if let Some(driver) = printer_info::row(lang, d) {
         header.insert(0, driver);
@@ -259,9 +257,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     if let Some(id) = hosted.requests_mut().take_action() {
         // Before the action, which may have something of its own to say.
         edited(&mut d);
-        if !presets::act(app, &mut d, &id) {
-            (current.action)(app, &mut d, &id);
-        }
+        (current.action)(app, &mut d, &id);
         // The action opened another dialog, which holds this draft.
         if app.ui.dialog.as_ref().is_some_and(|open| open.id != ID) {
             return host.close(ctx);
@@ -358,6 +354,7 @@ fn settle(lang: &str, d: &mut Dialog, ctx: &egui::Context, spooler: &Spooler) {
             announce(ctx, crate::i18n::tr(lang, failed).to_owned(), Politeness::Polite);
         }
         if let Some(paper) = setup::settle_media(d) {
+            presets::paper_gone(d, &paper);
             say(d, crate::i18n::tr(lang, "The printer doesn't offer the paper {name}, so it uses its default paper").replace("{name}", &paper));
         }
         let paper = setup::paper_choice(d);
@@ -417,11 +414,20 @@ fn printers(d: &Dialog, lang: &str) -> Vec<Printer> {
 
 /// Takes the spooler's answer about the printers: the list, or none when it could not say, which leaves the draft's printers
 /// as they are. A printer picked for the job stays when the list lacks it, unless Refresh asked: then it gives way to the
-/// default one, and the dialog says so.
+/// default one, and the dialog says so. The printer of a preset that isn't listed gives way to the one before it.
 pub(in crate::dialogs) fn printers_arrived(lang: &str, d: &mut Dialog, found: Option<Printers>, refreshed: bool) {
     let Some(found) = found else { return };
     d.fields.insert("defaultPrinter".into(), json!(found.default));
     d.fields.insert("printers".into(), json!(found.names));
+    let taken_back = presets::take_back_printer(lang, d);
+    follow_list(lang, d, refreshed);
+    if taken_back {
+        presets::note_printer(d);
+    }
+}
+
+/// Replaces a printer that the new list of them lacks.
+fn follow_list(lang: &str, d: &mut Dialog, refreshed: bool) {
     let current = d.s("printer");
     if listed(d, &current) {
         return;

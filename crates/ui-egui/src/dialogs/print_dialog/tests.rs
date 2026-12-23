@@ -331,7 +331,7 @@ fn stored_settings_survive_the_dialog() {
         print_seed(&mut d, &given);
         // As the dialog does before it shows the draft and before it stores it.
         super::separations::settle(&mut app, &mut d);
-        let back = to_store(&d, &print_params(&d));
+        let back = to_store(&d);
         for (key, value) in given.as_object().unwrap() {
             let expected = if key == "marks" { whole(value) } else { value.clone() };
             assert_eq!(back[key], expected, "`{key}` in {unit:?} of {given}");
@@ -560,7 +560,7 @@ fn ink_settings_apply_to_plates_only() {
     {
         let d = draft(fields.clone());
         assert!(super::refusal(&d).is_none(), "{fields}");
-        assert_eq!(to_store(&d, &print_params(&d))["inks"], json!([{"ink": "Cyan", "print": false}]), "what can be stored stays: {fields}");
+        assert_eq!(to_store(&d)["inks"], json!([{"ink": "Cyan", "print": false}]), "what can be stored stays: {fields}");
     }
     // Nothing shows an ink that isn't in the document.
     let d = draft(json!({"colorMode": "separations", "section": "output", "inks": [{"ink": "Gone", "frequency": "5"}]}));
@@ -1018,7 +1018,9 @@ fn stored_guides_stay_until_their_box_changes() {
             assert_eq!(stored(&mut app)["guides"], both, "guides {rulers}, grid {grid}, print {print}");
         }
     }
-    for (on, now) in [(false, Value::Null), (true, json!({"rulers": true, "baselineGrid": false}))] {
+    // Ticked again, the box stands for both kinds, also while the canvas shows none.
+    app.ui.guides = false;
+    for (on, now) in [(false, Value::Null), (true, both)] {
         crate::dialogs::open_print(&mut app);
         set(&mut app, "guidesOn", json!(on));
         save(&mut app).unwrap();
@@ -1514,10 +1516,10 @@ fn save_writes_the_groups_that_changed_and_no_others() {
                 let app = h.state_mut();
                 store_unchecked(app, &settings);
                 crate::dialogs::open_print(app);
-                // What Done writes: the guides are those the canvas shows.
+                // What Done writes.
                 let of_group = |app: &DesignApp| {
                     let d = app.ui.dialog.as_ref().unwrap();
-                    let params = to_store(d, &super::job_params(app, d));
+                    let params = to_store(d);
                     group
                         .iter()
                         .filter(|key| !params[**key].is_null())

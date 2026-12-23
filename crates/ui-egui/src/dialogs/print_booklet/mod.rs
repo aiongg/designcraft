@@ -443,6 +443,9 @@ fn params(app: &DesignApp, d: &Dialog, settings: &PrintSettings, print: bool) ->
         params.insert(key.to_owned(), value);
     };
     set("type", json!(kind));
+    if let Some(guides) = print_settings::guides(app, &settings.settings) {
+        set("guides", guides);
+    }
     let pages = d.s("pages");
     if !pages.trim().is_empty() {
         set("pages", json!(pages.trim()));
@@ -634,7 +637,7 @@ fn open_settings(app: &mut DesignApp, d: Dialog) {
     let printer = if PRINTS { d.s("printer") } else { String::new() };
     let mut child = print_settings::open(app, &settings, &printer);
     // What the rows stand for before an edit, to tell an OK without one.
-    let opened = print_settings::settings(app, &child);
+    let opened = print_settings::settings(&child);
     child.fields.insert(OPENED.into(), Value::Object(opened));
     child.held = Some(Box::new(d));
     app.ui.dialog = Some(child);
@@ -648,7 +651,7 @@ pub(super) fn confirm_settings(app: &mut DesignApp, mut child: Dialog) -> Result
     if let Some(why) = print_settings::check(&mut child) {
         return refuse(app, child, why);
     }
-    let settings = Value::Object(print_settings::settings(app, &child));
+    let settings = Value::Object(print_settings::settings(&child));
     let Some(mut d) = child.held.take().map(|held| *held) else { return Ok(settings) };
     if child.fields.get(OPENED) != Some(&settings) {
         d.fields.insert("settingsFrom".into(), json!(CUSTOM));

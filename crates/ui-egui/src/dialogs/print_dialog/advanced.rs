@@ -121,7 +121,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
         Param::section(tr("Transparency Flattener")),
         Param::new(FLATTEN, tr("Preset:"), choice(lang, &flatteners, ParamKind::choice)),
     ]);
-    // A preset is for any printer.
+    // A preset keeps none of them.
     if d.id != super::preset_editor::ID {
         rows.extend(printer_rows(app, d));
     }

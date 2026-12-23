@@ -46,12 +46,16 @@ pub(in crate::dialogs) fn open(app: &DesignApp, settings: &Map<String, Value>, p
 }
 
 /// The `file.print` settings the draft stands for that a booklet uses.
-pub(in crate::dialogs) fn settings(app: &DesignApp, d: &Dialog) -> Map<String, Value> {
-    let mut params = settings_params(d);
-    general::settle_params(app, d, &mut params);
+pub(in crate::dialogs) fn settings(d: &Dialog) -> Map<String, Value> {
+    let params = settings_params(d);
     let mut used = params.as_object().map(booklet_settings).unwrap_or_default();
     used.retain(|key, value| !value.is_null() && !OWN.contains(&key.as_str()));
     used
+}
+
+/// The guides a booklet with `settings` prints: those the canvas shows, when the settings ask for any.
+pub(in crate::dialogs) fn guides(app: &DesignApp, settings: &Map<String, Value>) -> Option<Value> {
+    settings.get("guides").is_some_and(general::asks_for_guides).then(|| general::shown_guides(app))
 }
 
 /// Why the draft's settings can't be used; the section at fault is shown.
@@ -90,6 +94,8 @@ pub(in crate::dialogs) fn of_preset(app: &DesignApp, preset: &Map<String, Value>
 
 /// `given` as "Print Settings…" shows it, so the booklet prints what the dialog says.
 fn sorted(app: &DesignApp, given: &Map<String, Value>) -> Stored {
+    // Print Booklet has a printer of its own.
+    let given = &super::presets::without_printer(given);
     let (usable, refused) = super::settings::shown_by(&app.session, &open(app, &Map::new(), ""), given);
     let mut sorted = Stored { settings: booklet_settings(&usable), ..Stored::default() };
     for key in usable.keys().filter(|key| !sorted.settings.contains_key(*key)) {

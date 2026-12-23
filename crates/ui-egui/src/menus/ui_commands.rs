@@ -133,7 +133,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "file.printWithPreset",
         "Print with Preset",
         None,
-        "{name} — prints the whole document with the print preset on the printer used last, without the dialog; the document's stored print settings stay as they are. When links are missing or the print is refused, a dialog says so (file.print {preset} prints without any)",
+        "{name} — prints the whole document with the print preset, on the printer it names or else the one used last, without the dialog; the document's stored print settings stay as they are. When links are missing or the print is refused, a dialog says so (file.print {preset} prints without any)",
     ),
     (
         "app.printBooklet",

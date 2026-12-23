@@ -255,8 +255,9 @@ fn draft_for(app: &mut DesignApp, scope: Option<Value>, given: Value) -> Dialog 
         settings::recall(app, &mut d);
         general::note_current_page(app, &mut d);
     }
-    presets::open(app, &mut d);
+    // Before the default preset, which may name a printer.
     destination::recall(app, &mut d);
+    presets::open(app, &mut d);
     match scope {
         // Opens on General, where the pages are.
         Some(scope) => {
@@ -281,8 +282,13 @@ fn draft_for(app: &mut DesignApp, scope: Option<Value>, given: Value) -> Dialog 
     {
         blame(&mut d, None, &why);
     }
-    if given.contains_key("printer") {
+    if let Some(printer) = given.get("printer") {
         d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
+        presets::printer_picked(&mut d);
+        // The paper of the preset's printer.
+        if d.fields.get("printer") != Some(printer) {
+            setup::forget_media(&mut d);
+        }
     }
     d.fields.extend(given);
     separations::settle(app, &mut d);
@@ -364,6 +370,7 @@ fn system_printer(d: &Dialog) -> String {
 /// one the draft has. What belonged to another one goes. Returns whether the printer changed.
 pub(super) fn choose_printer(d: &mut Dialog, name: &str) -> bool {
     d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
+    presets::printer_picked(d);
     if d.s("printer") == name {
         return false;
     }
@@ -409,7 +416,8 @@ pub(crate) fn print_params(d: &Dialog) -> Value {
     params
 }
 
-/// The printer, then each section's own settings, whether or not this job uses them: what a document keeps.
+/// The printer, then each section's own settings, whether or not this job uses them and whatever the canvas shows: what a
+/// document or a preset keeps.
 fn settings_params(d: &Dialog) -> Value {
     let mut params = d.fields.get(CARRIED).filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
     let printer = d.s("printer");
@@ -454,13 +462,6 @@ fn job_params(app: &DesignApp, d: &Dialog) -> Value {
         }
         None => params["pageNumbering"] = page_numbering_param(app),
     }
-    general::settle_params(app, d, &mut params);
-    params
-}
-
-/// What the document keeps of the draft: also the settings this job has no use for.
-fn kept_params(app: &DesignApp, d: &Dialog) -> Value {
-    let mut params = settings_params(d);
     general::settle_params(app, d, &mut params);
     params
 }
@@ -618,6 +619,8 @@ fn finish(app: &mut DesignApp, d: Dialog, params: &Value, result: Result<Value, 
     if let Some(printer) = params["printer"].as_str() {
         app.ui.print_printer = printer.to_owned();
     }
+    // A preset may have chosen the printer over the file saved last.
+    app.ui.print_destination.clear();
     let mut notes = notes(app, &d, &r);
     let preset = presets::direct(&d);
     if preset.is_none() {

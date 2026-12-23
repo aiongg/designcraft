@@ -222,10 +222,13 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     rows
 }
 
-/// The colour options of the printer's own driver, under a heading; none without such options. Advanced lists them among
-/// the driver's others.
+/// The colour options of the printer's own driver, under a heading; none without such options, and for a preset, which keeps
+/// none. Advanced lists them among the driver's others.
 #[cfg(unix)]
 fn printer_color_rows(lang: &str, d: &Dialog) -> Vec<Param> {
+    if d.id == super::preset_editor::ID {
+        return Vec::new();
+    }
     const ABOUT_COLOR: [&str; 5] = ["colormatching", "colorsync", "colormanagement", "iccprofile", "colormodel"];
     let about_color = |option: &&craft_print::PrinterOption| {
         let keyword = option.key.to_ascii_lowercase();

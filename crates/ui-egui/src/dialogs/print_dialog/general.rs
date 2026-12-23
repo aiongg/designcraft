@@ -24,7 +24,8 @@ use crate::i18n::tr;
 const ID: &str = "general";
 /// The 0-based page that was current when the dialog opened; missing when none was.
 const CURRENT_PAGE: &str = "_currentPage";
-/// The guides the check box prints, as `file.print` takes them.
+/// The kinds of guides the check box stands for where the settings are kept, as `file.print` takes them; both without it. A
+/// job prints those the canvas shows ([`shown_guides`]).
 pub(super) const GUIDES: &str = "_guides";
 /// Why the chosen Sequence leaves no page, as the preview was told; missing while it leaves some.
 const NO_PAGE: &str = "_sequenceRefusal";
@@ -102,12 +103,22 @@ fn current_page(d: &Dialog) -> Option<usize> {
     d.fields.get(CURRENT_PAGE).and_then(Value::as_u64).and_then(|page| usize::try_from(page).ok())
 }
 
-/// Settles what the job's `params` can't say from the draft alone. When the box asks for guides, they are the ones the canvas
-/// shows, which the engine doesn't know. A job per page size is asked for only while its check box is there.
+/// Whether `guides`, as `file.print` takes them, asks for any.
+pub(super) fn asks_for_guides(guides: &Value) -> bool {
+    *guides == json!(true) || ["rulers", "baselineGrid"].iter().any(|kind| guides.get(kind) == Some(&json!(true)))
+}
+
+/// The guides a job with the check box prints: those the canvas shows, which the engine doesn't know.
+pub(super) fn shown_guides(app: &DesignApp) -> Value {
+    let shown = app.ui.shown_guides();
+    json!({"rulers": shown.rulers, "baselineGrid": shown.baseline_grid})
+}
+
+/// Settles what the job's `params` can't say from the draft alone: which guides the canvas shows ([`shown_guides`]), and that a
+/// job per page size is asked for only while its check box is there.
 pub(super) fn settle_params(app: &DesignApp, d: &Dialog, params: &mut Value) {
     if d.b("guidesOn") {
-        let shown = app.ui.shown_guides();
-        params["guides"] = json!({"rulers": shown.rulers, "baselineGrid": shown.baseline_grid});
+        params["guides"] = shown_guides(app);
     }
     if d.b("separateSizes")
         && !sizes_differ(app, d)
@@ -455,10 +466,14 @@ fn seed(d: &mut Dialog, p: &Value) {
         seed_field(d, p, key);
     }
     if let Some(guides) = p.get("guides").filter(|v| !v.is_null()) {
-        let on = |key: &str| guides == &json!(true) || guides.get(key) == Some(&json!(true));
-        let kinds = json!({"rulers": on("rulers"), "baselineGrid": on("baselineGrid")});
-        d.fields.insert("guidesOn".into(), json!(on("rulers") || on("baselineGrid")));
-        d.fields.insert(GUIDES.into(), kinds);
+        let any = asks_for_guides(guides);
+        d.fields.insert("guidesOn".into(), json!(any));
+        // Ticked where none were stored, the box stands for both kinds.
+        d.fields.remove(GUIDES);
+        if any {
+            let on = |kind: &str| *guides == json!(true) || guides.get(kind) == Some(&json!(true));
+            d.fields.insert(GUIDES.into(), json!({"rulers": on("rulers"), "baselineGrid": on("baselineGrid")}));
+        }
     }
     // The command prints one copy for 0, which the field would refuse.
     if p["copies"].as_f64() == Some(0.0) {
@@ -499,7 +514,7 @@ fn params(d: &Dialog, p: &mut Value) {
         }
     }
     if d.b("guidesOn") {
-        p["guides"] = d.fields.get(GUIDES).cloned().unwrap_or_else(|| json!({"rulers": false, "baselineGrid": false}));
+        p["guides"] = d.fields.get(GUIDES).cloned().unwrap_or_else(|| json!({"rulers": true, "baselineGrid": true}));
     }
 }
 

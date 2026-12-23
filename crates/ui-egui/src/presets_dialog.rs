@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
 use crate::dialogs::Dialog;
-use crate::dialogs::print_dialog::{self, preset_editor, presets as print_presets};
+use crate::dialogs::print_dialog::preset_editor;
 
 pub const ID: &str = "presets";
 
@@ -119,8 +119,8 @@ pub(crate) fn title(d: &Dialog) -> &'static str {
     kind_of(d).map_or("Presets", |kind| kind.label())
 }
 
-/// Opens the manager on `kind`. `select` names the preset the opener had chosen; `return_to` is the Export Layouts, Print
-/// or Print Booklet dialog that Done goes back to.
+/// Opens the manager on `kind`. `select` names the preset the opener had chosen; `return_to` is the Export Layouts or
+/// Print Booklet dialog that Done goes back to.
 pub(crate) fn open(app: &mut DesignApp, kind: &str, select: Option<&str>, return_to: Option<Dialog>) -> Result<Value, String> {
     let Some(kind) = presets::kind(kind) else { return Err(unknown_kind(kind)) };
     let mut fields = Map::new();
@@ -147,10 +147,7 @@ pub(crate) fn open(app: &mut DesignApp, kind: &str, select: Option<&str>, return
 
 /// Done, Escape or the close button: the manager closes, and the dialog it was opened from comes back.
 pub(crate) fn closed(app: &mut DesignApp, d: &Dialog) {
-    let Some(mut back) = d.held.as_deref().cloned() else { return };
-    if back.id == print_dialog::ID {
-        print_presets::returned(app, &mut back);
-    }
+    let Some(back) = d.held.as_deref().cloned() else { return };
     app.ui.dialog = Some(back);
 }
 

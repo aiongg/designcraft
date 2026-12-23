@@ -86,6 +86,11 @@ pub(in crate::dialogs) fn paper_choice(d: &Dialog) -> PaperChoice {
     }
 }
 
+/// Chooses the paper `key` of the queue's own.
+pub(super) fn choose_media(d: &mut Dialog, key: &str) {
+    d.fields.insert("paperSize".into(), json!(format!("{PRINTERS}{key}")));
+}
+
 /// Drops the paper that belongs to the printer the draft leaves.
 pub(super) fn forget_media(d: &mut Dialog) {
     if matches!(paper_choice(d), PaperChoice::Media(_)) {
@@ -97,7 +102,7 @@ pub(super) fn forget_media(d: &mut Dialog) {
 /// Moves what the control channel set to the fields the rows show, and settles settings that exclude each other.
 pub(super) fn settle(d: &mut Dialog) {
     if let PaperChoice::Media(key) = paper_choice(d) {
-        d.fields.insert("paperSize".into(), json!(format!("{PRINTERS}{key}")));
+        choose_media(d, &key);
     }
     d.fields.remove("media");
     if d.b("thumbnails") {

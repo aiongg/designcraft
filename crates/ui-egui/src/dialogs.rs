@@ -282,7 +282,7 @@ impl Dialog {
         let before =
             (self.id == "findChange" && matches!(key, "scope" | "story" | "mode")).then(|| (find_mode(self) == "object", find_change_params(self)));
         let booklet_edit = self.id == print_booklet::ID && self.fields.get(key) != Some(&value);
-        if self.id == print_dialog::ID && key == "printer" {
+        if [print_dialog::ID, print_dialog::preset_editor::ID].contains(&self.id.as_str()) && key == "printer" {
             // Null and an empty name are both the system's default queue.
             let name = value.as_str().map_or_else(|| if value.is_null() { String::new() } else { value.to_string() }, str::to_owned);
             print_dialog::choose_printer(self, &name);
@@ -3598,7 +3598,6 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
-        print_dialog::preset_editor::ID => crate::i18n::tr(&app.ui.language, "Save Preset").to_string(),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package…").to_string(),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
         _ => crate::i18n::tr(&app.ui.language, "  OK  ").to_string(),
@@ -4061,7 +4060,7 @@ pub fn cancel(app: &mut DesignApp) {
         crate::presets_dialog::closed(app, d);
     }
     if let Some(d) = d.as_ref().filter(|d| d.id == print_dialog::preset_editor::ID) {
-        print_dialog::preset_editor::back(app, d, None);
+        print_dialog::preset_editor::back(app, d);
     }
     crate::new_document::end_preview(app);
     if let Some(d) = d.as_mut()

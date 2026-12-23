@@ -54,7 +54,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let mut warnings: Vec<String> = list(&summary["warnings"]).iter().map(text).collect();
     warnings.extend(advanced::queue_warnings(d));
     // The query gets the draft's settings, which leave out what no control shows.
-    warnings.extend(presets::warnings(app, d));
+    warnings.extend(presets::warnings(d));
     if !warnings.is_empty() {
         rows.push(Param::section(tr("Warnings")));
     }

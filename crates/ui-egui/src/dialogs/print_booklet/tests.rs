@@ -521,6 +521,28 @@ fn the_menu_chooses_a_print_preset() {
     assert!(says(&h, "There is no print preset named Exact") && kit::disabled(&h, BUTTON, "Export…", 0));
 }
 
+/// The guides are those the canvas shows when the booklet is made, whatever the settings were taken from. Print Settings… keeps
+/// its box ticked while they are hidden.
+#[test]
+fn a_booklet_prints_the_guides_the_canvas_shows() {
+    let mut app = app(4);
+    app.run("preset.save", json!({"kind": "print", "name": "Guides", "settings": {"guides": true, "printer": "Press"}})).unwrap();
+    opened(&mut app, json!({"settingsFrom": "preset", "preset": "Guides"}));
+    let d = draft_of(&app).clone();
+    app.ui.baseline_grid = false;
+    for rulers in [true, false] {
+        app.ui.guides = rulers;
+        let sources = sources(&mut app, &d);
+        assert!(sources.preset.as_ref().is_some_and(|preset| preset.unused.is_empty() && preset.refused.is_empty()), "a printer is no setting");
+        let settings = settings_of(&app, &d, &sources);
+        assert_eq!(params(&app, &d, &settings, true)["guides"], json!({"rulers": rulers, "baselineGrid": false}));
+        let mut child = print_settings::open(&app, &Map::new(), "");
+        child.set_field("guidesOn", json!(true));
+        let kept = print_settings::settings(&child);
+        assert!(print_settings::open(&app, &kept, "").b("guidesOn"), "guides {rulers}");
+    }
+}
+
 /// The settings of a preset are asked for by its name; a preset that is gone stops the booklet instead of printing with
 /// something else.
 #[test]

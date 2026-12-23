@@ -17,7 +17,9 @@ struct DcCommands {
 }
 
 impl Commands for DcCommands {
-    fn label(&self, _id: &str, english: &str) -> String {
+    fn label(&self, id: &str, english: &str) -> String {
+        // The button of the framework's preset menus that keeps the settings under a name.
+        let english = if id == "namedPreset.new" { "Save Preset…" } else { english };
         crate::i18n::tr(&self.lang, english).to_owned()
     }
 }

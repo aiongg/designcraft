@@ -14,7 +14,7 @@ use designcraft_engine::Session;
 use designcraft_engine::cmd::{UnknownOutputSetting, output_settings_from_params, print_stored_keys};
 use serde_json::{Map, Value, json};
 
-use super::{kept_params, names::Names, plain, print_seed, scope, settings_params};
+use super::{names::Names, plain, print_seed, scope, settings_params};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -321,10 +321,9 @@ fn decided_by(group: &[&'static str]) -> impl Iterator<Item = &'static str> {
     group.iter().copied().chain(group.contains(&"paper").then_some("media"))
 }
 
-/// The names of the settings that stay as `stored` has them: those of a group that has some there while the draft `d` gives
-/// the group the result it had in `opened`, and those of no group. A name that `stored` lacks stays left out.
-pub(super) fn kept<'a>(d: &Dialog, opened: &Value, stored: &'a Map<String, Value>) -> Vec<&'a str> {
-    let now = result(d);
+/// The names of the settings that stay as `stored` has them: those of a group that has some there and comes out in `now`, the
+/// draft's [`result`], as it did in `opened`, and those of no group. A name that `stored` lacks stays left out.
+pub(super) fn kept<'a>(now: &Value, opened: &Value, stored: &'a Map<String, Value>) -> Vec<&'a str> {
     let stays =
         |group: &[&'static str]| group.iter().any(|key| stored.contains_key(*key)) && decided_by(group).all(|key| same(&opened[key], &now[key]));
     let of_groups = GROUPS.iter().copied().filter(|group| stays(group)).flatten().copied();
@@ -338,10 +337,9 @@ pub(super) fn kept<'a>(d: &Dialog, opened: &Value, stored: &'a Map<String, Value
 /// dialog opened; the other groups are written from the draft. A stored key of no group always stays. The
 /// command gets the draft's settings whole, so whatever the draft can print can be stored.
 pub(super) fn store(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
-    let params = &kept_params(app, d);
     let stored = stored(app);
-    let keep = kept(d, d.fields.get(OPENED).unwrap_or(&Value::Null), &stored);
-    app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": to_store(d, params), "keep": keep}))
+    let keep = kept(&result(d), d.fields.get(OPENED).unwrap_or(&Value::Null), &stored);
+    app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": to_store(d), "keep": keep}))
 }
 
 /// [`store`]s the settings of the draft `d` once its job was sent or saved; a book has no document to keep them.
@@ -349,10 +347,9 @@ pub(super) fn keep(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     if scope::is_book(d) { Ok(Value::Null) } else { store(app, d) }
 }
 
-/// The settings a document keeps of the draft `d` that prints with `params`: its parameters, and what the job has no use
-/// for in its color mode.
-pub(super) fn to_store(d: &Dialog, params: &Value) -> Value {
-    let mut settings = stored_form(params);
+/// The settings a document keeps of the draft `d`: its parameters, and what the job has no use for in its color mode.
+pub(super) fn to_store(d: &Dialog) -> Value {
+    let mut settings = stored_form(&settings_params(d));
     super::separations::stored(d, &mut settings);
     settings
 }
