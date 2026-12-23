@@ -148,6 +148,12 @@ impl Settings {
         Ok(plan)
     }
 
+    /// Whether pages of several documents in one job cost it the PDF standard, which it would keep otherwise.
+    fn merging_loses_standard(&self) -> bool {
+        let own_pages = self.checked.separation.pages == Pages::Composite && self.checked.bitmap.is_none() && !self.job.grayscale;
+        own_pages && !self.keys.active() && self.opts.standard != Standard::None
+    }
+
     /// What to know about the colours of the print before its pages are made, and which settings a file has no use for.
     fn notes(&self) -> Result<Vec<String>> {
         let told = self.colors.warnings().into_iter().filter(|text| self.file.is_none() || PdfFile::keeps(text));
@@ -321,6 +327,10 @@ fn make(
     let (members, mut warnings) = members(s, targets)?;
     // PREFLIGHT GATE (Prepress): `book::book_preflight_gate(s, ID, given, &documents)?` goes here, with the `index` of each
     // of `members`, and its text goes first into `warnings`.
+    if let Some(file) = &settings.file {
+        let linked = members.iter().zip(&pages).map(|(member, pages)| (Some(member.file.as_str()), pages.linked.as_slice()));
+        file.check_target(ID, s, linked)?;
+    }
     let pages = member_pages(s, &members, &settings)?;
     if pages.iter().any(|member| member.book_toc) {
         warnings.extend(old_toc(s)?);
@@ -563,9 +573,8 @@ impl<'a> Press<'a> {
         }
         warnings.extend(driver::layout_warnings(&settings.job.options, separation.mode == ColorMode::Separations));
         warnings.extend(run::content_notes(replaced, self.dry, self.send, bitmap.is_some(), settings.job.grayscale));
-        warnings.extend(run::picture_warnings(separation, bitmap.is_some(), settings.opts.standard));
-        let own_pages = separation.pages == Pages::Composite && bitmap.is_none();
-        if merged && own_pages && self.sheets.is_none() && settings.opts.standard != Standard::None {
+        warnings.extend(run::picture_warnings(separation, bitmap.is_some(), settings.job.grayscale, settings.opts.standard));
+        if merged && settings.merging_loses_standard() {
             warnings.push(LOST_STANDARD.to_owned());
         }
         if to_printer {
@@ -695,7 +704,9 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
     };
     let mut out = summary::describe(&cx)?;
     let described = out["warnings"].as_array().cloned().unwrap_or_default();
-    out["warnings"] = notes.into_iter().map(Value::from).chain(described).collect();
+    let merges = plan.jobs.iter().any(|job| job.runs.len() > 1) && settings.merging_loses_standard();
+    let merged = merges.then(|| Value::from(LOST_STANDARD));
+    out["warnings"] = notes.into_iter().map(Value::from).chain(described).chain(merged).collect();
     if let Some(preset) = &settings.preset {
         preset.tell(&mut out);
     }

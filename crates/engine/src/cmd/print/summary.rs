@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use designcraft_doc::{Document, FlattenerSettings};
 use designcraft_geom::{Unit, format_measure};
-use designcraft_pdf::{MarkStyle, PageSheet, PdfOptions, Slug, mark_warnings, page_sheets};
+use designcraft_pdf::{MarkStyle, PageSheet, PdfOptions, Slug, Standard, mark_warnings, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::{self, ColorMode, ColorPlan, Handling, PageColors, Pictures};
 use super::graphics::{Fonts, SendData};
-use super::paper::{Ask, SheetKeys, Sheets};
+use super::paper::{self, Ask, SheetKeys, Sheets};
 use super::pdf_file::{PRINTER_KEYS, PdfFile};
 use super::presets::Named;
 use super::selection::{self, Jobs};
@@ -534,6 +534,11 @@ fn warnings(cx: &SummaryCx<'_>) -> Vec<String> {
         }
     }
     out.extend(job_warnings(cx).into_iter().map(str::to_owned));
+    let standard = cx.opts.standard;
+    if standard != Standard::None && cx.keys.active() {
+        out.push(paper::LOST_STANDARD.to_owned());
+    }
+    out.extend(run::lost_standard(&cx.checked.separation, cx.checked.bitmap.is_some(), cx.job.grayscale, standard));
     out
 }
 

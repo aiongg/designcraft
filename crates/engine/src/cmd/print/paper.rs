@@ -34,6 +34,9 @@ pub const SCALE_PERCENT: RangeInclusive<f64> = 1.0..=1000.0;
 /// The numbers of thumbnails a sheet may hold.
 pub const PER_SHEET: [u8; 8] = THUMBNAIL_COUNTS;
 
+/// Said of a job with a PDF standard whose pages go on sheets.
+pub(super) const LOST_STANDARD: &str = "Paper, scale and tiling: the printed pages don't keep the PDF standard";
+
 /// `paper.size` for a size of the user's own.
 const CUSTOM: &str = "custom";
 /// `paper.size` for the printer's own paper.

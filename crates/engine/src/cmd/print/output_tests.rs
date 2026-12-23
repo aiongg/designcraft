@@ -397,3 +397,97 @@ fn the_summary_says_where_the_pdf_goes() {
     assert_eq!(line(&printed, "imageQuality").as_deref(), Some("Custom"), "colour and grey differ");
     assert_eq!(line(&s.execute("file.printSummary", &json!({})).unwrap(), "imageQuality"), None);
 }
+
+/// Pages made into pictures or put on sheets lose the PDF standard, and the job and its summary say so in the same words.
+#[test]
+fn a_job_that_loses_its_standard_says_so() {
+    let mut s = session();
+    let dir = folder("standard");
+    let path = dir.join("out.pdf");
+    let mut told = |params: Value| {
+        let of = |result: &Value| -> Vec<String> {
+            let warnings: Vec<String> = serde_json::from_value(result["warnings"].clone()).unwrap();
+            warnings.into_iter().filter(|warning| warning.contains("don't keep the PDF standard")).collect()
+        };
+        let job = of(&saved(&mut s, &params, &path).1);
+        let summary = s.execute("file.printSummary", &with(&params, &json!({"path": text(&path)}))).unwrap();
+        assert_eq!(of(&summary), job, "{params}");
+        assert_eq!(of(&sent(&mut s, &params).unwrap().1), job, "{params}: to a printer");
+        job.len()
+    };
+    let changes = [json!({"colorMode": "gray"}), json!({"asBitmap": true, "bitmapResolution": 72}), json!({"paper": {"size": "a5"}})];
+    for (standard, losses) in [("none", 0), ("x4", 1), ("a2b", 1)] {
+        assert_eq!(told(json!({"standard": standard})), 0, "{standard}");
+        for change in &changes {
+            assert_eq!(told(with(change, &json!({"standard": standard}))), losses, "{standard}: {change}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A file that is open, or that the document takes something from, is not written over, whatever its path is written as. Any
+/// other file is.
+#[test]
+fn a_job_is_not_written_over_its_own_files() {
+    let dir = folder("own-files");
+    let file = |name: &str| dir.join(name);
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 20, 20, 255])).save(file("photo.png")).unwrap();
+    std::fs::write(file("words.txt"), "Linked words").unwrap();
+    std::fs::write(file("people.csv"), "name\nAda\n").unwrap();
+    std::fs::write(file("other.pdf"), "old").unwrap();
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("file.saveAs", &json!({"path": text(&file("other.designcraft"))})).unwrap();
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("file.place", &json!({"path": text(&file("photo.png")), "x": 72, "y": 72})).unwrap();
+    s.execute("file.place", &json!({"path": text(&file("words.txt")), "link": true, "rect": [72, 200, 300, 300]})).unwrap();
+    s.execute("data.source.select", &json!({"path": text(&file("people.csv"))})).unwrap();
+    s.execute("file.saveAs", &json!({"path": text(&file("own.designcraft"))})).unwrap();
+
+    let print = |s: &mut Session, path: &std::path::Path, dry: bool| {
+        print_with_backend(s, &json!({"path": text(path), "dryRun": dry}), None, |_, _| panic!("a file is not submitted"))
+    };
+    std::fs::create_dir_all(file("sub")).unwrap();
+    for (name, why) in [
+        ("own.designcraft", "an open document"),
+        ("other.designcraft", "an open document"),
+        ("photo.png", "linked in the document"),
+        ("words.txt", "linked in the document"),
+        ("people.csv", "linked in the document"),
+    ] {
+        let mut paths = vec![file(name), dir.join("sub").join("..").join(name)];
+        #[cfg(unix)]
+        {
+            let link = file(&format!("link to {name}"));
+            std::os::unix::fs::symlink(file(name), &link).unwrap();
+            paths.push(link);
+        }
+        let before = std::fs::read(file(name)).unwrap();
+        for path in paths {
+            for dry in [false, true] {
+                let said = print(&mut s, &path, dry).unwrap_err().to_string();
+                assert!(said.contains(why), "{}: {said}", path.display());
+            }
+        }
+        assert!(std::fs::read(file(name)).unwrap() == before, "{name} is as it was");
+    }
+    print(&mut s, &file("other.pdf"), false).unwrap();
+    assert!(std::fs::read(file("other.pdf")).unwrap().starts_with(b"%PDF-"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A saved job warns of the text its pages have no room for, as Export PDF does, and only of that on its own pages.
+#[test]
+fn a_saved_job_reports_overset_text() {
+    let mut s = session();
+    let long = "Words that do not fit. ".repeat(40);
+    s.execute("frame.create", &json!({"spread": 1, "rect": [10, 10, 60, 30], "content": "text", "text": long})).unwrap();
+    let exported = s.execute("file.exportPdf", &json!({"pages": "2"})).unwrap()["warnings"].clone();
+    assert!(!exported.as_array().unwrap().is_empty());
+    let dir = folder("overset");
+    let path = dir.join("out.pdf");
+    assert_eq!(saved(&mut s, &json!({"pages": "2"}), &path).1["warnings"], exported);
+    assert_eq!(sent(&mut s, &json!({})).unwrap().1["warnings"], exported);
+    assert_eq!(saved(&mut s, &json!({"pages": "1"}), &path).1["warnings"], json!([]));
+    let _ = std::fs::remove_dir_all(dir);
+}

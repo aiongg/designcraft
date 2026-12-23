@@ -267,7 +267,7 @@ impl Sheets<'_> {
         pdf.bytes = designcraft_pdf::sheets::export_sheets(bytes, &laid.boxes, &laid.plan, &job.title).map_err(|e| bad(self.id, e.to_string()))?;
         pdf.warnings.extend(laid.plan.warnings);
         if standard != Standard::None {
-            pdf.warnings.push("Paper, scale and tiling: the printed pages don't keep the PDF standard".to_owned());
+            pdf.warnings.push(super::LOST_STANDARD.to_owned());
         }
         if !stock.told
             && let Some(name) = &stock.name

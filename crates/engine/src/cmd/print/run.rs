@@ -22,13 +22,13 @@ use super::paper::SheetKeys;
 #[cfg(not(target_arch = "wasm32"))]
 use super::paper::{Ask, Sheets};
 #[cfg(not(target_arch = "wasm32"))]
-use super::pdf_file::PdfFile;
+use super::pdf_file::{PdfFile, linked_paths};
 #[cfg(not(target_arch = "wasm32"))]
 use super::presets::Named;
 use super::selection::{self, visible_jobs};
-use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
-use super::separation::{self, Pages, plates::PlateMaker};
+use super::separation::{self, plates::PlateMaker};
+use super::separation::{Pages, Separation};
 use super::{PageOrder, bitmap, build_job, color, groups, pass_through};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{driver, failure};
@@ -157,10 +157,15 @@ pub(super) fn print_within(
     let sheets = Sheets::find("file.print", p, &sheet_keys, ask, backend)?;
     // In groups of `pagesPerJob`.
     let jobs = visible_jobs(d, &s.cache, p, &opts, &order)?;
-    if file.is_some() {
+    if let Some(file) = &file {
+        let st = s.doc()?;
+        file.check_target("file.print", s, [(st.path.as_deref(), linked_paths(&st.doc).as_slice())])?;
         PdfFile::check_jobs("file.print", p, jobs.list.len())?;
     }
     let mut parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    // The document's pages that print; null for all of them.
+    let printed: Option<Vec<Vec<usize>>> = parts.iter().map(|(_, pages)| pages.clone()).collect();
+    let printed = json!(printed.map(|jobs| jobs.concat().into_iter().map(|page| page + 1).collect::<Vec<_>>()));
     groups::tell_apart(&mut parts);
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let ink_doc = colors.document(d);
@@ -218,6 +223,11 @@ pub(super) fn print_within(
     }
     if ready.is_empty() && matches!(separation.pages, Pages::Plates | Pages::Proof) {
         return Err(bad("file.print", "no page has ink on a plate that prints"));
+    let mut content = p.clone();
+    if let Some(content) = content.as_object_mut() {
+        content.insert("pages".into(), printed);
+    }
+    found.tell(export::content_warnings(d, &s.cache, &content)?);
     }
     let Found { replaced, subset_fallbacks, mut warnings } = found;
     let Pictures { bitmap_pages, plate_pages, .. } = maker.pictures;
@@ -233,7 +243,7 @@ pub(super) fn print_within(
     }
     warnings.extend(driver::layout_warnings(&base_job.options, separation.mode == color::ColorMode::Separations));
     warnings.extend(content_notes(replaced, dry, send, bitmap.is_some(), base_job.grayscale));
-    warnings.extend(picture_warnings(&separation, bitmap.is_some(), opts.standard));
+    warnings.extend(picture_warnings(&separation, bitmap.is_some(), base_job.grayscale, opts.standard));
     if file.is_none() {
         warnings.extend(groups::size_warning(ready.iter().map(|(pdf, _)| pdf.len()).max().unwrap_or(0), ready.len()));
     }
@@ -401,21 +411,21 @@ pub(super) fn describe_plates(separation: &Separation, pages: Vec<Value>) -> Val
 
 /// What a job whose pages are pictures says besides what each page does.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn picture_warnings(separation: &Separation, bitmap: bool, standard: designcraft_pdf::Standard) -> Vec<String> {
-    let mut out = Vec::new();
-    if separation.pages == Pages::Overprint {
-        out.push("Simulate Overprint: pages are printed as pictures".to_owned());
-    }
+pub(super) fn picture_warnings(separation: &Separation, bitmap: bool, gray: bool, standard: designcraft_pdf::Standard) -> Vec<String> {
+    let overprint = (separation.pages == Pages::Overprint).then(|| "Simulate Overprint: pages are printed as pictures".to_owned());
+    overprint.into_iter().chain(lost_standard(separation, bitmap, gray, standard)).collect()
+}
+
+/// Says that a job of `standard` loses it because its pages are made into pictures: plates, a proof, bitmaps or `gray` pages.
+pub(super) fn lost_standard(separation: &Separation, bitmap: bool, gray: bool, standard: designcraft_pdf::Standard) -> Option<String> {
     let what = match separation.pages {
         Pages::Plates | Pages::Proof => "Separations",
         Pages::Overprint => "Simulate Overprint",
         Pages::Composite if bitmap => "Print as Bitmap",
-        Pages::Composite => return out,
+        Pages::Composite if gray => "Composite Gray",
+        Pages::Composite => return None,
     };
-    if standard != designcraft_pdf::Standard::None {
-        out.push(format!("{what}: the printed pages don't keep the PDF standard"));
-    }
-    out
+    (standard != designcraft_pdf::Standard::None).then(|| format!("{what}: the printed pages don't keep the PDF standard"))
 }
 
 /// Makes a job's pages into the pictures it asks for, and notes what it did for each page.

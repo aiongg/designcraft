@@ -1,12 +1,21 @@
 //! `path`: the job's PDF goes to a file instead of a printer. The settings that are about a printer stay valid, so stored
 //! print settings still work, and the result says that they had no use.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+
+#[cfg(not(target_arch = "wasm32"))]
+use designcraft_doc::Document;
 use serde_json::Value;
 
 use super::color::DOUBLE_CONVERSION;
 use super::paper::SheetKeys;
 use crate::Result;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::Session;
 use crate::cmd::bad;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::cmd::book;
 
 /// The keys of `file.print` that are about a printer or its queue. A setting that changes the pages of the PDF doesn't
 /// belong here: it applies to a file too. `scaling` is both: with settings that put the pages on sheets it says how large
@@ -72,10 +81,51 @@ impl PdfFile {
         crate::io::write_file(&self.path, pdf).map_err(crate::EngineError::Other)
     }
 
+    /// Refuses, before command `id` makes the PDF, a file that is an open document, the open book, one of its documents, or one
+    /// linked in a document that prints. `linked` has the file of each of those and its [`linked_paths`]. Files are compared as
+    /// the file system knows them, however their paths are written.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn check_target<'a>(&self, id: &str, s: &Session, linked: impl IntoIterator<Item = (Option<&'a str>, &'a [String])>) -> Result<()> {
+        use crate::io::{document_path, same_existing_write_file, write_target};
+
+        // What can't be resolved can't be written either, and the write says why.
+        let Ok(target) = write_target(&self.path) else { return Ok(()) };
+        let is_target = |path: &Path| write_target(path).is_ok_and(|file| file.path == target.path || same_existing_write_file(&file, &target));
+        let refused = |what: &str| Err(bad(id, format!("{} is {what}; choose another file name", self.path)));
+        if s.docs.iter().filter_map(|open| open.path.as_deref()).any(|path| is_target(Path::new(path))) {
+            return refused("an open document");
+        }
+        if let Some(b) = &s.book {
+            if is_target(Path::new(&b.path)) {
+                return refused("the open book");
+            }
+            if b.documents.iter().filter_map(|stored| book::chapter(b, stored).ok()).any(|path| is_target(Path::new(&path))) {
+                return refused("a document of the open book");
+            }
+        }
+        for (document, paths) in linked {
+            if paths.iter().filter_map(|path| document_path(path, document.map(Path::new)).ok()).any(|path| is_target(&path)) {
+                return refused("linked in the document");
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn path(&self) -> &str {
         &self.path
     }
+}
+
+/// The paths `doc` stores for the files it follows: placed graphics, linked text files and data sources. One may have two, the
+/// second for a file that moved together with the document.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn linked_paths(doc: &Document) -> Vec<String> {
+    let used = doc.used_assets();
+    let graphics = doc.assets.values().filter(|asset| used.contains(&asset.id)).flat_map(|asset| [&asset.link, &asset.link_relative]);
+    let data = doc.data_merge.sources.iter().flat_map(|source| [&source.path, &source.relative_path]);
+    let texts = doc.stories.values().filter_map(|story| story.file_link.as_ref()).map(|link| &link.path);
+    graphics.chain(data).flatten().chain(texts).cloned().collect()
 }
 
 /// The [`PRINTER_KEYS`] that a file of the job `p` has no use for. Sheet settings that would be refused keep `scaling`, for the

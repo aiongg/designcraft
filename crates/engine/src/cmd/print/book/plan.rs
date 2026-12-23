@@ -10,6 +10,7 @@ use designcraft_pdf::{BlankCheck, PdfOptions};
 use serde_json::{Value, json};
 
 use super::super::PageOrder;
+use super::super::pdf_file::linked_paths;
 use super::super::selection::{self, PageSize, ParentPages};
 use crate::Result;
 use crate::cmd::bad;
@@ -41,6 +42,8 @@ pub(super) struct MemberPages {
     pub(super) has_bleed: bool,
     /// It holds an Entire Book table of contents.
     pub(super) book_toc: bool,
+    /// The [`linked_paths`] of the document.
+    pub(super) linked: Vec<String>,
 }
 
 impl MemberPages {
@@ -51,6 +54,7 @@ impl MemberPages {
             parents: selection::parent_keys(doc),
             has_bleed: doc.settings.bleed.iter().any(|side| *side > 0.0),
             book_toc: crate::cmd::toc::book_toc(doc).is_some(),
+            linked: linked_paths(doc),
             ..Self::default()
         };
         let Some(own) = own_params(p, &out.parents)? else { return Ok(out) };

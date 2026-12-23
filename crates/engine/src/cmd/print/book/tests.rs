@@ -373,6 +373,18 @@ fn settings_apply_to_every_document() {
     let (_, _, marked) = printed(&mut s, &json!({"marks": true, "standard": "x4"}));
     assert_eq!(marked["pages"], plain["pages"]);
     assert!(warned(&marked, "doesn't keep the PDF standard") && !warned(&plain, "PDF standard"), "{marked}");
+    for (colors, lost) in [(json!({}), "merged"), (json!({"colorMode": "gray"}), "Composite Gray")] {
+        let mut p = json!({"standard": "x4"});
+        p.as_object_mut().unwrap().extend(colors.as_object().unwrap().clone());
+        let job = printed(&mut s, &p).2;
+        p["documents"] = json!([0, 1, 2]);
+        let summary = s.execute("file.printSummary", &p).unwrap();
+        for told in [&job, &summary] {
+            let texts = told["warnings"].as_array().unwrap().iter().filter_map(Value::as_str);
+            let about: Vec<&str> = texts.filter(|text| text.contains("PDF standard")).collect();
+            assert!(about.len() == 1 && about[0].contains(lost), "{told}");
+        }
+    }
     let bitmap = printed(&mut s, &json!({"documents": [0, 2], "asBitmap": true, "bitmapResolution": 72})).2;
     let pages: Vec<_> = bitmap["bitmap"]["pages"].as_array().unwrap().iter().map(|page| page["document"].clone()).collect();
     assert_eq!(pages, [json!(0), json!(0), json!(0), json!(0), json!(2), json!(2)], "{bitmap}");
@@ -406,6 +418,34 @@ fn a_book_is_saved_as_one_pdf() {
     s.execute("file.save", &json!({})).unwrap();
     let why = save(&mut s, json!({"separateSizes": true})).unwrap_err().to_string();
     assert!(why.contains("`path` writes one file; use `separateSizes: false`"), "{why}");
+}
+
+/// The book, its documents, open or not, and the files they link stay as they are when a print is saved as a PDF.
+#[test]
+fn a_book_is_not_saved_over_its_own_files() {
+    let (dir, mut s) = book();
+    let photo = dir.path().join("photo.png");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 20, 20, 255])).save(&photo).unwrap();
+    s.execute("file.open", &json!({"path": dir.path().join("b.designcraft")})).unwrap();
+    s.execute("file.place", &json!({"path": photo, "x": 20, "y": 20})).unwrap();
+    s.execute("file.save", &json!({})).unwrap();
+    s.execute("file.close", &json!({})).unwrap();
+    for (documents, name, why) in [
+        (json!([0, 1, 2]), "Travels.dcbook", Some("the open book")),
+        (json!([0]), "c.designcraft", Some("a document of the open book")),
+        (json!([1]), "photo.png", Some("linked in the document")),
+        // Not a file of the documents that print.
+        (json!([0]), "photo.png", None),
+    ] {
+        let path = dir.path().join(name);
+        let before = std::fs::read(&path).unwrap();
+        let result = print_with(&mut s, &json!({"documents": documents, "path": path}), None, |_, _| panic!("a file is not submitted"));
+        match why {
+            Some(why) => assert!(result.unwrap_err().to_string().contains(why), "{name}"),
+            None => assert!(result.is_ok()),
+        }
+        assert_eq!(std::fs::read(&path).unwrap() == before, why.is_some(), "{name}");
+    }
 }
 
 /// The pages of a job go on sheets together, whatever document they are of, for a file as for a printer.
