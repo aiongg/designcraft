@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use designcraft_doc::story::{COLUMN_BREAK, EVEN_PAGE_BREAK, FORCED_LINE_BREAK, FRAME_BREAK, ODD_PAGE_BREAK, PAGE_BREAK, RIGHT_INDENT_TAB};
 use designcraft_doc::vars::{VarKind, var_index};
-use designcraft_doc::{ChangeMark, Document, SpreadRef, Story, TABLE_ANCHOR, TABLE_LOOKUP_DEPTH, is_story_marker};
+use designcraft_doc::{ChangeMark, Document, SpreadRef, Story, TABLE_LOOKUP_DEPTH, is_story_marker};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{CellAddr, Result, Session, StoryId, Value, bad, cell_param, check_cell, compose, floor_char_boundary, json};
@@ -19,8 +19,7 @@ const ID: &str = "story.counts";
 ///
 /// `characters` and `words` are of the text as it reads: without paragraph returns, breaks, story
 /// markers, tracked deletions and text hidden by its conditions; with a text variable as the text
-/// it shows and a table as the text of its cells. Footnote and note text isn't part of the text
-/// that refers to it.
+/// it shows. The text of table cells, footnotes and notes isn't part of the text they stand in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StoryCounts {
     pub characters: usize,
@@ -75,11 +74,11 @@ impl Session {
             ..StoryCounts::default()
         };
         let mut sum = Tally { words: Some(0), ..Tally::default() };
-        counter.add(st, counted, shown, 0, &mut sum);
+        counter.add(st, counted, shown, &mut sum);
         (out.characters, out.words, out.overset_characters) = (sum.characters, sum.words.unwrap_or(0), sum.overset);
         out.position = range.map(|r| {
             let mut before = Tally::default();
-            counter.add(st, 0..r.end, shown, 0, &mut before);
+            counter.add(st, 0..r.end, shown, &mut before);
             before.characters + 1
         });
         Some(out)
@@ -214,27 +213,21 @@ impl<'a> Counter<'a> {
     }
 
     /// Adds what `range` of `st` counts to `sum`.
-    fn add(&mut self, st: &'a Story, range: Range<usize>, shown: Shown<'a>, depth: usize, sum: &mut Tally) {
+    fn add(&mut self, st: &'a Story, range: Range<usize>, shown: Shown<'a>, sum: &mut Tally) {
         let gone = left_out(self.doc, st);
         let mut k = gone.partition_point(|r| r.end <= range.start);
-        let mut para = st.para_at(range.start);
         // The text as it reads, to find the words in.
         let mut read = String::new();
         for (i, c) in st.text.get(range.clone()).unwrap_or("").char_indices() {
             let at = range.start + i;
             if separates(c) {
                 read.push('\n');
-                para += usize::from(c == '\n');
                 continue;
             }
             while gone.get(k).is_some_and(|r| r.end <= at) {
                 k += 1;
             }
             if gone.get(k).is_some_and(|r| r.start <= at) {
-                continue;
-            }
-            if c == TABLE_ANCHOR {
-                self.add_table(st, para, at, shown, depth, sum);
                 continue;
             }
             let before = sum.characters;
@@ -257,24 +250,6 @@ impl<'a> Counter<'a> {
         }
         if let Some(words) = &mut sum.words {
             *words += read.unicode_words().count();
-        }
-    }
-
-    /// Adds the cells of the table anchored at byte `at` of `st`, in paragraph `para`, each merged
-    /// cell once.
-    fn add_table(&mut self, st: &'a Story, para: usize, at: usize, shown: Shown<'a>, depth: usize, sum: &mut Tally) {
-        let Some(id) = st.paras.get(para).and_then(|p| p.table) else { return };
-        let Some(table) = st.tables.get(&id).filter(|_| depth < TABLE_LOOKUP_DEPTH) else { return };
-        let frame = shown.frame.or_else(|| self.frame_at(at));
-        for ((row, col), owner) in table.positions().zip(table.owners()) {
-            let Some(cell) = table.cell(row, col).filter(|c| owner == (row, col) && c.graphic.is_none()) else { continue };
-            let inner = match self.cell((id, row, col)) {
-                Some(p) => placed(p.frame, p.text),
-                // Not shown, but not overset either when the table fits: a header or footer row
-                // the table's options skip.
-                None => Shown { text: None, frame, overset_from: overset_from(at >= shown.overset_from) },
-            };
-            self.add(&cell.text, 0..cell.text.len(), inner, depth + 1, sum);
         }
     }
 

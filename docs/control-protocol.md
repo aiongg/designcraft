@@ -95,8 +95,7 @@ start inside them; `story` defaults to the story of the text selection.
 scope}` for the text selection or, without one, the whole story; it changes nothing and adds no undo step. `cell` is
 `{table, row, col}`, or `{"table": 18446744073709551615, "row": <footnote id>, "col": 0}` for a footnote's text, as in
 `story.replaceRange`. Paragraph returns, breaks, markers, tracked deletions and hidden conditional text don't count; a
-text variable counts as the text it shows, and a table as the text of its cells. Footnote and note text doesn't count
-toward the story. `lines` and `paragraphs` are the text's own, without those in its table cells.
+text variable counts as the text it shows. The text of table cells, footnotes and notes doesn't count toward the story.
 
 Document structure runs through `engine.execute` too: `xml.tags`, `xml.tag`, `xml.addUntagged`, `xml.newElement`,
 `xml.moveElement`, `xml.deleteElement`, `xml.setAttribute`, and `xml.structure` to read the tree back

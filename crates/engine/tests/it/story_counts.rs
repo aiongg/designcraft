@@ -64,7 +64,7 @@ fn counts_are_of_the_text_as_it_reads() {
     (chars, words) = (chars + 1 + 9, words + 2);
     assert_eq!(chars_and_words(&mut s, whole.clone()), (chars, words));
 
-    // A table counts as the text of its cells, nested tables included, but not covered cells.
+    // The text of a table's cells counts only as theirs, without the tables nested in it.
     let paragraphs = s.execute("story.counts", &whole).unwrap()["paragraphs"].as_u64().unwrap();
     let table = s
         .edit(|d, _| {
@@ -84,10 +84,10 @@ fn counts_are_of_the_text_as_it_reads() {
         })
         .unwrap();
     let r = s.execute("story.counts", &whole).unwrap();
-    assert_eq!((r["characters"].as_u64(), r["words"].as_u64()), (Some(chars + 8), Some(words + 3)), "{r}");
+    assert_eq!((r["characters"].as_u64(), r["words"].as_u64()), (Some(chars), Some(words)), "{r}");
     assert!(r["paragraphs"].as_u64().unwrap() <= paragraphs + 2, "the cells' paragraphs aren't the story's: {r}");
     let cell = |col: usize| json!({"story": sid.0, "cell": {"table": table, "row": 0, "col": col}});
-    assert_eq!(chars_and_words(&mut s, cell(0)), (8, 3));
+    assert_eq!(chars_and_words(&mut s, cell(0)), (4, 2));
     for col in [1, 2] {
         assert!(s.execute("story.counts", &cell(col)).is_err(), "column {col} is no cell of its own");
     }
