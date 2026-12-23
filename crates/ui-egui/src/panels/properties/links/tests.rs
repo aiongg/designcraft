@@ -1213,3 +1213,17 @@ fn links_a_column_shown_later_is_measured() {
         assert!((a - b).abs() < 1.0, "{a} from the start, {b} later");
     }
 }
+
+/// The panel is measured as tall as it shows. A body measured shorter cuts off its last line: the hint under Link Info
+/// while nothing is selected.
+#[test]
+fn links_the_hint_under_link_info_is_not_cut_off() {
+    let (app, _, _) = many(2);
+    let h = harness(app);
+    let record = craft_ui_widgets::runtime::inspect::recorded(&h.ctx, region()).unwrap();
+    // A component comes before what it shows, so the first Stack is the panel's body, which clips what is under its end.
+    let body = record.elements.iter().find(|e| e.component == "Stack" && e.part.is_none()).expect("the body").rect;
+    let says = |text: &Option<String>| text.as_deref() == Some("Select a link to see its details.");
+    let hint = record.elements.iter().find(|e| e.facts.as_ref().is_some_and(|f| says(&f.name) || says(&f.value))).expect("the hint").rect;
+    assert!(hint.height() > 5.0 && hint.bottom() <= body.bottom() + 0.5, "the hint {hint:?} in the body {body:?}");
+}
