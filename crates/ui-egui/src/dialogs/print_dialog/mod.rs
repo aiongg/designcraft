@@ -331,11 +331,12 @@ fn document<'a>(app: &'a DesignApp, d: &Dialog) -> Option<&'a designcraft_engine
     app.session.active().filter(|_| !scope::is_book(d) && d.fields.get(DOCUMENT) == Some(&key))
 }
 
-/// Refuses for a draft whose document isn't the active one ([`document`]). A book's draft has none, nor has a preset's while
-/// no document is open.
+/// Refuses for a draft whose document isn't the active one ([`document`]), or whose book has other documents in the places it was
+/// opened for. A preset's draft has neither while no document is open.
 fn same_document(app: &DesignApp, d: &Dialog) -> Result<(), String> {
     match document(app, d) {
         Some(_) => Ok(()),
+        None if scope::is_book(d) && !scope::same_book(app, d) => Err("The book changed after Print opened. Open Print again.".to_owned()),
         None if scope::is_book(d) || !d.fields.contains_key(DOCUMENT) => Ok(()),
         None => Err("The active document changed after Print opened. Go back to it, or open Print again.".to_owned()),
     }

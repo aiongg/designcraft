@@ -1028,31 +1028,22 @@ fn stored_guides_stay_until_their_box_changes() {
     }
 }
 
-/// Opened for pages picked elsewhere, the dialog has them in its range and says so until the range or Spreads says something
-/// else; the next one opens on the document again.
+/// Opened for pages picked elsewhere, the dialog has them in its range; the next one opens on the document again.
 #[test]
 fn a_scope_of_pages_starts_the_range() {
     let mut app = kit::app(8, true);
-    let captions = |app: &mut DesignApp| {
-        let d = app.ui.dialog.clone().unwrap();
-        super::scope::captions(app, &d)
-    };
-    for (scope, caption, range, spreads) in [
-        (json!({"pages": [4, 3]}), "Printing pages 3 to 4", "3-4", false),
-        (json!({"pages": [3, 3, 99]}), "Printing page 3", "3", false),
-        (json!({"pages": [1, 3, 5]}), "Printing pages 1, 3, 5", "1, 3, 5", false),
-        (json!({"pages": [2], "spreads": true}), "Printing spread 2-3", "2-3", true),
-        (json!({"pages": [1, 5], "spreads": true}), "Printing spreads 1, 4-5", "1, 4-5", true),
+    for (scope, range, spreads) in [
+        (json!({"pages": [4, 3]}), "3-4", false),
+        (json!({"pages": [3, 3, 99]}), "3", false),
+        (json!({"pages": [1, 3, 5]}), "1, 3, 5", false),
+        (json!({"pages": [2], "spreads": true}), "2-3", true),
+        (json!({"pages": [5, 1, 4], "spreads": true}), "1, 4-5", true),
     ] {
         let mut scope = scope;
         scope["kind"] = json!("pages");
         app.run("file.printDialog", json!({"scope": scope})).unwrap();
-        assert_eq!(captions(&mut app), [caption]);
-        let d = app.ui.dialog.as_mut().unwrap();
+        let d = app.ui.dialog.as_ref().unwrap();
         assert_eq!((d.s("section"), d.s("range"), d.s("pages"), d.b("spreads")), ("general".into(), "range".into(), range.into(), spreads));
-        // The caption is no lock.
-        d.fields.insert("spreads".into(), json!(!spreads));
-        assert!(captions(&mut app).is_empty(), "{caption}");
     }
     for unknown in [json!({"kind": "sheets"}), json!({"kind": "pages", "pages": [99]}), json!("pages"), Value::Null] {
         app.run("file.printDialog", json!({"scope": unknown})).unwrap();
@@ -1061,9 +1052,6 @@ fn a_scope_of_pages_starts_the_range() {
 
     app.run("file.printDialog", json!({"scope": {"kind": "pages", "pages": [3]}})).unwrap();
     let mut h = kit::harness(app);
-    assert!(says(&h, "Printing page 3"));
-    kit::click(&mut h, RADIO, "All", 0);
-    assert!(!says(&h, "Printing page 3"));
     kit::click(&mut h, BUTTON, "Cancel", 0);
     crate::dialogs::open_print(h.state_mut());
     assert_eq!(kit::draft(&h).s("range"), "all");
@@ -1076,16 +1064,16 @@ fn a_scope_of_a_parent_prints_that_parent() {
     app.run("layout.parents.new", json!({"prefix": "B", "name": "Side"})).unwrap();
     app.run("file.printDialog", json!({"scope": {"kind": "pages", "parents": ["B-Side"]}})).unwrap();
     let mut h = kit::harness(app);
-    assert!(says(&h, "Printing parent page B-Side") && kit::disabled(&h, RADIO, "Range:", 0));
+    assert!(kit::disabled(&h, RADIO, "Range:", 0));
     assert_eq!(print_params(kit::draft(&h))["parentPages"], json!(["B-Side"]));
     kit::click(&mut h, CHECK, "Print Parent Pages", 0);
-    assert!(!says(&h, "Printing parent page") && !kit::disabled(&h, RADIO, "Range:", 0));
+    assert!(!kit::disabled(&h, RADIO, "Range:", 0));
     let params = print_params(kit::draft(&h));
     assert_eq!((params.get("parentPages"), &params["pages"]), (None, &Value::Null));
 }
 
-/// Opened for documents of the book, also with none open, the dialog says which, has no page range, stands for the print
-/// `book.print` makes, and keeps no settings.
+/// Opened for documents of the book, also with none open, the dialog has no page range, stands for the print `book.print`
+/// makes, and keeps no settings. It prints nothing once other documents are in their places.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_scope_of_the_book_prints_its_documents() {
@@ -1104,11 +1092,9 @@ fn a_scope_of_the_book_prints_its_documents() {
     let open = |app: &mut DesignApp, documents: Value| {
         app.run("file.printDialog", json!({"scope": {"kind": "book", "documents": documents}})).unwrap();
         let d = app.ui.dialog.clone().unwrap();
-        super::scope::captions(app, &d)
+        super::scope::unsaved(app, &d)
     };
-    assert_eq!(open(&mut app, json!([4])), ["Printing 1 selected document: e"]);
-    assert_eq!(open(&mut app, json!([0, 1, 2, 3])), ["Printing 4 selected documents: a, b, c and 1 more"]);
-    assert_eq!(open(&mut app, Value::Null), ["Printing the book: 5 documents, 10 pages"]);
+    assert!(open(&mut app, Value::Null).is_empty());
     let mut job = super::job_params(&app, app.ui.dialog.as_ref().unwrap());
     assert!(app.session.execute("file.printSummary", &job).unwrap()["groups"].to_string().contains("10 pages in 5 documents"));
     job["dryRun"] = json!(true);
@@ -1121,10 +1107,24 @@ fn a_scope_of_the_book_prints_its_documents() {
     // An open document with unsaved changes prints as it was saved, and the dialog says so.
     app.run("book.openDocument", json!({"index": 1})).unwrap();
     app.run("layout.pages.insert", json!({"count": 1})).unwrap();
-    assert!(open(&mut app, Value::Null)[1].contains("b has unsaved changes"));
-    let h = kit::harness(app);
-    assert!(says(&h, "Printing the book: 5 documents, 10 pages"));
+    assert!(open(&mut app, json!([0, 2])).is_empty(), "b doesn't print");
+    let unsaved = open(&mut app, Value::Null);
+    assert!(unsaved.len() == 1 && unsaved[0].contains("b has unsaved changes"), "{unsaved:?}");
+    let mut h = kit::harness(app);
+    assert!(says(&h, "b has unsaved changes"));
     assert!(!kit::shows(&h, "Range:") && kit::shows(&h, "Print Parent Pages"));
+
+    // The dialog was opened for c, which the book has in another place now.
+    let app = h.state_mut();
+    open(app, json!([2]));
+    app.run("book.move", json!({"from": 0, "to": 4})).unwrap();
+    assert!(crate::dialogs::confirm(app).unwrap_err().contains("The book changed after Print opened"));
+    assert!(kit::journal(&h, "book.print").is_empty());
+    // Documents that stay in their places print, whatever happens after them.
+    let app = h.state_mut();
+    open(app, json!([0]));
+    app.run("book.move", json!({"from": 4, "to": 3})).unwrap();
+    assert!(super::scope::same_book(app, app.ui.dialog.as_ref().unwrap()));
 }
 
 /// A conversion stored for Leave Unchanged gives way to a mode chosen in the dialog, and the document's own CMYK, stored by
@@ -1593,22 +1593,47 @@ fn no_destination_drops_a_stored_group() {
     }
 }
 
-/// Opened for spreads picked in the Pages panel, the dialog prints them whole and leaves the stored order alone until its
-/// controls change.
+/// What was picked in the Pages panel is no setting of the document, whatever that stores: the next Print opens as the one
+/// before. A control changed in the dialog is one, and so is a preset chosen there.
 #[test]
 fn a_scope_changes_no_stored_setting() {
-    let mut app = kit::app(4, true);
-    let scope = json!({"scope": {"kind": "pages", "pages": [2], "spreads": true}});
-    store_unchecked(&mut app, &json!({"sequence": "odd"}));
-    app.run("file.printDialog", scope.clone()).unwrap();
-    assert_eq!(print_params(app.ui.dialog.as_ref().unwrap())["spreads"], true);
-    save(&mut app).unwrap();
-    assert_eq!((&stored(&mut app)["sequence"], stored(&mut app).get("spreads")), (&json!("odd"), None));
+    let order = |settings: &Value| {
+        let or = |key: &str, default: Value| settings.get(key).filter(|v| !v.is_null()).cloned().unwrap_or(default);
+        (or("spreads", json!(false)), or("sequence", json!("all")))
+    };
+    let spread = json!({"scope": {"kind": "pages", "pages": [2], "spreads": true}});
+    for settings in [json!({}), json!({"copies": 3}), json!({"sequence": "odd"}), json!({"spreads": false}), json!({"spreads": true})] {
+        for scope in [json!({"pages": [2]}), json!({"pages": [2], "spreads": true}), json!({"parents": ["A-Parent"], "spreads": true})] {
+            let mut app = kit::app(4, true);
+            store_unchecked(&mut app, &settings);
+            let mut given = scope.clone();
+            given["kind"] = json!("pages");
+            app.run("file.printDialog", json!({"scope": given})).unwrap();
+            if scope["spreads"] == true {
+                assert_eq!(print_params(app.ui.dialog.as_ref().unwrap())["spreads"], true);
+            }
+            save(&mut app).unwrap();
+            assert_eq!(order(&stored(&mut app)), order(&settings), "{settings}, opened for {scope}");
+            crate::dialogs::open_print(&mut app);
+            assert_eq!(order(&print_params(app.ui.dialog.as_ref().unwrap())), order(&settings), "{settings}, after {scope}");
+        }
+    }
 
-    app.run("file.printDialog", scope).unwrap();
+    let mut app = kit::app(4, true);
+    store_unchecked(&mut app, &json!({"sequence": "odd"}));
+    app.run("file.printDialog", spread.clone()).unwrap();
     set(&mut app, "spreads", json!(false));
     save(&mut app).unwrap();
     assert_eq!(stored(&mut app)["sequence"], "all");
+
+    let mut app = kit::app(4, true);
+    app.run("preset.save", json!({"kind": "print", "name": "Whole", "settings": {"spreads": true}})).unwrap();
+    app.run("file.printDialog", spread).unwrap();
+    let mut d = app.ui.dialog.take().unwrap();
+    super::presets::choose(&mut app, &mut d, "Whole").unwrap();
+    app.ui.dialog = Some(d);
+    save(&mut app).unwrap();
+    assert_eq!(stored(&mut app)["spreads"], true);
 }
 
 /// Of two stored settings that contradict each other, the one the dialog doesn't show has no effect when the other one

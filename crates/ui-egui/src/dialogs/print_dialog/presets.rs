@@ -20,7 +20,7 @@ use super::names::Names;
 use super::setup::{self, PaperChoice, paper_choice};
 use super::{
     BOOKKEEPING, CARRIED, PRINTER_CHOSEN, SectionSpec, blame, defaults, destination, document, draft, edited, forget_printer, general, host, listed,
-    named_section, print_seed, refusal, say, separations, settings,
+    named_section, print_seed, refusal, say, scope, separations, settings,
 };
 use crate::DesignApp;
 use crate::dialogs::{Dialog, marks_bleed};
@@ -231,6 +231,7 @@ pub(super) fn take(app: &DesignApp, d: &mut Dialog, name: &str, settings: Map<St
     let mut otherwise: Vec<String> = settings::fill(&app.session, d, &without_printer(&settings)).into_iter().map(|(key, _)| key).collect();
     otherwise.extend(take_printer(d, &settings).into_iter().map(str::to_owned));
     note(d, name, settings);
+    scope::settings_replaced(d);
     otherwise
 }
 
@@ -395,7 +396,7 @@ pub(super) fn save(app: &mut DesignApp, d: &mut Dialog, name: &str, replace: boo
     let taken = d.fields.get(TAKEN).cloned().unwrap_or_default();
     let from = taken["settings"].as_object().cloned().unwrap_or_default();
     let now = result(d);
-    let mut keep = settings::kept(&now, &taken["shown"], &from);
+    let mut keep = settings::kept(&now, &taken["shown"], &from, &[]);
     // Which group they are in depends on both: a paper goes with its printer, and gives way to another paper.
     keep.retain(|key| ![PRINTER, MEDIA].contains(key));
     for (key, with) in [(PRINTER, &[PRINTER, MEDIA][..]), (MEDIA, &[PRINTER, MEDIA, "paper"][..])] {

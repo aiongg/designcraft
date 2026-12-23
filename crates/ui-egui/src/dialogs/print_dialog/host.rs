@@ -87,11 +87,12 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     app.print_dialog = host;
 }
 
-/// The rows over the sections: the printer's driver, what the job covers, the search for printers, and what there is to say.
+/// The rows over the sections: the printer's driver, what `unsaved` says of a book, the search for printers, and what there is
+/// to say.
 /// `in_notice` when the dialog shows `status` already.
-fn header(app: &DesignApp, d: &Dialog, lang: &str, captions: Vec<String>, status: &str, in_notice: bool) -> Vec<Param> {
+fn header(app: &DesignApp, d: &Dialog, lang: &str, unsaved: Vec<String>, status: &str, in_notice: bool) -> Vec<Param> {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
-    let mut header: Vec<Param> = captions.into_iter().enumerate().map(|(at, caption)| Param::content_line(format!("scope.{at}"), caption)).collect();
+    let mut header: Vec<Param> = unsaved.into_iter().enumerate().map(|(at, line)| Param::content_line(format!("unsaved.{at}"), line)).collect();
     // Right under the printer.
     if let Some(driver) = printer_info::row(lang, d) {
         header.insert(0, driver);
@@ -151,9 +152,11 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     d.fields.insert("section".into(), json!(current.id));
     let (fields, sections) = sections(app, &mut d, &specs, |_| true);
 
-    let captions = scope::captions(app, &d);
+    let unsaved = scope::unsaved(app, &d);
     if !host.is_open() {
-        say_scope(ctx, &captions);
+        if !unsaved.is_empty() {
+            announce(ctx, unsaved.join(". "), Politeness::Polite);
+        }
         let hosted = HostedPrint::new(State::default(), DialogFields::default(), Vec::new()).layout(PrintLayout::Sections).title(tr("Print"));
         // The names' own check lets `[Default]` through; a craft-print that checks the built-in names itself takes it as an
         // `overridable_presets` name.
@@ -167,7 +170,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     // A refusal of Print or Done already stands under the rows.
     let in_notice = matches!(hosted.held_state(), Some(HeldOk::Refused(reason)) if reason.as_str() == status);
     let to_file = destination::to_file(&d);
-    let header = header(app, &d, &lang, captions, &status, in_notice);
+    let header = header(app, &d, &lang, unsaved, &status, in_notice);
     // The header is set only while building, so the dialog is taken out and put back.
     let idle = HostedPrint::new(State::default(), DialogFields::default(), Vec::new());
     *hosted = std::mem::replace(hosted, idle).header(header);
@@ -328,13 +331,6 @@ pub(super) fn sections(
         }
     }
     (fields, sections)
-}
-
-/// Says what the dialog opens for, when it isn't the document as a whole.
-fn say_scope(ctx: &egui::Context, captions: &[String]) {
-    if !captions.is_empty() {
-        announce(ctx, captions.join(". "), Politeness::Polite);
-    }
 }
 
 /// Makes the draft consistent before it is shown: what the control channel may have set, and what

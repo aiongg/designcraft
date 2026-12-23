@@ -321,24 +321,25 @@ fn decided_by(group: &[&'static str]) -> impl Iterator<Item = &'static str> {
     group.iter().copied().chain(group.contains(&"paper").then_some("media"))
 }
 
-/// The names of the settings that stay as `stored` has them: those of a group that has some there and comes out in `now`, the
-/// draft's [`result`], as it did in `opened`, and those of no group. A name that `stored` lacks stays left out.
-pub(super) fn kept<'a>(now: &Value, opened: &Value, stored: &'a Map<String, Value>) -> Vec<&'a str> {
-    let stays =
-        |group: &[&'static str]| group.iter().any(|key| stored.contains_key(*key)) && decided_by(group).all(|key| same(&opened[key], &now[key]));
+/// The names of the settings that stay as `stored` has them: those of a group that has some there, or one of those `filled` in
+/// for the user, and comes out in `now`, the draft's [`result`], as it did in `opened`, and those of no group. A name that
+/// `stored` lacks stays left out.
+pub(super) fn kept<'a>(now: &Value, opened: &Value, stored: &'a Map<String, Value>, filled: &[&str]) -> Vec<&'a str> {
+    let not_chosen = |group: &[&'static str]| group.iter().any(|key| stored.contains_key(*key) || filled.contains(key));
+    let stays = |group: &[&'static str]| not_chosen(group) && decided_by(group).all(|key| same(&opened[key], &now[key]));
     let of_groups = GROUPS.iter().copied().filter(|group| stays(group)).flatten().copied();
     let mut keep: Vec<&str> = of_groups.collect();
     keep.extend(stored.keys().map(String::as_str).filter(|key| group(key).is_none()));
     keep
 }
 
-/// Keeps the settings of the draft `d` with the document. What is stored for a group
-/// stays, and nothing is added beside it, while the draft gives the group the result it had when the
-/// dialog opened; the other groups are written from the draft. A stored key of no group always stays. The
-/// command gets the draft's settings whole, so whatever the draft can print can be stored.
+/// Keeps the settings of the draft `d` with the document. What is stored for a group stays, and nothing is added beside it,
+/// while the draft gives the group the result it had when the dialog opened. So does a group with nothing stored that the
+/// scope filled in. The other groups are written from the draft. A stored key of no group always stays. The command gets the
+/// draft's settings whole, so whatever the draft can print can be stored.
 pub(super) fn store(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     let stored = stored(app);
-    let keep = kept(&result(d), d.fields.get(OPENED).unwrap_or(&Value::Null), &stored);
+    let keep = kept(&result(d), d.fields.get(OPENED).unwrap_or(&Value::Null), &stored, scope::filled(d));
     app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": to_store(d), "keep": keep}))
 }
 
