@@ -183,6 +183,8 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                     let reason = (stories && part != "frameContent").then_some("A linked story has its text alone");
                     check(ui, d, &part_field(part), tr_context(&lang, name, "links").to_owned(), reason, &lang);
                 }
+                let kept = tr(&lang, "An update keeps your edits to what is checked here.").to_owned();
+                Text::new(kept).id_salt("content_options_kept").shade(Shade::Muted).show(ui);
             });
         });
         check(ui, d, NO_BREAKS, tr(&lang, "Remove Forced Line Breaks from Story").to_owned(), None, &lang);
