@@ -231,7 +231,7 @@ impl Root {
             Root::Effects => {
                 let mut e: Effects = decode(v)?;
                 e.gradient_feather.follow_ends(&it.effects.gradient_feather);
-                it.effects = e.sanitized()?;
+                it.effects = e.sanitized_over(&[&it.effects])?;
             }
             Root::Wrap => it.wrap = decode(v)?,
             Root::Nonprinting => it.nonprinting = decode(v)?,

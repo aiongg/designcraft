@@ -241,7 +241,7 @@ impl Control {
             }
             Control::Soften => {
                 let at = path(page, "soften");
-                if let Some(v) = slid(ui, ("fx", at.join(".")), label, num(d, &at), UnitKind::Points, 0.0..=designcraft_doc::MAX_SOFTEN) {
+                if let Some(v) = slid(ui, ("fx", at.join(".")), label, num(d, &at), UnitKind::Points, designcraft_doc::EFFECT_SIZES) {
                     set(d, &at, json!(v));
                 }
             }

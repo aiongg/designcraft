@@ -1,4 +1,20 @@
+use std::ops::RangeInclusive;
+
 use super::{BlendMode, Deserialize, Serialize, is_default};
+
+/// What can be entered for the size of a shadow, glow, bevel or satin and for a bevel's softening, in points. A
+/// document can hold a value outside this range or the ones below: it is drawn as it is, and stays until another one is
+/// entered in its place ([`Effects::sanitized_over`]).
+pub const EFFECT_SIZES: RangeInclusive<f64> = 0.0..=144.0;
+/// What can be entered for the distance of a shadow or satin, in points.
+pub const EFFECT_DISTANCES: RangeInclusive<f64> = 0.0..=1000.0;
+/// What can be entered for a shadow's offset to the side or down, in points. They make its distance, which is held to
+/// [`EFFECT_DISTANCES`].
+pub const SHADOW_OFFSETS: RangeInclusive<f64> = -1000.0..=1000.0;
+/// What can be entered for a bevel's depth, in percent.
+pub const BEVEL_DEPTHS: RangeInclusive<f64> = 0.0..=1000.0;
+/// What can be entered for the widths of the basic and the directional feather, in points.
+pub const FEATHER_WIDTHS: RangeInclusive<f64> = 0.0..=10_000.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -24,7 +40,8 @@ pub struct DropShadow {
     /// Object Knocks Out Shadow: no shadow under the object, so a translucent one shows what is behind it instead.
     #[serde(skip_serializing_if = "is_default")]
     pub knockout: bool,
-    /// Shadow Honors Other Effects: the object's feathers fade its shadow too.
+    /// Shadow Honors Other Effects: the object casts its shadow as its feathers, its outer glow and the bands of its
+    /// bevel outside its edge leave it, instead of as it is without them.
     #[serde(skip_serializing_if = "is_default")]
     pub honors_effects: bool,
 }
@@ -53,11 +70,6 @@ pub fn wrap_angle(deg: f64) -> f64 {
     }
     let a = (deg + 180.0).rem_euclid(360.0) - 180.0;
     if a <= -180.0 { 180.0 } else { a }
-}
-
-/// A bevel's softening read from a file or a patch, kept in 0 to [`MAX_SOFTEN`] points.
-fn soften_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
-    f64::deserialize(d).map(|v| v.clamp(0.0, MAX_SOFTEN))
 }
 
 /// The blend of an effect saved before effects had one.
@@ -372,9 +384,6 @@ pub enum BevelDirection {
     Down,
 }
 
-/// The most a bevel's `soften` blurs, in points.
-pub const MAX_SOFTEN: f64 = 16.0;
-
 /// Bevel and Emboss: a highlight on the lit edges, a shadow on the others.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -402,8 +411,8 @@ pub struct Bevel {
     pub style: BevelStyle,
     #[serde(skip_serializing_if = "is_default")]
     pub direction: BevelDirection,
-    /// Blur added to the technique's, in points (0 to [`MAX_SOFTEN`]).
-    #[serde(skip_serializing_if = "is_default", deserialize_with = "soften_in")]
+    /// Blur added to the technique's, in points.
+    #[serde(skip_serializing_if = "is_default")]
     pub soften: f64,
     /// How the highlight blends with the object.
     #[serde(skip_serializing_if = "is_screen")]
@@ -474,9 +483,9 @@ impl Default for Satin {
 }
 
 /// The fewest and the most stops a gradient feather has.
-pub const FEATHER_STOPS: std::ops::RangeInclusive<usize> = 2..=32;
+pub const FEATHER_STOPS: RangeInclusive<usize> = 2..=32;
 /// The midpoints a gradient feather's stop can have: InDesign's 13–87 %.
-pub const FEATHER_MIDPOINTS: std::ops::RangeInclusive<f32> = 0.13..=0.87;
+pub const FEATHER_MIDPOINTS: RangeInclusive<f32> = 0.13..=0.87;
 
 /// An opacity along a gradient feather.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -680,40 +689,74 @@ impl GradientFeather {
     }
 }
 
+/// Where a length or depth lies in the effects.
+type Place = fn(&mut Effects) -> &mut f64;
+
+/// The settings whose range a document can lie outside of: each one's name, place and what can be entered.
+const RANGES: [(&str, Place, RangeInclusive<f64>); 16] = [
+    ("dropShadow.distance", |e| &mut e.drop_shadow.distance, EFFECT_DISTANCES),
+    ("dropShadow.size", |e| &mut e.drop_shadow.size, EFFECT_SIZES),
+    ("innerShadow.distance", |e| &mut e.inner_shadow.distance, EFFECT_DISTANCES),
+    ("innerShadow.size", |e| &mut e.inner_shadow.size, EFFECT_SIZES),
+    ("outerGlow.size", |e| &mut e.outer_glow.size, EFFECT_SIZES),
+    ("innerGlow.size", |e| &mut e.inner_glow.size, EFFECT_SIZES),
+    ("bevel.size", |e| &mut e.bevel.size, EFFECT_SIZES),
+    ("bevel.soften", |e| &mut e.bevel.soften, EFFECT_SIZES),
+    ("bevel.depth", |e| &mut e.bevel.depth, BEVEL_DEPTHS),
+    ("satin.distance", |e| &mut e.satin.distance, EFFECT_DISTANCES),
+    ("satin.size", |e| &mut e.satin.size, EFFECT_SIZES),
+    ("feather", |e| &mut e.feather, FEATHER_WIDTHS),
+    ("directionalFeather.widths", |e| &mut e.directional_feather.widths[0], FEATHER_WIDTHS),
+    ("directionalFeather.widths", |e| &mut e.directional_feather.widths[1], FEATHER_WIDTHS),
+    ("directionalFeather.widths", |e| &mut e.directional_feather.widths[2], FEATHER_WIDTHS),
+    ("directionalFeather.widths", |e| &mut e.directional_feather.widths[3], FEATHER_WIDTHS),
+];
+
 impl Effects {
-    /// These effects with opacities in 0–1, percentages in 0–100 (a bevel's depth in 1–1000), altitudes in 0–90,
-    /// a bevel's softening in 0–16 points, sizes, widths and distances in 0–10,000 points, angles in -180
-    /// (exclusive) to 180 degrees and gradient feather stops in order, or an error naming the first value that
-    /// isn't a finite number.
-    pub fn sanitized(mut self) -> Result<Effects, String> {
+    /// Whether an effect other than a shadow shows past the object's edge: an outer glow, or a bevel with a band there.
+    pub fn shows_outside(&self) -> bool {
+        self.outer_glow.on || self.bevel.on && (self.bevel.style.highlight_outside() || self.bevel.style.shadow_outside())
+    }
+
+    /// [`Effects::sanitized_over`] with nothing stored before: every value goes into its range.
+    pub fn sanitized(self) -> Result<Effects, String> {
+        self.sanitized_over(&[])
+    }
+
+    /// These effects with opacities in 0–1, percentages in 0–100, altitudes in 0–90, angles in -180 (exclusive) to 180
+    /// degrees and gradient feather stops in order, or an error naming a value that isn't a finite number. Sizes,
+    /// distances, widths and a bevel's depth go into what can be entered for them ([`EFFECT_SIZES`] and the ranges after
+    /// it), unless one of `stored` has the same value there: a value no one entered stays as it is.
+    pub fn sanitized_over(mut self, stored: &[&Effects]) -> Result<Effects, String> {
         fn finite(name: &str, v: f64) -> Result<f64, String> {
             if v.is_finite() { Ok(v) } else { Err(format!("{name} must be a finite number")) }
         }
-        let len = |name: &str, v: f64| finite(name, v).map(|v| v.clamp(0.0, 10_000.0));
+        let mut stored: Vec<Effects> = stored.iter().map(|e| (*e).clone()).collect();
+        for (name, place, range) in &RANGES {
+            let v = place(&mut self);
+            *v = finite(name, *v)?;
+            if !stored.iter_mut().any(|e| *place(e) == *v) {
+                *v = v.clamp(*range.start(), *range.end());
+            }
+        }
         let turn = |name: &str, v: f64| finite(name, v).map(wrap_angle);
         let pct = |name: &str, v: f64| finite(name, v).map(|v| v.clamp(0.0, 100.0));
         let opacity = |name: &str, v: f32| finite(name, f64::from(v)).map(|v| v.clamp(0.0, 1.0) as f32);
         let ds = &mut self.drop_shadow;
         ds.opacity = opacity("dropShadow.opacity", ds.opacity)?;
         ds.angle = turn("dropShadow.angle", ds.angle)?;
-        ds.distance = len("dropShadow.distance", ds.distance)?;
-        ds.size = len("dropShadow.size", ds.size)?;
         ds.spread = pct("dropShadow.spread", ds.spread)?;
         ds.noise = pct("dropShadow.noise", ds.noise)?;
-        self.feather = len("feather", self.feather)?;
         // As IDML import reads it, so a round trip keeps it.
         self.feather_options.choke = pct("featherOptions.choke", self.feather_options.choke)?;
         self.feather_options.noise = pct("featherOptions.noise", self.feather_options.noise)?;
         let e = &mut self.inner_shadow;
         e.opacity = opacity("innerShadow.opacity", e.opacity)?;
         e.angle = turn("innerShadow.angle", e.angle)?;
-        e.distance = len("innerShadow.distance", e.distance)?;
-        e.size = len("innerShadow.size", e.size)?;
         e.choke = pct("innerShadow.choke", e.choke)?;
         e.noise = pct("innerShadow.noise", e.noise)?;
         let e = &mut self.outer_glow;
         e.opacity = opacity("outerGlow.opacity", e.opacity)?;
-        e.size = len("outerGlow.size", e.size)?;
         e.spread = pct("outerGlow.spread", e.spread)?;
         e.noise = pct("outerGlow.noise", e.noise)?;
         let e = &mut self.gradient_feather;
@@ -735,13 +778,9 @@ impl Effects {
         }
         let e = &mut self.inner_glow;
         e.opacity = opacity("innerGlow.opacity", e.opacity)?;
-        e.size = len("innerGlow.size", e.size)?;
         e.choke = pct("innerGlow.choke", e.choke)?;
         e.noise = pct("innerGlow.noise", e.noise)?;
         let e = &mut self.bevel;
-        e.size = len("bevel.size", e.size)?;
-        e.depth = finite("bevel.depth", e.depth)?.clamp(1.0, 1000.0);
-        e.soften = finite("bevel.soften", e.soften)?.clamp(0.0, MAX_SOFTEN);
         e.angle = turn("bevel.angle", e.angle)?;
         e.altitude = finite("bevel.altitude", e.altitude)?.clamp(0.0, 90.0);
         e.highlight_opacity = opacity("bevel.highlightOpacity", e.highlight_opacity)?;
@@ -749,11 +788,6 @@ impl Effects {
         let e = &mut self.satin;
         e.opacity = opacity("satin.opacity", e.opacity)?;
         e.angle = turn("satin.angle", e.angle)?;
-        e.distance = len("satin.distance", e.distance)?;
-        e.size = len("satin.size", e.size)?;
-        for w in self.directional_feather.widths.iter_mut() {
-            *w = len("directionalFeather.widths", *w)?;
-        }
         let e = &mut self.directional_feather;
         e.noise = pct("directionalFeather.noise", e.noise)?;
         e.choke = pct("directionalFeather.choke", e.choke)?;

@@ -246,7 +246,8 @@ fn gradient_feather(s: &mut Session, p: &Value) -> Result<Value> {
                     gf.vector = Some([a.x, a.y, b.x, b.y]);
                 }
             }
-            it.effects = it.effects.clone().sanitized().map_err(|m| bad("object.gradientFeather", m))?;
+            // The other effects are not this command's: their values stay, whatever they are.
+            it.effects = it.effects.clone().sanitized_over(&[&it.effects]).map_err(|m| bad("object.gradientFeather", m))?;
         }
         Ok(json!({"changed": ids.len()}))
     })

@@ -23,9 +23,9 @@ pub use button::{
 };
 pub use content::{Content, Shape};
 pub use effects::{
-    Bevel, BevelDirection, BevelStyle, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DirectionalShape, DropShadow, Effects,
-    FEATHER_MIDPOINTS, FEATHER_STOPS, FeatherCorners, FeatherOptions, FeatherStop, GlowTechnique, GradientFeather, InnerGlow, InnerShadow,
-    MAX_SOFTEN, OuterGlow, Satin, wrap_angle,
+    BEVEL_DEPTHS, Bevel, BevelDirection, BevelStyle, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DirectionalShape, DropShadow,
+    EFFECT_DISTANCES, EFFECT_SIZES, Effects, FEATHER_MIDPOINTS, FEATHER_STOPS, FEATHER_WIDTHS, FeatherCorners, FeatherOptions, FeatherStop,
+    GlowTechnique, GradientFeather, InnerGlow, InnerShadow, OuterGlow, SHADOW_OFFSETS, Satin, wrap_angle,
 };
 pub(crate) use effects::{angle_in, is_default_altitude};
 pub use graphic::{
@@ -753,7 +753,7 @@ mod tests {
     }
 
     /// A document from before knockout, techniques of outer glows, bevel styles and satin modes reads the values it was
-    /// drawn with, and saving those values writes none of the keys. Values out of range are held to their limits.
+    /// drawn with, and saving those values writes none of the keys.
     #[test]
     fn effects_saved_before_shadow_and_bevel_options_read_as_they_were_drawn() {
         let old: Effects = serde_json::from_value(serde_json::json!({
@@ -776,17 +776,41 @@ mod tests {
         ] {
             assert!(saved[effect].is_object() && saved[effect].get(key).is_none(), "{effect}.{key} is left out: {saved}");
         }
-        let given = serde_json::json!({"bevel": {"on": true, "style": "pillowEmboss", "direction": "down", "soften": 99}});
+        let given = serde_json::json!({"bevel": {"on": true, "style": "pillowEmboss", "direction": "down", "soften": 9}});
         let new: Effects = serde_json::from_value(given).unwrap();
-        assert_eq!((new.bevel.style, new.bevel.direction, new.bevel.soften), (BevelStyle::PillowEmboss, BevelDirection::Down, MAX_SOFTEN));
+        assert_eq!((new.bevel.style, new.bevel.direction, new.bevel.soften), (BevelStyle::PillowEmboss, BevelDirection::Down, 9.0));
         assert_eq!(serde_json::from_value::<Effects>(serde_json::to_value(&new).unwrap()).unwrap(), new, "round trip");
-        // In memory: held to the limits, and a value that is no number refused by name.
-        let mut e = Effects::default();
-        (e.bevel.soften, e.bevel.depth) = (-1.0, 0.0);
-        let kept = e.clone().sanitized().unwrap();
-        assert!(kept.bevel.soften == 0.0 && kept.bevel.depth > 0.0, "{:?}", kept.bevel);
-        e.bevel.soften = f64::NAN;
-        assert_eq!(e.sanitized().unwrap_err(), "bevel.soften must be a finite number");
+    }
+
+    /// Lengths and depths past what can be entered: a file's are read and saved as they are and stay through an edit of
+    /// another setting, and a new one goes to its limit. A value that is no number is refused by name.
+    #[test]
+    fn stored_lengths_past_the_limits_stay_until_a_new_one_is_entered() {
+        let far = serde_json::json!({
+            "dropShadow": {"distance": 5001.0, "size": 5002.0}, "innerShadow": {"distance": 5003.0, "size": 5004.0},
+            "outerGlow": {"size": 5005.0}, "innerGlow": {"size": 5006.0}, "bevel": {"size": 5007.0, "soften": 5008.0, "depth": 5009.0},
+            "satin": {"distance": 5010.0, "size": 5011.0}, "feather": 50012.0, "directionalFeather": {"widths": [50013.0, 50014.0, 50015.0, -3.0]}
+        });
+        let stored: Effects = serde_json::from_value(far.clone()).unwrap();
+        let saved = serde_json::to_value(&stored).unwrap();
+        for (effect, given) in far.as_object().unwrap() {
+            for (key, v) in given.as_object().into_iter().flatten() {
+                assert_eq!(&saved[effect][key], v, "{effect}.{key}");
+            }
+        }
+        assert_eq!(saved["feather"], far["feather"]);
+        assert_eq!(stored.clone().sanitized_over(&[&stored]).unwrap(), stored);
+        let mut edited = stored.clone();
+        (edited.drop_shadow.size, edited.bevel.depth, edited.directional_feather.widths[1]) = (4000.0, -1.0, 60_000.0);
+        let edited = edited.sanitized_over(&[&stored]).unwrap();
+        assert_eq!((edited.drop_shadow.size, edited.bevel.depth), (*EFFECT_SIZES.end(), *BEVEL_DEPTHS.start()));
+        assert_eq!(edited.directional_feather.widths, [50013.0, *FEATHER_WIDTHS.end(), 50015.0, -3.0]);
+        assert_eq!((edited.drop_shadow.distance, edited.bevel.soften, edited.satin.size), (5001.0, 5008.0, 5011.0));
+
+        let mut entered = stored.sanitized().unwrap();
+        assert_eq!((entered.satin.distance, entered.bevel.soften), (*EFFECT_DISTANCES.end(), *EFFECT_SIZES.end()));
+        entered.bevel.soften = f64::NAN;
+        assert_eq!(entered.sanitized().unwrap_err(), "bevel.soften must be a finite number");
     }
 
     #[test]

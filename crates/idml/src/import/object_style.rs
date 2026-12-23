@@ -209,7 +209,7 @@ impl<'r> Importer<'r> {
                         BevelDirection::Up
                     }
                 },
-                soften: el.and_then(|e| e.num("Soften")).map_or(def.soften, |v| v.clamp(0.0, designcraft_doc::MAX_SOFTEN)),
+                soften: len(el.and_then(|e| e.num("Soften")), def.soften),
                 highlight_mode: mode(given("HighlightBlendMode").as_deref(), def.highlight_mode),
                 shadow_mode: mode(given("ShadowBlendMode").as_deref(), def.shadow_mode),
             };

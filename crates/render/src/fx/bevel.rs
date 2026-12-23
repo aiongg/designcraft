@@ -1,6 +1,6 @@
 //! Bevel and emboss, and satin.
 
-use designcraft_doc::{Bevel, BevelDirection, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, Document, Effects, MAX_SOFTEN};
+use designcraft_doc::{Bevel, BevelDirection, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, Document, Effects};
 use designcraft_geom::{Affine, Rect, Vec2};
 use vello_cpu::peniko::{self, BlendMode, Compose, Mix};
 use vello_cpu::{RenderContext, kurbo};
@@ -135,12 +135,12 @@ impl Shading {
 
 /// How far a bevel's bands reach with the light at the default height.
 fn depth_length(b: &Bevel) -> f64 {
-    bound(b.size) * (b.depth / 100.0).clamp(0.01, 10.0) * 0.5
+    bound(b.size) * (b.depth / 100.0).clamp(0.0, 10.0) * 0.5
 }
 
 /// The blur of a bevel's bands: the technique's share of the size's, with Soften's added.
 fn band_blur(b: &Bevel) -> f64 {
-    (bound(b.size).max(0.0) / 2.0 * edge_blur(b.technique)).hypot(b.soften.clamp(0.0, MAX_SOFTEN) / 2.0)
+    (bound(b.size).max(0.0) / 2.0 * edge_blur(b.technique)).hypot(bound(b.soften).max(0.0) / 2.0)
 }
 
 /// How far a bevel's bands reach from the shape's edge, outside it or inside, wherever the light is.

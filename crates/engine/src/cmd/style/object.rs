@@ -90,8 +90,8 @@ const EFFECT_KEYS: [&str; 9] =
     ["dropShadow", "feather", "innerShadow", "outerGlow", "innerGlow", "bevel", "satin", "gradientFeather", "directionalFeather"];
 
 /// The effects `p` gives (`effects`, then the top-level effect keys) merged field by field over
-/// `base`, or `None` when `p` names no effect.
-fn effects_param(cmd: &str, p: &Value, base: &Effects) -> Result<Option<Effects>> {
+/// `base`, or `None` when `p` names no effect. `source` as for `patched_effects`.
+fn effects_param(cmd: &str, p: &Value, base: &Effects, source: Option<&Effects>) -> Result<Option<Effects>> {
     let mut patch = serde_json::Map::new();
     match p.get("effects") {
         None | Some(Value::Null) => {}
@@ -106,7 +106,7 @@ fn effects_param(cmd: &str, p: &Value, base: &Effects) -> Result<Option<Effects>
     if patch.is_empty() {
         return Ok(None);
     }
-    crate::cmd::object::effects::patched_effects(base, &Value::Object(patch)).map(Some).map_err(|m| bad(cmd, m))
+    crate::cmd::object::effects::patched_effects(base, &Value::Object(patch), source).map(Some).map_err(|m| bad(cmd, m))
 }
 
 /// Merges `top` into `base`: objects key by key, anything else replaced.
@@ -132,14 +132,13 @@ pub(super) fn create_object(s: &mut Session, p: &Value) -> Result<Value> {
     const CREATE: &str = "style.object.create";
     check_swatches(CREATE, s, p)?;
     let from_sel = bool_param(CREATE, p, "fromSelection")?.unwrap_or(true);
-    let src = if from_sel {
+    let selected = {
         let d = s.doc()?;
         d.selection.items.first().and_then(|i| d.doc.item(*i).cloned())
-    } else {
-        None
     };
+    let src = selected.as_ref().filter(|_| from_sel);
     let mut os = ObjectStyle::default();
-    if let Some(it) = &src {
+    if let Some(it) = src {
         os.fill = Some(it.fill.clone());
         os.stroke = Some(it.stroke.clone());
         os.corners = Some(it.corners.path_to_named(&it.path));
@@ -164,7 +163,9 @@ pub(super) fn create_object(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(tf) = text_frame_param(CREATE, p, os.text_frame.as_ref())? {
         os.text_frame = tf;
     }
-    if let Some(e) = effects_param("style.object.create", p, os.effects.as_ref().unwrap_or(&Effects::default()))? {
+    // New Object Style starts from the selected object and gives every value of its own, those not edited too.
+    let source = selected.as_ref().map(|it| &it.effects);
+    if let Some(e) = effects_param("style.object.create", p, os.effects.as_ref().unwrap_or(&Effects::default()), source)? {
         os.effects = Some(e);
     }
     s.edit(|d, _| {
@@ -373,7 +374,7 @@ pub(super) fn edit_object(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(CMD, "`effects: null` can't be combined with effect settings"));
         }
         new.effects = None;
-    } else if let Some(e) = effects_param(CMD, p, old.effects.as_ref().unwrap_or(&Effects::default()))? {
+    } else if let Some(e) = effects_param(CMD, p, old.effects.as_ref().unwrap_or(&Effects::default()), None)? {
         new.effects = Some(e);
     }
     if let Some(f) = fill_param(CMD, p, old.fill.as_ref())? {

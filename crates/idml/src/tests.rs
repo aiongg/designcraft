@@ -5884,7 +5884,7 @@ fn imports_the_style_technique_noise_and_blend_modes_of_effects() {
     let fx = &odd.spreads[0].items[0].effects;
     assert_eq!((fx.inner_shadow.noise, fx.outer_glow.noise), (0.0, 0.0));
     let b = &fx.bevel;
-    assert_eq!((b.technique, b.direction, b.soften, b.altitude), (BevelTechnique::Smooth, BevelDirection::Up, designcraft_doc::MAX_SOFTEN, 0.0));
+    assert_eq!((b.technique, b.direction, b.soften, b.altitude), (BevelTechnique::Smooth, BevelDirection::Up, 1e9, 0.0));
 }
 
 #[test]
@@ -6093,7 +6093,7 @@ fn random_effects(r: &mut Random) -> designcraft_doc::Effects {
             technique: r.pick(&[dd::BevelTechnique::Smooth, dd::BevelTechnique::ChiselSoft, dd::BevelTechnique::ChiselHard]),
             style: r.pick(&[dd::BevelStyle::InnerBevel, dd::BevelStyle::OuterBevel, dd::BevelStyle::Emboss, dd::BevelStyle::PillowEmboss]),
             direction: r.pick(&[dd::BevelDirection::Up, dd::BevelDirection::Down]),
-            soften: r.between(0.0, dd::MAX_SOFTEN),
+            soften: r.between(0.0, *dd::EFFECT_SIZES.end()),
             highlight_mode: mode(r),
             shadow_mode: mode(r),
         },

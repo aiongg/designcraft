@@ -473,6 +473,10 @@ fn number(ui: &mut Ui, fd: &mut Dialog, path: &str, label: &str, kind: Kind) {
         Kind::Percent if path.ends_with(".depth") => (1.0, (0.0, 1000.0)),
         Kind::Percent => (1.0, (0.0, 100.0)),
         Kind::Angle => (1.0, (-180.0, 180.0)),
+        // Find looks for any size a document holds; Change enters one, as the Effects dialog does.
+        Kind::Length if path.starts_with("effects.") && path.ends_with(".size") && fd.s("for") == "change" => {
+            (1.0, (*designcraft_doc::EFFECT_SIZES.start(), *designcraft_doc::EFFECT_SIZES.end()))
+        }
         _ => (1.0, LENGTH_RANGE),
     };
     let shown = fd.fields.get(&key).and_then(Value::as_f64).map(|v| v * scale);
