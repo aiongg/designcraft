@@ -22,13 +22,19 @@ use crate::{Overlay, ToolContext};
 ///
 /// Zero-size rect, and every edge flag on, so the point can meet a guide or an alignment target.
 pub fn snap_point(cx: &ToolContext, sr: SpreadRef, p: Point) -> (Point, Vec<Overlay>) {
-    let s = snap(
+    let s = point_snap(cx, sr, p, [true; 3]);
+    (p + s.delta, s.guides)
+}
+
+/// [`snap_point`] with its `x_edges` flags: three false ones keep the point's x.
+pub(crate) fn point_snap(cx: &ToolContext, sr: SpreadRef, p: Point, x_edges: [bool; 3]) -> Snap {
+    snap(
         cx,
         SnapRequest {
             spread: sr,
             gesture: Gesture::Point,
             rect: Rect::from_points(p, p),
-            x_edges: [true, true, true],
+            x_edges,
             y_edges: [true, true, true],
             exclude: &[],
             exclude_guides: &[],
@@ -38,8 +44,7 @@ pub fn snap_point(cx: &ToolContext, sr: SpreadRef, p: Point) -> (Point, Vec<Over
             radius: 0.0,
             pointer: p,
         },
-    );
-    (p + s.delta, s.guides)
+    )
 }
 
 fn rect_finite(r: Rect) -> bool {
@@ -69,7 +74,7 @@ pub fn snap(cx: &ToolContext, req: SnapRequest<'_>) -> Snap {
     let y_free = req.y_edges != [false; 3];
     let x_hit = x_free.then(|| first_on_axis(cx, &req, Axis::X, tol)).flatten();
     let y_hit = y_free.then(|| first_on_axis(cx, &req, Axis::Y, tol)).flatten();
-    let mut out = Snap::default();
+    let mut out = Snap { hit: x_hit.is_some() || y_hit.is_some(), ..Snap::default() };
     if let Some(hit) = &x_hit {
         out.delta.x = hit.delta;
         out.length_delta[0] = hit.length_delta;

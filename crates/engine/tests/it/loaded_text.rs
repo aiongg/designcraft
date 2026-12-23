@@ -165,6 +165,53 @@ fn semi_autoflow_from_a_port_ends_with_the_text() {
     assert!(s.loaded_text().is_none());
 }
 
+/// The cursor shows that a click snaps exactly where the frame it makes starts on the line: not at a
+/// line down the page, which gives way to the column's width, nor over an object.
+#[test]
+fn the_snap_sign_shows_where_a_new_frame_starts_on_a_line() {
+    let mut s = session(json!({"pages": 1, "facingPages": false}));
+    s.execute("guide.add", &json!({"orientation": "horizontal", "position": 200})).unwrap();
+    s.execute("guide.add", &json!({"orientation": "vertical", "position": 150})).unwrap();
+    let id = frame(&mut s, json!({"rect": [400, 60, 500, 120], "content": "text", "text": WORDS.repeat(30), "caret": false}));
+    frame(&mut s, json!({"rect": [250, 500, 350, 600], "content": "graphic"}));
+    let view = ViewInfo { snap: SnapView::FACTORY, ..ViewInfo::at_zoom(1.0) };
+    let cases = [
+        ("near the guide across", (100.0, 202.0), true),
+        ("on it", (100.0, 200.0), true),
+        ("near the guide down", (152.0, 340.0), false),
+        ("on it", (150.0, 340.0), false),
+        ("near both", (152.0, 202.0), true),
+        ("near none", (100.0, 340.0), false),
+        ("in the middle of an object", (300.0, 550.0), false),
+        ("in the middle of the text's own frame", (450.0, 90.0), false),
+    ];
+    let signs = |s: &mut Session, from: &str| {
+        for (what, (x, y), snaps) in cases {
+            let p = s.layout().to_canvas(SpreadRef::Doc(0), Point::new(x, y));
+            assert_eq!(s.loaded_text_look(p, view).snaps, snaps, "{from}, {what}");
+        }
+    };
+    s.execute("tool.select", &json!({"tool": "selection"})).unwrap();
+    s.execute("selection.set", &json!({"ids": [id]})).unwrap();
+    let port = port_center(&doc(&s), &s.layout(), ItemId(id), true, 1.0).unwrap();
+    for kind in [PointerKind::Down, PointerKind::Up] {
+        s.pointer(&PointerEvent::new(kind, port.x, port.y), view).unwrap();
+    }
+    assert!(s.loaded_text().is_some());
+    signs(&mut s, "from a port");
+    s.tool_key(designcraft_tools::ToolKey::Escape, Mods::default(), view).unwrap();
+
+    load(&mut s, "file.txt", WORDS);
+    signs(&mut s, "a file");
+    let p = s.layout().to_canvas(SpreadRef::Doc(0), Point::new(152.0, 202.0));
+    for kind in [PointerKind::Down, PointerKind::Up] {
+        s.pointer(&PointerEvent::new(kind, p.x, p.y), view).unwrap();
+    }
+    let d = doc(&s);
+    let made = d.spreads[0].items.iter().map(|it| it.bounds()).find(|b| (b.y0 - 200.0).abs() < 1e-6).expect("a frame that starts on the guide");
+    assert!(made.x0 < 100.0, "as wide as its column: {made:?}");
+}
+
 /// Parent A gets an empty text frame of three columns on each of its pages.
 fn add_parent_frames(s: &mut Session) {
     let pages: Vec<_> = doc(s).parents[0].pages.iter().map(|p| p.margin_rect().inset(-40.0)).collect();

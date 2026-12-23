@@ -568,6 +568,9 @@ pub struct Snap {
     pub delta: Vec2,
     pub angle: Option<f64>,
     pub guides: Vec<Overlay>,
+    /// Something was in reach on an axis that is free to move, also where it moves nothing or
+    /// draws nothing.
+    pub hit: bool,
     /// Set when the dimensions pass won that axis. The value is the matched length minus the
     /// proposed length (positive grows the size). `delta` on that axis is the moving edge's shift.
     pub length_delta: [Option<f64>; 2],
