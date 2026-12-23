@@ -700,9 +700,7 @@ fn dialog(app: &DesignApp, ui: &mut Ui, draft: &mut Dialog, enabled: bool) -> (c
         ]);
     // The body can run more than once in a pass, and only one run sees the key.
     let mut entered = false;
-    let out = framework::in_own_window(dialog, framework::own_windows(app), true)
-        .show(ui, |ui, _| entered |= form(&lang, ui, draft))
-        .output;
+    let out = framework::in_own_window(dialog, framework::own_windows(app), true).show(ui, |ui, _| entered |= form(&lang, ui, draft)).output;
     (out, entered)
 }
 
@@ -1182,7 +1180,11 @@ mod tests {
             match shape {
                 egui::Shape::Text(t) if t.visual_bounding_rect().intersects(clip) => {
                     let at = t.visual_bounding_rect();
-                    out.push((t.galley.job.text.clone(), at, !t.galley.elided && clip.x_range().contains(at.left()) && clip.x_range().contains(at.right())));
+                    out.push((
+                        t.galley.job.text.clone(),
+                        at,
+                        !t.galley.elided && clip.x_range().contains(at.left()) && clip.x_range().contains(at.right()),
+                    ));
                 }
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, clip, out)),
                 _ => {}
@@ -1202,7 +1204,8 @@ mod tests {
         let in_column: Vec<_> =
             painted.iter().filter(|(_, at, _)| column.x_range().contains(at.left()) && column.x_range().contains(at.right())).collect();
         for name in ["Cyan", "Black", "Gold", "Gold Copy"] {
-            let (_, at, _) = in_column.iter().find(|(text, ..)| text == name).unwrap_or_else(|| panic!("{name} is painted in {column:?}: {painted:?}"));
+            let (_, at, _) =
+                in_column.iter().find(|(text, ..)| text == name).unwrap_or_else(|| panic!("{name} is painted in {column:?}: {painted:?}"));
             let lead = format!("Ink type: {}, ", crate::rtl::isolate(name));
             let button = h.query_all_by_label_contains(&lead).find(|node| node.accesskit_node().role() == Role::Button).expect("the type button");
             assert!(button.rect().right() <= at.left(), "{name} is clear of its type button: {:?} {at:?}", button.rect());

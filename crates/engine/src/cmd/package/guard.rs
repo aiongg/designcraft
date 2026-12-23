@@ -160,7 +160,9 @@ impl Guard {
             }
             let (d, _fonts) = crate::cmd::book::preflight::read_member(&file, dictionaries).map_err(|why| {
                 let folder = self.folder.display();
-                EngineError::Other(format!("{file} of the book can't be read ({why}), so {folder} may hold a file it uses; choose another folder name"))
+                EngineError::Other(format!(
+                    "{file} of the book can't be read ({why}), so {folder} may hold a file it uses; choose another folder name"
+                ))
             })?;
             self.keep(followed_files(&d, Some(Path::new(&file))))?;
         }
@@ -177,11 +179,9 @@ impl Guard {
         let mut ways = Ways { shown: std::path::absolute(&self.folder).unwrap_or_else(|_| folder.clone()), folder, known: HashMap::new() };
         match files.iter().find(|file| std::path::absolute(file).map_or(true, |file| ways.lead_in(&file))) {
             None => Ok(()),
-            Some(file) => Err(EngineError::Other(format!(
-                "`{}` holds {}, which is in use; choose another folder name",
-                self.folder.display(),
-                file.display()
-            ))),
+            Some(file) => {
+                Err(EngineError::Other(format!("`{}` holds {}, which is in use; choose another folder name", self.folder.display(), file.display())))
+            }
         }
     }
 }

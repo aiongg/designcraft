@@ -252,7 +252,8 @@ impl Exporter<'_> {
     /// The color space a gradient on `plates` shades in: `None` for DeviceCMYK, the reason when
     /// its inks can't share one.
     fn shading_space(&self, plates: &Plates, overprint: bool) -> Result<Option<Space>, &'static str> {
-        let device_n = || self.ink_space(&plates.process, &plates.spots).map(|s| Some(Space::DeviceN(s))).ok_or("its inks don't fit one DeviceN space");
+        let device_n =
+            || self.ink_space(&plates.process, &plates.spots).map(|s| Some(Space::DeviceN(s))).ok_or("its inks don't fit one DeviceN space");
         let separation = |colorant, alternate| Ok(Some(Space::Separation(SeparationSpace::new(colorant, alternate))));
         if plates.all {
             // All four inks at 100% whatever the destination, as a solid [Registration].

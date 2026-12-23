@@ -376,7 +376,8 @@ fn what_appears_meanwhile_is_not_replaced() {
 fn the_room_needed_counts_each_copy_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Session::new();
-    let art = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/><!--{}--></svg>"##, "x".repeat(9000));
+    let art =
+        format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/><!--{}--></svg>"##, "x".repeat(9000));
     let size = art.len() as u64;
     let mut documents = Vec::new();
     for name in ["one", "two"] {

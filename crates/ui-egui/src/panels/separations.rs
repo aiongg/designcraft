@@ -420,7 +420,8 @@ fn trap_text(lang: &str, note: &crate::separations::TrapNote) -> Option<String> 
         TrapNote::Waiting => tr(lang, "Making traps…").to_owned(),
         TrapNote::ZoomIn => {
             let side = designcraft_engine::separations::TRAP_VIEW_SIDE.to_string();
-            tr(lang, "Zoom in to see traps: the view must cover at most about {side} x {side} pt. The plates show without traps.").replace("{side}", &side)
+            tr(lang, "Zoom in to see traps: the view must cover at most about {side} x {side} pt. The plates show without traps.")
+                .replace("{side}", &side)
         }
         TrapNote::Failed(why) => format!("{} {why}", tr(lang, "Warning:")),
     })

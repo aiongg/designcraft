@@ -86,13 +86,13 @@ mod save_state_atomicity;
 #[cfg(not(target_arch = "wasm32"))]
 mod scripting_guide;
 mod separation_check;
+mod separation_marks;
 #[cfg(not(target_arch = "wasm32"))]
 mod simulate_overprint;
 #[cfg(not(target_arch = "wasm32"))]
 mod spot_transparency;
 #[cfg(not(target_arch = "wasm32"))]
 mod stored_lab;
-mod separation_marks;
 mod story_marks;
 mod stroke_tint_range;
 mod structure;

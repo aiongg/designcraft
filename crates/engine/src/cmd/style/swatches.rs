@@ -316,7 +316,10 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Refuses to redefine swatch `name`, which a placed graphic defines.
 fn from_graphic(id: &str, name: &str) -> EngineError {
-    bad(id, format!("`{name}` comes from a placed graphic; only its type, varnish and overprint settings can be changed. Remove the graphic to edit it."))
+    bad(
+        id,
+        format!("`{name}` comes from a placed graphic; only its type, varnish and overprint settings can be changed. Remove the graphic to edit it."),
+    )
 }
 
 fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {

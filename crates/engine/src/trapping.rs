@@ -30,7 +30,8 @@ pub const AVAILABLE: bool = cfg!(not(target_arch = "wasm32"));
 pub const UNAVAILABLE: &str = "the web version doesn't print separations, the only output that is trapped: presets change no output here";
 
 /// The same for commands that assign them to pages.
-pub const ASSIGNED_UNAVAILABLE: &str = "the web version doesn't print separations, the only output that is trapped: assignments change no output here";
+pub const ASSIGNED_UNAVAILABLE: &str =
+    "the web version doesn't print separations, the only output that is trapped: assignments change no output here";
 
 /// The built-in preset of pages without an assignment. A document may hold its own settings for it.
 pub const DEFAULT: &str = designcraft_doc::DEFAULT_TRAP_PRESET;
