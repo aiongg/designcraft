@@ -401,6 +401,15 @@ mod layer_tests {
         }
         s.execute("layer.move", &json!({"id": l1, "to": 0})).unwrap();
         assert_eq!(order(&s), [l1, l2]);
+        // Several layers move in one undo step and keep their order; `to` counts the layers that stay.
+        let l3 = s.execute("layer.new", &json!({})).unwrap()["id"].as_u64().unwrap();
+        s.execute("layer.move", &json!({"id": l3, "to": 0})).unwrap();
+        assert!(s.execute("layer.move", &json!({"ids": [l3, l1], "to": 2})).is_err(), "one layer stays");
+        assert!(s.execute("layer.move", &json!({"id": l1, "to": u64::MAX})).is_err());
+        s.execute("layer.move", &json!({"ids": [l1, l3], "to": 1})).unwrap();
+        assert_eq!(order(&s), [l2, l3, l1]);
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(order(&s), [l3, l1, l2]);
     }
 
     #[test]
