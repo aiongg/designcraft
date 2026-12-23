@@ -898,19 +898,17 @@ mod framework {
         p
     }
 
-    /// The Effects panel's level rows, as InDesign's: one per level the selection has ("Fill: Multiply 40%", or "Mixed"),
-    /// with an fx badge on a level that has effects. Several rows can be selected; the lead row is the primary level,
-    /// which the panel's other controls edit. What the rows asked for in a pass.
+    /// The Effects panel's level rows, as InDesign's: one per level the selection has ("Fill: Multiply 40%"), with an fx
+    /// badge on a level that has effects. Several rows can be selected; the lead row is the primary level, which the
+    /// panel's other controls edit. What the rows asked for in a pass.
     #[derive(Default)]
     struct LevelPick {
         /// The selected levels, the primary one and the fixed end of a Shift range.
         chosen: Option<(Vec<designcraft_doc::Level>, designcraft_doc::Level, Option<designcraft_doc::Level>)>,
-        /// The level whose dialog to open, and the page (`None`: its first applied effect, else Transparency).
-        open: Option<(Option<&'static str>, designcraft_doc::Level)>,
+        /// The level whose dialog to open, on its first applied effect, else Transparency.
+        open: Option<designcraft_doc::Level>,
         /// The level whose badge a drag started from.
         dragged: Option<designcraft_doc::Level>,
-        /// The levels Delete clears.
-        deleted: Option<Vec<designcraft_doc::Level>>,
         /// The level whose context menu was asked for.
         asked: Option<designcraft_doc::Level>,
         /// The list, while a row's context menu is open.
@@ -941,10 +939,10 @@ mod framework {
 
     /// The level list: a multi-select list over `rows` with the panel's selected levels, the current one the lead. A click
     /// selects a row (Shift a range, Cmd/Ctrl adds or drops one) and makes it the primary level; Up and Down move the
-    /// selection and the keyboard focus with it. A double click opens the Effects dialog at the row's level on Transparency;
-    /// on the fx badge, or Enter, on the level's first applied effect. The badge is a drag handle: a click on it is a click
-    /// on the row. Delete clears the selected levels' effects, and a right click or the Menu key asks for the row's menu.
-    /// The list reports no double click on a drag handle, so [`ends_double_click`] finds a badge's.
+    /// selection and the keyboard focus with it. A double click on the row or its fx badge, or Enter, opens the Effects
+    /// dialog at the row's level. The badge is a drag handle: a click on it is a click on the row. A right click or the
+    /// Menu key asks for the row's menu. The list reports no double click on a drag handle, so [`ends_double_click`] finds a
+    /// badge's.
     fn level_list(app: &DesignApp, ui: &mut Ui, rows: &LevelRows, scene: &Scene) -> LevelPick {
         use craft_behavior::{Selection, SelectionModel as _};
         use craft_ui_widgets::contract::{CollectionEvent, SelectMode, ShowCollection as _, Sizing};
@@ -964,6 +962,8 @@ mod framework {
             .header(false)
             .sizing(Sizing::Content)
             .natural_height(true)
+            // The list takes Delete and does nothing with it: left to others, the key could reach the canvas, whose tool
+            // deletes the selected object.
             .deletable(true)
             .selection(Bind::given(selection.clone()))
             .show_items(ui, rows, &mut |key, item| {
@@ -976,11 +976,10 @@ mod framework {
             });
         let clicked = badges.iter().find(|(_, badge)| out.opener(*badge).is_some_and(craft_ui_widgets::contract::clicked)).map(|(level, _)| *level);
         let doubled = ends_double_click(ui, clicked.is_some());
-        let page = (out.activation_clicks == 2).then_some("transparency");
         let mut pick = LevelPick {
             menu: out.menu.is_some().then(|| out.response.clone()),
             rows: out.shown.iter().filter_map(|row| Some((level(&row.key)?, row.rect))).collect(),
-            open: clicked.filter(|_| doubled).map(|level| (None, level)),
+            open: clicked.filter(|_| doubled),
             ..LevelPick::default()
         };
         let mut changed = false;
@@ -990,9 +989,8 @@ mod framework {
                     selection.apply(change);
                     changed = true;
                 }
-                CollectionEvent::Activate(key) => pick.open = level(&key).map(|level| (page, level)),
+                CollectionEvent::Activate(key) => pick.open = level(&key),
                 CollectionEvent::ContextMenu(request) => pick.asked = level(&request.key),
-                CollectionEvent::Delete(keys) => pick.deleted = Some(keys.iter().filter_map(|key| level(key)).collect()),
                 CollectionEvent::Item(key, RowEvent::PartDrag(_)) => pick.dragged = level(&key),
                 _ => {}
             }
@@ -1044,20 +1042,17 @@ mod framework {
             app.ui.effects_levels = levels;
             app.ui.effects_levels_anchor = anchor;
         }
-        // Dragging the badge of an unselected row selects that row; of a selected one, it takes the selected rows along.
+        // Dragging the badge of an unselected row selects that row.
         if let Some(level) = pick.dragged.filter(|level| !app.ui.effects_levels.contains(level)) {
             app.ui.select_effects_level(level);
         }
         if let Some(level) = pick.asked {
             make_current(app, level);
         }
-        if let Some(levels) = pick.deleted {
-            let _ = effects_menu::clear(app, scene.group, &levels);
-        }
-        if let Some((page, level)) = pick.open {
+        if let Some(level) = pick.open {
             // The dialog edits the primary level.
             make_current(app, level);
-            let _ = crate::effects_dialog::open_at(app, page, level);
+            let _ = crate::effects_dialog::open_at(app, None, level);
         }
         effects_drag::take_on_levels(app, ui, scene, &pick.rows);
         effects_drag::say_refusal(app, ui);
@@ -1066,16 +1061,20 @@ mod framework {
         }
     }
 
-    /// The level rows' texts: "<Level>: <Blend> <n>%", or Mixed. While the panel hides its options, the accessible name of
-    /// a group's row says which of them are on.
+    /// The level rows' texts: "<Level>: <Blend> <n>%". Where the selected objects differ, the row names the setting that
+    /// does instead ("Fill: Opacity (mixed)"). While the panel hides its options, the accessible name of a group's row says
+    /// which of them are on.
     fn level_rows(app: &DesignApp, info: &LevelsInfo, scene: &Scene, (isolate, knockout): (bool, bool)) -> LevelRows {
         let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
+        let mixed = |setting: &str| tr("{setting} (mixed)").replace("{setting}", &tr(setting));
         let row = |level: &designcraft_doc::Level| {
             let caption = tr(crate::effects_dialog::level_caption(*level, scene.group));
             let v = info.values(*level);
             let value = match v.map_or((Some(designcraft_color::BlendMode::Normal), Some(1.0)), |v| (v.blend, v.opacity)) {
                 (Some(blend), Some(o)) => format!("{} {}%", tr(blend.label()), (o * 100.0).round()),
-                _ => tr("Mixed"),
+                (Some(_), None) => mixed("Opacity"),
+                (None, Some(_)) => mixed("Blending"),
+                (None, None) => format!("{}, {}", mixed("Blending"), mixed("Opacity")),
             };
             let shown = format!("{caption} {value}");
             let fx = v.is_some_and(|v| v.has_effects());
@@ -1122,11 +1121,10 @@ mod framework {
             .clicked()
     }
 
-    /// The Effects panel, as InDesign's: Blending and Opacity of the current level with the caution for a blend mode that
-    /// can add unwanted colors to a spot color, the level rows, the current level's Drop Shadow, Isolate Blending and
-    /// Knockout Group while its menu's Show Options is on, and Clear All, the fx menu and Remove Effects. The values come
-    /// from `object.levels`; across a selection a value that differs shows "Mixed", and a typed value sets every selected
-    /// object.
+    /// The Effects panel, as InDesign's: Blending and Opacity of the current level, the level rows, the current level's
+    /// Drop Shadow, Isolate Blending and Knockout Group unless its menu's Hide Options hid them, and Clear All, the fx menu
+    /// and Remove Effects. The values come from `object.levels`; across a selection a field whose value differs shows
+    /// "Mixed", and a typed value sets every selected object.
     pub(super) fn effects_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         let lang = app.ui.language.clone();
         let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
@@ -2746,23 +2744,30 @@ mod framework_panel_tests {
         assert_eq!(undo_steps(&h), before);
     }
 
+    /// Where the selected objects differ, the level's row names the setting that does.
     #[test]
-    fn the_effects_panel_shows_mixed_for_differing_opacities() {
+    fn the_effects_panel_names_a_setting_that_differs() {
         let mut app = document();
         let a = rectangle(&mut app);
         let b = app.run("frame.create", json!({"rect": [300, 300, 400, 400]})).expect("a frame")["id"].as_u64().expect("an id");
         app.run("object.opacity", json!({"opacity": 0.4, "ids": [a]})).expect("a at 40 %");
         app.run("object.opacity", json!({"opacity": 0.8, "ids": [b]})).expect("b at 80 %");
         app.run("selection.set", json!({"ids": [a, b]})).expect("both are selected");
-        let h = open(app, crate::panels::properties::effects_panel);
+        let mut h = open(app, crate::panels::properties::effects_panel);
         let rows = level_rows(&h);
-        assert!(rows.first().is_some_and(|r| r.starts_with("Object:") && r.contains("Mixed")), "the object level reads Mixed: {rows:?}");
-        assert!(rows.iter().skip(1).all(|r| !r.contains("Mixed")), "levels that agree show their value: {rows:?}");
+        assert_eq!(rows.first().map(String::as_str), Some("Object: Opacity (mixed)"));
+        assert!(rows.iter().skip(1).all(|r| !r.contains("(mixed)")), "levels that agree show their value: {rows:?}");
         // The field reads as mixed rather than as an empty value, so it paints the Mixed placeholder.
         let field = h.get_by(|n| n.role() == Role::SpinButton && n.label().as_deref() == Some("Opacity"));
         let node = field.accesskit_node();
         assert_eq!(node.toggled(), Some(egui::accesskit::Toggled::Mixed), "the Opacity field reports a mixed state");
         assert!(node.value().as_deref().is_none_or(str::is_empty), "a mixed Opacity field holds no value");
+        for (opacity, row) in [(json!(0.4), "Object: Blending (mixed), Opacity (mixed)"), (json!(0.8), "Object: Blending (mixed)")] {
+            let p = json!({"opacity": opacity, "blend": "multiply", "ids": [a]});
+            h.state_mut().run("object.opacity", p).expect("a in Multiply");
+            steps(&mut h, 3);
+            assert_eq!(level_rows(&h).first().map(String::as_str), Some(row));
+        }
     }
 
     #[test]

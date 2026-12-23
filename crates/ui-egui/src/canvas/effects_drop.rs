@@ -62,9 +62,7 @@ impl EffectsTarget<'_> {
         if own {
             return Err(SILENT);
         }
-        let [level] = drag.levels[..] else {
-            return Err(Some(self.tr("Drag one level at a time to another object.")));
-        };
+        let level = drag.level;
         let from = doc.item(drag.source).ok_or(SILENT)?;
         if !effects_menu::has_effects(from, level) {
             return Err(Some(nothing_to_copy(self.app, level, from.is_group())));

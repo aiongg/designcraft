@@ -899,7 +899,7 @@ impl Default for UiState {
             style_announcement: None,
             pages_panel: Default::default(),
             special_characters_grid: false,
-            effects_show_options: false,
+            effects_show_options: true,
             paragraph_menu: None,
             paragraph_menu_asked: false,
             effects_menu: None,

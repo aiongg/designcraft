@@ -1,6 +1,6 @@
-//! The Effects panel's commands on its selected levels: Clear Effects, Clear All Transparency, Copy and Paste Effects,
-//! Copy and Move Effects To another level, and Show Options. The panel's menu, a level row's context menu and Object ›
-//! Effects show them, and they are the keyboard way to every drop of a dragged fx badge (`effects_drag`).
+//! The Effects panel's commands on its selected levels. The panel's menu has Show Options, Clear Effects and Clear All
+//! Transparency; a level row's context menu has Copy and Paste Effects, Copy and Move Effects To another level and Clear
+//! Effects, the keyboard way to every drop of a dragged fx badge (`effects_drag`).
 
 use craft_ui_widgets::menu::PanelRow;
 use designcraft_color::BlendMode;
@@ -22,14 +22,11 @@ const DIALOG: &str = "effects.dialog";
 const GLOBAL_LIGHT: &str = "effects.globalLight";
 
 /// The commands of the panel's menu and their labels on the framework's board; the menu's own titles are in its states.
-const COMMANDS: [(&str, &str); 8] = [
+const COMMANDS: [(&str, &str); 5] = [
     (SHOW_OPTIONS, "Show Options"),
     (DIALOG, "Effects…"),
     (CLEAR, "Clear Effects"),
     (CLEAR_ALL, "Clear All Transparency"),
-    (COPY, "Copy Effects"),
-    (PASTE, "Paste Effects"),
-    (TRANSFER, "Copy Effects To"),
     (GLOBAL_LIGHT, "Global Light…"),
 ];
 
@@ -76,8 +73,6 @@ pub(crate) struct Scene {
     pub(crate) applied: Vec<Level>,
     /// The levels on which some selected object has effects: the rows with a badge.
     pub(crate) worn: Vec<Level>,
-    /// The effects of the source's current level, as the pages of the Effects dialog.
-    pages: Vec<&'static str>,
     /// Whether Clear All Transparency has anything to clear.
     transparent: bool,
     /// Whether some selected object can be edited (not all are locked).
@@ -107,7 +102,6 @@ impl Scene {
             levels,
             applied: available.iter().copied().filter(|l| has_effects(first, *l)).collect(),
             worn: available.iter().copied().filter(|l| items.iter().any(|it| has_effects(it, *l))).collect(),
-            pages: first.transparency(level).map(|t| applied_pages(&t.effects)).unwrap_or_default(),
             transparent: items.iter().any(|it| cleared.iter().any(|l| shows(it, *l))),
             editable: crate::menus::enabled(app, "object.clearEffects"),
             available,
@@ -301,13 +295,12 @@ pub(crate) fn run(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value, Str
 // ---------------------------------------------------------------------------------------------------------------------
 // The menus
 
-/// A row of the panel's menu: the command it runs, and how it shows.
+/// A row of the panel's menu or of a level row's context menu: the command it runs, and how it shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuRow {
     id: &'static str,
     params: Value,
     pub(crate) title: String,
-    pub(crate) checked: Option<bool>,
     pub(crate) enabled: bool,
     /// Why a disabled row is disabled.
     hint: Option<String>,
@@ -315,7 +308,7 @@ pub struct MenuRow {
 
 impl MenuRow {
     fn new(id: &'static str, title: String, enabled: bool) -> MenuRow {
-        MenuRow { id, params: Value::Null, title, checked: None, enabled, hint: None }
+        MenuRow { id, params: Value::Null, title, enabled, hint: None }
     }
 
     fn command(&self) -> craft_keymap::CommandRef {
@@ -370,26 +363,21 @@ fn transfer_entries(app: &DesignApp, scene: Option<&Scene>) -> Vec<MenuEntry> {
 pub fn panel_menu(app: &DesignApp) -> Vec<MenuEntry> {
     let scene = Scene::of(app);
     let scene = scene.as_ref();
-    let shown = app.ui.effects_show_options;
-    let options = MenuRow { checked: Some(shown), ..MenuRow::new(SHOW_OPTIONS, tr(app, if shown { "Hide Options" } else { "Show Options" }), true) };
+    let options = if app.ui.effects_show_options { "Hide Options" } else { "Show Options" };
     let editable = scene.is_some_and(|s| s.editable);
-    let pages = PAGES.iter().skip(1).map(|(page, label)| MenuRow {
-        params: json!({ "page": page }),
-        checked: Some(scene.is_some_and(|s| s.pages.contains(page))),
-        ..MenuRow::new(DIALOG, format!("{}…", tr(app, label)), editable)
-    });
-    let mut menu = vec![
-        MenuEntry::Row(options),
+    let pages = PAGES
+        .iter()
+        .skip(1)
+        .map(|(page, label)| MenuRow { params: json!({ "page": page }), ..MenuRow::new(DIALOG, format!("{}…", tr(app, label)), editable) });
+    vec![
+        MenuEntry::Row(MenuRow::new(SHOW_OPTIONS, tr(app, options), true)),
         MenuEntry::Sub(tr(app, "Effects"), pages.collect()),
         MenuEntry::Rule,
         MenuEntry::Row(MenuRow::new(CLEAR, tr(app, "Clear Effects"), scene.is_some_and(Scene::clears))),
         MenuEntry::Row(MenuRow::new(CLEAR_ALL, tr(app, "Clear All Transparency"), scene.is_some_and(Scene::clears_all))),
         MenuEntry::Rule,
-    ];
-    menu.extend(transfer_entries(app, scene));
-    menu.push(MenuEntry::Rule);
-    menu.push(MenuEntry::Row(MenuRow::new(GLOBAL_LIGHT, tr(app, "Global Light…"), crate::menus::enabled(app, GLOBAL_LIGHT))));
-    menu
+        MenuEntry::Row(MenuRow::new(GLOBAL_LIGHT, tr(app, "Global Light…"), crate::menus::enabled(app, GLOBAL_LIGHT))),
+    ]
 }
 
 /// `menu` as the dock's menu shows it: a command row each.
@@ -407,18 +395,11 @@ pub fn panel_rows(menu: &[MenuEntry]) -> Vec<PanelRow> {
         .collect()
 }
 
-/// Puts each row of `menu` on the board's command states: its title, check, enabled state and why it is disabled.
+/// Puts each row of `menu` on the board's command states: its title and whether it can run.
 pub fn set_states(menu: &[MenuEntry], states: &mut craft_ui_widgets::runtime::commands::CommandStates) {
     use craft_ui_widgets::runtime::commands::CommandState;
     for row in menu.iter().flat_map(MenuEntry::rows) {
-        let mut state = CommandState::new().enabled(row.enabled).title(row.title.as_str());
-        if let Some(on) = row.checked {
-            state = state.checked(on);
-        }
-        if let Some(hint) = &row.hint {
-            state = state.hint(hint.as_str());
-        }
-        states.set(row.command(), state);
+        states.set(row.command(), CommandState::new().enabled(row.enabled).title(row.title.as_str()));
     }
 }
 

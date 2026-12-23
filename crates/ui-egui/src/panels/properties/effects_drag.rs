@@ -1,7 +1,7 @@
-//! Dragging the fx badge of an Effects panel row: onto Remove Effects it clears the levels dragged, onto another level
-//! of the object it moves the effects there (with Alt, Option on macOS, it copies them), and onto another object in the
-//! document window (`canvas::effects_drop`) it copies them to the same level. Each drop is one command, so one undo step.
-//! The level rows' context menu and the panel's menu do the same without a drag (`effects_menu`).
+//! Dragging the fx badge of an Effects panel row, always that row's alone: onto Remove Effects it clears the level, onto
+//! another level of the object it moves the effects there (with Alt, Option on macOS, it copies them), and onto another
+//! object in the document window (`canvas::effects_drop`) it copies them to the same level. Each drop is one command, so one
+//! undo step. The level rows' context menu does the same without a drag (`effects_menu`).
 
 use std::any::Any;
 use std::sync::Arc;
@@ -15,22 +15,20 @@ use egui::{Pos2, Rect, Ui};
 use super::effects_menu::{self, Scene, level_name};
 use crate::DesignApp;
 
-/// The levels whose fx badge is dragged.
+/// The level whose fx badge is dragged.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FxDrag {
     /// The document, by its `identity_epoch`.
     pub(crate) doc: u64,
     /// The first selected object: the one the effects are copied or moved from.
     pub(crate) source: ItemId,
-    pub(crate) levels: Vec<Level>,
+    pub(crate) level: Level,
 }
 
 impl FxDrag {
-    /// The drag of `level`'s badge: with the row selected, every selected row that has a badge goes with it.
+    /// The drag of `level`'s badge.
     pub(super) fn of(scene: &Scene, level: Level) -> FxDrag {
-        let levels =
-            if scene.levels.contains(&level) { scene.levels.iter().copied().filter(|l| scene.worn.contains(l)).collect() } else { vec![level] };
-        FxDrag { doc: scene.doc, source: scene.source, levels }
+        FxDrag { doc: scene.doc, source: scene.source, level }
     }
 
     /// Whether the drag's object is still the first one selected in the panel.
@@ -74,12 +72,10 @@ struct OnLevel<'a> {
 impl OnLevel<'_> {
     /// The level whose effects a drop brings here; why not, where the user can't see the reason.
     fn source_level(&self, payload: &FxDrag) -> Result<Level, Option<String>> {
-        if !payload.is_from(self.scene) || !self.scene.editable || payload.levels == [self.level] {
+        let from = payload.level;
+        if !payload.is_from(self.scene) || !self.scene.editable || from == self.level {
             return Err(None);
         }
-        let [from] = payload.levels[..] else {
-            return Err(Some(crate::i18n::tr(&self.app.ui.language, "Drag one level at a time to another level.").to_owned()));
-        };
         if self.scene.applied.contains(&from) { Ok(from) } else { Err(Some(nothing_to_copy(self.app, from, self.scene.group))) }
     }
 }
@@ -107,8 +103,7 @@ impl DropTarget<FxDrag> for OnLevel<'_> {
     }
 }
 
-/// Takes a badge dropped on one of the level rows `rows` (each level and where its row shows), and says on the status
-/// line, while it is held over one, what a drop there does.
+/// Takes a badge dropped on one of the level rows `rows` (each level and where its row shows).
 pub(super) fn take_on_levels(app: &mut DesignApp, ui: &Ui, scene: &Scene, rows: &[(Level, Rect)]) {
     if !is_drawn(ui) {
         return;
@@ -126,39 +121,9 @@ pub(super) fn take_on_levels(app: &mut DesignApp, ui: &Ui, scene: &Scene, rows: 
             }
         }
     }
-    hover_status(app, ui, scene, rows, copies);
     if let Some((from, to)) = dropped {
         // A refusal is on the status line.
         let _ = effects_menu::transfer(app, scene, from, to, !copies);
-    }
-}
-
-/// "Move effects to Fill" (or Copy) on the status line and aloud while a drop there would do that.
-fn hover_status(app: &mut DesignApp, ui: &Ui, scene: &Scene, rows: &[(Level, Rect)], copies: bool) {
-    let over = match drag::mark(ui.ctx()) {
-        Some(DropMark::Into(mark)) if drag::active::<FxDrag>(ui.ctx()).is_some() => rows.iter().find(|(_, row)| row.contains(mark.center())),
-        _ => None,
-    };
-    let text = over.map(|(level, _)| {
-        let does = if copies { "Copy effects to {level}" } else { "Move effects to {level}" };
-        crate::i18n::tr(&app.ui.language, does).replace("{level}", &level_name(app, *level, scene.group))
-    });
-    let said_id = egui::Id::unique("effects-drag-status");
-    let said: Option<String> = ui.data(|d| d.get_temp(said_id));
-    if said == text {
-        return;
-    }
-    match text {
-        Some(text) => {
-            app.status_announced(text.clone());
-            ui.data_mut(|d| d.insert_temp(said_id, text));
-        }
-        None => {
-            if said.is_some_and(|said| said == app.ui.status) {
-                app.status("");
-            }
-            ui.data_mut(|d| d.remove::<String>(said_id));
-        }
     }
 }
 
@@ -170,22 +135,22 @@ struct OnRemove<'a> {
 }
 
 impl DropTarget<FxDrag> for OnRemove<'_> {
-    type Drop = Vec<Level>;
+    type Drop = Level;
 
-    fn accept(&self, payload: &FxDrag, _: Pos2, _: DropOperation) -> Option<Vec<Level>> {
-        (payload.is_from(self.scene) && self.scene.editable).then(|| payload.levels.clone())
+    fn accept(&self, payload: &FxDrag, _: Pos2, _: DropOperation) -> Option<Level> {
+        (payload.is_from(self.scene) && self.scene.editable).then_some(payload.level)
     }
 
-    fn mark(&self, _: &Vec<Level>) -> DropMark {
+    fn mark(&self, _: &Level) -> DropMark {
         DropMark::Into(self.rect)
     }
 
-    fn mark_node(&self, _: &Vec<Level>) -> Option<(Arc<str>, Label)> {
+    fn mark_node(&self, _: &Level) -> Option<(Arc<str>, Label)> {
         Some(("effects-drop-remove".into(), Label::from(self.name.to_owned())))
     }
 }
 
-/// Clears the levels of a badge dropped on the Remove Effects button at `rect`, which is named `name`.
+/// Clears the level of a badge dropped on the Remove Effects button at `rect`, which is named `name`.
 pub(super) fn take_on_remove(app: &mut DesignApp, ui: &Ui, scene: &Scene, rect: Rect, name: &str) {
     let shown = rect.intersect(ui.clip_rect());
     if !shown.is_positive() || !is_drawn(ui) {
@@ -193,9 +158,9 @@ pub(super) fn take_on_remove(app: &mut DesignApp, ui: &Ui, scene: &Scene, rect: 
     }
     let owner = ui.scope_id().with("effects-remove-drop");
     let target = OnRemove { scene, rect, name };
-    if let Some(levels) = zone_target::<FxDrag, _>(ui, owner, DropZone::new(ui.layer_id(), shown), &target) {
+    if let Some(level) = zone_target::<FxDrag, _>(ui, owner, DropZone::new(ui.layer_id(), shown), &target) {
         // A refusal is on the status line.
-        let _ = effects_menu::clear(app, scene.group, &levels);
+        let _ = effects_menu::clear(app, scene.group, &[level]);
     }
 }
 

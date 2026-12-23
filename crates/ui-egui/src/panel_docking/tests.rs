@@ -2010,11 +2010,10 @@ fn paragraph_panel_menu_is_on_its_tab_strip() {
     assert!(convert.accesskit_node().is_disabled(), "a row the app does not do yet is disabled");
 }
 
-/// The Effects panel's menu on its tab strip: Show Options is checked once chosen and then reads Hide Options, Clear
-/// Effects can run only while a selected level has effects, and a level of Copy Effects To runs with that level.
+/// The Effects panel's menu on its tab strip: Hide Options, chosen, then reads Show Options, Clear Effects can run only
+/// while a selected level has effects, and copying to another level isn't there: a level row's own menu has it.
 #[test]
 fn effects_panel_menu_is_on_its_tab_strip() {
-    use egui::accesskit::Toggled;
     let mut app = app();
     app.run("file.new", json!({})).unwrap();
     let id = app.run("frame.create", json!({"rect": [72, 72, 300, 200]})).unwrap()["id"].as_u64().unwrap();
@@ -2045,26 +2044,23 @@ fn effects_panel_menu_is_on_its_tab_strip() {
     };
     let row = |h: &Harness<'static, Shipping>, name: &str| {
         let node = shown_node(h, name).unwrap_or_else(|| panic!("the menu lists {name}: {:?}", named_nodes(h, name)));
-        (node.rect().center(), node.accesskit_node().toggled(), node.accesskit_node().is_disabled())
+        (node.rect().center(), node.accesskit_node().is_disabled())
     };
     open_menu(&mut h);
-    assert!(row(&h, "Clear Effects").2, "nothing to clear");
-    let (at, checked, _) = row(&h, "Show Options");
-    assert_eq!(checked, Some(Toggled::False));
+    assert!(row(&h, "Clear Effects").1, "nothing to clear");
+    assert!(shown_node(&h, "Copy Effects").is_none() && shown_node(&h, "Copy Effects To").is_none());
+    let at = row(&h, "Hide Options").0;
     click(&mut h, at);
-    assert!(h.state().app.ui.effects_show_options);
+    assert!(!h.state().app.ui.effects_show_options);
     h.state_mut().app.run("object.dropShadow", json!({"on": true})).unwrap();
     shipping_steps(&mut h, 2);
     open_menu(&mut h);
-    assert_eq!(row(&h, "Hide Options").1, Some(Toggled::True));
-    assert!(!row(&h, "Clear Effects").2, "the object has a shadow");
-    let to = row(&h, "Copy Effects To").0;
-    click(&mut h, to);
-    let fill = row(&h, "Fill").0;
-    click(&mut h, fill);
+    let _ = row(&h, "Show Options");
+    let (clear, disabled) = row(&h, "Clear Effects");
+    assert!(!disabled, "the object has a shadow");
+    click(&mut h, clear);
     let item = h.state().app.session.active().unwrap().doc.item(designcraft_doc::ItemId(id)).unwrap().clone();
-    assert!(item.transparency(designcraft_doc::Level::Fill).unwrap().effects.drop_shadow.on, "copied to the fill");
-    assert!(item.effects.drop_shadow.on, "and kept on the object");
+    assert!(!item.effects.drop_shadow.on);
 }
 
 /// A column of named icon groups is wide enough to show its longest panel name in full, in a language whose names are

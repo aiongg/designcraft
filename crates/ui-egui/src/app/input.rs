@@ -404,9 +404,6 @@ const APP_DISPATCHED: &[(&str, &str)] = &[
     (crate::panels::properties::effects_menu::SHOW_OPTIONS, "Effects"),
     (crate::panels::properties::effects_menu::CLEAR, "Effects"),
     (crate::panels::properties::effects_menu::CLEAR_ALL, "Effects"),
-    (crate::panels::properties::effects_menu::COPY, "Effects"),
-    (crate::panels::properties::effects_menu::PASTE, "Effects"),
-    (crate::panels::properties::effects_menu::TRANSFER, "Effects"),
 ];
 
 /// Runs `with` on the state of the board's commands for this frame: the Special Characters view that is on is checked,
