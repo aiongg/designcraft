@@ -939,7 +939,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     if ids.iter().any(|id| d.layer(*id).is_none()) {
                         return Err(bad("layer.move", "no such layer"));
                     }
-                    let stay = d.layers.len() - ids.len();
+                    let stay = d.layers.iter().filter(|l| !ids.contains(&l.id)).count();
                     let to = usize::try_from(to).ok().filter(|to| *to <= stay).ok_or_else(|| bad("layer.move", "to out of range"))?;
                     let (moved, mut layers): (Vec<Layer>, Vec<Layer>) = std::mem::take(&mut d.layers).into_iter().partition(|l| ids.contains(&l.id));
                     layers.splice(to..to, moved);
@@ -986,7 +986,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Duplicate Layer",
             [],
             None,
-            "{id} → {id}. Adds a copy of the layer's settings and objects (document and parent spreads) above it, named \"<name> copy\"",
+            "{id?: layer id, ids?: [layer ids]} — exactly one of them → {id} or {ids}. Adds a copy of each layer's settings and objects (document and parent spreads) above it, named \"<name> copy\"; the last copy becomes the active layer",
             has_doc,
             duplicate_layer
         ),
@@ -1392,8 +1392,8 @@ fn unlock_single_pages(d: &mut designcraft_doc::Document) {
     }
 }
 
-/// The layers `layer.delete` and `layer.move` act on: `id` or `ids`, exactly one of them, each a layer id (duplicates count once).
-fn layer_ids_param(command: &str, p: &Value) -> Result<Vec<LayerId>> {
+/// The layers `layer.delete`, `layer.duplicate` and `layer.move` act on: `id` or `ids`, exactly one of them, each a layer id (duplicates count once).
+pub(super) fn layer_ids_param(command: &str, p: &Value) -> Result<Vec<LayerId>> {
     let give = || bad(command, "give id or ids");
     let entries: Vec<&Value> = match (p.get("id"), p.get("ids")) {
         (Some(id), None) => vec![id],

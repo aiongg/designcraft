@@ -1975,7 +1975,7 @@ How to read an entry:
 **Duplicate Layer**
 
 ```text
-{id} → {id}. Adds a copy of the layer's settings and objects (document and parent spreads) above it, named "<name> copy"
+{id?: layer id, ids?: [layer ids]} — exactly one of them → {id} or {ids}. Adds a copy of each layer's settings and objects (document and parent spreads) above it, named "<name> copy"; the last copy becomes the active layer
 ```
 
 ### `layer.merge`
