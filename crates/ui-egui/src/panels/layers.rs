@@ -25,7 +25,7 @@ use craft_layers::ui::tree::LayerTree as _;
 use craft_ui_panels::sections::{FooterAction, FooterBar};
 use craft_ui_widgets::contract::{DragScope, Entry, Props as _, Show as _, Tracked};
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::list::{ThumbSize, TreeLeaves};
+use craft_ui_widgets::list::{ThumbSize, ToggleCell, TreeLeaves};
 use craft_ui_widgets::menu::MenuRow;
 use craft_ui_widgets::primitives::{ContentPainterCx, IconSpec, PaintShape, StrokeWidth};
 use craft_ui_widgets::runtime::{drag::drop_modifiers, env::Label};
@@ -213,6 +213,8 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
                 let color = at.info.color.unwrap_or(DataColor::new(Color32::TRANSPARENT));
                 let hint = tr(if layer && filled { "Select; drag to move the selection to another layer" } else { "Select" });
                 let square = SelectionSquare::new(hint.clone(), color, filled, (layer && filled).then(|| Label::from(tr("Move Selection Here"))));
+                // The eye cell of a hidden row is empty.
+                let row = row.change_toggle(LayerColumn::Visibility.key(), ToggleCell::empty_off);
                 let row = if layer {
                     row.strong(true).lead_painter(move |cx: &ContentPainterCx<'_>, slot: Rect| color_chip(cx, slot, color))
                 } else {
@@ -1578,6 +1580,36 @@ mod framework_tests {
             let at = center(&h, &format!("{column} X"));
             click_with(&mut h, at, PointerButton::Secondary);
             assert!(shows(&h, list_select::SELECT_BY_NAME) && !shows(&h, "Delete Unused Layers"), "{column} of an object");
+        }
+    }
+
+    #[test]
+    fn a_hidden_rows_eye_cell_is_empty_and_a_click_on_it_shows_the_row() {
+        /// The shapes drawn inside the cell, which leaves out the row's own fills.
+        fn drawn(h: &Window, cell: egui::Rect) -> usize {
+            let inside = |shape: &egui::Shape| {
+                let at = shape.visual_bounding_rect();
+                at.is_positive() && cell.contains_rect(at)
+            };
+            fn count(shape: &egui::Shape, inside: &dyn Fn(&egui::Shape) -> bool) -> usize {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().map(|shape| count(shape, inside)).sum(),
+                    shape => usize::from(inside(shape)),
+                }
+            }
+            h.output().shapes.iter().map(|shape| count(&shape.shape, &inside)).sum()
+        }
+        let (mut h, _, x, art, _) = objects_on_two_layers();
+        for (label, is_layer) in [("Visibility Art", true), ("Visibility X", false)] {
+            for shown in [false, true] {
+                let cell = rect_of(&h, label);
+                click_at(&mut h, cell.center());
+                event(&mut h, Event::PointerMoved(egui::pos2(160.0, 500.0)));
+                steps(&mut h, 3);
+                let visible = if is_layer { doc(&h).layer(art).unwrap().visible } else { !doc(&h).item(x).unwrap().hidden };
+                assert_eq!(visible, shown, "{label}");
+                assert_eq!(drawn(&h, cell) > 0, shown, "{label}: the eye is drawn only while the row shows");
+            }
         }
     }
 
