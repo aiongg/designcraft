@@ -543,7 +543,7 @@ struct Field {
     overset: Option<Overset>,
     /// The depth ruler's values, while the ruler shows beside it.
     depths: Option<Vec<(usize, f64)>>,
-    /// Its accessible name: `Story Editor` for the story's text, a cell's label line for a cell's, followed by
+    /// Its accessible name: `Story Editor` for the story's text, a cell's row and column for a cell's, followed by
     /// `, after table {number}` in a text block after a table.
     name: String,
     /// The dashed line above the first text of a table cell, with the caption on it: the row's (or column's) in its
