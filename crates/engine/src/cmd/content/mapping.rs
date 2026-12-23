@@ -50,8 +50,11 @@ fn check_rules(d: &Document, kind: StyleKind, rules: &[StyleRule]) -> Result<()>
 
 /// The rules `p` sets for one source and kind, checked against the active document.
 fn mapping_param(s: &Session, p: &Value) -> Result<StyleMapping> {
-    let kind =
-        str_param(p, "kind").and_then(StyleKind::parse).ok_or_else(|| bad(SET, "`kind` must be paragraph, character, object, cell or table"))?;
+    let kind = match str_param(p, "kind").and_then(StyleKind::parse) {
+        Some(StyleKind::Object) => return Err(bad(SET, "object styles are matched by name only")),
+        Some(kind) => kind,
+        None => return Err(bad(SET, "`kind` must be paragraph, character, cell or table")),
+    };
     let source = match p.get("source") {
         None | Some(Value::Null) => String::new(),
         Some(v) => v.as_str().map(str::to_string).ok_or_else(|| bad(SET, "`source` must be a document's link id, or empty"))?,
@@ -127,7 +130,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Custom Style Mapping",
             [],
             None,
-            "{source?: the link id of the document the content comes from (content.links' parent.documentId, or style.mapping.list); empty or left out: this document, sourceName?, kind: paragraph|character|object|cell|table, rules: [{from, to, group?: bool (both are style groups: each style of `from` takes the one of its name in `to`)}] (at most 200; an empty list removes them)} or {mappings: [several of these, all of them set or none]} — the styles that content linked or placed from there takes here, instead of the ones of its names; replaces that source's rules for the kind. A rule needs a style or group of this document to map to → {rules}",
+            "{source?: the link id of the document the content comes from (content.links' parent.documentId, or style.mapping.list); empty or left out: this document, sourceName?, kind: paragraph|character|cell|table (object styles are matched by name only), rules: [{from, to, group?: bool (both are style groups: each style of `from` takes the one of its name in `to`)}] (at most 200; an empty list removes them)} or {mappings: [several of these, all of them set or none]} — the styles that content linked or placed from there takes here, instead of the ones of its names; replaces that source's rules for the kind. A rule needs a style or group of this document to map to → {rules}",
             has_doc,
             set
         ),
