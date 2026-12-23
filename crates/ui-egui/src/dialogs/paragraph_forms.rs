@@ -937,7 +937,7 @@ pub(super) fn border_shading(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs,
         });
         if border {
             check(ui, d, a, "borderDisplayIfSplits", &tr("Display Border if Paragraph Splits Across Frames/Columns"), true);
-            check(ui, d, a, "borderMerge", &tr("Merge Consecutive Borders and Shading"), true);
+            check(ui, d, a, "borderMerge", &tr("Merge Consecutive Borders and Shading with Same Settings"), true);
         } else {
             check(ui, d, a, "shadingClip", &tr("Clip to Frame"), true);
             check(ui, d, a, "shadingNonprinting", &tr("Do not Print or Export"), true);

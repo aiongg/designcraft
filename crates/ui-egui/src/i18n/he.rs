@@ -1946,7 +1946,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Inset", "שקוע"),
     ("Inverse Rounded", "מעוגל הפוך"),
     ("Level:", "רמה:"),
-    ("Merge Consecutive Borders and Shading", "מיזוג גבולות והצללות עוקבים"),
+    ("Merge Consecutive Borders and Shading with Same Settings", "מיזוג גבולות והצללות עוקבים"),
     ("Paragraph Borders and Shading", "גבולות והצללת פסקה"),
     ("Paragraph Borders and Shading…", "גבולות והצללת פסקה…"),
     ("Restart Numbers at This Level After:", "התחלת מספור מחדש ברמה זו אחרי:"),

@@ -2344,7 +2344,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Magnification:", "გადიდების ხარისხი:"),
     ("Measure Tool", "საზომი ხელსაწყო"),
     ("Medium Sample Text Size", "ნიმუშის ტექსტის საშუალო ზომა"),
-    ("Merge Consecutive Borders and Shading", "მიყოლებული ჩარჩოებისა და ფონის გაერთიანება"),
+    ("Merge Consecutive Borders and Shading with Same Settings", "მიყოლებული ჩარჩოებისა და ფონის გაერთიანება"),
     ("Merged PRs", "გაერთიანებული PR-ები"),
     ("Message:", "შეტყობინება:"),
     ("Minimum Scale:", "მინიმალური მასშტაბი:"),

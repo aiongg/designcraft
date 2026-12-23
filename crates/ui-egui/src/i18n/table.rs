@@ -4976,7 +4976,7 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
         ],
     ),
     (
-        "Merge Consecutive Borders and Shading",
+        "Merge Consecutive Borders and Shading with Same Settings",
         [
             "Aufeinanderfolgende Rahmen und Schattierungen zusammenführen",
             "Fusionner les contours et trames consécutifs",

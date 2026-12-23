@@ -1967,7 +1967,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Descent", "Нижній виносний елемент"),
     ("Em Box Bottom", "Низ кегельної площадки"),
     ("Display Border if Paragraph Splits Across Frames/Columns", "Показувати рамку, якщо абзац розбито між фреймами/колонками"),
-    ("Merge Consecutive Borders and Shading", "Об’єднувати послідовні рамки й заливки"),
+    ("Merge Consecutive Borders and Shading with Same Settings", "Об’єднувати послідовні рамки й заливки"),
     ("Clip to Frame", "Обтинати за фреймом"),
     ("Do not Print or Export", "Не друкувати й не експортувати"),
     ("Space Before Span:", "Відступ перед охопленням:"),

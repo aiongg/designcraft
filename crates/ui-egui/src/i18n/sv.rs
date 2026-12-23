@@ -2120,7 +2120,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Glyphs…", "Glyfer…"),
     ("Inset", "Infällning"),
     ("Inverse Rounded", "Omvänt rundad"),
-    ("Merge Consecutive Borders and Shading", "Sammanfoga intilliggande kantlinjer och skuggning"),
+    ("Merge Consecutive Borders and Shading with Same Settings", "Sammanfoga intilliggande kantlinjer och skuggning"),
     ("Paragraph Borders and Shading", "Kantlinjer och skuggning för stycke"),
     ("Paragraph Borders and Shading…", "Kantlinjer och skuggning för stycke…"),
     ("Restart Numbers at This Level After:", "Börja om numreringen på den här nivån efter:"),

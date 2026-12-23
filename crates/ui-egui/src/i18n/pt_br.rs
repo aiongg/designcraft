@@ -1538,7 +1538,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Descent", "Descendente"),
     ("Em Box Bottom", "Base do quadratim"),
     ("Display Border if Paragraph Splits Across Frames/Columns", "Exibir borda se o parágrafo se dividir entre quadros/colunas"),
-    ("Merge Consecutive Borders and Shading", "Mesclar bordas e sombreamentos consecutivos"),
+    ("Merge Consecutive Borders and Shading with Same Settings", "Mesclar bordas e sombreamentos consecutivos"),
     ("Clip to Frame", "Recortar no quadro"),
     ("Do not Print or Export", "Não imprimir nem exportar"),
     ("Space Before Span:", "Espaço antes da extensão:"),

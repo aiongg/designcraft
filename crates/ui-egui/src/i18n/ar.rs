@@ -1946,7 +1946,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Descent", "الانحدار السفلي"),
     ("Em Box Bottom", "أسفل مربع em"),
     ("Display Border if Paragraph Splits Across Frames/Columns", "إظهار الحد إذا انقسمت الفقرة عبر الإطارات/الأعمدة"),
-    ("Merge Consecutive Borders and Shading", "دمج الحدود والتظليل المتتالية"),
+    ("Merge Consecutive Borders and Shading with Same Settings", "دمج الحدود والتظليل المتتالية"),
     ("Clip to Frame", "قص حسب الإطار"),
     ("Do not Print or Export", "عدم الطباعة أو التصدير"),
     ("Space Before Span:", "المسافة قبل الامتداد:"),

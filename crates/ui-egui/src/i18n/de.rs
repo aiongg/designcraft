@@ -1988,7 +1988,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Inset", "Eingezogen"),
     ("Inverse Rounded", "Umgekehrt abgerundet"),
     ("Level:", "Ebene:"),
-    ("Merge Consecutive Borders and Shading", "Aufeinanderfolgende Rahmen und Schattierungen zusammenführen"),
+    ("Merge Consecutive Borders and Shading with Same Settings", "Aufeinanderfolgende Rahmen und Schattierungen zusammenführen"),
     ("Paragraph Borders and Shading", "Absatzrahmen und -schattierung"),
     ("Paragraph Borders and Shading…", "Absatzrahmen und -schattierung…"),
     ("Restart Numbers at This Level After:", "Nummerierung auf dieser Ebene neu beginnen nach:"),

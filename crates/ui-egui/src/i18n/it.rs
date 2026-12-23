@@ -2000,7 +2000,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Descent", "Discendente"),
     ("Em Box Bottom", "Parte inferiore del quadratone"),
     ("Display Border if Paragraph Splits Across Frames/Columns", "Mostra bordo se il paragrafo si divide tra cornici/colonne"),
-    ("Merge Consecutive Borders and Shading", "Unisci bordi e ombreggiature consecutivi"),
+    ("Merge Consecutive Borders and Shading with Same Settings", "Unisci bordi e ombreggiature consecutivi"),
     ("Clip to Frame", "Ritaglia alla cornice"),
     ("Do not Print or Export", "Non stampare né esportare"),
     ("Space Before Span:", "Spazio prima dell'estensione:"),
