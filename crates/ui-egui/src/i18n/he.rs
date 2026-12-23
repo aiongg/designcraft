@@ -843,7 +843,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tint %", "גוון %"),
     ("Top Inset", "מרווח פנימי עליון"),
     ("Bottom Inset", "מרווח פנימי תחתון"),
-    ("Horizontal Offset", "היסט אופקי"),
     ("Condition Options…", "אפשרויות תנאי…"),
     ("Convert to Liquid Guide", "המרה לקו עזר גמיש"),
     ("Convert to Object", "המרה לאובייקט"),

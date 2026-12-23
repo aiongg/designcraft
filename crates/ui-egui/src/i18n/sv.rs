@@ -531,7 +531,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tint %", "Färgton %"),
     ("Top Inset", "Övre infällning"),
     ("Bottom Inset", "Infällning nederkant"),
-    ("Horizontal Offset", "Horisontell förskjutning"),
     ("Composer", "Sättningsmotor"),
     ("Convert Selection to Multi-State Object", "Konvertera markering till objekt med flera lägen"),
     ("Convert to Text", "Konvertera till text"),

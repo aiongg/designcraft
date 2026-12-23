@@ -165,7 +165,6 @@ fn a_maximum_below_the_width_is_refused_and_changes_nothing() {
         json!({"columnMaxWidth": -1}),
         json!({"columnMaxWidth": "wide"}),
         json!({"columnRuleType": "wavy"}),
-        json!({"columnRuleLength": 3}),
         json!({"columnRuleOverprint": "yes"}),
     ] {
         assert!(s.execute("object.textFrameOptions", &bad).is_err(), "{bad}");

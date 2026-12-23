@@ -969,7 +969,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tint %", "ტონირება %"),
     ("Top Inset", "ზედა შეწევა"),
     ("Bottom Inset", "ქვედა შეწევა"),
-    ("Horizontal Offset", "ჰორიზონტალური წანაცვლება"),
     ("Condition Options…", "პირობის პარამეტრები…"),
     ("Convert to Liquid Guide", "მოქნილ დამხმარე ხაზად გარდაქმნა"),
     ("Convert to Object", "ობიექტად გარდაქმნა"),

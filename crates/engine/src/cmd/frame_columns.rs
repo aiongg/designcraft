@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{ColumnRuleLength, ColumnRuleType, ColumnsKind, Document, Item, ItemFlags, ItemId, TextFrameOptions};
+use designcraft_doc::{ColumnRuleType, ColumnsKind, Document, Item, ItemFlags, ItemId, TextFrameOptions};
 use designcraft_geom::Rect;
 use serde_json::Value;
 
@@ -15,11 +15,10 @@ const ID: &str = "object.textFrameOptions";
 /// The widest column (points).
 const MAX_WIDTH: f64 = 15552.0;
 
-/// The `object.textFrameOptions` parameters of the columns' maximum width and of the rules' length,
-/// type and overprint; `None` keeps the frame's.
+/// The `object.textFrameOptions` parameters of the columns' maximum width and of the rules' type and
+/// overprint; `None` keeps the frame's.
 pub(crate) struct ColumnEdits {
     max_width: Option<f64>,
-    rule_length: Option<ColumnRuleLength>,
     rule_type: Option<ColumnRuleType>,
     rule_overprint: Option<bool>,
 }
@@ -41,7 +40,6 @@ impl ColumnEdits {
         };
         Ok(ColumnEdits {
             max_width,
-            rule_length: frame_choice_param(p, "columnRuleLength", "text|column")?,
             rule_type: frame_choice_param(p, "columnRuleType", "solid|dashed|dotted")?,
             rule_overprint,
         })
@@ -49,7 +47,6 @@ impl ColumnEdits {
 
     pub(crate) fn apply(&self, o: &mut TextFrameOptions) {
         o.column_max_width = self.max_width.unwrap_or(o.column_max_width);
-        o.column_rule_length = self.rule_length.unwrap_or(o.column_rule_length);
         o.column_rule_type = self.rule_type.unwrap_or(o.column_rule_type);
         o.column_rule_overprint = self.rule_overprint.unwrap_or(o.column_rule_overprint);
     }

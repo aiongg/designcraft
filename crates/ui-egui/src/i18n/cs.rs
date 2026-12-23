@@ -1708,7 +1708,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tint %", "Odstín %"),
     ("Top Inset", "Horní odsazení"),
     ("Bottom Inset", "Dolní odsazení"),
-    ("Horizontal Offset", "Vodorovný posun"),
     ("Character Style Options", "Možnosti stylu znaku"),
     ("Advanced Character Formats", "Pokročilé formáty znaků"),
     ("OpenType Features", "Funkce OpenType"),

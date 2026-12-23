@@ -743,7 +743,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tint %", "درجة اللون %"),
     ("Top Inset", "الإزاحة العلوية"),
     ("Bottom Inset", "الإزاحة السفلية"),
-    ("Horizontal Offset", "الإزاحة الأفقية"),
     ("Composer", "منضّد النص"),
     ("Convert Selection to Multi-State Object", "تحويل التحديد إلى كائن متعدد الحالات"),
     ("Convert to Text", "تحويل إلى نص"),

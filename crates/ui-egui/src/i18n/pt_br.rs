@@ -740,7 +740,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tint %", "Matiz %"),
     ("Top Inset", "Recuo superior"),
     ("Bottom Inset", "Recuo inferior"),
-    ("Horizontal Offset", "Deslocamento horizontal"),
     ("Composer", "Compositor"),
     ("Convert Selection to Multi-State Object", "Converter seleção em objeto de vários estados"),
     ("Convert to Text", "Converter em texto"),

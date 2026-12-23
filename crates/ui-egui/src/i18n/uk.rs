@@ -1877,7 +1877,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Drop Lines", "Рядки буквиці"),
     ("Edit \"{name}\"…", "Редагувати «{name}»…"),
     ("Figure Style:", "Стиль цифр:"),
-    ("Horizontal Offset", "Горизонтальний зсув"),
     ("Horizontal Scale:", "Горизонтальний масштаб:"),
     ("Insert Column Rule", "Вставити лінію між колонками"),
     ("Kerning:", "Кернінг:"),

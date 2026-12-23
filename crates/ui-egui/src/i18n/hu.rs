@@ -750,7 +750,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Horizontal", "Vízszintes"),
     ("Horizontal Gridline Every:", "Vízszintes rácsvonalak távolsága:"),
     ("Horizontal Margins:", "Vízszintes margók:"),
-    ("Horizontal Offset", "Vízszintes eltolás"),
     ("Horizontal Scale:", "Vízszintes méretezés:"),
     ("Horizontal Spacing", "Vízszintes térköz"),
     ("Horizontal:", "Vízszintes:"),

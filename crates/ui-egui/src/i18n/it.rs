@@ -1871,7 +1871,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tint %", "Tinta %"),
     ("Top Inset", "Rientro superiore"),
     ("Bottom Inset", "Rientro inferiore"),
-    ("Horizontal Offset", "Scostamento orizzontale"),
     ("Character Style Options", "Opzioni stile carattere"),
     ("Advanced Character Formats", "Formati carattere avanzati"),
     ("OpenType Features", "Funzioni OpenType"),

@@ -1,33 +1,18 @@
-//! The length and type of column rules, and where Fixed Width columns start.
+//! The type of column rules, and where Fixed Width columns start.
 
 use super::*;
-use designcraft_doc::{ColumnRuleLength, ColumnRuleType, ColumnsKind, TextDirection};
-
-fn with(length: ColumnRuleLength, kind: ColumnRuleType) -> impl Fn(&mut Document, StoryId) {
-    move |d, sid| {
-        let fid = d.story(sid).unwrap().frames[0];
-        let o = &mut d.item_mut(fid).unwrap().text_frame_mut().unwrap().options;
-        (o.column_rule_length, o.column_rule_type, o.column_rule_overprint) = (length, kind, true);
-    }
-}
-
-#[test]
-fn a_rule_as_long_as_the_columns_needs_no_text_to_fill_them() {
-    let frame = Rect::new(0.0, 0.0, 300.0, 400.0);
-    for text in ["", "Text"] {
-        let (_, _, text_long) = ruled(text, frame, 2, with(ColumnRuleLength::Text, ColumnRuleType::Solid));
-        let (d, fid, rules) = ruled(text, frame, 2, with(ColumnRuleLength::Column, ColumnRuleType::Solid));
-        let area = d.item(fid).unwrap().text_area();
-        assert_eq!(rules.len(), 1);
-        assert!((rules[0].y0 - area.y0).abs() < 1e-9 && (rules[0].y1 - area.y1).abs() < 1e-9, "{rules:?} down {area:?}");
-        assert!(text_long.iter().all(|r| r.height() < rules[0].height()));
-    }
-}
+use designcraft_doc::{ColumnRuleType, ColumnsKind, TextDirection};
 
 #[test]
 fn dashes_and_dots_stay_on_the_solid_rule() {
     let frame = Rect::new(0.0, 0.0, 300.0, 400.0);
-    let draw = |kind| ruled(LOREM, frame, 3, with(ColumnRuleLength::Column, kind)).2;
+    let draw = |kind| {
+        let set = |d: &mut Document, sid: StoryId| {
+            let fid = d.story(sid).unwrap().frames[0];
+            d.item_mut(fid).unwrap().text_frame_mut().unwrap().options.column_rule_type = kind;
+        };
+        ruled(LOREM, frame, 3, set).2
+    };
     let solid = draw(ColumnRuleType::Solid);
     let (dashed, dotted) = (draw(ColumnRuleType::Dashed), draw(ColumnRuleType::Dotted));
     assert!(solid.len() < dashed.len() && dashed.len() < dotted.len());
@@ -37,11 +22,13 @@ fn dashes_and_dots_stay_on_the_solid_rule() {
         assert!(solid.iter().all(|s| bars.iter().any(|b| b.x0 == s.x0 && b.y0 == s.y0)), "each rule starts with a segment");
     }
     // A hairline down an endless frame doesn't take a segment per point.
+    let (d, sid, _) = doc_with("Text", Rect::new(0.0, 0.0, 100.0, 100.0), ParaAttrs::default());
+    let mut line = all_lines(&compose_story(&d, sid, &ComposeOptions::default()))[0].clone();
+    line.descent = 1e9;
     let tall = [Rect::new(0.0, 0.0, 100.0, 1e9), Rect::new(110.0, 0.0, 200.0, 1e9)];
     for kind in [ColumnRuleType::Dashed, ColumnRuleType::Dotted] {
-        let o =
-            TextFrameOptions { column_rule_weight: 1e-3, column_rule_type: kind, column_rule_length: ColumnRuleLength::Column, ..Default::default() };
-        assert!((2..100_000).contains(&column_rule_rects(&tall, &[], &o).len()));
+        let o = TextFrameOptions { column_rule_weight: 1e-3, column_rule_type: kind, ..Default::default() };
+        assert!((2..100_000).contains(&column_rule_rects(&tall, std::slice::from_ref(&line), &o).len()));
     }
 }
 

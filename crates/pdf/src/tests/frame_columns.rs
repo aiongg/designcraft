@@ -1,11 +1,11 @@
 //! Column rules in the exported page: where they are painted, their segments and their overprint.
 
 use super::*;
-use designcraft_doc::{ColumnRuleLength, ColumnRuleType};
+use designcraft_doc::ColumnRuleType;
 
 const WEIGHT: f64 = 2.0;
 
-/// A frame of two columns with rules as long as them, and a box over its gutter that is above the
+/// A frame of two columns, the first full of text, with a rule between them, and a box over its gutter that is above the
 /// frame or below it.
 fn ruled(kind: ColumnRuleType, box_above: bool) -> Document {
     let mut d = Document::new(&NewDocument::default());
@@ -15,10 +15,11 @@ fn ruled(kind: ColumnRuleType, box_above: bool) -> Document {
         add_box(&mut d, covering, designcraft_color::swatch::BLACK);
     }
     let lid = d.default_layer();
-    let (fid, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 336.0, 300.0), lid, "Text", ParaFormat::default()).unwrap();
+    let text = ["Text"; 30].join("\n");
+    let (fid, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 336.0, 300.0), lid, &text, ParaFormat::default()).unwrap();
     let o = &mut d.item_mut(fid).unwrap().text_frame_mut().unwrap().options;
     (o.columns, o.column_rule, o.column_rule_weight) = (2, true, WEIGHT);
-    (o.column_rule_length, o.column_rule_type) = (ColumnRuleLength::Column, kind);
+    o.column_rule_type = kind;
     if box_above {
         add_box(&mut d, covering, designcraft_color::swatch::BLACK);
     }
