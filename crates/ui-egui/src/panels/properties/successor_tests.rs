@@ -2182,56 +2182,6 @@ fn badge_drops_undo_redo_and_survive_saving() {
     assert_eq!(Some(&look(&reopened)), looks.last(), "in the saved file");
 }
 
-/// What is said aloud over a few frames.
-fn said(h: &mut Window) -> Vec<String> {
-    let mut said = Vec::new();
-    for _ in 0..4 {
-        ln::steps(h, 1);
-        said.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
-    }
-    said
-}
-
-/// A note under the Effects panel's Blending names the spot color the current level's blend mode can add unwanted colors
-/// to, and is said aloud when an edit brings it, not when an object that has it is selected. A process color, a level
-/// without the spot color and a spot color converted to process have none.
-#[test]
-fn the_effects_panel_cautions_a_blend_mode_on_a_spot_color() {
-    use designcraft_doc::Level;
-    let mut app = ln::document();
-    app.run("swatch.create", json!({"name": "Brand Gold", "spot": true, "color": {"c": 0, "m": 40, "y": 80, "k": 10}})).unwrap();
-    let process = ln::rectangle(&mut app);
-    app.run("object.fill", json!({"swatch": "C=100 M=0 Y=0 K=0"})).unwrap();
-    app.run("object.opacity", json!({"blend": "difference"})).unwrap();
-    let spot = ln::rectangle(&mut app);
-    app.run("object.fill", json!({"swatch": "Brand Gold"})).unwrap();
-    let mut h = ln::open(app, crate::panels::properties::effects_panel);
-    let cautions = |heard: Vec<String>| heard.into_iter().filter(|s| s.starts_with("Caution:")).collect::<Vec<_>>();
-    for (level, blend, cautioned) in [
-        (Level::Object, "Difference", true),
-        (Level::Object, "Multiply", false),
-        (Level::Stroke, "Saturation", false),
-        (Level::Fill, "Luminosity", true),
-        (Level::Object, "Exclusion", true),
-    ] {
-        h.state_mut().ui.select_effects_level(level);
-        assert_eq!(cautions(said(&mut h)), Vec::<String>::new(), "choosing the level is no edit");
-        h.state_mut().run("object.opacity", json!({"blend": blend, "level": level.id()})).unwrap();
-        let heard = cautions(said(&mut h));
-        let note = named_like(&h, &format!("{blend} can add unwanted colors")) && named_like(&h, "Brand Gold");
-        assert_eq!((note, heard.len()), (cautioned, usize::from(cautioned)), "{blend} on {level:?}: {heard:?}");
-        assert!(heard.iter().all(|s| s.contains(blend) && s.contains("Brand Gold")), "{heard:?}");
-    }
-    for (id, cautioned) in [(process, false), (spot, true)] {
-        h.state_mut().run("selection.set", json!({"ids": [id]})).unwrap();
-        assert_eq!(cautions(said(&mut h)), Vec::<String>::new(), "selecting an object is no edit");
-        assert_eq!(named_like(&h, "unwanted colors"), cautioned);
-    }
-    h.state_mut().run("ink.options", json!({"ink": "Brand Gold", "toProcess": true})).unwrap();
-    ln::steps(&mut h, 3);
-    assert!(!named_like(&h, "unwanted colors"), "converted to process");
-}
-
 /// Clear Effects can run exactly when the level it clears has effects, also before the Effects panel or the Control bar
 /// followed the selection: as a text selection starts, and in another document than the one the level was chosen in.
 #[test]

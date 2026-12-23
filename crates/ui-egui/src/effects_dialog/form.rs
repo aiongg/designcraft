@@ -117,7 +117,12 @@ pub(crate) fn number(
 
 /// A check box labelled `label` over `value`; the new value once it is toggled.
 pub(crate) fn check(ui: &mut Ui, salt: impl AsIdSalt, label: &str, value: bool) -> Option<bool> {
-    let out = Checkbox::new(Bind::given(value)).label(label.to_owned()).id_salt(salt).show(ui);
+    check_if(ui, salt, label, value, true)
+}
+
+/// [`check`], greyed unless `enabled`.
+fn check_if(ui: &mut Ui, salt: impl AsIdSalt, label: &str, value: bool, enabled: bool) -> Option<bool> {
+    let out = Checkbox::new(Bind::given(value)).label(label.to_owned()).id_salt(salt).enabled(enabled).show(ui);
     edited(out.events, value)
 }
 
@@ -420,7 +425,6 @@ impl PageCx<'_> {
 /// The settings the page of an effect shows (its key in [`PAGES`]) for the draft `d`.
 fn sections(page: &str, d: &Dialog) -> &'static [controls::Section] {
     match page {
-        "transparency" if super::takes_group_options(d) => transparency::GROUP_TRANSPARENCY,
         "transparency" => transparency::TRANSPARENCY,
         "dropShadow" => shadows::DROP_SHADOW,
         "innerShadow" => shadows::INNER_SHADOW,
@@ -456,9 +460,7 @@ pub(crate) fn page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, page: &str) {
     let cx = PageCx { app, unit, light, light_editable: d.fields.contains_key(OPENED) };
     Stack::new().id_salt(("fx_page", page.to_owned())).fill_width().show(ui, |ui, _| {
         Text::new(tr(title)).role(TypeRole::Heading).show(ui);
-        super::caution::refresh(app, d);
-        let cautions = controls::show(&cx, ui, d, page, sections(page, d));
-        super::caution::announce(&cx, ui, d, page, &cautions);
+        controls::show(&cx, ui, d, page, sections(page, d));
     });
 }
 

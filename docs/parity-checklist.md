@@ -48,7 +48,7 @@ bound.
 
 Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print).
 
-**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 0 yes, 3 no (window 3, os 0, engine-gap 0), 6 partial, 275 unknown.** The rows name no command ids yet, so none can be `yes`. A row may add a fifth `Headless` cell, `no (<reach>)` or `partial (<reach>)` with a reach of `window`, `os` or `engine-gap`; a row without one is `unknown`.
+**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 0 yes, 3 no (window 3, os 0, engine-gap 0), 5 partial, 276 unknown.** The rows name no command ids yet, so none can be `yes`. A row may add a fifth `Headless` cell, `no (<reach>)` or `partial (<reach>)` with a reach of `window`, `os` or `engine-gap`; a row without one is `unknown`.
 
 ## Rows
 
@@ -183,7 +183,7 @@ Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print)
 | Effects & transparency | Effects panel Show Options | P2 | D | no (window) |
 | Effects & transparency | Drag and drop of effects between levels and objects | P2 | D | partial (window) |
 | Effects & transparency | Control bar effect controls | P1 | D | partial (window) |
-| Effects & transparency | Spot color caution for blend modes | P2 | D | partial (window) |
+| Effects & transparency | Spot color caution for blend modes (command results) | P2 | D |
 | Effects & transparency | Transparency blend space | P1 | D |
 | Effects & transparency | Transparency flattener | P2 | D |
 | Placing & links | Place | P0 | D |

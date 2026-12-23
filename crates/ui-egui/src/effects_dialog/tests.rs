@@ -196,55 +196,6 @@ fn the_dialog_offers_the_selections_levels_and_opens_at_the_one_asked_for() {
     }
 }
 
-/// The caution under a blend mode looks at every object OK would set, each with the draft's edits: a mode an object
-/// has of its own counts, a mode the draft sets counts on the objects that use a spot color, and a locked object not.
-#[test]
-fn cautions_follow_the_draft_on_every_object_it_sets() {
-    let (mut app, process) = app_with_frame();
-    for name in ["Brand Gold", "Brand Blue"] {
-        app.run("swatch.create", json!({"name": name, "spot": true, "color": {"c": 10, "m": 40, "y": 80, "k": 10}})).unwrap();
-    }
-    let gold = app.run("frame.create", json!({"rect": [400, 100, 500, 200]})).unwrap()["id"].as_u64().unwrap();
-    app.run("object.fill", json!({"ids": [gold], "swatch": "Brand Gold"})).unwrap();
-    app.run("object.dropShadow", json!({"ids": [gold], "on": true, "mode": "hue"})).unwrap();
-    let locked = app.run("frame.create", json!({"rect": [400, 300, 500, 400]})).unwrap()["id"].as_u64().unwrap();
-    app.run("object.fill", json!({"ids": [locked], "swatch": "Brand Blue"})).unwrap();
-    app.run("selection.set", json!({"ids": [process, gold]})).unwrap();
-    open_at(&mut app, Some("transparency"), Level::Object).unwrap();
-    let mut d = app.ui.dialog.take().unwrap();
-    d.fields.insert("ids".into(), json!([process, gold, locked]));
-    app.run("object.lock", json!({"ids": [locked]})).unwrap();
-    let found = |d: &mut Dialog| {
-        caution::refresh(&app, d);
-        d.fields["_cautions"].clone()
-    };
-    let own = json!({"effect": "dropShadow", "mode": "Hue", "spots": ["Brand Gold"]});
-    assert_eq!(found(&mut d), json!([own]), "the second object's own shadow, which the draft leaves");
-    d.fields.insert("blend".into(), json!("Difference"));
-    mark_edited(&mut d, &["blend"]);
-    let drafted = json!({"effect": null, "mode": "Difference", "spots": ["Brand Gold"]});
-    assert_eq!(found(&mut d), json!([drafted, own]));
-    set(&mut d, &["dropShadow", "mode"], json!("Multiply"));
-    assert_eq!(found(&mut d), json!([drafted]), "the draft's shadow mode replaces the second object's");
-}
-
-/// The dialog's caution reads, in English, as the `message` of the command results, however many spot colors it names.
-#[test]
-fn a_caution_reads_as_the_commands_do() {
-    let spots: Vec<String> = ["Gold", "Blue", "Mint", "Rust", "Plum"].map(String::from).to_vec();
-    for n in 1..=spots.len() {
-        let mode = designcraft_color::BlendMode::Hue;
-        let c = designcraft_engine::cmd::BlendCaution {
-            item: designcraft_doc::ItemId(1),
-            level: Level::Fill,
-            effect: None,
-            mode,
-            spots: spots[..n].to_vec(),
-        };
-        assert_eq!(caution::text("en", mode, &spots[..n]), c.message());
-    }
-}
-
 /// The Effects dialog under the framework's dialog host, driven with real pointer and key events: its
 /// controls edit the draft only, Preview shows it on the page, OK applies it as one undo step and Cancel
 /// takes the preview away.

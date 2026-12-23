@@ -1177,7 +1177,6 @@ mod framework {
             let p = at_level(app, json!({"opacity": (v / 100.0).clamp(0.0, 1.0)}), cur);
             let _ = effects_menu::apply(app, "object.opacity", p);
         }
-        crate::effects_dialog::caution::under_blending(app, ui, cur);
         ui.add_space(4.0);
         let Some(scene) = Scene::of(app) else { return };
         let options = first.as_ref().map_or((false, false), |it| (it.isolate, it.knockout));

@@ -729,7 +729,6 @@ fn summary(lang: &str, d: &Dialog) -> String {
 /// The Effects dialog's form under the framework's dialog host.
 pub(crate) const FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(form::show).width(720.0);
 
-pub(crate) mod caution;
 pub(crate) mod form;
 
 #[cfg(test)]
