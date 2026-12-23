@@ -95,7 +95,6 @@ fn graphic_frame(d: &mut Document, sr: SpreadRef, r: Rect, asset: AssetId, px: (
         auto_fit: designcraft_doc::Fitting::FillProportionally,
         fit_align: 4,
         content_aware: false,
-        center_in_frame: false,
         display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),

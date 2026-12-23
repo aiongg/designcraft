@@ -637,7 +637,6 @@ mod tests {
             auto_fit: Fitting::None,
             fit_align: 4,
             content_aware: false,
-            center_in_frame: false,
             display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),
@@ -646,7 +645,7 @@ mod tests {
         };
         let v = serde_json::to_value(&g).unwrap();
         assert!(v.get("layerOptions").is_none(), "legacy graphics keep their existing representation");
-        assert!(["clip", "contentAware", "centerInFrame", "display"].iter().all(|k| v.get(k).is_none()), "{v}");
+        assert!(["clip", "contentAware", "display"].iter().all(|k| v.get(k).is_none()), "{v}");
         assert_eq!(serde_json::from_value::<Graphic>(v.clone()).unwrap(), g);
         // A clip written with only its type and path gets the default options.
         let mut v = v;

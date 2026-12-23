@@ -1,9 +1,8 @@
 //! Frame Fitting Options, on every selected graphic: a value they don't share shows blank, and OK sends only what was
 //! changed.
 
-use craft_behavior::{Anchor9, Mixed};
+use craft_behavior::Anchor9;
 use craft_ui_panels::sections::GroupBox;
-use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::contract::{Bind, Props, Show as _, ShowContainer as _, TooltipSpec};
 use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::Stack;
@@ -37,11 +36,10 @@ pub(crate) fn dialog(app: &DesignApp) -> Result<Dialog, String> {
     let unit = app.session.active().map_or(designcraft_geom::Unit::Picas, |st| st.doc.settings.horizontal_units);
     let mut d = Dialog::new(DIALOG_ID, Value::Object(Map::new()));
     (d.unit, d.vertical_unit) = (unit, Some(unit));
-    let options: [(&str, &dyn Fn(&Graphic) -> Value); 4] = [
+    let options: [(&str, &dyn Fn(&Graphic) -> Value); 3] = [
         ("autoFit", &|g: &Graphic| json!(g.auto_fit != Fitting::None)),
         ("fitting", &|g: &Graphic| json!(fitting_name(&g.fitting_options()))),
         ("align", &|g: &Graphic| json!(g.fit_align)),
-        ("centerInFrame", &|g: &Graphic| json!(g.center_in_frame)),
     ];
     for (key, of) in options {
         if let Some(value) = shared(of) {
@@ -57,16 +55,6 @@ pub(crate) fn dialog(app: &DesignApp) -> Result<Dialog, String> {
     let opened = Value::Object(d.fields.clone());
     d.fields.insert(OPENED.into(), opened);
     Ok(d)
-}
-
-/// Why Center In Frame can't be set with the fitting `fitting` ("": the graphics have several).
-fn center_off(fitting: &str) -> Option<&'static str> {
-    match fitting {
-        "none" => Some("Choose a proportional fitting to center the content"),
-        "fitContentToFrame" => Some("The content already covers the frame"),
-        CONTENT_AWARE => Some("Content-Aware Fit places the content itself"),
-        _ => None,
-    }
 }
 
 /// Turns `control` off, saying why, when there is a `reason`.
@@ -96,7 +84,6 @@ pub(crate) fn put(d: &mut Dialog, o: &FittingOptions) {
     d.fields.insert("autoFit".into(), json!(o.fitting != Fitting::None));
     d.fields.insert("fitting".into(), json!(fitting_name(o)));
     d.fields.insert("align".into(), json!(o.align));
-    d.fields.insert("centerInFrame".into(), json!(o.center_in_frame));
     for ((key, _), amount) in CROP.into_iter().zip(o.crop) {
         d.set_measure(key, amount);
     }
@@ -104,12 +91,10 @@ pub(crate) fn put(d: &mut Dialog, o: &FittingOptions) {
 
 /// The draft's options as `object.fittingOptions` takes them, each of them given.
 pub(crate) fn given(d: &Dialog) -> Value {
-    let aware = d.s("fitting") == CONTENT_AWARE;
     json!({
         "autoFit": d.b("autoFit"),
         "fitting": d.s("fitting"),
         "align": d.n("align").map_or(4, |at| at.max(0.0) as u64),
-        "centerInFrame": d.b("centerInFrame") && !aware,
         "crop": CROP.map(|(key, _)| d.m(key).unwrap_or(0.0)),
     })
 }
@@ -142,8 +127,6 @@ pub(crate) fn body(ui: &mut Ui, d: &mut Dialog, lang: &str, no_room: bool) {
                     align_from(ui, d, &tr("Align From:"), off.as_deref());
                 });
             });
-            let fitting = d.s("fitting");
-            center_in_frame(ui, d, &tr("Center In Frame"), center_off(&fitting).map(tr).as_deref(), fitting == CONTENT_AWARE);
         });
         GroupBox::new(tr("Crop Amount"), None).id_salt("frame_fitting_crop_box").show(ui, |ui, _| {
             FieldGroup::new(tr("Crop Amount")).id_salt("frame_fitting_crop").show(ui, |ui, _| {
@@ -170,16 +153,6 @@ fn align_from(ui: &mut Ui, d: &mut Dialog, label: &str, off: Option<&str>) {
     }
 }
 
-/// Center In Frame, shown off while Content-Aware Fit (`aware`) is chosen. The tick is back when another fitting is.
-fn center_in_frame(ui: &mut Ui, d: &mut Dialog, label: &str, off: Option<&str>, aware: bool) {
-    let value = d.fields.get("centerInFrame").and_then(Value::as_bool);
-    let shown = if aware { Mixed::Same(false) } else { value.map_or(Mixed::Mixed, Mixed::Same) };
-    let check = Checkbox::new(Bind::given(shown)).label(label.to_owned()).id_salt("frame_fitting_center");
-    if let Some(on) = unless(check, off).show(ui).events.committed().copied() {
-        d.fields.insert("centerInFrame".into(), json!(on));
-    }
-}
-
 /// Whether the crop amounts of the draft leave a selected graphic nothing to be fitted into.
 fn no_room(app: &DesignApp, d: &Dialog) -> bool {
     let given = CROP.map(|(key, _)| d.m(key));
@@ -199,13 +172,14 @@ fn changes(d: &Dialog) -> Option<Value> {
     let changed = |key: &str| d.fields.get(key).filter(|value| opened.is_none_or(|opened| opened.get(key) != Some(*value)));
     let mut out = Map::new();
     let aware = d.s("fitting") == CONTENT_AWARE;
-    // Neither applies to Content-Aware Fit, which places the content itself.
-    let placed: &[&str] = if aware { &[] } else { &["align", "centerInFrame"] };
-    for key in ["autoFit", "fitting"].iter().chain(placed) {
+    for key in ["autoFit", "fitting"] {
         if let Some(value) = changed(key) {
-            let whole = d.n(key).map(|n| json!(n.max(0.0) as u64));
-            out.insert((*key).to_owned(), if *key == "align" { whole.unwrap_or(Value::Null) } else { value.clone() });
+            out.insert(key.to_owned(), value.clone());
         }
+    }
+    // Align From doesn't apply to Content-Aware Fit, which places the content itself.
+    if !aware && changed("align").is_some() {
+        out.insert("align".into(), d.n("align").map_or(Value::Null, |n| json!(n.max(0.0) as u64)));
     }
     let crop = CROP.map(|(key, _)| changed(key).map(|_| d.m(key).unwrap_or(0.0)));
     if crop.iter().any(Option::is_some) {
@@ -273,16 +247,16 @@ mod tests {
         assert_eq!((graphic(&app, ids[0]).fit_align, graphic(&app, ids[1]).fit_align), (0, 4));
     }
 
-    /// Content-Aware Fit is stored so that the dialog shows it again, without Center In Frame.
+    /// Content-Aware Fit is stored so that the dialog shows it again.
     #[test]
     fn content_aware_fit_comes_back_when_the_dialog_opens_again() {
         let (mut app, ids) = frames(1);
-        app.run(OPTIONS, json!({"autoFit": true, "fitting": "fillProportionally", "centerInFrame": true})).unwrap();
+        app.run(OPTIONS, json!({"autoFit": true, "fitting": "fillProportionally"})).unwrap();
         app.run("app.fittingOptions", json!({})).unwrap();
         set(&mut app, "fitting", json!(CONTENT_AWARE));
         crate::dialogs::confirm(&mut app).unwrap();
         let g = graphic(&app, ids[0]);
-        assert_eq!((g.auto_fit, g.content_aware, g.center_in_frame), (Fitting::FillProportionally, true, false));
+        assert_eq!((g.auto_fit, g.content_aware), (Fitting::FillProportionally, true));
         app.run("app.fittingOptions", json!({})).unwrap();
         assert_eq!(app.ui.dialog.as_ref().unwrap().s("fitting"), CONTENT_AWARE);
     }

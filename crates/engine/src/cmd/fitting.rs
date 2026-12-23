@@ -353,7 +353,6 @@ struct Options {
     auto: Option<bool>,
     fitting: Option<Choice>,
     align: Option<u8>,
-    centre: Option<bool>,
     /// Top, left, bottom, right; `None` keeps that side.
     crop: [Option<f64>; 4],
 }
@@ -368,14 +367,13 @@ impl Options {
             auto: flag("autoFit")?,
             fitting: str_param(p, "fitting").map(|f| Choice::parse(f).ok_or_else(|| bad(cmd, format!("unknown fitting `{f}`")))).transpose()?,
             align: p.get("align").and_then(Value::as_u64).map(|v| v.min(8) as u8),
-            centre: flag("centerInFrame")?,
             crop: crop_param(cmd, p)?,
         })
     }
 
     /// Whether the call only turns Auto-Fit off, which leaves the picture where the user put it.
     fn only_turns_off(&self) -> bool {
-        self.auto == Some(false) && self.fitting.is_none() && self.align.is_none() && self.centre.is_none() && self.crop == [None; 4]
+        self.auto == Some(false) && self.fitting.is_none() && self.align.is_none() && self.crop == [None; 4]
     }
 
     /// The fitting to apply now to a frame with the options `base`: the one given, else its own.
@@ -388,10 +386,9 @@ impl Options {
     }
 
     /// `base` with these options.
-    fn over(&self, cmd: &str, base: FittingOptions) -> Result<FittingOptions> {
+    fn over(&self, base: FittingOptions) -> FittingOptions {
         let mut next = base;
         next.align = self.align.unwrap_or(base.align);
-        next.center_in_frame = self.centre.unwrap_or(base.center_in_frame);
         for (side, given) in next.crop.iter_mut().zip(self.crop) {
             *side = given.unwrap_or(*side);
         }
@@ -401,11 +398,7 @@ impl Options {
             None if self.fitting.is_some() && base.fitting != Fitting::None => self.fitting_for(&base).store(&mut next),
             None => {}
         }
-        if self.centre == Some(true) && (next.is_content_aware() || self.fitting == Some(Choice::ContentAware)) {
-            return Err(bad(cmd, "Center In Frame doesn't apply to Content-Aware Fit"));
-        }
-        next.center_in_frame &= !next.is_content_aware();
-        Ok(next)
+        next
     }
 
     /// `g` in `frame` with these options, fitted again unless its fitting is None, and why
@@ -413,7 +406,7 @@ impl Options {
     fn applied(&self, d: &Document, g: &Graphic, frame: Rect) -> Result<(Graphic, Option<Fallback>)> {
         let own = g.fitting_options();
         let mut next = g.clone();
-        next.set_fitting_options(self.over(OPTIONS, own)?);
+        next.set_fitting_options(self.over(own));
         if self.crop != [None; 4] && next.crop != [0.0; 4] && next.fitting_area(frame).is_none() {
             return Err(EngineError::Other(NO_ROOM.into()));
         }
@@ -443,7 +436,7 @@ fn crop_param(cmd: &str, p: &Value) -> Result<[Option<f64>; 4]> {
     given.ok_or_else(|| bad(cmd, format!("crop must be n or [t, l, b, r], each from -{MAX_CROP} to {MAX_CROP}")))
 }
 
-/// Frame Fitting Options: auto-fit, fitting, align from, center in frame, crop amounts.
+/// Frame Fitting Options: auto-fit, fitting, align from, crop amounts.
 pub(super) fn options(s: &mut Session, p: &Value) -> Result<Value> {
     let options = Options::parse(OPTIONS, p)?;
     let places = places(s, p, OPTIONS)?;
@@ -478,7 +471,6 @@ pub fn fitting_json(o: &FittingOptions) -> Value {
         "autoFit": o.fitting != Fitting::None,
         "fitting": fitting_name(o),
         "align": o.align,
-        "centerInFrame": o.center_in_frame,
         "crop": o.crop,
     })
 }
@@ -495,7 +487,7 @@ pub(super) fn report(g: &Graphic) -> Value {
 /// `frameFitting` of an object style command: the options of `object.fittingOptions` over `base`, or null (the style
 /// sets none). A fitting without `autoFit` turns Auto-Fit on, and `none` turns it off.
 pub(crate) fn style_param(cmd: &str, p: &Value, base: Option<FittingOptions>) -> Result<Option<Option<FittingOptions>>> {
-    const KEYS: [&str; 5] = ["autoFit", "fitting", "align", "centerInFrame", "crop"];
+    const KEYS: [&str; 4] = ["autoFit", "fitting", "align", "crop"];
     let given = match p.get("frameFitting") {
         None => return Ok(None),
         Some(Value::Null) => return Ok(Some(None)),
@@ -507,7 +499,7 @@ pub(crate) fn style_param(cmd: &str, p: &Value, base: Option<FittingOptions>) ->
     }
     let mut options = Options::parse(cmd, given)?;
     options.auto = options.auto.or(options.fitting.map(|f| f != Choice::Plain(Fitting::None)));
-    options.over(cmd, base.unwrap_or_default()).map(|o| Some(Some(o)))
+    Ok(Some(Some(options.over(base.unwrap_or_default()))))
 }
 
 /// Gives `it` what object style `os` sets. A graphic whose Frame Fitting Options that changes is fitted again, when

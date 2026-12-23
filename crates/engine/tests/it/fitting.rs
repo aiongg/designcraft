@@ -127,13 +127,13 @@ fn frames_that_cannot_be_fitted_are_listed_and_fail_only_together() {
     assert_eq!((err.as_str(), steps(&s)), ("Nothing to fit: locked", undo));
 }
 
+/// Align From places the picture at once, and again whenever Auto-Fit fits it.
 #[test]
-fn center_in_frame_holds_when_the_frame_is_resized() {
-    for on in [true, false] {
+fn align_from_holds_when_the_frame_is_resized() {
+    for (align, middle) in [(0, false), (4, true)] {
         let mut s = session();
         let id = placed(&mut s, [100.0, 100.0, 400.0, 400.0], &picture(200, 100, 0..0), "plain.png");
-        s.execute("object.fittingOptions", &json!({"ids": [id], "autoFit": true, "fitting": "fillProportionally", "align": 0, "centerInFrame": on}))
-            .unwrap();
+        s.execute("object.fittingOptions", &json!({"ids": [id], "autoFit": true, "fitting": "fillProportionally", "align": align})).unwrap();
         for resized in [false, true] {
             if resized {
                 s.execute("transform.resize", &json!({"ids": [id], "from": [100, 100, 400, 400], "to": [100, 100, 400, 300]})).unwrap();
@@ -141,7 +141,7 @@ fn center_in_frame_holds_when_the_frame_is_resized() {
             let (frame, content) = frame_and_content(&s, id);
             assert!(covers(content, frame));
             let at_corner = (content.x0 - frame.x0).abs() < 1e-6 && (content.y0 - frame.y0).abs() < 1e-6;
-            assert_eq!((centred(content, frame), at_corner), (on, !on), "on={on} resized={resized}: {content:?} in {frame:?}");
+            assert_eq!((centred(content, frame), at_corner), (middle, !middle), "{align} resized={resized}: {content:?} in {frame:?}");
         }
     }
 }
@@ -158,8 +158,7 @@ fn options_that_cannot_be_met_are_refused() {
         json!({"ids": [id], "crop": [1, 2, 3]}),
         json!({"ids": [id], "crop": ["1", 0, 0, 0]}),
         json!({"ids": [id], "crop": 1e300}),
-        json!({"ids": [id], "fitting": "contentAwareFit", "centerInFrame": true}),
-        json!({"ids": [id], "centerInFrame": "yes"}),
+        json!({"ids": [id], "autoFit": "yes"}),
     ] {
         assert!(s.execute("object.fittingOptions", &bad).is_err(), "{bad}");
     }
@@ -172,17 +171,17 @@ fn options_that_cannot_be_met_are_refused() {
 fn fitting_options_and_display_settings_survive_a_save() {
     let mut s = session();
     let png = picture(40, 20, 0..0);
-    let [aware, centred, plain] = [100, 250, 400].map(|x| placed(&mut s, [f64::from(x), 100.0, f64::from(x) + 100.0, 200.0], &png, "a.png"));
+    let [aware, aligned, plain] = [100, 250, 400].map(|x| placed(&mut s, [f64::from(x), 100.0, f64::from(x) + 100.0, 200.0], &png, "a.png"));
     s.execute("object.fittingOptions", &json!({"ids": [aware], "autoFit": true, "fitting": "contentAwareFit"})).unwrap();
-    s.execute("object.fittingOptions", &json!({"ids": [centred], "autoFit": true, "fitting": "fitProportionally", "centerInFrame": true})).unwrap();
-    s.execute("object.displayQuality", &json!({"ids": [centred], "mode": "fast"})).unwrap();
+    s.execute("object.fittingOptions", &json!({"ids": [aligned], "autoFit": true, "fitting": "fitProportionally", "align": 8})).unwrap();
+    s.execute("object.displayQuality", &json!({"ids": [aligned], "mode": "fast"})).unwrap();
     let bytes = designcraft_engine::cmd::file_bytes(&s.doc().unwrap().doc).unwrap();
     let back = designcraft_engine::cmd::file_from(&bytes).unwrap();
-    for id in [aware, centred, plain] {
+    for id in [aware, aligned, plain] {
         assert_eq!(back.item(ItemId(id)).unwrap().graphic().unwrap(), &graphic(&s, id));
     }
     let written = serde_json::to_value(graphic(&s, plain)).unwrap();
-    assert!(["contentAware", "centerInFrame", "display"].iter().all(|key| written.get(key).is_none()), "{written}");
+    assert!(["contentAware", "display"].iter().all(|key| written.get(key).is_none()), "{written}");
     let warnings = s.execute("file.exportIdml", &json!({})).unwrap()["warnings"].to_string();
     assert!(warnings.contains("Content-Aware Fit") && warnings.contains("display settings"), "{warnings}");
 }
@@ -191,7 +190,7 @@ fn fitting_options_and_display_settings_survive_a_save() {
 fn clear_frame_fitting_options_clears_every_option() {
     let mut s = session();
     let id = placed(&mut s, [100.0, 100.0, 200.0, 200.0], &picture(40, 20, 0..0), "a.png");
-    let options = json!({"ids": [id], "autoFit": true, "fitting": "fitProportionally", "align": 0, "centerInFrame": true, "crop": 5});
+    let options = json!({"ids": [id], "autoFit": true, "fitting": "fitProportionally", "align": 0, "crop": 5});
     s.execute("object.fittingOptions", &options).unwrap();
     let before = graphic(&s, id);
     s.execute("object.clearFittingOptions", &json!({"ids": [id]})).unwrap();

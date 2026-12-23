@@ -418,7 +418,6 @@ fn place_at(d: &mut Document, data: Vec<u8>, px: (u32, u32), xf: designcraft_geo
         auto_fit: designcraft_doc::Fitting::FillProportionally,
         fit_align: 4,
         content_aware: false,
-        center_in_frame: false,
         display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),

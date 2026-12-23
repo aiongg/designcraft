@@ -299,7 +299,6 @@ fn pictures_are_cropped_to_their_frames() {
             auto_fit: designcraft_doc::Fitting::None,
             fit_align: 0,
             content_aware: false,
-            center_in_frame: false,
             display: Default::default(),
             crop: [0.0; 4],
             clip: None,

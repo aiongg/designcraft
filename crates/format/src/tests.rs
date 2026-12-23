@@ -35,7 +35,6 @@ fn place(d: &mut Document, asset: AssetId, crop: f64) -> designcraft_doc::ItemId
         auto_fit: Default::default(),
         fit_align: 4,
         content_aware: false,
-        center_in_frame: false,
         display: Default::default(),
         crop: [crop; 4],
         wrap: Default::default(),
