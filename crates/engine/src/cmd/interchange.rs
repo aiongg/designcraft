@@ -39,7 +39,7 @@ fn export_idml(s: &mut Session, p: &Value) -> Result<Value> {
         embed_images: p.get("embedImages").and_then(Value::as_bool).unwrap_or(true),
         ink_densities: idml_ink_densities(doc),
     };
-    let (bytes, warnings) = idml_bytes(doc, &opts)?;
+    let (bytes, warnings) = idml_bytes(&super::file::as_saved(doc, &s.prefs), &opts)?;
     let mut out = match str_param(p, "path") {
         Some(path) => {
             #[cfg(not(target_arch = "wasm32"))]

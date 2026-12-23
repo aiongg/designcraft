@@ -127,6 +127,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     let (caption, caption_on_click) = caption.split();
     let Incoming { pages, choices, pending, .. } = incoming;
     let choices = choices.as_deref();
+    let filling = Filling { choices, loaded: &loaded, content_aware: s.prefs.default_content_aware_fit };
     let (r, showed) = s.edit(|d, sel| {
         let (asset, _) = pages.into_iter().next().ok_or_else(|| bad("file.place", "no page to place"))?;
         let fresh = AssetId(d.alloc());
@@ -138,7 +139,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         };
         let mut showed = false;
         let id = if let Some(fid) = target_frame {
-            showed = fill_frame(d, fid, (aid, (bw, bh)), color, choices, &loaded, "file.place")?;
+            showed = fill_frame(d, fid, (aid, (bw, bh)), color, &filling, "file.place")?;
             fid
         } else {
             let sp = d.spread(spread).ok_or_else(|| bad("file.place", "no such spread"))?;
@@ -193,12 +194,13 @@ fn place_several(s: &mut Session, p: &Value, incoming: Incoming) -> Result<Value
     let Incoming { pages, on_offer, choices, warnings, pending, .. } = incoming;
     let total = pages.len();
     let (loaded, layer) = (loaded_assets(s), s.doc()?.active_layer);
+    let filling = Filling { choices: choices.as_deref(), loaded: &loaded, content_aware: s.prefs.default_content_aware_fit };
     let (showed, assets, queue, captions) = s.edit(|d, sel| {
         let mut pages = pages.into_iter();
         let (first, size) = pages.next().ok_or_else(|| bad(ID, "no page to place"))?;
         let fresh = AssetId(d.alloc());
         let first = d.add_asset(Asset { id: fresh, ..first });
-        let showed = fill_frame(d, frame, (first, size), None, choices.as_deref(), &loaded, ID)?;
+        let showed = fill_frame(d, frame, (first, size), None, &filling, ID)?;
         let queue = queue_pages(d, pages, (on_offer, caption_waits), &choices);
         let assets: Vec<AssetId> = std::iter::once(first).chain(queue.iter().filter_map(crate::LoadedPlace::asset)).collect();
         let captions = caption.as_ref().map(|setup| add_beside(d, &[frame], setup, layer, ID)).transpose()?;
@@ -258,23 +260,34 @@ fn loaded_assets(s: &Session) -> Vec<AssetId> {
     s.loaded_assets()
 }
 
+/// What [`fill_frame`] goes by besides the picture and the frame.
+struct Filling<'a> {
+    choices: Option<&'a PlacementChoices>,
+    /// The assets in the place cursor.
+    loaded: &'a [AssetId],
+    /// Content-Aware Fit is the default fitting (Preferences › General).
+    content_aware: bool,
+}
+
 /// Puts `asset`, of natural `size`, into frame `fid`: over the graphic it replaces, so the frame's
 /// crop and zoom carry over, else filling the frame proportionally once (Auto-Fit stays off, so
-/// resizing the frame crops). The replaced graphic's asset goes when nothing else shows it and it
-/// isn't in the place cursor (`loaded`). The frame gets the graphic's `choices`; the layers chosen for the old graphic
-/// stay only while no others are chosen and the new file has them too. Whether the frame showed a graphic.
+/// resizing the frame crops), by Content-Aware Fit where that is the default and the frame's object style sets no
+/// fitting. The replaced graphic's asset goes when nothing else shows it and it isn't in the place cursor. The frame
+/// gets the graphic's `choices`; the layers chosen for the old graphic stay only while no others are chosen and the
+/// new file has them too. Whether the frame showed a graphic.
 fn fill_frame(
     d: &mut designcraft_doc::Document,
     fid: ItemId,
     (asset, size): (AssetId, (f64, f64)),
     color: Option<ImageColor>,
-    choices: Option<&PlacementChoices>,
-    loaded: &[AssetId],
+    &Filling { choices, loaded, content_aware }: &Filling<'_>,
     command: &str,
 ) -> Result<bool> {
     let new = d.assets.get(&asset).cloned();
     let mime = new.as_ref().map(|a| a.mime.clone()).unwrap_or_default();
-    let holder = showing(d.item(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?).map(|(it, _)| it);
+    let frame = d.item(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?;
+    let style_fits = d.styles.object_style(&frame.object_style).is_some_and(|style| style.frame_fitting.is_some());
+    let holder = showing(frame).map(|(it, _)| it);
     let old = holder.and_then(|it| Some((it, it.graphic()?)));
     // Another layered file of the same kind keeps the layer choices, as a relink does.
     let same_kind = |g: &Graphic| !flat_raster(&mime) && d.assets.get(&g.asset).is_some_and(|a| a.mime == mime);
@@ -291,6 +304,11 @@ fn fill_frame(
     let r = it.inner_bounds();
     let k = (r.width() / size.0).max(r.height() / size.1);
     let fill = Affine::translate((r.x0 + (r.width() - size.0 * k) / 2.0, r.y0 + (r.height() - size.1 * k) / 2.0)) * Affine::scale(k);
+    let fill = if content_aware && old.is_none() && !style_fits {
+        content_fit::fill(&new_graphic(asset, size, fill, None), r, new.as_deref()).0.unwrap_or(fill)
+    } else {
+        fill
+    };
     let xf = in_place_of(it, size, new.as_deref()).unwrap_or(fill);
     validate_placement(size, r, xf, command)?;
     it.content = Content::Graphic(Graphic { color, layer_options, ..replacing_graphic(it, asset, size, xf) });
@@ -595,7 +613,6 @@ fn replacing_graphic(frame: &Item, asset: AssetId, size: (f64, f64), xf: Affine)
             auto_fit: old.auto_fit,
             fit_align: old.fit_align,
             content_aware: old.content_aware,
-            center_in_frame: old.center_in_frame,
             display: old.display,
             crop: old.crop,
             fill: old.fill.clone(),
@@ -617,7 +634,6 @@ pub(super) fn new_graphic(asset: AssetId, size: (f64, f64), xf: Affine, color: O
         auto_fit: Default::default(),
         fit_align: 4,
         content_aware: false,
-        center_in_frame: false,
         display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
@@ -1059,8 +1075,9 @@ fn drop_graphic(s: &mut Session, p: &Value, loaded: crate::LoadedGraphic) -> Res
     if let Some(fid) = frame {
         let color = asset_policy_color(d, aid);
         let loaded = loaded_assets(s);
+        let filling = Filling { choices, loaded: &loaded, content_aware: s.prefs.default_content_aware_fit };
         let (showed, r) = s.edit(|d, sel| {
-            let showed = fill_frame(d, fid, (aid, (nw, nh)), color, choices, &loaded, "place.drop")?;
+            let showed = fill_frame(d, fid, (aid, (nw, nh)), color, &filling, "place.drop")?;
             *sel = Selection::items(vec![fid]);
             Ok((showed, dropped(d, fid, caption.as_ref(), lid)?))
         })?;
@@ -1201,7 +1218,6 @@ fn drop_into_cell(
             auto_fit: Default::default(),
             fit_align: 4,
             content_aware: false,
-            center_in_frame: false,
             display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),

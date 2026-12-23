@@ -1,8 +1,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 use super::DocState;
 #[cfg(not(target_arch = "wasm32"))]
-use super::bytes::from_bytes;
-use super::bytes::{bytes_for_path, title_from_path, with_save_extension};
+use super::bytes::{drop_object_display, from_bytes};
+use super::bytes::{as_saved, bytes_for_path, title_from_path, with_save_extension};
 #[cfg(not(target_arch = "wasm32"))]
 use super::open::document_fonts;
 #[cfg(test)]
@@ -63,7 +63,7 @@ pub(super) fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
     let saved = if changed { Arc::new(saved) } else { st.doc.clone() };
     let mut warnings = crate::cmd::native_links::web_save_warnings(&saved);
     let allow_loss = p.get("allowLoss").and_then(Value::as_bool).unwrap_or(false);
-    let (bytes, written) = bytes_for_path(&saved, &path, &s.cache, allow_loss)?;
+    let (bytes, written) = bytes_for_path(&as_saved(&saved, &s.prefs), &path, &s.cache, allow_loss)?;
     warnings.extend(written);
     warnings.extend(links.iter().cloned());
     #[cfg(not(target_arch = "wasm32"))]
@@ -136,7 +136,7 @@ pub(super) fn file_save_a_copy(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut warnings = crate::cmd::native_links::web_save_warnings(&copy);
     let allow_loss = p.get("allowLoss").and_then(Value::as_bool).unwrap_or(false);
-    let (bytes, written) = bytes_for_path(&copy, &path, &s.cache, allow_loss)?;
+    let (bytes, written) = bytes_for_path(&as_saved(&copy, &s.prefs), &path, &s.cache, allow_loss)?;
     warnings.extend(written);
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -206,6 +206,7 @@ pub(super) fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
             from_bytes(&bytes)?
         };
         d.font_scope = font_scope;
+        drop_object_display(&mut d, &s.prefs);
         if let Some(title) = title_from_path(std::path::Path::new(&path)) {
             d.title = title;
         }

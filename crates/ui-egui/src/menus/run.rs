@@ -897,7 +897,6 @@ pub(crate) fn preferences_draft(app: &mut DesignApp, source: Source) -> Map<Stri
     f["snap.spacing"] = json!(ui.smart_spacing);
     f["snap.zone"] = json!(ui.snap_zone);
     f["displayQuality"] = json!(crate::display_performance::quality_name(ui.display_quality));
-    f["preserveObjectDisplay"] = json!(ui.preserve_object_display);
     f["uiScale"] = json!((ui.ui_scale * 100.0).round());
     let listed = super::shown_types(ui);
     for kind in super::QuickType::ALL {
@@ -1071,9 +1070,9 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.canvas.shown = None;
             flag(&mut app.ui.overprint_preview)
         }
-        "view.fastDisplay" => crate::display_performance::choose(app, designcraft_render::DisplayQuality::Fast),
-        "view.typicalDisplay" => crate::display_performance::choose(app, designcraft_render::DisplayQuality::Typical),
-        "view.highQualityDisplay" => crate::display_performance::choose(app, designcraft_render::DisplayQuality::High),
+        "view.fastDisplay" => Ok(crate::display_performance::choose(app, designcraft_render::DisplayQuality::Fast)),
+        "view.typicalDisplay" => Ok(crate::display_performance::choose(app, designcraft_render::DisplayQuality::Typical)),
+        "view.highQualityDisplay" => Ok(crate::display_performance::choose(app, designcraft_render::DisplayQuality::High)),
         "view.allowObjectDisplay" => Ok(crate::display_performance::allow(app, p.get("on").and_then(Value::as_bool))),
         "view.rulers" => flag(&mut app.ui.rulers),
         "view.guides" => flag(&mut app.ui.guides),
@@ -1705,13 +1704,12 @@ fn set_interface_preferences(app: &mut DesignApp, p: &Value) -> Result<Value, St
         Value::Object(m) => m,
         _ => return Err("window.preferences: expected an object of preferences".to_owned()),
     };
-    let (mut spelling, mut size, mut collapse, mut thumbnails, mut preserve) = (None, None, None, None, None);
+    let (mut spelling, mut size, mut collapse, mut thumbnails) = (None, None, None, None);
     for (key, v) in keys {
         match key.as_str() {
             "dynamicSpelling" => spelling = Some(v.as_bool().ok_or("window.preferences: dynamicSpelling must be true or false")?),
             "autoCollapseIconicPanels" => collapse = Some(v.as_bool().ok_or("window.preferences: autoCollapseIconicPanels must be true or false")?),
             "showThumbnailsOnPlace" => thumbnails = Some(v.as_bool().ok_or("window.preferences: showThumbnailsOnPlace must be true or false")?),
-            "preserveObjectDisplay" => preserve = Some(v.as_bool().ok_or("window.preferences: preserveObjectDisplay must be true or false")?),
             // A size that isn't finite is saved as `null`, and ui.json then fails to load.
             "storyEditorSize" => {
                 size = Some(
@@ -1736,15 +1734,11 @@ fn set_interface_preferences(app: &mut DesignApp, p: &Value) -> Result<Value, St
     if let Some(on) = thumbnails {
         app.ui.show_thumbnails_on_place = on;
     }
-    if let Some(on) = preserve {
-        app.ui.preserve_object_display = on;
-    }
     Ok(json!({
         "dynamicSpelling": app.ui.dynamic_spelling,
         "storyEditorSize": app.ui.story_editor_size,
         "autoCollapseIconicPanels": app.ui.dock_auto_collapse,
         "showThumbnailsOnPlace": app.ui.show_thumbnails_on_place,
-        "preserveObjectDisplay": app.ui.preserve_object_display,
     }))
 }
 

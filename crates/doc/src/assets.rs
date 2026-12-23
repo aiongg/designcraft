@@ -11,7 +11,7 @@ use std::sync::Arc;
 use designcraft_geom::Rect;
 
 use crate::story::Story;
-use crate::{Asset, AssetId, Cell, Column, Content, Document, Fingerprint, Graphic, Item, Row, RowHeightMode};
+use crate::{Asset, AssetId, Cell, Column, Content, Document, Fingerprint, Graphic, Item, ObjectDisplay, Row, RowHeightMode};
 
 /// Nesting limit for groups, anchored objects, table cells and notes. A document nested deeper
 /// is treated as using every asset, so nothing it references is merged away or pruned.
@@ -571,6 +571,20 @@ impl Document {
         self.graphics_of_mut(aids, &mut |g, _| g.layer_options = None)
     }
 
+    /// Take the display settings of single graphics away, so that every graphic is drawn as the view says → how many had
+    /// one. `None`, changing nothing, where [`Self::graphics_of_mut`] says false.
+    pub fn clear_object_display(&mut self) -> Option<usize> {
+        let assets: BTreeSet<AssetId> = self.assets.keys().copied().collect();
+        let mut cleared = 0;
+        let reached = self.graphics_of_mut(&assets, &mut |g, _| {
+            if g.display != ObjectDisplay::UseView {
+                g.display = ObjectDisplay::UseView;
+                cleared += 1;
+            }
+        });
+        reached.then_some(cleared)
+    }
+
     /// Whether a graphic or poster of `aids` sits where the depth-limited traversal doesn't
     /// reach. Walks with a stack of its own, so a hostile nesting can't overflow the call stack.
     fn uses_past_depth_limit(&self, aids: &BTreeSet<AssetId>) -> bool {
@@ -740,7 +754,6 @@ mod tests {
             auto_fit: Default::default(),
             fit_align: 4,
             content_aware: false,
-            center_in_frame: false,
             display: Default::default(),
             crop: [crop; 4],
             wrap: Default::default(),

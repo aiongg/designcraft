@@ -814,7 +814,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Frame Fitting Options…",
             ["Object", "Fitting"],
             None,
-            "{autoFit?: bool, fitting?: none|fillProportionally|fitProportionally|contentAwareFit|fitContentToFrame|centerContent, align?: 0..8 (reference point, 4 = centre), centerInFrame?: bool (the proportional fittings centre the content instead), crop?: n | [t, l, b, r] (points the fitting area reaches past the frame; negative shrinks it; null keeps a side), ids?} → {changed, skipped: [{id, reason}], contentAware?, reason?} (as object.fit) — crop amounts that leave no room for the content are refused, and so is a selection with nothing to fit",
+            "{autoFit?: bool, fitting?: none|fillProportionally|fitProportionally|contentAwareFit|fitContentToFrame|centerContent, align?: 0..8 (reference point, 4 = centre), crop?: n | [t, l, b, r] (points the fitting area reaches past the frame; negative shrinks it; null keeps a side), ids?} → {changed, skipped: [{id, reason}], contentAware?, reason?} (as object.fit) — crop amounts that leave no room for the content are refused, and so is a selection with nothing to fit",
             fitting::enabled,
             fitting::options
         ),
@@ -823,7 +823,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Clear Frame Fitting Options",
             ["Object", "Fitting"],
             None,
-            "{ids?} — the frames' fitting options back to the defaults: no auto-fit, no crop amounts, the centre reference point, Center In Frame and Content-Aware Fit off; the content stays where it is → {changed, skipped: [{id, reason}]}",
+            "{ids?} — the frames' fitting options back to the defaults: no auto-fit, no crop amounts, the centre reference point, Content-Aware Fit off; the content stays where it is → {changed, skipped: [{id, reason}]}",
             fitting::enabled,
             fitting::clear
         ),

@@ -102,7 +102,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let proxied = crate::cmd::native_links::with_proxies(doc, || false);
             let doc = proxied.as_ref().unwrap_or(doc);
             let stored = st.path.as_deref().and_then(|path| crate::cmd::native_links::stored_links(doc, std::path::Path::new(path)));
-            let bytes = to_bytes(stored.as_ref().unwrap_or(doc))?;
+            let bytes = to_bytes(&super::as_saved(stored.as_ref().unwrap_or(doc), &s.prefs))?;
             let warnings = crate::cmd::native_links::web_save_warnings(doc);
             Ok(json!({"base64": base64_encode(&bytes), "bytes": bytes.len(), "warnings": warnings}))
         }),

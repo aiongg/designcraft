@@ -385,11 +385,17 @@ Use `execute` with `object.fit` to fit a selected graphic frame (or pass `ids`):
 
 The result has `changed` (how many frames) and `skipped`, the frames that can't be fitted, each with a reason (`locked`,
 `no graphic`, …). With nothing but those the command fails. `object.fittingOptions` sets what Auto-Fit does when a frame is
-resized: `{autoFit, fitting, align, centerInFrame, crop}`. `document.inspect` shows each graphic's options under `graphic`.
+resized: `{autoFit, fitting, align, crop}`. `document.inspect` shows each graphic's options under `graphic`.
 
 `object.displayQuality {mode: view|fast|typical|high}` sets how the screen draws single graphics, whatever the view's
-quality; pictures and PDFs a command renders or exports ignore it. `prefs.set {whenScaling: "adjustPercentage"}` makes
-scaling change an object's percentage instead of its text size and graphic.
+quality; pictures and PDFs a command renders or exports ignore it. The settings are saved with the
+document only while `prefs.set {preserveObjectDisplay: true}` holds; else they last until it is closed.
+
+`prefs.set {defaultContentAwareFit: true}` fits a picture placed into an empty frame by `contentAwareFit` instead of
+`fillProportionally`. It is fitted once: Auto-Fit stays off.
+
+`prefs.set {whenScaling: "adjustPercentage"}` makes scaling change an object's percentage instead of its text size and
+graphic.
 
 ## Tools
 

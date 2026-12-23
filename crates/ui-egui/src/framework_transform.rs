@@ -306,8 +306,8 @@ impl<'a> Number<'a> {
         self
     }
 
-    /// The size (points) the value comes out at, when the text is in a scaled frame: it follows the value, "12 pt
-    /// (18 pt)". The field still edits the value.
+    /// The size (points) the value comes out at, when the text is in a scaled frame: it follows the value and its unit,
+    /// "20 pt (40)". The field still edits the value.
     pub(crate) fn effective(mut self, size: Option<f64>) -> Self {
         self.effective = size;
         self
@@ -523,7 +523,7 @@ pub(crate) fn number_field(ui: &mut egui::Ui, at: Option<Rect>, id: egui::Id, n:
     let arrows = if steps_outside && at.is_some() { StepArrows::Hidden } else { StepArrows::Leading };
     let mut field = field.id(id).enabled(enabled).derived(derived).step_arrows(arrows);
     if let Some(size) = effective {
-        field = field.unit(format!("pt ({})", preset_label(Quantity::Points, size)));
+        field = field.unit(format!("pt ({})", preset_label(Quantity::Plain { decimals: 3 }, size)));
     }
     if let Some(owner) = edit_target {
         field = field.edit_target(owner);

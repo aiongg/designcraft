@@ -401,10 +401,10 @@ impl<'a> Ex<'a> {
         }
     }
 
-    /// Frame Fitting Options as IDML has them, with a warning for the two it has no setting for.
+    /// Frame Fitting Options as IDML has them, with a warning for Content-Aware Fit, which it has no setting for.
     pub(super) fn fitting_el(&mut self, o: &designcraft_doc::FittingOptions) -> El {
-        if o.is_content_aware() || o.center_in_frame {
-            self.warn_once("Center In Frame and Content-Aware Fit are not written to IDML");
+        if o.is_content_aware() {
+            self.warn_once("Content-Aware Fit is not written to IDML");
         }
         let [top, left, bottom, right] = o.crop;
         El::new("FrameFittingOption")

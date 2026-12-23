@@ -204,6 +204,24 @@ fn the_status_follows_the_parents_content() {
     assert_eq!(status(&mut s), "ok");
 }
 
+/// How the screen draws a picture is no part of what is linked: a parent saved without its display settings would
+/// look changed to its children.
+#[test]
+fn a_display_setting_is_no_change_of_content() {
+    let mut s = Session::new();
+    new(&mut s, 1);
+    let png = designcraft_render::Rendered { width: 2, height: 1, pixels: vec![90; 8] }.to_png();
+    let place = json!({"base64": crate::cmd::base64_encode(&png), "name": "a.png", "x": 10, "y": 10});
+    let parent = run(&mut s, "file.place", place)["id"].as_u64().unwrap();
+    let child = run(&mut s, "content.placeAndLink", json!({"ids": [parent], "x": 200, "y": 200}))["ids"][0].as_u64().unwrap();
+    run(&mut s, "object.displayQuality", json!({"ids": [parent], "mode": "fast"}));
+    assert_eq!(info(&mut s, child)["status"], "ok", "set on the parent");
+    run(&mut s, "object.displayQuality", json!({"ids": [child], "mode": "high"}));
+    assert_eq!(info(&mut s, child)["localEdits"], json!([]), "set on the child");
+    run(&mut s, "transform.resize", json!({"ids": [parent], "from": [0, 0, 10, 10], "to": [0, 0, 20, 10]}));
+    assert_eq!(info(&mut s, child)["status"], "modified", "a real change still counts");
+}
+
 /// An update takes the parts the link doesn't keep, whether they were edited here or not, and leaves
 /// the object where it is.
 #[test]

@@ -28,15 +28,13 @@ pub struct FittingOptions {
     pub content_aware: bool,
     /// Align From (0–8, row-major).
     pub align: u8,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub center_in_frame: bool,
     /// Crop Amount: top, left, bottom, right.
     pub crop: [f64; 4],
 }
 
 impl Default for FittingOptions {
     fn default() -> Self {
-        Self { fitting: Fitting::None, content_aware: false, align: center_ref(), center_in_frame: false, crop: [0.0; 4] }
+        Self { fitting: Fitting::None, content_aware: false, align: center_ref(), crop: [0.0; 4] }
     }
 }
 
@@ -139,10 +137,6 @@ pub struct Graphic {
     /// that a reader without it still opens the document and fills the frame.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub content_aware: bool,
-    /// Frame Fitting Options › Center In Frame: the proportional fittings centre the graphic
-    /// instead of placing it at the Align From point, which is kept.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub center_in_frame: bool,
     /// This graphic's own display performance setting.
     #[serde(default, skip_serializing_if = "is_default")]
     pub display: ObjectDisplay,
@@ -454,7 +448,6 @@ impl Graphic {
             fitting: self.auto_fit,
             content_aware: self.content_aware,
             align: self.fit_align,
-            center_in_frame: self.center_in_frame,
             crop: self.crop,
         }
     }
@@ -464,7 +457,6 @@ impl Graphic {
         self.auto_fit = o.fitting;
         self.content_aware = o.content_aware;
         self.fit_align = o.align;
-        self.center_in_frame = o.center_in_frame;
         self.crop = o.crop;
     }
 
@@ -477,19 +469,15 @@ impl Graphic {
     }
 
     /// The graphic transform that fits it into `frame` (the frame's inner rect) with `mode`,
-    /// honouring the crop amounts and, for the proportional fittings, Center In Frame or the
-    /// reference point. Center Content always centres.
+    /// honouring the crop amounts and, for the proportional fittings, the reference point.
+    /// Center Content always centres.
     pub fn fitted(&self, frame: Rect, mode: Fitting) -> Option<Affine> {
         let (nw, nh) = self.size;
         if nw <= 0.0 || nh <= 0.0 {
             return None;
         }
         let area = self.fitting_area(frame)?;
-        let (fx, fy) = if self.center_in_frame {
-            (0.5, 0.5)
-        } else {
-            ([0.0, 0.5, 1.0][(self.fit_align % 3) as usize], [0.0, 0.5, 1.0][(self.fit_align / 3).min(2) as usize])
-        };
+        let (fx, fy) = ([0.0, 0.5, 1.0][(self.fit_align % 3) as usize], [0.0, 0.5, 1.0][(self.fit_align / 3).min(2) as usize]);
         let place = |w: f64, h: f64| (area.x0 + (area.width() - w) * fx, area.y0 + (area.height() - h) * fy);
         Some(match mode {
             Fitting::None => return None,
@@ -540,7 +528,6 @@ mod fitting_tests {
             auto_fit: Fitting::None,
             fit_align,
             content_aware: false,
-            center_in_frame: false,
             display: ObjectDisplay::UseView,
             crop: [0.0; 4],
             wrap: Default::default(),
@@ -559,18 +546,13 @@ mod fitting_tests {
         (r.center() - FRAME.center()).hypot() < 1e-9
     }
 
-    /// Center Content and Center In Frame centre whatever the reference point is; without them the
-    /// reference point places a proportional fit.
+    /// Center Content centres whatever the reference point is; a proportional fit is placed by it.
     #[test]
     fn centring_ignores_the_reference_point() {
         for align in 0..9 {
             let g = graphic(align);
             let r = drawn(&g, g.fitted(FRAME, Fitting::CenterContent).unwrap());
             assert!(centred(r) && (r.width() - 80.0).abs() < 1e-9, "{align}: {r:?}");
-            for mode in [Fitting::FillProportionally, Fitting::FitProportionally] {
-                let on = Graphic { center_in_frame: true, ..g.clone() };
-                assert!(centred(drawn(&on, on.fitted(FRAME, mode).unwrap())), "{align} {mode:?}");
-            }
         }
         let g = graphic(0);
         let r = drawn(&g, g.fitted(FRAME, Fitting::FitProportionally).unwrap());

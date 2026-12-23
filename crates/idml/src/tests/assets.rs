@@ -706,7 +706,6 @@ fn a_graphic_cell_using_the_document_default_profile_is_an_unwritten_loss() {
         auto_fit: Fitting::None,
         fit_align: 0,
         content_aware: false,
-        center_in_frame: false,
         display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),

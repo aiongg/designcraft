@@ -66,7 +66,6 @@ fn place(d: &mut Document, aid: AssetId, x: f64, color: Option<ImageColor>) {
         auto_fit: Default::default(),
         fit_align: 4,
         content_aware: false,
-        center_in_frame: false,
         display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),

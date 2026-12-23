@@ -119,7 +119,6 @@ fn nested_and_item_rotations_are_combined_before_measuring_graphics() {
         auto_fit: Default::default(),
         fit_align: 4,
         content_aware: false,
-        center_in_frame: false,
         display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),

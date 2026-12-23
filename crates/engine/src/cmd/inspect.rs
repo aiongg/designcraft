@@ -8,7 +8,7 @@ use crate::{Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(query "document.inspect", "Inspect Document", [], None, "{} → pages, spreads, items (a graphic frame has {graphic: {autoFit, fitting, contentAware, align, centerInFrame, crop, display}}), stories (with overset), styles, swatches, selection", has_doc, inspect),
+        cmd!(query "document.inspect", "Inspect Document", [], None, "{} → pages, spreads, items (a graphic frame has {graphic: {autoFit, fitting, contentAware, align, crop, display}}), stories (with overset), styles, swatches, selection", has_doc, inspect),
         cmd!(query "app.links", "Community & Project Links", [], None,
             "{} → {discord, website, appPage, github, issues} (ArtCraft Discord, website, DesignCraft page and repository)", always, |_, _| Ok(crate::links::all())),
         cmd!(query "document.list", "List Documents", [], None, "{}", always, |s, _| {

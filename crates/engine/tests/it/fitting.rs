@@ -83,6 +83,46 @@ fn content_aware_fit_keeps_the_subject_in_view_and_fills_the_frame() {
     assert!(covers(content, frame) && centred(content, frame), "nothing stands out: {content:?}");
 }
 
+/// The preference changes how a picture first goes into an empty frame, and nothing else: not the frame's options, a
+/// frame that shows a picture, one whose object style sets a fitting, or a new frame made for the picture.
+#[test]
+fn content_aware_fit_is_the_default_of_empty_frames_when_preferred() {
+    let (wide, red) = (picture(400, 200, 300..360), (0.75, 0.9));
+    let frame = [100.0, 100.0, 200.0, 200.0];
+    let mut s = session();
+    let off = placed(&mut s, frame, &wide, "wide.png");
+    s.execute("prefs.set", &json!({"defaultContentAwareFit": true})).unwrap();
+    let on = placed(&mut s, frame, &wide, "wide.png");
+    let (inner, content) = frame_and_content(&s, on);
+    assert!(covers(content, inner) && shown(&s, on, red) > shown(&s, off, red) + 0.5, "{content:?} in {inner:?}");
+    assert_eq!(graphic(&s, on).fitting_options(), Default::default(), "fitted once");
+
+    let png = json!({"base64": base64_encode(&wide), "name": "wide.png"});
+    let place = |s: &mut Session, more: Value| {
+        let mut p = png.clone();
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        s.execute("file.place", &p).unwrap()
+    };
+    let before = graphic(&s, off).xf;
+    place(&mut s, json!({"frame": off}));
+    assert_eq!(graphic(&s, off).xf, before, "over the picture it replaces");
+
+    s.execute("style.object.create", &json!({"name": "Photo", "fromSelection": false, "frameFitting": {"fitting": "fillProportionally"}})).unwrap();
+    let styled = s.execute("frame.create", &json!({"rect": frame})).unwrap()["id"].as_u64().unwrap();
+    s.execute("style.object.apply", &json!({"name": "Photo", "ids": [styled]})).unwrap();
+    place(&mut s, json!({"frame": styled}));
+    assert!(shown(&s, styled, red) < shown(&s, on, red) - 0.5, "its style says how");
+
+    place(&mut s, json!({"loadCursor": true, "replace": false}));
+    let dropped = s.execute("frame.create", &json!({"rect": frame})).unwrap()["id"].as_u64().unwrap();
+    s.execute("place.drop", &json!({"frame": dropped})).unwrap();
+    assert_eq!(graphic(&s, dropped).xf, graphic(&s, on).xf, "from the place cursor too");
+
+    let new = place(&mut s, json!({"x": 10, "y": 10}))["id"].as_u64().unwrap();
+    let (inner, content) = frame_and_content(&s, new);
+    assert!(covers(content, inner) && covers(inner, content), "a frame made for it: {content:?} in {inner:?}");
+}
+
 /// With Auto-Fit, a resized frame and a relinked picture keep the subject in view too.
 #[test]
 fn auto_fit_with_content_aware_fit_follows_a_resized_frame() {
@@ -127,13 +167,13 @@ fn frames_that_cannot_be_fitted_are_listed_and_fail_only_together() {
     assert_eq!((err.as_str(), steps(&s)), ("Nothing to fit: locked", undo));
 }
 
+/// Align From places the picture at once, and again whenever Auto-Fit fits it.
 #[test]
-fn center_in_frame_holds_when_the_frame_is_resized() {
-    for on in [true, false] {
+fn align_from_holds_when_the_frame_is_resized() {
+    for (align, middle) in [(0, false), (4, true)] {
         let mut s = session();
         let id = placed(&mut s, [100.0, 100.0, 400.0, 400.0], &picture(200, 100, 0..0), "plain.png");
-        s.execute("object.fittingOptions", &json!({"ids": [id], "autoFit": true, "fitting": "fillProportionally", "align": 0, "centerInFrame": on}))
-            .unwrap();
+        s.execute("object.fittingOptions", &json!({"ids": [id], "autoFit": true, "fitting": "fillProportionally", "align": align})).unwrap();
         for resized in [false, true] {
             if resized {
                 s.execute("transform.resize", &json!({"ids": [id], "from": [100, 100, 400, 400], "to": [100, 100, 400, 300]})).unwrap();
@@ -141,7 +181,7 @@ fn center_in_frame_holds_when_the_frame_is_resized() {
             let (frame, content) = frame_and_content(&s, id);
             assert!(covers(content, frame));
             let at_corner = (content.x0 - frame.x0).abs() < 1e-6 && (content.y0 - frame.y0).abs() < 1e-6;
-            assert_eq!((centred(content, frame), at_corner), (on, !on), "on={on} resized={resized}: {content:?} in {frame:?}");
+            assert_eq!((centred(content, frame), at_corner), (middle, !middle), "{align} resized={resized}: {content:?} in {frame:?}");
         }
     }
 }
@@ -158,8 +198,7 @@ fn options_that_cannot_be_met_are_refused() {
         json!({"ids": [id], "crop": [1, 2, 3]}),
         json!({"ids": [id], "crop": ["1", 0, 0, 0]}),
         json!({"ids": [id], "crop": 1e300}),
-        json!({"ids": [id], "fitting": "contentAwareFit", "centerInFrame": true}),
-        json!({"ids": [id], "centerInFrame": "yes"}),
+        json!({"ids": [id], "autoFit": "yes"}),
     ] {
         assert!(s.execute("object.fittingOptions", &bad).is_err(), "{bad}");
     }
@@ -172,17 +211,18 @@ fn options_that_cannot_be_met_are_refused() {
 fn fitting_options_and_display_settings_survive_a_save() {
     let mut s = session();
     let png = picture(40, 20, 0..0);
-    let [aware, centred, plain] = [100, 250, 400].map(|x| placed(&mut s, [f64::from(x), 100.0, f64::from(x) + 100.0, 200.0], &png, "a.png"));
+    let [aware, aligned, plain] = [100, 250, 400].map(|x| placed(&mut s, [f64::from(x), 100.0, f64::from(x) + 100.0, 200.0], &png, "a.png"));
     s.execute("object.fittingOptions", &json!({"ids": [aware], "autoFit": true, "fitting": "contentAwareFit"})).unwrap();
-    s.execute("object.fittingOptions", &json!({"ids": [centred], "autoFit": true, "fitting": "fitProportionally", "centerInFrame": true})).unwrap();
-    s.execute("object.displayQuality", &json!({"ids": [centred], "mode": "fast"})).unwrap();
+    s.execute("object.fittingOptions", &json!({"ids": [aligned], "autoFit": true, "fitting": "fitProportionally", "align": 8})).unwrap();
+    s.execute("object.displayQuality", &json!({"ids": [aligned], "mode": "fast"})).unwrap();
     let bytes = designcraft_engine::cmd::file_bytes(&s.doc().unwrap().doc).unwrap();
     let back = designcraft_engine::cmd::file_from(&bytes).unwrap();
-    for id in [aware, centred, plain] {
+    for id in [aware, aligned, plain] {
         assert_eq!(back.item(ItemId(id)).unwrap().graphic().unwrap(), &graphic(&s, id));
     }
     let written = serde_json::to_value(graphic(&s, plain)).unwrap();
-    assert!(["contentAware", "centerInFrame", "display"].iter().all(|key| written.get(key).is_none()), "{written}");
+    assert!(["contentAware", "display"].iter().all(|key| written.get(key).is_none()), "{written}");
+    s.execute("prefs.set", &json!({"preserveObjectDisplay": true})).unwrap();
     let warnings = s.execute("file.exportIdml", &json!({})).unwrap()["warnings"].to_string();
     assert!(warnings.contains("Content-Aware Fit") && warnings.contains("display settings"), "{warnings}");
 }
@@ -191,7 +231,7 @@ fn fitting_options_and_display_settings_survive_a_save() {
 fn clear_frame_fitting_options_clears_every_option() {
     let mut s = session();
     let id = placed(&mut s, [100.0, 100.0, 200.0, 200.0], &picture(40, 20, 0..0), "a.png");
-    let options = json!({"ids": [id], "autoFit": true, "fitting": "fitProportionally", "align": 0, "centerInFrame": true, "crop": 5});
+    let options = json!({"ids": [id], "autoFit": true, "fitting": "fitProportionally", "align": 0, "crop": 5});
     s.execute("object.fittingOptions", &options).unwrap();
     let before = graphic(&s, id);
     s.execute("object.clearFittingOptions", &json!({"ids": [id]})).unwrap();
@@ -245,14 +285,15 @@ fn container_and_content_step_through_a_group() {
         s.doc_mut().unwrap().selection = designcraft_doc::Selection::items(ids.iter().map(|&id| ItemId(id)).collect());
     };
     select(&mut s, &[photo, other]);
-    s.execute("select.content", &json!({})).unwrap();
-    assert_eq!(selected(&s), (vec![photo, other], true), "both graphics");
+    let r = s.execute("select.content", &json!({})).unwrap();
+    assert_eq!((selected(&s), &r["id"], &r["ids"]), ((vec![photo, other], true), &Value::Null, &json!([photo, other])), "both graphics");
     s.execute("select.container", &json!({})).unwrap();
     assert_eq!(selected(&s), (vec![photo, other], false));
-    s.execute("select.container", &json!({})).unwrap();
-    assert_eq!(selected(&s), (vec![group], false), "their group, once");
+    let r = s.execute("select.container", &json!({})).unwrap();
+    assert_eq!((selected(&s), &r["id"], &r["ids"]), ((vec![group], false), &json!(group), &json!([group])), "their group, once");
     let r = s.execute("select.container", &json!({})).unwrap();
     assert_eq!((&r["changed"], &r["reason"], &r["unchanged"]), (&json!(false), &json!("Already at the top level"), &json!([group])));
+    assert_eq!((&r["id"], &r["ids"]), (&Value::Null, &json!([group])), "no `id` where nothing moved");
     assert_eq!(selected(&s), (vec![group], false));
     let text = s.execute("frame.create", &json!({"rect": [400, 100, 500, 200], "content": "text", "caret": false})).unwrap()["id"].as_u64().unwrap();
     select(&mut s, &[text]);
@@ -321,6 +362,43 @@ fn clearing_display_settings_reaches_parents_groups_and_text_in_one_step() {
     assert_eq!(steps(&s), undo + 1, "nothing to clear, no step");
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(own(&s), 3);
+}
+
+/// Preserve Object-Level Display Settings decides whether a file holds the display settings of single graphics and
+/// whether an opened one brings them. The open document keeps them either way, and so does its recovery data.
+#[test]
+fn display_settings_are_saved_only_while_they_are_preserved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let mut s = session();
+    let id = placed(&mut s, [100.0, 100.0, 200.0, 200.0], &picture(40, 20, 0..0), "a.png");
+    s.execute("object.displayQuality", &json!({"ids": [id], "mode": "fast"})).unwrap();
+    let preserve = |s: &mut Session, on: bool| s.execute("prefs.set", &json!({"preserveObjectDisplay": on})).unwrap();
+    let held = |file: &str| {
+        let d = designcraft_engine::cmd::file_from(&std::fs::read(file).unwrap()).unwrap();
+        d.item(ItemId(id)).unwrap().graphic().unwrap().display
+    };
+    for (on, stored) in [(false, ObjectDisplay::UseView), (true, ObjectDisplay::Fast), (false, ObjectDisplay::UseView)] {
+        preserve(&mut s, on);
+        s.execute("file.saveACopy", &json!({"path": path("copy.designcraft")})).unwrap();
+        s.execute("file.save", &json!({"path": path("own.designcraft")})).unwrap();
+        assert_eq!((held(&path("copy.designcraft")), held(&path("own.designcraft"))), (stored, stored), "{on}");
+        assert_eq!((graphic(&s, id).display, s.doc().unwrap().is_dirty()), (ObjectDisplay::Fast, false), "{on}");
+    }
+    preserve(&mut s, true);
+    s.execute("file.save", &json!({})).unwrap();
+    for (on, shown) in [(false, ObjectDisplay::UseView), (true, ObjectDisplay::Fast)] {
+        let mut other = Session::new();
+        preserve(&mut other, on);
+        other.execute("file.open", &json!({"path": path("own.designcraft")})).unwrap();
+        assert_eq!((graphic(&other, id).display, other.doc().unwrap().is_dirty()), (shown, false), "{on}");
+    }
+    preserve(&mut s, false);
+    s.execute("transform.move", &json!({"ids": [id], "dx": 5, "dy": 0})).unwrap();
+    s.execute("file.recovery.save", &json!({"dir": path("recovery")})).unwrap();
+    let mut after = Session::new();
+    after.execute("file.recovery.open", &json!({"dir": path("recovery")})).unwrap();
+    assert_eq!(graphic(&after, id).display, ObjectDisplay::Fast, "recovered as it was open");
 }
 
 /// A graphic's display setting is for the screen: an exported picture of the page is the same with it.

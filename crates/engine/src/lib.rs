@@ -489,6 +489,12 @@ pub struct Prefs {
     pub scale_strokes: bool,
     /// Preferences › General › When Scaling: what a scaled object's content and percentage take.
     pub when_scaling: WhenScaling,
+    /// Preferences › General › Make Content-Aware Fit the Default Frame Fitting Option: a picture placed into a frame that
+    /// shows none is fitted that way, instead of filling the frame around its middle.
+    pub default_content_aware_fit: bool,
+    /// Preferences › Display Performance › Preserve Object-Level Display Settings: the display settings of single graphics
+    /// are saved with the document. Off, they last until it is closed.
+    pub preserve_object_display: bool,
     /// X/Y/W/H in the Control and Properties panels measure the stroke's outer edge.
     pub dimensions_include_stroke: bool,
     /// Preferences › General › Transformations are Totals: rotation, shear and scale of nested
@@ -800,6 +806,8 @@ impl Default for Prefs {
             star_inset: 0.0,
             scale_strokes: true,
             when_scaling: WhenScaling::ApplyToContent,
+            default_content_aware_fit: false,
+            preserve_object_display: false,
             dimensions_include_stroke: true,
             transformations_are_totals: true,
             absolute_page_numbers: false,
