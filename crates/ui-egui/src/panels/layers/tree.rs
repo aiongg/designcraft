@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use craft_keymap::Mods;
+use craft_layers::ui::panel::MenuTarget;
 use craft_layers::ui::tree::{LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, SubRowGroup, SubRows};
 use craft_ui_widgets::contract::{Entry, PlainData, ReorderMove};
 use craft_ui_widgets::style::DataColor;
@@ -265,6 +266,11 @@ impl LayerTree for LayersModel {
         };
         info.color = color;
         info
+    }
+
+    /// A layer's colour is set in Layer Options.
+    fn label_colors_in_menu(&self, _: &MenuTarget<LayerKey>) -> bool {
+        false
     }
 
     fn selection(&self) -> LayerSelection<LayerKey> {

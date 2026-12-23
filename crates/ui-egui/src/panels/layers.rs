@@ -620,11 +620,15 @@ mod framework_tests {
     }
 
     /// The panel alone on a context that has the framework's runtime, as the desktop shell runs it.
-    fn open(mut app: DesignApp) -> Window {
+    fn open(app: DesignApp) -> Window {
+        open_with(app, 600.0, show)
+    }
+
+    fn open_with(mut app: DesignApp, height: f32, contents: impl Fn(&mut DesignApp, &mut Ui) + 'static) -> Window {
         let ctx = egui::Context::default();
         app.install_framework(&ctx);
         let mut ready = false;
-        let mut h = Harness::builder().with_context(ctx).with_size(egui::vec2(320.0, 600.0)).with_step_dt(0.05).build_ui_state(
+        let mut h = Harness::builder().with_context(ctx).with_size(egui::vec2(320.0, height)).with_step_dt(0.05).build_ui_state(
             move |ui, app: &mut DesignApp| {
                 if !ready {
                     crate::theme::install_fonts(ui.ctx(), &app.ui.language);
@@ -632,7 +636,7 @@ mod framework_tests {
                     ready = true;
                     return;
                 }
-                show(app, ui);
+                contents(app, ui);
             },
             app,
         );
@@ -1441,6 +1445,55 @@ mod framework_tests {
         let at = center(&h, "A");
         click_with(&mut h, at, PointerButton::Secondary);
         assert!(!shows(&h, "Delete Unused Layers"));
+    }
+
+    /// The labels of the open menu's rows, from the top.
+    fn menu_labels(h: &Window) -> Vec<String> {
+        let mut rows: Vec<_> = h
+            .query_all_by_role(egui::accesskit::Role::MenuItem)
+            .map(|node| (node.rect().min.y, node.accesskit_node().label().unwrap_or_default()))
+            .collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rows.into_iter().map(|(_, label)| label).collect()
+    }
+
+    #[test]
+    fn a_rows_menu_has_the_panels_rows_and_no_others() {
+        let (app, _, _) = two_layers();
+        let mut h = open(app);
+        let common = ["Hide Others", "Lock Others", "Show All Layers", "Unlock All Layers", "Delete Unused Layers", list_select::SELECT_BY_NAME];
+        for (layer, merge) in [("Art", None), ("Layer 1", Some("Merge into Active Layer"))] {
+            let at = center(&h, layer);
+            click_with(&mut h, at, PointerButton::Secondary);
+            let own = [format!("Layer Options for \"{layer}\"…"), format!("Duplicate Layer \"{layer}\"")];
+            let rest = ["Delete Layer", "Move Selection Here"].into_iter().chain(merge).chain(common).map(str::to_owned);
+            assert_eq!(menu_labels(&h), own.into_iter().chain(rest).collect::<Vec<_>>(), "{layer}");
+            press_key(&mut h, Key::Escape);
+        }
+        let at = center(&h, "Expand Layer 1");
+        click_at(&mut h, at);
+        let at = center(&h, "A");
+        click_with(&mut h, at, PointerButton::Secondary);
+        assert_eq!(menu_labels(&h), [list_select::SELECT_BY_NAME], "an object row");
+    }
+
+    #[test]
+    fn a_right_click_opens_no_menu_of_the_pages_panel_docked_above() {
+        let (app, _, _) = two_layers();
+        let pages = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 400.0));
+        let mut h = open_with(app, 800.0, move |app, ui| {
+            for (rect, layers) in [(pages, false), (pages.translate(egui::vec2(0.0, 400.0)), true)] {
+                ui.scope_builder(egui::UiBuilder::new().id_salt(layers).max_rect(rect), |ui| {
+                    ui.set_clip_rect(rect);
+                    if layers { show(app, ui) } else { crate::panels::pages::show(app, ui) }
+                });
+            }
+        });
+        let at = center(&h, "Art");
+        assert!(at.y > pages.max.y, "the layer's row lies under the Pages panel");
+        click_with(&mut h, at, PointerButton::Secondary);
+        assert!(shows(&h, "Delete Unused Layers"), "the layer's menu opens");
+        assert!(!shows(&h, "Insert Pages…"), "the Pages menu stays closed");
     }
 
     #[test]
