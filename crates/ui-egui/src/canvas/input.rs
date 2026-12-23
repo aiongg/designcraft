@@ -3,7 +3,7 @@ use super::column_guides::{COLUMN_DRAG, ColumnDrag, column_guide_drag};
 use super::guides::guide_drag;
 use super::ime::{finish_pending_ime_delete, ime_event, japanese_input_source, typed_text};
 use super::marks::{MEASURE_BG, MEASURE_TEXT};
-use super::place_cursor::{TextBadge, draw_mode_mark, draw_text_badge};
+use super::place_cursor::{TextBadge, draw_text_badge};
 use super::rulers::zero_point_drag;
 use super::scroll::{mods, navigation_space, pan, spring_zoom_input, spring_zoom_mode, wheel_alt};
 use super::view::zoom_at;
@@ -22,8 +22,9 @@ pub(super) fn pointer_elsewhere(app: &DesignApp, ctx: &egui::Context) -> bool {
     crate::cursors::pointer_elsewhere(ctx, &others)
 }
 
-/// The loaded text cursor's badge beside the system cursor: lines of text ([`super::place_cursor::draw_text_badge`]),
-/// a closed chain (a click threads) or a broken one (a click unthreads). Drawn in code.
+/// The loaded text cursor's badge beside the system cursor: the sign of its flow mode
+/// ([`super::place_cursor::draw_text_badge`]), a closed chain (a click threads) or a broken one (a click
+/// unthreads). Drawn in code.
 pub(super) fn draw_cursor_badge(painter: &egui::Painter, p: Pos2, c: Cursor, badge: TextBadge) {
     if !matches!(c, Cursor::LoadedText | Cursor::LoadedTextInFrame | Cursor::ThreadLink | Cursor::Unthread) {
         return;
@@ -43,8 +44,6 @@ pub(super) fn draw_cursor_badge(painter: &egui::Painter, p: Pos2, c: Cursor, bad
     }
     if c == Cursor::Unthread {
         painter.line_segment([pos2(c0.x + 2.0, c0.y - 6.0), pos2(c0.x - 2.0, c0.y + 6.0)], ink);
-    } else {
-        draw_mode_mark(painter, r, badge);
     }
 }
 

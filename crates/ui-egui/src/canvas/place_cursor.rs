@@ -36,7 +36,7 @@ pub(super) struct TextBadge {
 impl TextBadge {
     /// The badge for cursor `c` at `p` (canvas) with the modifier keys held now.
     pub(super) fn at(app: &mut DesignApp, ctx: &egui::Context, p: designcraft_geom::Point, c: Cursor) -> Self {
-        if !matches!(c, Cursor::LoadedText | Cursor::LoadedTextInFrame | Cursor::ThreadLink) {
+        if !matches!(c, Cursor::LoadedText | Cursor::LoadedTextInFrame) {
             return Self::default();
         }
         let view = app.view_info();
@@ -49,69 +49,77 @@ fn held_mode(ctx: &egui::Context) -> FlowMode {
     FlowMode::of(ctx.input(|i| super::scroll::mods(i, false)))
 }
 
-/// Lines of text in `r`, as the loaded text will run: down the badge for vertical text, starting at
-/// the right for right-to-left text. Between parentheses over a frame that takes the text, and
-/// light with dark lines where a click snaps to a guide. The flow mode's mark stands beside it.
+/// The badge in `r`: the sign of the flow mode ([`draw_flow_sign`]), between parentheses over a frame
+/// that takes the text, and light with dark ink where a click snaps to a guide.
 pub(super) fn draw_text_badge(painter: &egui::Painter, r: Rect, badge: TextBadge) {
-    let TextBadge { in_frame, look, .. } = badge;
+    let TextBadge { in_frame, mode, look } = badge;
     let (plate, ink) = if look.snaps { (MEASURE_TEXT, MEASURE_BG.to_opaque()) } else { (MEASURE_BG, MEASURE_TEXT) };
-    let r = if in_frame { Rect::from_min_size(r.min, r.size() + vec2(10.0, 0.0)) } else { r };
+    let r = if in_frame { Rect::from_min_size(r.min, r.size() + vec2(IN_FRAME_ROOM, 0.0)) } else { r };
     painter.rect_filled(r, 3.0, plate);
     if look.snaps {
         painter.rect_stroke(r, 3.0, Stroke::new(1.0, ink), StrokeKind::Inside);
     }
     let ink = Stroke::new(1.5, ink);
     let c = r.center();
-    let mirror = |x: f32| if look.right_to_left || look.vertical { c.x - x } else { c.x + x };
-    // The last line is short.
-    for (across, end) in [(-4.0, 6.0), (0.0, 6.0), (4.0, 1.5)] {
-        if look.vertical {
-            painter.line_segment([pos2(mirror(across), c.y - 5.0), pos2(mirror(across), c.y + end * 5.0 / 6.0)], ink);
-        } else {
-            painter.line_segment([pos2(mirror(-6.0), c.y + across), pos2(mirror(end), c.y + across)], ink);
-        }
-    }
+    draw_flow_sign(painter, c, mode, look, ink);
     if in_frame {
         for side in [-1.0, 1.0] {
             let at = |x: f32, y: f32| pos2(c.x + side * x, c.y + y);
             painter.add(egui::Shape::line(vec![at(8.5, -6.0), at(11.0, -3.0), at(11.8, 0.0), at(11.0, 3.0), at(8.5, 6.0)], ink));
         }
     }
-    draw_mode_mark(painter, r, badge);
 }
 
-/// The mark of the flow mode right of the badge `r`: none for one frame, an arrow round for a
-/// cursor that loads again, two pages with folded corners for autoflow, two plain frames for
-/// Fixed-page autoflow. They differ in shape, not in colour.
-pub(super) fn draw_mode_mark(painter: &egui::Painter, r: Rect, badge: TextBadge) {
-    if badge.mode == FlowMode::Manual {
-        return;
-    }
-    let r = Rect::from_min_size(pos2(r.max.x + 3.0, r.min.y), vec2(18.0, 16.0));
-    painter.rect_filled(r, 3.0, MEASURE_BG);
-    let (c, ink) = (r.center(), Stroke::new(1.3, MEASURE_TEXT));
-    match badge.mode {
-        FlowMode::Manual => {}
-        FlowMode::Semi => {
-            // Three quarters of a circle and an arrowhead where it ends, at the top.
-            let on = |turn: f32| c + 4.5 * egui::Vec2::angled(turn * std::f32::consts::TAU);
-            painter.add(egui::Shape::line((0..=12_u8).map(|i| on(f32::from(i) / 16.0)).collect(), ink));
-            let tip = on(0.75);
-            painter.add(egui::Shape::line(vec![tip + vec2(-1.0, -3.0), tip + vec2(3.0, 0.0), tip + vec2(-1.0, 3.0)], ink));
-        }
-        FlowMode::Auto | FlowMode::Fixed => {
-            for (dx, dy) in [(-2.5, -1.5), (2.5, 1.5)] {
-                let page = Rect::from_center_size(c + vec2(dx, dy), vec2(8.0, 10.0));
-                let fold = if badge.mode == FlowMode::Auto { 3.0 } else { 0.0 };
-                let mut outline = vec![page.left_top(), page.right_top() - vec2(fold, 0.0)];
-                if fold > 0.0 {
-                    outline.extend([page.right_top() + vec2(-fold, fold), page.right_top() + vec2(0.0, fold)]);
-                }
-                outline.extend([page.right_bottom(), page.left_bottom()]);
-                painter.add(egui::Shape::closed_line(outline, ink));
+/// The room the parentheses take in the badge.
+const IN_FRAME_ROOM: f32 = 10.0;
+
+/// The sign of flow mode `mode` round `c`. One frame: lines of text. Semi-autoflow: a path through the
+/// columns that ends in an arrow, solid through the first and dotted from there on. Autoflow: the same
+/// path, solid. Fixed-page autoflow: one arrow down. All of them run as the loaded text will: down the
+/// badge for vertical text, starting at the right for right-to-left text.
+fn draw_flow_sign(painter: &egui::Painter, c: Pos2, mode: FlowMode, look: LoadedTextLook, ink: Stroke) {
+    let mirror = |x: f32| if look.right_to_left || look.vertical { c.x - x } else { c.x + x };
+    // A place `along` the lines of text and `down` across them.
+    let at = |(along, down): (f32, f32)| {
+        if look.vertical { pos2(mirror(down), c.y + along * 5.0 / 6.0) } else { pos2(mirror(along), c.y + down) }
+    };
+    let line = |points: &[(f32, f32)]| egui::Shape::line(points.iter().copied().map(at).collect(), ink);
+    // The arrow's column.
+    let end = match mode {
+        FlowMode::Manual => {
+            // The last line is short.
+            for (down, end) in [(-4.0, 6.0), (0.0, 6.0), (4.0, 1.5)] {
+                painter.line_segment([at((-6.0, down)), at((end, down))], ink);
             }
+            return;
         }
-    }
+        FlowMode::Semi | FlowMode::Auto => {
+            const COLUMN: f32 = 4.5;
+            // Half a turn from one column into the next, at the bottom (`side` 1) or the top (-1).
+            let turn = |from: f32, side: f32| {
+                (0..=8_u8).map(move |i| {
+                    let (sin, cos) = (std::f32::consts::PI * f32::from(i) / 8.0).sin_cos();
+                    (from + COLUMN / 2.0 * (1.0 - cos), side * (3.0 + COLUMN / 2.0 * sin))
+                })
+            };
+            let first: Vec<_> = [(-COLUMN, -5.5)].into_iter().chain(turn(-COLUMN, 1.0)).collect();
+            let rest: Vec<_> = [(0.0, 3.0)].into_iter().chain(turn(0.0, -1.0)).chain([(COLUMN, 3.0)]).collect();
+            painter.add(line(&first));
+            if mode == FlowMode::Semi {
+                let dots: Vec<Pos2> = rest.into_iter().map(at).collect();
+                painter.extend(egui::Shape::dotted_line(&dots, ink.color, 3.0, 0.85));
+            } else {
+                painter.add(line(&rest));
+            }
+            COLUMN
+        }
+        FlowMode::Fixed => {
+            painter.add(line(&[(0.0, -5.5), (0.0, 3.0)]));
+            0.0
+        }
+    };
+    let head = [(end - 2.5, 2.5), (end + 2.5, 2.5), (end, 6.0)].map(at);
+    painter.add(egui::Shape::convex_polygon(head.to_vec(), ink.color, Stroke::NONE));
 }
 
 /// The loaded place cursor's text preview card: an opaque panel card hanging from the pointer with
@@ -127,9 +135,8 @@ pub(super) fn draw_loaded_text_preview(app: &DesignApp, painter: &egui::Painter,
 
     let badge = Rect::from_min_size(r.min + vec2(6.0, 6.0), vec2(20.0, 16.0));
     draw_text_badge(painter, badge, text_badge);
-    // The parentheses and the mode's mark take room beside the lines.
-    let marks = if text_badge.in_frame { 10.0 } else { 0.0 } + if text_badge.mode == FlowMode::Manual { 0.0 } else { 21.0 };
-    draw_loaded_count(app, painter, Rect::from_min_size(badge.min, badge.size() + vec2(marks, 0.0)));
+    let parentheses = if text_badge.in_frame { IN_FRAME_ROOM } else { 0.0 };
+    draw_loaded_count(app, painter, Rect::from_min_size(badge.min, badge.size() + vec2(parentheses, 0.0)));
 
     if !preview.is_empty() {
         let text_rect = Rect::from_min_max(pos2(r.min.x + 6.0, badge.max.y + 5.0), r.max - vec2(6.0, 6.0));
@@ -325,6 +332,34 @@ mod tests {
         }
         assert!(texts.iter().any(|s| s.contains("First paragraph snippet")), "{texts:?}");
         assert!(texts.iter().any(|s| s == "(2)"), "{texts:?}");
+    }
+
+    /// The badge is one plate, wider for the parentheses, whatever the mode: its sign stands on it in
+    /// place of the lines of text, and each mode has a sign of its own.
+    #[test]
+    fn the_flow_modes_sign_stands_on_the_badge_in_place_of_the_lines() {
+        use designcraft_tools::FlowMode;
+        let plate = egui::Rect::from_min_size(egui::pos2(40.0, 40.0), egui::vec2(20.0, 16.0));
+        let ctx = egui::Context::default();
+        for (in_frame, vertical, right_to_left) in [(false, false, false), (true, false, true), (false, true, false)] {
+            let look = designcraft_engine::LoadedTextLook { vertical, right_to_left, snaps: false };
+            let mut signs = Vec::new();
+            for mode in [FlowMode::Manual, FlowMode::Semi, FlowMode::Auto, FlowMode::Fixed] {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    super::draw_text_badge(ui.painter(), plate, super::TextBadge { in_frame, mode, look });
+                });
+                output.textures_delta.clear();
+                let drawn = output.shapes.iter().map(|s| s.shape.visual_bounding_rect()).filter(|r| r.is_positive());
+                let bounds = drawn.fold(egui::Rect::NOTHING, |all, r| all.union(r));
+                let room = if in_frame { super::IN_FRAME_ROOM } else { 0.0 };
+                let whole = egui::Rect::from_min_size(plate.min, plate.size() + egui::vec2(room, 0.0));
+                assert!(whole.expand(0.1).contains_rect(bounds), "{mode:?}, {look:?}: {bounds:?} outside {whole:?}");
+                signs.push(output.shapes.into_iter().map(|s| s.shape).collect::<Vec<_>>());
+            }
+            for (i, sign) in signs.iter().enumerate() {
+                assert!(!signs[..i].contains(sign), "{look:?}: two modes look the same");
+            }
+        }
     }
 
     /// Cycling and skipping loaded text announce the current file and remaining count through the

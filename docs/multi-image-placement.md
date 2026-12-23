@@ -67,7 +67,7 @@ Text files (`.txt`, `.docx`, `.rtf`, `.md`) and spreadsheets (`.xlsx`, `.xls`, `
   - Shift: autoflow. Frames go on through the page's columns and the pages that follow, and pages are added until all of the text is placed.
   - Shift+Alt: the same on the document's own pages only. Text they can't hold stays overset, and Smart Text Reflow adds no pages for it until the story changes.
 - Autoflow that starts in a parent page's text frame goes on in the parent's text frames on the other pages. A page that shows none gets a frame per column.
-- The badge on the cursor shows the mode (a round arrow, two pages or two frames), stands in parentheses over a frame that takes the text, and turns light where a click snaps to a guide. The status line names the mode and says how much was placed.
+- The badge on the cursor shows the mode: lines of text for one frame, a path through the columns that ends in an arrow for Alt (dotted after the first column) and Shift (solid), one arrow down for Shift+Alt. The badge stands in parentheses over a frame that takes the text and turns light where a click snaps to a guide. The status line names the mode and says how much was placed.
 - `Tab` and `Shift+Tab` move between the page columns and the frames that take the text, and `Enter` places there, with the same modifier keys.
 - Undoing a placement puts its text back in the cursor.
 - Arrow keys (`place.cycle`), `place.skip` (including `Escape`), `place.grid`, `place.contactSheet`, and `place.cancel` handle queued text and mixed image/text items in order.
