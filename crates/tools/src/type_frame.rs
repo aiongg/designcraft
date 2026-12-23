@@ -27,7 +27,6 @@ use crate::{Action, Cursor, Mods, Overlay, OverlayRole, PointerEvent, ToolContex
 const HOLD_MS: f64 = 1000.0;
 
 const LOCKED: &str = "The frame is locked.";
-const LIVE: &str = "Live recompose";
 
 enum Kind {
     Move,
@@ -180,11 +179,6 @@ impl FrameGesture {
         Some((g, out))
     }
 
-    /// When the press will have been held still long enough to change the gesture.
-    pub(crate) fn hold_until(&self) -> Option<f64> {
-        (matches!(self.kind, Kind::Resize(Resize::Undecided)) && !self.locked).then_some(self.pressed? + HOLD_MS)
-    }
-
     /// A drag is under way in an open interaction.
     pub(crate) fn begun(&self) -> bool {
         self.state == State::Begun
@@ -203,7 +197,6 @@ impl FrameGesture {
             let held = self.pressed.zip(ev.time).is_some_and(|(from, to)| to - from >= HOLD_MS);
             if held {
                 *how = Resize::Live;
-                out.push(say(LIVE));
             } else if moved {
                 *how = Resize::Outline(None);
             }
@@ -262,24 +255,11 @@ impl FrameGesture {
     }
 
     pub(crate) fn release(mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
-        let mut out = self.finish(cx, ev);
-        // A hold that shows only now never composed as it went. What the release says itself stands.
-        out.retain(|a| !matches!(a, Action::Status(text, _) if text == LIVE));
-        out.splice(0..0, self.end_status());
-        out
-    }
-
-    /// Takes [`LIVE`] off the status line when the gesture ends, however it ends.
-    pub(crate) fn end_status(&self) -> Option<Action> {
-        matches!(self.kind, Kind::Resize(Resize::Live)).then(|| say(""))
-    }
-
-    fn finish(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
         if self.drag.is_some() {
             // Shift or Alt pressed or released since the last drag event changes what the release commits.
             let mut out = self.drag(cx, ev);
-            if let Kind::Resize(Resize::Outline(shown)) = &mut self.kind {
-                let Some((_, params)) = shown.take().filter(|(_, p)| p["from"] != p["to"]) else { return vec![] };
+            if let Kind::Resize(Resize::Outline(shown)) = self.kind {
+                let Some((_, params)) = shown.filter(|(_, p)| p["from"] != p["to"]) else { return vec![] };
                 return vec![Action::Begin("Resize Frame".into()), Action::Preview("transform.resize".into(), params), Action::Commit];
             }
             if self.state == State::Begun {
@@ -320,14 +300,10 @@ impl FrameGesture {
 
     pub(crate) fn overlays(&self, cx: &ToolContext) -> Vec<Overlay> {
         let mut out = self.drag.as_ref().map(|t| t.snap_guides().to_vec()).unwrap_or_default();
-        match &self.kind {
-            Kind::Resize(Resize::Outline(Some((path, _)))) => {
-                let layer = self.ids.first().and_then(|id| cx.doc.item(*id)).and_then(|it| cx.doc.layer(it.layer));
-                let role = layer.map_or(OverlayRole::ObjectDefault, |l| OverlayRole::Layer(l.color));
-                out.push(Overlay::Path { path: path.clone(), role, dashed: false });
-            }
-            Kind::Resize(Resize::Live) => out.push(Overlay::Tip { p: self.at, text: LIVE.into() }),
-            _ => {}
+        if let Kind::Resize(Resize::Outline(Some((path, _)))) = &self.kind {
+            let layer = self.ids.first().and_then(|id| cx.doc.item(*id)).and_then(|it| cx.doc.layer(it.layer));
+            let role = layer.map_or(OverlayRole::ObjectDefault, |l| OverlayRole::Layer(l.color));
+            out.push(Overlay::Path { path: path.clone(), role, dashed: false });
         }
         out
     }

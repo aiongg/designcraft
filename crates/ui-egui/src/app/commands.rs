@@ -186,7 +186,6 @@ impl DesignApp {
                 }
                 UiRequest::Dialog { id, params } => dialogs::replace_dialog(self, dialogs::Dialog::new(&id, params)),
                 UiRequest::View { params } => canvas::apply_view_request(self, &params),
-                UiRequest::Status { text, .. } if text.is_empty() => self.ui.status.clear(),
                 UiRequest::Status { text, params } => self.say(&text, &params),
                 UiRequest::TextPlaced { frames, pages, left, from_first_frame } => {
                     let said = canvas::text_placed_message(&self.ui.language, frames, pages, left, from_first_frame);

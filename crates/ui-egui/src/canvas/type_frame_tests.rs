@@ -41,25 +41,25 @@ fn button(h: &mut Harness<'_, DesignApp>, pos: Pos2, pressed: bool, modifiers: e
     h.step();
 }
 
-/// A still pointer brings no pointer event: the canvas tells the tool that the second is over.
+/// The canvas passes on when the button went down and when the pointer moved: a handle dragged after a
+/// second of holding still resizes the frame at once, one dragged sooner at the release.
 #[test]
-fn a_press_held_still_on_a_handle_turns_live_without_a_movement() {
-    let mut h = typing();
-    let handle = screen_of(&h, 300.0, 200.0);
-    h.event(egui::Event::ModifiersChanged(CMD));
-    h.hover_at(handle);
-    h.step();
-    button(&mut h, handle, true, CMD);
-    h.run_steps(2);
-    let live = |h: &mut Harness<'_, DesignApp>| {
-        let app = h.state_mut();
-        let view = app.view_info();
-        app.session.overlays(view).iter().any(|o| matches!(o, Overlay::Tip { .. }))
-    };
-    assert!(!live(&mut h), "half a second is no hold");
-    h.run_steps(4);
-    assert!(live(&mut h));
-    button(&mut h, handle, false, CMD);
+fn a_handle_held_for_a_second_resizes_the_frame_while_it_is_dragged() {
+    for (passes, live) in [(1, false), (6, true)] {
+        let mut h = typing();
+        let (handle, to) = (screen_of(&h, 300.0, 200.0), screen_of(&h, 220.0, 160.0));
+        let before = h.state().session.doc().unwrap().doc.clone();
+        h.event(egui::Event::ModifiersChanged(CMD));
+        h.hover_at(handle);
+        h.step();
+        button(&mut h, handle, true, CMD);
+        h.run_steps(passes);
+        h.hover_at(to);
+        h.run_steps(1);
+        assert_eq!(h.state().session.doc().unwrap().doc != before, live, "{passes} passes of 0.25 s");
+        button(&mut h, to, false, CMD);
+        assert!(h.state().session.doc().unwrap().doc != before);
+    }
 }
 
 /// Alt pressed in text gives the Hand tool; with Cmd too the press is the Type tool's.
