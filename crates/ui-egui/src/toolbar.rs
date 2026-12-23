@@ -26,9 +26,11 @@ fn transform_dialog_of(tool: &str) -> Option<&'static str> {
     }
 }
 
-/// Type on a Path Options for the selected type on a path; without one the status line says what is missing.
+/// Type on a Path Options for the selected type on a path; without one nothing happens.
 fn path_type_options(app: &mut DesignApp) {
-    crate::menus::activate(app, "type.pathOptions", &Value::Null);
+    if !designcraft_engine::cmd::path_type::selected(&app.session).is_empty() {
+        crate::menus::activate(app, "type.pathOptions", &Value::Null);
+    }
 }
 
 /// The View command a double-clicked navigation tool runs, as in InDesign: Zoom shows the document at Actual Size, Hand
@@ -1452,6 +1454,29 @@ mod framework_tests {
         double_click_tool(&mut h, "Hand Tool");
         assert_eq!(h.state().app.session.tool_id(), "hand", "the double click picks the Hand tool too");
         assert!((zoom_of(&h) - fitted).abs() < 1e-6, "double-clicking the Hand tool should fit the spread ({fitted}), got {}", zoom_of(&h));
+    }
+
+    /// A double click on the Type on a Path tool opens the options of the selected type on a path.
+    /// Without one it picks the tool and says nothing.
+    #[test]
+    fn installed_double_clicking_the_type_on_a_path_tool_opens_the_options_of_selected_type_only() {
+        let mut h = harness();
+        h.state_mut().app.select_tool("typeOnPath");
+        idle(&mut h, 3);
+        let status = h.state().app.ui.status.clone();
+        double_click_tool(&mut h, "Type on a Path Tool");
+        assert!(h.state().app.ui.dialog.is_none());
+        assert_eq!(h.state().app.ui.status, status);
+        assert_eq!(h.state().app.session.tool_id(), "typeOnPath");
+
+        let app = &mut h.state_mut().app;
+        let oval = app.run("frame.create", json!({"rect": [100, 100, 300, 300], "shape": "ellipse", "content": "unassigned"})).unwrap()["id"].clone();
+        app.run("type.onPath", json!({"id": oval, "text": "Round"})).unwrap();
+        app.run("selection.set", json!({"ids": [oval]})).unwrap();
+        app.select_tool("typeOnPath");
+        idle(&mut h, 50);
+        double_click_tool(&mut h, "Type on a Path Tool");
+        assert_eq!(h.state().app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("cmd:type.pathOptions"));
     }
 
     #[test]
