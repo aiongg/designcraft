@@ -161,6 +161,7 @@ The interface's icon set, provenance above (**UI icons**). Where an icon shows a
 | `assets/icons/gap-h.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/gap-v.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/grid-baseline.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon; letters from Inter 4.001 outlines (OFL-1.1) |
+| `assets/icons/go-to-link.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/grid-document.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/grid-none.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/grip.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
@@ -205,6 +206,7 @@ The interface's icon set, provenance above (**UI icons**). Where an icon shows a
 | `assets/icons/opacity.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/orient-landscape.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/orient-portrait.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
+| `assets/icons/page.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/page-count.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/palign-center.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |
 | `assets/icons/palign-justify-all.svg` | DesignCraft contributors | written by hand as SVG for DesignCraft (16-unit grid, `currentColor` ink) | MIT OR Apache-2.0 | Original UI icon |

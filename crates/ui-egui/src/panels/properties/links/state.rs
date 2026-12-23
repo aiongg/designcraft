@@ -144,6 +144,8 @@ pub struct LinksView {
     pub show: Option<(AssetId, ItemId)>,
     /// The same for a linked object or story ([`show_link`]).
     pub show_link: Option<LinkKey>,
+    /// The row an arrow beside Link Info selected: the next pass scrolls the list to it and says its name.
+    pub step: Option<LinkKey>,
     /// The rows the panel last showed, for its next pass and for the panel menu, which the dock draws outside the panel.
     pub(super) model: Option<Arc<Model>>,
 }

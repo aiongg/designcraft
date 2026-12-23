@@ -87,17 +87,19 @@ An object or a story can be a copy of another one, in the same document or in an
 
 Window › Links lists the document's linked and embedded graphics, then its linked text files, one row each.
 
-- **Groups.** A graphic placed more than once is a group with a row per placement. The group shows the file name, the number of placements, the status, the page of the first placement and the lowest effective resolution. A placement's row shows its object name (set in the Layers panel; the file name without one), page, layer and resolution. A group opens with its triangle or the Right arrow, and by itself when one of its placements is selected on the canvas.
+- **Groups.** A graphic placed more than once is a group with a row per placement. The group shows the file name, the status, the page of the first placement with the number of further ones, and the lowest effective resolution; a screen reader also hears the number of placements. A placement's row shows its object name (set in the Layers panel; the file name without one), page, layer and resolution. A group opens with its triangle or the Right arrow, and by itself when one of its placements is selected on the canvas.
 - **Names.** Two rows with the same name add the folders that tell them apart. A row's tooltip has the file name and the path.
 - **Graphics in text** are listed like the others. Their Layer cell says which story they are anchored in, and their page reads "Overset" when the text has no room for them. A graphic on the pasteboard has "PB" for its page, one on a parent page the parent's name.
-- **Selection.** Shift and Cmd/Ctrl select several rows. The panel follows the canvas selection. A double click or Enter runs Go To Link.
-- The line under the list counts the links and how many are modified or missing.
+- **Selection.** Shift and Cmd/Ctrl select several rows. The panel follows the canvas selection.
+- **Go To Link** runs with Enter on a row or a click on its page number.
+- **Double click.** On a row it shows or hides Link Info. On the Modified icon it updates that link, and asks first where Update Link does.
+- When the number of links, or of modified or missing ones, changes, a screen reader hears the new counts.
 
 ### Columns
 
-Name, Status, Page and Effective PPI show by default. Layer, Type, Color Space, Actual PPI, Size and Last Modified can be shown from the header's context menu or in Panel Options. Name always shows.
+Name, Status and Page show by default. Layer, Type, Color Space, Actual PPI, Effective PPI, Size and Last Modified can be shown from the header's context menu or in Panel Options. Name always shows.
 
-A click on a header sorts, a second click reverses, a third returns to the document's order. Rows with no value for the column come last, and the placements of a group stay in page order. Drag a header to move its column and a header's edge to resize it, or press Cmd/Ctrl+Left or Right on a focused header to move it. Reset Columns in the header menu restores the default columns, order and widths. The columns are kept with the preferences, for every document; the sort is kept per document until it is closed.
+The list is in the document's order until a header is clicked. A click on a header sorts up, the next one down. Rows with no value for the column come last, and the placements of a group stay in page order. Drag a header to move its column and a header's edge to resize it, or press Cmd/Ctrl+Left or Right on a focused header to move it. Reset Columns in the header menu restores the default columns, order and widths. The columns are kept with the preferences, for every document; the sort is kept per document until it is closed.
 
 Actual PPI is the resolution the file records; Effective PPI is the image's pixels over its placed size, flagged below 150. Both are empty for vector graphics. Color Space and Actual PPI come from the graphic's bytes: a linked file is not read for them, so they stay empty until the graphic has been drawn or loaded.
 
@@ -119,7 +121,7 @@ The words are in the icon's tooltip and in the row's accessible name.
 
 ### Footer and menus
 
-The footer has the number of selected rows and buttons for Relink… (Relink to Folder… with several graphics selected), Go To Link and Update Link.
+The footer has an arrow that hides and shows Link Info, the number of selected rows, and at its end buttons for Relink… (Relink to Folder… with several graphics selected), Go To Link and Update Link.
 
 The panel menu, in the header of the panel's group, has:
 
@@ -134,7 +136,7 @@ The context menu of a row has the same actions, without the last group, and Sele
 
 ### Link Info and File Information
 
-Link Info, under the list, shows the details of the selected row: name, file, status, path, type, size and dates, then pixel size, color space, profile, actual and effective resolution and scale, and the page and crop of a placed PDF. A value the file doesn't have shows "—"; a missing file shows the values last known. Link Information in the panel menu hides the section.
+Link Info, under the list, shows the details of the selected row: name (and the file's when the object has a name of its own), status, path, type, size and dates, then pixel size, color space, profile, actual and effective resolution and scale, and the page and crop of a placed PDF. A value the file doesn't have shows "—"; a missing file shows the values the document recorded. Link Information in the panel menu, or the arrow at the start of the bar under the list, hides and shows the section. The two arrows beside its heading select the previous and the next link in the order the list shows and scroll the list to it; the canvas stays where it is.
 
 File Information shows the camera data, IPTC fields and XMP properties stored in the graphic's file. It is read-only.
 

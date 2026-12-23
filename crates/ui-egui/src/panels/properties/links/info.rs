@@ -1,15 +1,19 @@
 //! The Links panel's Link Info: what is known about the selected link, under the list.
 
-use craft_ui_widgets::contract::{Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
-use craft_ui_widgets::display::{Divider, Picture, PictureSize, Shade, Text};
-use craft_ui_widgets::layout_components::Stack;
+use craft_ui_widgets::buttons::IconButton;
+use craft_ui_widgets::contract::{Props as _, Scroll, Show as _, ShowContainer as _, Sizing, TooltipSpec};
+use craft_ui_widgets::display::{Divider, Elide, Picture, PictureSize, Shade, Text};
+use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::{ThumbAspect, ThumbPoints, ThumbSize};
+use craft_ui_widgets::primitives::IconSpec;
+use craft_ui_widgets::runtime::env::Env;
 use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::table::{MetadataGroup, MetadataRow, MetadataTable};
 use egui::{Rect, pos2};
 use serde_json::Value;
 
 use super::columns::{self, Column};
+use super::menu::CHOOSE;
 use super::pass::Listed;
 use super::rows::{LOW_PPI, LinkStatus, Use, content_groups, pair, ppi_text, size_text, text, time_text, uses_of};
 use super::{LinkKey, eps, proxy_thumb};
@@ -27,6 +31,9 @@ const UNBOUNDED_ROOM: f32 = 480.0;
 const SHOWN_PAGES: usize = 6;
 /// What stands for a value the file doesn't give, or that isn't known yet.
 const NO_VALUE: &str = "—";
+
+/// The rows before and after the one Link Info shows, in the list as it is shown.
+pub(super) type Beside = [Option<LinkKey>; 2];
 
 /// The height of the panel whose whole body `ui` is.
 pub(super) fn panel_room(ui: &egui::Ui) -> f32 {
@@ -49,32 +56,33 @@ pub(crate) fn lead_link(app: &mut DesignApp, doc: DocKey) -> Option<LinkKey> {
     lead_of(app.ui.lists.links.of(doc))
 }
 
-fn lead_of(picked: &ListSelection<LinkKey>) -> Option<LinkKey> {
+pub(super) fn lead_of(picked: &ListSelection<LinkKey>) -> Option<LinkKey> {
     picked.lead().filter(|key| picked.contains(key)).or_else(|| picked.keys().last()).copied()
 }
 
-/// The section for the rows `picked` in the list `listed`, in a panel `room` points high. Nothing while Link Information
-/// is off.
-pub(super) fn section(app: &DesignApp, ui: &mut egui::Ui, listed: &Listed, picked: &ListSelection<LinkKey>, room: f32, lang: &str) {
+/// The section for the rows `picked` in the list `listed`, in a panel `room` points high; `beside` are the rows around the
+/// one it shows. Nothing while Link Information is off. Returns the row a pressed arrow goes to.
+pub(super) fn section(
+    app: &DesignApp,
+    ui: &mut egui::Ui,
+    listed: &Listed,
+    picked: &ListSelection<LinkKey>,
+    beside: Option<Beside>,
+    room: f32,
+    lang: &str,
+) -> Option<LinkKey> {
     if !app.ui.links_info_shown {
-        return;
+        return None;
     }
-    let count = picked.keys().len();
     let top = ui.cursor().top();
     Divider::horizontal().id_salt("links_info_rule").show(ui);
-    let title = tr(lang, "Link Information").to_owned();
-    ui.horizontal_wrapped(|ui| {
-        Text::new(title.clone()).role(TypeRole::BodyStrong).show(ui);
-        if count > 1 {
-            let picked = tr(lang, "{n} links selected").replace("{n}", &count.to_string());
-            Text::new(picked).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-        }
-    });
+    let title = tr(lang, "Link Info").to_owned();
+    let pressed = heading(ui, &title, listed, beside, lang);
     let shown = lead_of(picked).and_then(|key| Some((key, listed.model.find(key)?.asset, listed.model.value(key)?)));
     let Some((key, asset, value)) = shown else {
         let hint = tr(lang, "Select a link to see its details.").to_owned();
         Text::new(hint).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
-        return;
+        return pressed;
     };
     let fields = groups(value, key, lang);
     // Decoded in a measuring run too, once for both: whether it can be decides the layout.
@@ -95,6 +103,43 @@ pub(super) fn section(app: &DesignApp, ui: &mut egui::Ui, listed: &Listed, picke
         }
         let _ = MetadataTable::new(title.clone(), &fields).show(ui);
     });
+    pressed
+}
+
+/// The heading `title` with an arrow to the previous and one to the next link at its end. Returns the row a pressed arrow
+/// goes to.
+fn heading(ui: &mut egui::Ui, title: &str, listed: &Listed, beside: Option<Beside>, lang: &str) -> Option<LinkKey> {
+    let [previous, next] = beside.unwrap_or_default();
+    let rtl = Env::of(ui).view().direction().is_rtl();
+    let arrows = [("Previous Link", previous, "This is the first link", rtl), ("Next Link", next, "This is the last link", !rtl)];
+    // Not a row of egui's: that shows taller than the framework measures it, which cuts off the panel's last line.
+    let shown = Row::new().id_salt("links-info-heading").fill_width().show(ui, |ui, _| {
+        // It takes the room left, so the arrows stay at the heading's end.
+        Stack::new().id_salt("links-info-title").fill_width().show(ui, |ui, _| {
+            Text::new(title.to_owned()).role(TypeRole::BodyStrong).elide(Elide::End).sizing(Sizing::FillWidth).show(ui);
+        });
+        let mut pressed = None;
+        for (label, to, at_end, points_right) in arrows {
+            let label = tr(lang, label).to_owned();
+            let reason = to.is_none().then(|| tr(lang, if beside.is_none() { CHOOSE } else { at_end }).to_owned());
+            let tip = reason.iter().fold(label.clone(), |tip, text| format!("{tip}\n{text}"));
+            // The same button for every row, so it keeps the keyboard focus from one link to the next.
+            let mut button = IconButton::new(IconSpec::svg(crate::icons::id(if points_right { "next" } else { "prev" })))
+                .id_salt(("links-info-arrow", listed.doc, at_end))
+                .size(craft_theme::ControlSize::Sm)
+                .label(label)
+                .tooltip(TooltipSpec::new(tip.clone()).disabled_text(tip))
+                .enabled(to.is_some());
+            if let Some(reason) = reason {
+                button = button.description(reason);
+            }
+            if button.show(ui).clicked() {
+                pressed = to;
+            }
+        }
+        pressed
+    });
+    shown.inner.flatten()
 }
 
 /// "50 %"; one decimal where it has one.
@@ -149,7 +194,8 @@ fn type_words(short: &str) -> Option<&'static str> {
     })
 }
 
-/// What Link Info shows for the row `key`, made from its `links.list` value `value`. The Image values of a group are its
+/// What Link Info shows for the row `key`, made from its `links.list` value `value`: the link's own fields first, without a
+/// title. The Image values of a group are its
 /// graphic's, its scale and effective resolution the range over its placements.
 pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGroup> {
     if !key.names_file() {
@@ -160,12 +206,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
         let value = value.filter(|value| !value.is_empty()).unwrap_or_else(|| NO_VALUE.to_owned());
         MetadataRow::new(tr_context(lang, name, "links"), value)
     };
-    let group = |title: &str, rows: Vec<MetadataRow>| {
-        let title = tr(lang, title);
-        // A missing file is told about from what the document recorded.
-        let title = if status == LinkStatus::Missing { tr(lang, "{title} (Last known)").replace("{title}", title) } else { title.to_owned() };
-        MetadataGroup::new(title, rows)
-    };
+    let group = |title: &str, rows: Vec<MetadataRow>| MetadataGroup::new(tr(lang, title), rows);
     let file = text(&value["name"]);
     let words = Some(tr(lang, status.words()).to_owned());
     // An embedded graphic may keep the path it can be unembedded to; it follows no file while it is embedded.
@@ -174,7 +215,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
     let modified = value["modifiedAt"].as_i64().map(time_text);
     if matches!(key, LinkKey::Story(_) | LinkKey::PageStory(..)) {
         let rows = vec![row("Name", Some(file)), row("Status", words), row("Path", path), row("Size", size), row("Last Modified", modified)];
-        return vec![group("Link", rows)];
+        return vec![MetadataGroup::new("", rows)];
     }
 
     let mut uses = uses_of(value, lang);
@@ -183,15 +224,19 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
     }
     let short = text(&value["type"]);
     let kind = type_words(&short).map_or_else(|| tr(lang, "{type} file").replace("{type}", &short), |words| tr(lang, words).to_owned());
+    let named = match uses.as_slice() {
+        [only] if !only.name.is_empty() && only.name != file => Some(only.name.clone()),
+        _ => None,
+    };
     let mut link = Vec::new();
-    if let [only] = uses.as_slice()
-        && !only.name.is_empty()
-        && only.name != file
-    {
-        link.push(row("Name", Some(only.name.clone())));
+    // An object with a name of its own shows under it: its file has a line too.
+    if let Some(name) = named {
+        link.push(row("Name", Some(name)));
+        link.push(row("File", Some(file)));
+    } else {
+        link.push(row("Name", Some(file)));
     }
     link.extend([
-        row("File", Some(file)),
         row("Status", words),
         row("Path", path),
         row("Type", (!short.is_empty()).then_some(kind)),
@@ -250,7 +295,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
         image.push(row("PDF Page", value["pdfPage"].as_u64().map(|page| page.to_string())));
         image.push(row("PDF Crop", crop));
     }
-    let mut groups = vec![group("Link", link), group("Image", image)];
+    let mut groups = vec![MetadataGroup::new("", link), group("Image", image)];
 
     let recorded = &value["metadata"];
     let keywords: Vec<&str> = recorded["keywords"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -345,7 +390,8 @@ mod tests {
                 &group,
                 asset,
                 &[
-                    ("Name", None),
+                    ("Name", Some("big.jpg")),
+                    ("File", None),
                     ("Effective PPI", Some("72–144 ppi · Low resolution")),
                     ("Page", Some("3, 7, 8, 9, 10, 11 +1")),
                     ("Anchored", None),
@@ -396,8 +442,7 @@ mod tests {
             for (name, wanted) in expected {
                 assert_eq!(field(&shown, name).as_deref(), *wanted, "{case}: {name}");
             }
-            let last_known = shown.iter().filter(|group| group.name.contains("Last known")).count();
-            assert_eq!(last_known, if case == "a missing file" { shown.len() } else { 0 }, "{case}");
+            assert!(shown[0].name.is_empty() && shown[0].rows[0].name == "Name", "{case}: the name comes first, under no title");
         }
     }
 }

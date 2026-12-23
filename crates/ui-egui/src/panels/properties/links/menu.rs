@@ -13,7 +13,7 @@ use crate::i18n::tr;
 use crate::panels::action_menu;
 pub(crate) use crate::panels::action_menu::show;
 
-const CHOOSE: &str = "Choose a link.";
+pub(super) const CHOOSE: &str = "Choose a link.";
 const PART_OF_DOCUMENT: &str = "This graphic is part of the document: it has no file to update";
 const MISSING: &str = "The file is missing: relink the graphic first";
 const CHECKING: &str = "The file is still being checked";
@@ -166,9 +166,9 @@ impl<'a> Actions<'a> {
         tr(&self.lang, text).to_owned()
     }
 
-    /// "2 selected"; `None` when nothing is.
+    /// "2 Selected"; `None` when nothing is.
     pub fn count(&self) -> Option<String> {
-        (!self.picks.is_empty()).then(|| self.tr("{n} selected").replace("{n}", &self.picks.len().to_string()))
+        (!self.picks.is_empty()).then(|| self.tr("{n} Selected").replace("{n}", &self.picks.len().to_string()))
     }
 
     /// The row the one-row actions take, or why there is none.
@@ -351,7 +351,7 @@ impl<'a> Actions<'a> {
 
     /// A graphic is updated only when its file changed; a linked text file can always be imported again, and linked content
     /// taken from its parent again.
-    fn update(&self) -> Entry {
+    pub fn update(&self) -> Entry {
         let sifted = self.sift_all(|pick| match (pick.row.key, pick.status) {
             (LinkKey::Page(_), _) => Some(FILES_ONLY),
             (LinkKey::LinkedItem(_) | LinkKey::LinkedStory(_), "missing") => Some(PARENT_MISSING),
@@ -484,6 +484,11 @@ impl<'a> Actions<'a> {
         Entry::new("link_information", self.tr(LABEL), Ok(set)).check(self.info_shown)
     }
 
+    /// Link Information as the footer has it, and whether the section is shown.
+    pub fn info_disclosure(&self) -> (Entry, bool) {
+        (self.link_information(), self.info_shown)
+    }
+
     fn panel_options(&self) -> Entry {
         let open = Run::Command { feature: "Links Panel Options", id: "links.panelOptions", params: json!({}) };
         Entry::new("panel_options", self.tr("Panel Options…"), Ok(open))
@@ -491,7 +496,7 @@ impl<'a> Actions<'a> {
 
     /// The buttons under the list, each with its icon.
     pub fn footer(&self) -> [(Entry, &'static str); 3] {
-        [self.footer_relink(), (self.go_to(), "target"), (self.update(), "refresh")]
+        [self.footer_relink(), (self.go_to(), "go-to-link"), (self.update(), "refresh")]
     }
 
     /// The rows for the selected links, which the panel menu and the row menu share. Edit Original, Edit With and Reveal in

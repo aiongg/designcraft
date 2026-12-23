@@ -218,10 +218,11 @@ impl Row {
         self.children.iter().filter(|child| matches!(child.key, LinkKey::Item(_))).count()
     }
 
-    /// The text after the name: the folder that tells it apart, the number of placements and how an EPS is drawn.
-    pub fn caption(&self, lang: &str) -> String {
+    /// The text after the name: the folder that tells it apart and how an EPS is drawn. The number of placements is only
+    /// in the accessible name: the page cell shows how many more there are.
+    pub fn caption(&self) -> String {
         let folder = (!self.folder.is_empty()).then(|| format!("— {}", self.folder));
-        folder.into_iter().chain(self.placements_text(lang)).chain(self.drawn_text()).collect::<Vec<_>>().join(", ")
+        folder.into_iter().chain(self.drawn_text()).collect::<Vec<_>>().join(", ")
     }
 
     fn placements_text(&self, lang: &str) -> Option<String> {
@@ -525,7 +526,7 @@ fn content_stamp(rows: &[Row], lang: &str) -> u64 {
         // The icon tells states apart that share their words.
         row.status.hash(&mut hasher);
         row.low_resolution().hash(&mut hasher);
-        (&row.accessible, row.caption(lang), row.tip()).hash(&mut hasher);
+        (&row.accessible, row.caption(), row.tip()).hash(&mut hasher);
         Column::ALL.map(|column| row.cell(column, lang)).hash(&mut hasher);
         // Nested, so a row that moves into a group or out of it counts.
         content_stamp(&row.children, lang).hash(&mut hasher);
@@ -657,6 +658,19 @@ impl Model {
             left.extend(row.children.iter().rev());
         }
         keys
+    }
+
+    /// The rows before and after the row `key` in `lines`, the list as it is shown. A row in a closed group stands right
+    /// after the row that holds it.
+    pub fn beside(&self, lines: &Lines<'_>, key: LinkKey) -> [Option<LinkKey>; 2] {
+        let key_at = |at: usize| lines.get(at).map(|line| line.row.key);
+        if let Some(at) = lines.index_of(&key) {
+            return [at.checked_sub(1).and_then(key_at), key_at(at + 1)];
+        }
+        let all = self.in_order();
+        let Some(at) = all.iter().position(|other| *other == key) else { return [None, None] };
+        let shown = |key: &&LinkKey| lines.index_of(key).is_some();
+        [all[..at].iter().rev().find(shown).copied(), all[at + 1..].iter().find(shown).copied()]
     }
 
     pub fn find(&self, key: LinkKey) -> Option<&Row> {
@@ -867,7 +881,7 @@ mod tests {
         assert_eq!(row(item(13)).page, "Overset");
         assert!(row(item(13)).layer.contains("Once upon"));
 
-        assert!(row(asset(2)).caption("").contains("studio-a") && row(asset(3)).caption("").contains("studio-b"));
+        assert!(row(asset(2)).caption().contains("studio-a") && row(asset(3)).caption().contains("studio-b"));
         assert!(row(asset(3)).accessible.contains("Missing"));
         assert_eq!(row(asset(3)).tip(), row(asset(3)).path, "the file name shows already");
         assert_eq!(row(asset(4)).name, "Cover");
@@ -922,7 +936,7 @@ mod tests {
         let sorted = |values: Vec<Value>, sort: Option<ColumnSort>| revision(values, sort.as_ref(), &[], 34.0, true, &SHOWN, "");
         let mut layer = values();
         layer[0]["uses"][1]["layer"] = json!("Photos");
-        let by_name = next_sort(None, &Column::Name.key());
+        let by_name = Some(next_sort(None, &Column::Name.key()));
         let seen = [
             listed(values()),
             listed(edited(1, "status", json!("modified"))),
@@ -946,12 +960,12 @@ mod tests {
 
         // One link has one order: only the header's mark tells the sorts apart.
         let one = || values().into_iter().take(1).collect::<Vec<Value>>();
-        let marks = [None, by_name.clone(), next_sort(by_name.as_ref(), &Column::Name.key())].map(|sort| sorted(one(), sort));
+        let marks = [None, by_name.clone(), Some(next_sort(by_name.as_ref(), &Column::Name.key()))].map(|sort| sorted(one(), sort));
         assert_eq!(marks.iter().collect::<HashSet<_>>().len(), marks.len(), "{marks:?}");
     }
 
     #[test]
-    fn every_header_cycles_and_rows_without_a_value_stay_last_both_ways() {
+    fn every_header_sorts_up_then_down_and_rows_without_a_value_stay_last_both_ways() {
         let value = |id: u64, name: &str, status: &str, more: Value| {
             let mut row = json!({"asset": id, "name": name, "path": format!("/{name}"), "status": status});
             row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -982,6 +996,7 @@ mod tests {
         ]);
         let order = |sort: Option<&ColumnSort>| keys(&Model::new(&values, sort, "").lines(&HashSet::new(), 22.0));
         let ids = |ids: [u64; 4]| ids.map(asset).to_vec();
+        assert_eq!(order(None), ids([1, 2, 3, 4]), "the document's order until a header is pressed");
         for column in Column::ALL {
             // Rows 1 and 4 are equal in every column but the name and keep the document's order; row 2 has only a name
             // and a status.
@@ -991,13 +1006,12 @@ mod tests {
                 Column::Page | Column::ActualPpi | Column::Size | Column::Modified => ([1, 4, 3, 2], [3, 1, 4, 2]),
                 Column::Layer | Column::Type | Column::ColorSpace | Column::EffectivePpi => ([3, 1, 4, 2], [1, 4, 3, 2]),
             };
-            let (first, second) = if column.starts_descending() { (descending, ascending) } else { (ascending, descending) };
             let once = next_sort(None, &column.key());
-            assert_eq!(order(once.as_ref()), ids(first), "{column:?}, first press");
-            let twice = next_sort(once.as_ref(), &column.key());
-            assert_eq!(order(twice.as_ref()), ids(second), "{column:?}, second press");
-            let thrice = next_sort(twice.as_ref(), &column.key());
-            assert_eq!(order(thrice.as_ref()), ids([1, 2, 3, 4]), "{column:?}, third press");
+            assert_eq!(order(Some(&once)), ids(ascending), "{column:?}, first press");
+            let twice = next_sort(Some(&once), &column.key());
+            assert_eq!(order(Some(&twice)), ids(descending), "{column:?}, second press");
+            let thrice = next_sort(Some(&twice), &column.key());
+            assert_eq!(order(Some(&thrice)), ids(ascending), "{column:?}, third press");
         }
     }
 }

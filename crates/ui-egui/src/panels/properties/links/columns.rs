@@ -76,12 +76,7 @@ impl Column {
 
     /// Whether the column shows until the user arranges the columns.
     pub fn shown_by_default(self) -> bool {
-        matches!(self, Column::Name | Column::Status | Column::Page | Column::EffectivePpi)
-    }
-
-    /// Whether the first press on the header sorts the largest first.
-    pub fn starts_descending(self) -> bool {
-        matches!(self, Column::Size | Column::Modified)
+        matches!(self, Column::Name | Column::Status | Column::Page)
     }
 }
 
@@ -124,14 +119,9 @@ pub(crate) fn shown(layout: &ColumnLayout) -> Vec<&'static str> {
     layout.order.iter().filter(|key| !layout.hidden.contains(key)).filter_map(Column::of).map(Column::id).collect()
 }
 
-/// The sort after a press on the header of `key`: its first direction, the other one, then none (the document's order).
-pub(crate) fn next_sort(current: Option<&ColumnSort>, key: &ColumnKey) -> Option<ColumnSort> {
-    let first = Column::of(key).is_some_and(Column::starts_descending);
-    match current.filter(|sort| sort.key == *key) {
-        None => Some(ColumnSort::new(key.clone(), first)),
-        Some(sort) if sort.descending == first => Some(ColumnSort::new(key.clone(), !first)),
-        Some(_) => None,
-    }
+/// The sort after a press on the header of `key`: ascending, then the other direction with every further press.
+pub(crate) fn next_sort(current: Option<&ColumnSort>, key: &ColumnKey) -> ColumnSort {
+    ColumnSort::new(key.clone(), current.is_some_and(|sort| sort.key == *key && !sort.descending))
 }
 
 #[cfg(test)]

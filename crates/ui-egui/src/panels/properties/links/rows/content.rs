@@ -144,15 +144,12 @@ pub(in crate::panels::properties::links) fn groups(value: &Value, key: LinkKey, 
         row("Type", tr(lang, value["type"].as_str().unwrap_or_default()).to_owned()),
         row("Status", tr(lang, status.words()).to_owned()),
     ];
-    let mut last_known = false;
     if matches!(key, LinkKey::Page(_)) {
-        last_known = status == LinkStatus::Missing;
         rows.push(row("Path", text(&value["path"])));
         rows.push(row("Document Page", value["documentPage"].as_u64().map(|page| page.to_string()).unwrap_or_default()));
         rows.push(row("Page", text(&value["page"])));
     } else {
         let story = matches!(key, LinkKey::LinkedStory(_));
-        last_known |= value["lastKnown"] == true && status != LinkStatus::Checking;
         if let Some(reason) = value["reason"].as_str() {
             rows.push(row("Reason", tr(lang, reason).to_owned()));
         }
@@ -172,9 +169,7 @@ pub(in crate::panels::properties::links) fn groups(value: &Value, key: LinkKey, 
         rows.push(row("Local Edits", if edits.is_empty() { tr(lang, "None").to_owned() } else { edits.join(", ") }));
         rows.push(row("Options", options_text(&value["options"], story, lang)));
     }
-    let title = tr(lang, "Link");
-    let title = if last_known { tr(lang, "{title} (Last known)").replace("{title}", title) } else { title.to_owned() };
-    vec![MetadataGroup::new(title, rows)]
+    vec![MetadataGroup::new("", rows)]
 }
 
 #[cfg(test)]

@@ -77,7 +77,7 @@ fn links_files_of_one_name_are_told_apart_also_when_one_is_listed_twice() {
     let listed = |id: u64, path: &str| json!({"asset": id, "name": "catalog.pdf", "path": path, "status": "ok", "uses": [{"id": id + 10, "page": "1", "pageIndex": 0}]});
     let values = vec![listed(1, "/a/art/catalog.pdf"), listed(2, "/a/art/catalog.pdf"), listed(3, "/b/art/catalog.pdf")];
     let model = Model::new(&Arc::new(values), None, "");
-    let caption = |id: u64| model.find(LinkKey::Asset(AssetId(id))).unwrap().caption("");
+    let caption = |id: u64| model.find(LinkKey::Asset(AssetId(id))).unwrap().caption();
     assert_ne!(caption(1), caption(3), "two different files read the same");
 }
 
@@ -145,6 +145,150 @@ fn links_a_closed_group_opens_again_only_for_another_selection() {
     assert_eq!(rows(&h).len(), 2, "it stays closed");
     select(&mut h, vec![items[0]]);
     assert_eq!((picked(&h), rows(&h).len()), (vec![LinkKey::Item(items[0])], 4));
+}
+
+/// The page number is a link to the graphic: it goes there and selects the row, as the row's own click would.
+#[test]
+fn links_a_press_on_a_page_number_goes_to_the_graphic_of_its_row() {
+    let (app, items, assets) = many(3);
+    let mut h = harness(app);
+    let line = row(&h, &numbered(1));
+    let page = h.query_all_by_role(Role::Link).map(|n| n.rect()).find(|rect| line.contains(rect.center())).expect("the page is a link");
+    click_at(&mut h, page);
+    assert_last_command(h.state(), "links.goTo", json!({"item": items[1].0}));
+    assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[1]]);
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[1])]);
+}
+
+/// Two clicks at `at`, close enough in time to be a double click: each click's press and release share a frame.
+fn double_click(h: &mut Harness<'_, DesignApp>, at: egui::Pos2) {
+    frame(h, Some(Event::PointerMoved(at)));
+    for _ in 0..2 {
+        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.input_mut().events.push(button(true));
+        frame(h, Some(button(false)));
+    }
+    idle(h, 3);
+}
+
+/// A double click on a row shows or hides Link Info, also on a group and on one of several selected rows; on the page
+/// number it goes to the graphic, as one click does.
+#[test]
+fn links_a_double_click_on_a_row_hides_or_shows_link_info_and_goes_nowhere() {
+    let (app, items, assets) = grouped();
+    let mut h = harness(app);
+    let doc = doc_id(&h);
+    let went = command_count(h.state(), "links.goTo");
+    let shown = |h: &Harness<'_, DesignApp>| h.state().ui.links_info_shown;
+    let was = shown(&h);
+
+    let single = row(&h, "embedded.svg");
+    double_click(&mut h, single.center());
+    assert_eq!((shown(&h), picked(&h)), (!was, vec![LinkKey::Asset(assets[2])]), "a row that wasn't selected");
+
+    h.state_mut().ui.lists.links.of(doc).set(vec![LinkKey::Asset(assets[2]), LinkKey::Asset(assets[0])]);
+    idle(&mut h, 3);
+    let group = row(&h, "photo.svg");
+    double_click(&mut h, group.center());
+    assert_eq!((shown(&h), picked(&h)), (was, vec![LinkKey::Asset(assets[0])]), "a group, one of two selected rows");
+    assert_eq!(command_count(h.state(), "links.goTo"), went);
+    assert!(h.state().session.active().unwrap().selection.items.is_empty());
+
+    let line = row(&h, "photo.svg");
+    let page = h.query_all_by_role(Role::Link).map(|n| n.rect()).find(|rect| line.contains(rect.center())).expect("the page is a link");
+    double_click(&mut h, page.center());
+    assert_eq!(shown(&h), was, "the page number is no part of the row's double click");
+    assert!(command_count(h.state(), "links.goTo") > went);
+    assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[0]]);
+}
+
+/// A double click on the Modified icon updates that link alone, also while others are selected; once it is up to date the
+/// same spot shows or hides Link Info.
+#[test]
+fn links_a_double_click_on_the_modified_icon_updates_that_link() {
+    let (app, _, a, b) = linked_stories();
+    let mut h = harness(app);
+    let doc = doc_id(&h);
+    h.state_mut().ui.lists.links.of(doc).set(vec![LinkKey::LinkedStory(a), LinkKey::LinkedStory(b)]);
+    idle(&mut h, 3);
+    let (was, steps) = (h.state().ui.links_info_shown, undo(h.state()));
+    let mut lines: Vec<egui::Rect> = h.query_all_by_role(Role::TreeItem).map(|n| n.rect()).collect();
+    lines.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    let icon = egui::pos2(header(&h, "Status").unwrap().center().x, lines[1].center().y);
+    double_click(&mut h, icon);
+    assert_last_command(h.state(), "content.update", json!({"ids": [b.0]}));
+    assert_eq!((text(h.state(), a).as_str(), text(h.state(), b).as_str()), ("Original", "Revised"));
+    assert_eq!((undo(h.state()), h.state().ui.links_info_shown), (steps + 1, was));
+
+    idle(&mut h, 3);
+    double_click(&mut h, icon);
+    assert_eq!((undo(h.state()), h.state().ui.links_info_shown), (steps + 1, !was));
+}
+
+/// The arrows beside Link Info select the link before or after the one it shows, in the order the list has on the screen,
+/// and leave the canvas alone. They are off at the list's ends and without a link.
+#[test]
+fn links_the_arrows_beside_link_info_select_the_link_before_or_after() {
+    let (app, items, assets) = grouped();
+    let mut h = harness(app);
+    let doc = doc_id(&h);
+    let (group, single) = (LinkKey::Asset(assets[0]), LinkKey::Asset(assets[2]));
+    let [first, second] = [items[0], items[1]].map(LinkKey::Item);
+    let off = |h: &Harness<'_, DesignApp>| ["Previous Link", "Next Link"].map(|label| button(h, label).facts.unwrap().disabled);
+    let step = |h: &mut Harness<'_, DesignApp>, label: &str| {
+        let rect = button(h, label).rect;
+        click_at(h, rect);
+        picked(h)
+    };
+    assert_eq!(off(&h), [true, true], "nothing is selected");
+
+    pick(&mut h, "photo.svg");
+    assert_eq!(off(&h), [true, false], "the first link");
+    assert_eq!(step(&mut h, "Next Link"), [single], "past the closed group");
+    assert_eq!(off(&h), [false, true], "the last link");
+
+    h.state_mut().ui.links_views.of(doc).open.insert(group);
+    idle(&mut h, 3);
+    assert_eq!(step(&mut h, "Previous Link"), [second]);
+    assert_eq!(step(&mut h, "Previous Link"), [first]);
+    h.state_mut().ui.links_views.of(doc).open.clear();
+    idle(&mut h, 3);
+    assert_eq!(picked(&h), [first], "a placement in a closed group stays selected");
+    assert_eq!(step(&mut h, "Next Link"), [single]);
+
+    // Of several rows the lead counts: the group, which sorting by name puts last.
+    h.state_mut().ui.links_views.of(doc).sort = Some(columns::next_sort(None, &columns::Column::Name.key()));
+    h.state_mut().ui.lists.links.of(doc).set(vec![single, group]);
+    idle(&mut h, 3);
+    assert_eq!(off(&h), [false, true], "sorted by name");
+    assert_eq!(step(&mut h, "Previous Link"), [single]);
+    assert_eq!(command_count(h.state(), "links.goTo"), 0);
+    assert!(h.state().session.active().unwrap().selection.items.is_empty());
+}
+
+/// The list scrolls to the link an arrow selects, a screen reader hears its name, and the arrow keeps the keyboard focus.
+#[test]
+fn links_an_arrow_beside_link_info_scrolls_the_list_and_can_be_pressed_again_by_key() {
+    let (app, _, assets) = many(40);
+    let mut h = harness(app);
+    let doc = doc_id(&h);
+    pick(&mut h, &numbered(0));
+    let next = button(&h, "Next Link").id;
+    for _ in 0..20 {
+        if h.ctx.memory(|m| m.focused()) != Some(next) {
+            key(&mut h, Key::Tab);
+        }
+    }
+    assert_eq!(h.ctx.memory(|m| m.focused()), Some(next), "Tab reaches the arrow");
+    let _ = craft_ui::runtime::frame::take_output(&h.ctx);
+    for _ in 0..21 {
+        key(&mut h, Key::Enter);
+    }
+    let said = craft_ui::runtime::frame::take_output(&h.ctx).announcements;
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[21])]);
+    let area: egui::Rect = h.ctx.data(|d| d.get_temp(pass::area_memory(doc))).unwrap();
+    assert!(area.expand(0.5).contains_rect(row(&h, &numbered(21))), "{:?}", rows(&h));
+    assert!(said.iter().any(|text| text.contains(&numbered(21))), "{said:?}");
 }
 
 /// The question about edited text was asked of one document; answered over another one with the same ids, it must not

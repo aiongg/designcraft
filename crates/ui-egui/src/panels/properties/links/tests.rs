@@ -355,7 +355,7 @@ fn ui223_links_empty_list_drops_the_selected_link_before_undo_restores_it() {
     h.state_mut().run("edit.undo", json!({})).unwrap();
     idle(&mut h, 3);
     assert_eq!(rows(&h).len(), 3, "the same links have returned");
-    assert!(picked(&h).is_empty() && h.query_by_label("1 selected").is_none(), "the empty list retired the old selection");
+    assert!(picked(&h).is_empty() && h.query_by_label("1 Selected").is_none(), "the empty list retired the old selection");
     assert!(button(&h, "Go To Link").facts.as_ref().unwrap().disabled, "restoring the links does not select one");
 
     pick(&mut h, "photo.svg — studio-b");
@@ -596,7 +596,7 @@ fn ui_links_headers_sort_the_list_and_leave_the_document_alone() {
     press_header(&mut h, "Name");
     assert!(listed(&h, [b, a, e]), "by name, descending: {:?}", rows(&h));
     press_header(&mut h, "Name");
-    assert!(listed(&h, [a, b, e]), "a third press returns to the document's order: {:?}", rows(&h));
+    assert!(listed(&h, [e, a, b]), "a third press sorts up again: {:?}", rows(&h));
 
     // The selected row stays selected across a sort.
     pick(&mut h, b);
@@ -760,7 +760,7 @@ fn links_a_hidden_column_stays_hidden_after_the_preferences_are_saved_and_loaded
     let check = menu_row(&h, "Page").expect("the header menu lists the columns");
     click_at(&mut h, check.rect);
     let shown = columns::shown(&columns::layout(h.state().ui.links_columns.as_ref()));
-    assert_eq!(shown, ["name", "status", "effectivePpi"], "the check at {:?} hides its column", check.rect);
+    assert_eq!(shown, ["name", "status"], "the check at {:?} hides its column", check.rect);
     key(&mut h, Key::Escape);
     assert!(header(&h, "Page").is_none());
 
@@ -864,7 +864,7 @@ fn links_update_takes_only_the_modified_of_the_selected_rows_in_one_undo_step() 
     h.state_mut().ui.lists.links.of(doc).set(assets.iter().copied().map(LinkKey::Asset).collect());
     idle(&mut h, 3);
 
-    assert!(h.query_by_label("4 selected").is_some());
+    assert!(h.query_by_label("4 Selected").is_some());
     let _ = button(&h, "Relink to Folder…");
     let steps = undo(h.state());
     let before: Vec<_> = assets.iter().map(|asset| pixels(h.state(), *asset)).collect();
@@ -1060,7 +1060,7 @@ fn ui_links_copy_info_copies_the_selected_paths_in_the_order_shown() {
     frame(&mut h, Some(Event::ModifiersChanged(Modifiers::NONE)));
     idle(&mut h, 3);
     assert_eq!(picked(&h).len(), 3);
-    assert!(h.query_by_label("3 links selected").is_some(), "Link Info says it shows one of them");
+    assert!(h.query_by_label("3 Selected").is_some());
     let copied = h.state_mut().run("links.copyInfo", json!({"form": "full"})).unwrap();
     assert_eq!(copied["copied"], 2);
     assert_eq!(clip.borrow().text.as_deref(), Some("studio-b/photo.svg\nstudio-a/photo.svg"));
@@ -1212,4 +1212,18 @@ fn links_a_column_shown_later_is_measured() {
     for (a, b) in widths(&from_the_start).into_iter().zip(widths(&later)) {
         assert!((a - b).abs() < 1.0, "{a} from the start, {b} later");
     }
+}
+
+/// The panel is measured as tall as it shows. A body measured shorter cuts off its last line: the hint under Link Info
+/// while nothing is selected.
+#[test]
+fn links_the_hint_under_link_info_is_not_cut_off() {
+    let (app, _, _) = many(2);
+    let h = harness(app);
+    let record = craft_ui_widgets::runtime::inspect::recorded(&h.ctx, region()).unwrap();
+    // A component comes before what it shows, so the first Stack is the panel's body, which clips what is under its end.
+    let body = record.elements.iter().find(|e| e.component == "Stack" && e.part.is_none()).expect("the body").rect;
+    let says = |text: &Option<String>| text.as_deref() == Some("Select a link to see its details.");
+    let hint = record.elements.iter().find(|e| e.facts.as_ref().is_some_and(|f| says(&f.name) || says(&f.value))).expect("the hint").rect;
+    assert!(hint.height() > 5.0 && hint.bottom() <= body.bottom() + 0.5, "the hint {hint:?} in the body {body:?}");
 }
