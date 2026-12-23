@@ -15,6 +15,7 @@
   --missing: #dde1ea;
   --unclear: #b3b8c5;
   --gap: #f47230;
+  --wip: #e8590c;
   --fid: #6a4ce2;
   --link: #2443b8;
   --focus: #c0157a;
@@ -26,7 +27,7 @@
     color-scheme: dark;
     --page: #0f121a; --surface: #181b24; --ink: #e7e9f0; --ink-2: #a2a8ba; --line: #2a2f3c;
     --axis: #454b5a; --present: #7d97f5; --on-present: #0b0e18; --partial: #3a4a86;
-    --partial-ink: #7d97f5; --missing: #313746; --unclear: #5e6475; --gap: #e76624;
+    --partial-ink: #7d97f5; --missing: #313746; --unclear: #5e6475; --gap: #e76624; --wip: #ff922b;
     --fid: #9887ef; --link: #9db1ff; --focus: #ff5fb4; --chip: #232734; --shadow: none;
   }
 }
@@ -34,7 +35,7 @@
   color-scheme: dark;
   --page: #0f121a; --surface: #181b24; --ink: #e7e9f0; --ink-2: #a2a8ba; --line: #2a2f3c;
   --axis: #454b5a; --present: #7d97f5; --on-present: #0b0e18; --partial: #3a4a86;
-  --partial-ink: #7d97f5; --missing: #313746; --unclear: #5e6475; --gap: #e76624;
+  --partial-ink: #7d97f5; --missing: #313746; --unclear: #5e6475; --gap: #e76624; --wip: #ff922b;
   --fid: #9887ef; --link: #9db1ff; --focus: #ff5fb4; --chip: #232734; --shadow: none;
 }
 
@@ -120,6 +121,12 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px 16px 32px; }
 .s-partial { background: var(--partial) repeating-linear-gradient(135deg, transparent 0 3px, var(--partial-ink) 3px 4.5px); }
 .s-missing { background: var(--missing); }
 .s-unclear { background: var(--missing) radial-gradient(circle, var(--unclear) 1.2px, transparent 1.6px) 0 0 / 5px 5px; }
+.seg .wip, .unit.wip::after { position: absolute; left: 0; bottom: 0; height: 45%; background: var(--wip); border-top: 1px solid var(--surface); }
+.bar.mid .wip { height: 40%; }
+.bar.tall .wip { height: 7px; }
+.unit.wip { position: relative; overflow: hidden; }
+.unit.wip::after { content: ""; right: 0; }
+.s-wip { background: linear-gradient(var(--missing) 0 50%, var(--wip) 50%); }
 .s-gap { background: var(--gap); }
 .s-fid { background: var(--fid); }
 .bar.tall .seg b { font-size: .78rem; font-weight: 650; margin-left: 6px; white-space: nowrap; line-height: 1; }
@@ -268,6 +275,7 @@ a.chip.work:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px
 @media (forced-colors: active) {
   .s-present { background: CanvasText; }
   .s-partial { background: repeating-linear-gradient(135deg, Canvas 0 3px, CanvasText 3px 4.5px); }
+  .seg .wip, .unit.wip::after, .s-wip { background: Highlight; forced-color-adjust: none; }
   .s-missing, .s-unclear { background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }

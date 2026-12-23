@@ -39,8 +39,11 @@ const slug = (s) => String(s).toLowerCase().replace(/&/g, 'and').replace(/[^a-z0
 const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many || one + 's'}`;
 
 function counts(fs) {
-  const c = { present: 0, partial: 0, missing: 0, unclear: 0, n: fs.length };
-  for (const f of fs) c[f.status] = (c[f.status] || 0) + 1;
+  const c = { present: 0, partial: 0, missing: 0, unclear: 0, n: fs.length, ip: { n: 0 } };
+  for (const f of fs) {
+    c[f.status] = (c[f.status] || 0) + 1;
+    if (isInProgress(f)) { c.ip.n++; c.ip[f.status] = (c.ip[f.status] || 0) + 1; }
+  }
   return c;
 }
 function summary(c) {
@@ -55,14 +58,17 @@ function bar(c, { size = '', name = '', labels = false } = {}) {
     const p = pct(c[s], c.n);
     const tip = `${name ? name + '\n' : ''}${STATUS[s].label}: ${fmt(c[s])} of ${fmt(c.n)} (${p}%)`;
     const lab = labels && c[s] / c.n >= 0.09 ? `<b>${p}%</b>` : '';
-    return `<span class="seg s-${s}" style="flex-grow:${c[s]}" data-tip="${esc(tip)}">${lab}</span>`;
+    const w = (c.ip && c.ip[s]) || 0;
+    // The orange band: the share of this grade's features that is being worked on.
+    const band = w ? `<i class="wip" style="width:${(w * 100) / c[s]}%"></i>` : '';
+    return `<span class="seg s-${s}" style="flex-grow:${c[s]}" data-tip="${esc(tip + (w ? `\nIn progress: ${fmt(w)}` : ''))}">${lab}${band}</span>`;
   }).join('');
-  const label = `${name ? name + ': ' : ''}${fmt(c.n)} features, ${summary(c)}`;
+  const label = `${name ? name + ': ' : ''}${fmt(c.n)} features, ${summary(c)}${c.ip && c.ip.n ? `; ${fmt(c.ip.n)} in progress` : ''}`;
   return `<span class="bar ${size}" role="img" aria-label="${esc(label)}">${segs}</span>`;
 }
 function legend(c) {
   return `<ul class="legend">${STATUSES.filter((s) => !c || c[s] || s !== 'unclear').map((s) =>
-    `<li>${sw('s-' + s)}<span><b>${STATUS[s].label}</b>${c ? ` ${fmt(c[s])}` : ''}</span></li>`).join('')}</ul>`;
+    `<li>${sw('s-' + s)}<span><b>${STATUS[s].label}</b>${c ? ` ${fmt(c[s])}` : ''}</span></li>`).join('')}${!c || (c.ip && c.ip.n) ? `<li>${sw('s-wip')}<span><b>In progress</b>${c ? ` ${fmt(c.ip.n)}` : ''}</span></li>` : ''}</ul>`;
 }
 // ---------- freshness ----------
 const STALE_MS = 60 * 60 * 1000;
@@ -108,7 +114,8 @@ function workOf(id) {
   return p && typeof p === 'object' && (p.work === 'in progress' || (p.pr && WORK_STATES.includes(p.work))) ? p : null;
 }
 // Features being worked on: with a PR that is not merged yet, or marked in progress before their PR opens.
-function inProgress(fs) { return fs.filter((f) => { const w = workOf(f.id); return w && w.work !== 'merged'; }).length; }
+function isInProgress(f) { const w = workOf(f.id); return !!w && w.work !== 'merged'; }
+function inProgress(fs) { return fs.filter(isInProgress).length; }
 // asLink is false inside a row that is already a link (links may not nest).
 function planBadges(id, asLink = false) {
   const p = (S.plan && S.plan.features && S.plan.features[id]) || (S.plan && S.plan[id]);
@@ -389,7 +396,7 @@ function units(fs, small = false) {
   const order = { present: 0, partial: 1, unclear: 2, missing: 3 };
   const sorted = [...fs].sort((x, y) => order[x.status] - order[y.status]);
   return `<div class="units${small ? ' small' : ''}" aria-hidden="true">${sorted.map((f) =>
-    `<a class="unit s-${f.status}" href="#/feature/${f.id}" tabindex="-1" data-tip="${esc(`${f.id} ${f.name}\n${STATUS[f.status].label} · ${TIER[f.tier] ? TIER[f.tier].label : ''}`)}"></a>`).join('')}</div>`;
+    `<a class="unit s-${f.status}${isInProgress(f) ? ' wip' : ''}" href="#/feature/${f.id}" tabindex="-1" data-tip="${esc(`${f.id} ${f.name}\n${STATUS[f.status].label} · ${TIER[f.tier] ? TIER[f.tier].label : ''}${isInProgress(f) ? '\nIn progress' : ''}`)}"></a>`).join('')}</div>`;
 }
 
 function viewArea(a) {
@@ -406,7 +413,7 @@ function viewArea(a) {
       ${areaFacts(a)}
     </section>
     <section class="panel" aria-labelledby="g-h">
-      <div class="headrow"><h2 id="g-h">Groups</h2><small>Each square is one feature, sorted present to missing.</small></div>
+      <div class="headrow"><h2 id="g-h">Groups</h2><small>Each square is one feature, sorted present to missing. An orange band means in progress.</small></div>
       <ul class="groups">${a.groups.map((g) => { const gc = counts(g.features);
         return `<li><div class="grp-h"><a href="#/area/${a.key}/${g.slug}">${esc(g.name)}</a><small>${fmt(gc.present)} present · ${fmt(gc.partial)} partial · ${fmt(gc.missing)} missing</small></div>${units(g.features)}</li>`; }).join('')}</ul>
     </section>
@@ -690,6 +697,7 @@ function viewMethod() {
         <li>${sw('s-partial')} <b>Partial</b>: it exists but lacks options or UI. That can be one missing setting or most of them, so we never count a partial as half done; each partial feature lists what it lacks.</li>
         <li>${sw('s-missing')} <b>Missing</b>: no trace in the code.</li>
         <li>${sw('s-unclear')} <b>Unclear</b>: the code did not settle it; someone has to run the app.</li>
+        <li>${sw('s-wip')} <b>In progress</b>: someone is working on it. The orange band covers that share of each part of a bar; the grade underneath changes only when the work is merged.</li>
         <li><b>Tiers</b>: core features are used in most jobs, common ones in many, specialist ones in particular kinds of work.</li>
       </ul></div>
     </section>
