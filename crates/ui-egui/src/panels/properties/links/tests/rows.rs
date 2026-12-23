@@ -147,6 +147,19 @@ fn links_a_closed_group_opens_again_only_for_another_selection() {
     assert_eq!((picked(&h), rows(&h).len()), (vec![LinkKey::Item(items[0])], 4));
 }
 
+/// The page number is a link to the graphic: it goes there and selects the row, as the row's own click would.
+#[test]
+fn links_a_press_on_a_page_number_goes_to_the_graphic_of_its_row() {
+    let (app, items, assets) = many(3);
+    let mut h = harness(app);
+    let line = row(&h, &numbered(1));
+    let page = h.query_all_by_role(Role::Link).map(|n| n.rect()).find(|rect| line.contains(rect.center())).expect("the page is a link");
+    click_at(&mut h, page);
+    assert_last_command(h.state(), "links.goTo", json!({"item": items[1].0}));
+    assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[1]]);
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[1])]);
+}
+
 /// The question about edited text was asked of one document; answered over another one with the same ids, it must not
 /// replace that one's text.
 #[test]

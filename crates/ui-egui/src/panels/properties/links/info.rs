@@ -62,7 +62,7 @@ pub(super) fn section(app: &DesignApp, ui: &mut egui::Ui, listed: &Listed, picke
     let count = picked.keys().len();
     let top = ui.cursor().top();
     Divider::horizontal().id_salt("links_info_rule").show(ui);
-    let title = tr(lang, "Link Information").to_owned();
+    let title = tr(lang, "Link Info").to_owned();
     // A row of the framework: an egui row shows taller than the framework measures it, which cuts off the panel's last line.
     Row::new().id_salt("links_info_title").wrap(true).show(ui, |ui, _| {
         Text::new(title.clone()).role(TypeRole::BodyStrong).show(ui);
@@ -150,7 +150,8 @@ fn type_words(short: &str) -> Option<&'static str> {
     })
 }
 
-/// What Link Info shows for the row `key`, made from its `links.list` value `value`. The Image values of a group are its
+/// What Link Info shows for the row `key`, made from its `links.list` value `value`: the link's own fields first, without a
+/// title. The Image values of a group are its
 /// graphic's, its scale and effective resolution the range over its placements.
 pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGroup> {
     if !key.names_file() {
@@ -161,12 +162,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
         let value = value.filter(|value| !value.is_empty()).unwrap_or_else(|| NO_VALUE.to_owned());
         MetadataRow::new(tr_context(lang, name, "links"), value)
     };
-    let group = |title: &str, rows: Vec<MetadataRow>| {
-        let title = tr(lang, title);
-        // A missing file is told about from what the document recorded.
-        let title = if status == LinkStatus::Missing { tr(lang, "{title} (Last known)").replace("{title}", title) } else { title.to_owned() };
-        MetadataGroup::new(title, rows)
-    };
+    let group = |title: &str, rows: Vec<MetadataRow>| MetadataGroup::new(tr(lang, title), rows);
     let file = text(&value["name"]);
     let words = Some(tr(lang, status.words()).to_owned());
     // An embedded graphic may keep the path it can be unembedded to; it follows no file while it is embedded.
@@ -175,7 +171,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
     let modified = value["modifiedAt"].as_i64().map(time_text);
     if matches!(key, LinkKey::Story(_) | LinkKey::PageStory(..)) {
         let rows = vec![row("Name", Some(file)), row("Status", words), row("Path", path), row("Size", size), row("Last Modified", modified)];
-        return vec![group("Link", rows)];
+        return vec![MetadataGroup::new("", rows)];
     }
 
     let mut uses = uses_of(value, lang);
@@ -184,15 +180,19 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
     }
     let short = text(&value["type"]);
     let kind = type_words(&short).map_or_else(|| tr(lang, "{type} file").replace("{type}", &short), |words| tr(lang, words).to_owned());
+    let named = match uses.as_slice() {
+        [only] if !only.name.is_empty() && only.name != file => Some(only.name.clone()),
+        _ => None,
+    };
     let mut link = Vec::new();
-    if let [only] = uses.as_slice()
-        && !only.name.is_empty()
-        && only.name != file
-    {
-        link.push(row("Name", Some(only.name.clone())));
+    // An object with a name of its own shows under it: its file has a line too.
+    if let Some(name) = named {
+        link.push(row("Name", Some(name)));
+        link.push(row("File", Some(file)));
+    } else {
+        link.push(row("Name", Some(file)));
     }
     link.extend([
-        row("File", Some(file)),
         row("Status", words),
         row("Path", path),
         row("Type", (!short.is_empty()).then_some(kind)),
@@ -251,7 +251,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
         image.push(row("PDF Page", value["pdfPage"].as_u64().map(|page| page.to_string())));
         image.push(row("PDF Crop", crop));
     }
-    let mut groups = vec![group("Link", link), group("Image", image)];
+    let mut groups = vec![MetadataGroup::new("", link), group("Image", image)];
 
     let recorded = &value["metadata"];
     let keywords: Vec<&str> = recorded["keywords"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -346,7 +346,8 @@ mod tests {
                 &group,
                 asset,
                 &[
-                    ("Name", None),
+                    ("Name", Some("big.jpg")),
+                    ("File", None),
                     ("Effective PPI", Some("72–144 ppi · Low resolution")),
                     ("Page", Some("3, 7, 8, 9, 10, 11 +1")),
                     ("Anchored", None),
@@ -397,8 +398,7 @@ mod tests {
             for (name, wanted) in expected {
                 assert_eq!(field(&shown, name).as_deref(), *wanted, "{case}: {name}");
             }
-            let last_known = shown.iter().filter(|group| group.name.contains("Last known")).count();
-            assert_eq!(last_known, if case == "a missing file" { shown.len() } else { 0 }, "{case}");
+            assert!(shown[0].name.is_empty() && shown[0].rows[0].name == "Name", "{case}: the name comes first, under no title");
         }
     }
 }

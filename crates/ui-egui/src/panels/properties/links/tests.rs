@@ -760,7 +760,7 @@ fn links_a_hidden_column_stays_hidden_after_the_preferences_are_saved_and_loaded
     let check = menu_row(&h, "Page").expect("the header menu lists the columns");
     click_at(&mut h, check.rect);
     let shown = columns::shown(&columns::layout(h.state().ui.links_columns.as_ref()));
-    assert_eq!(shown, ["name", "status", "effectivePpi"], "the check at {:?} hides its column", check.rect);
+    assert_eq!(shown, ["name", "status"], "the check at {:?} hides its column", check.rect);
     key(&mut h, Key::Escape);
     assert!(header(&h, "Page").is_none());
 
@@ -864,7 +864,7 @@ fn links_update_takes_only_the_modified_of_the_selected_rows_in_one_undo_step() 
     h.state_mut().ui.lists.links.of(doc).set(assets.iter().copied().map(LinkKey::Asset).collect());
     idle(&mut h, 3);
 
-    assert!(h.query_by_label("4 selected").is_some());
+    assert!(h.query_by_label("4 Selected").is_some());
     let _ = button(&h, "Relink to Folder…");
     let steps = undo(h.state());
     let before: Vec<_> = assets.iter().map(|asset| pixels(h.state(), *asset)).collect();

@@ -140,7 +140,7 @@ pub(super) struct Outcome {
 /// What one pass of the panel shows.
 pub(super) struct Pass {
     pub lang: String,
-    /// The line under the list.
+    /// The counts of the links, which are announced when they change; shown in place of a list without rows.
     pub summary: String,
     /// `None` without a document.
     pub listed: Option<Listed>,
@@ -187,10 +187,10 @@ impl Pass {
     }
 }
 
-/// The summary line last shown, and the document it was of.
+/// The counts last found, and the document they were of.
 type Counted = (DocKey, String);
 
-/// Announces the summary line `text` of document `doc` when its counts changed while the list isn't focused; the first
+/// Announces the counts `text` of document `doc` when its counts changed while the list isn't focused; the first
 /// line of a document isn't announced, nor are counts still being found out.
 fn say_counts(ctx: &egui::Context, doc: DocKey, model: &Model, text: String) {
     if model.checking() {

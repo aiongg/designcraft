@@ -76,7 +76,7 @@ impl Column {
 
     /// Whether the column shows until the user arranges the columns.
     pub fn shown_by_default(self) -> bool {
-        matches!(self, Column::Name | Column::Status | Column::Page | Column::EffectivePpi)
+        matches!(self, Column::Name | Column::Status | Column::Page)
     }
 
     /// Whether the first press on the header sorts the largest first.

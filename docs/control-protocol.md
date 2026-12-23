@@ -146,7 +146,7 @@ step.
           {"key": {"item": 31}, "name": "Portrait", "status": null, "depth": 1},
           {"key": {"item": 34}, "name": "photo.png", "status": null, "depth": 1}],
  "selected": [{"item": 31}],
- "columns": ["name", "status", "page", "effectivePpi"],
+ "columns": ["name", "status", "page"],
  "sort": {"column": "status", "descending": false},
  "rowSize": "regular", "infoShown": true}
 ```

@@ -1,10 +1,12 @@
-//! The Links panel's list: a table with a row per link, the placements of a repeated graphic in a group, and the summary
-//! line under it.
+//! The Links panel's list: a table with a row per link and the placements of a repeated graphic in a group.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use craft_behavior::{ColumnWidth, IconId, Selection};
 use craft_theme::variant::Tone;
+use craft_ui_widgets::buttons::Link;
 use craft_ui_widgets::contract::{
     Bind, CollectionEvent, ColumnEvent, ColumnSpec, Lazy, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
@@ -32,17 +34,16 @@ const THUMB_PAD: f32 = 4.0;
 /// The least width of the Name column.
 const NAME_MIN: f32 = 90.0;
 
-/// The panel under its keyboard handling: the list, its summary, the footer and the Link Info. `room`
+/// The panel under its keyboard handling: the list, the footer and the Link Info. `room`
 /// is the height of the panel. It runs to be measured and to be shown, so it has no effect of its own: what it changes
 /// or asks for is in what it returns.
 pub(super) fn links_body(app: &DesignApp, pass: &Pass, ui: &mut egui::Ui, room: f32) -> Outcome {
     let lang = pass.lang.as_str();
-    let summary = |ui: &mut egui::Ui, empty: bool| {
-        let role = if empty { TypeRole::Body } else { TypeRole::Caption };
-        Text::new(pass.summary.clone()).role(role).shade(Shade::Muted).show(ui);
+    let nothing_placed = |ui: &mut egui::Ui| {
+        Text::new(pass.summary.clone()).role(TypeRole::Body).shade(Shade::Muted).show(ui);
     };
     let Some(listed) = &pass.listed else {
-        summary(ui, true);
+        nothing_placed(ui);
         return Outcome { draft: None };
     };
     let model = &*listed.model;
@@ -51,11 +52,10 @@ pub(super) fn links_body(app: &DesignApp, pass: &Pass, ui: &mut egui::Ui, room: 
         Text::new(tr(lang, "Link status is unavailable.").to_owned()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     }
     if model.rows.is_empty() {
-        summary(ui, true);
+        nothing_placed(ui);
         return Outcome { draft: Some(draft) };
     }
     let (from_list, actions) = list(app, ui, listed, &mut draft, lang);
-    summary(ui, false);
     ui.add_space(6.0);
     let picked = draft.picked.of(listed.doc);
     let from_footer = footer::show(ui, listed.doc, picked.lead().copied(), &actions);
@@ -75,6 +75,12 @@ fn column_specs(lang: &str) -> Vec<ColumnSpec> {
         }
         if matches!(column, Column::ActualPpi | Column::EffectivePpi | Column::Size) {
             spec = spec.numeric();
+        }
+        // The title stays the header's name, its tooltip and its line in the header menu.
+        match column {
+            Column::Status => spec = spec.header_icon(IconId::new("warning")),
+            Column::Page => spec = spec.header_icon(crate::icons::id("page")),
+            _ => {}
         }
         if column.starts_descending() { spec.first_descending() } else { spec }
     };
@@ -105,7 +111,7 @@ struct Look<'a> {
 }
 
 /// Shows the list and takes what the user did in it into `draft`. Returns what a row's menu runs, or Go To Link for the
-/// row a double click or Enter activated, and the actions of the rows selected after it.
+/// row a double click, Enter or its page number activated, and the actions of the rows selected after it.
 fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut Draft, lang: &str) -> (Option<Run>, Actions<'m>) {
     let (doc, model) = (listed.doc, &*listed.model);
     let look = Look {
@@ -141,8 +147,9 @@ fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut 
     if let Some(key) = listed.reveal {
         table = table.reveal(key);
     }
+    let page_pressed: Rc<Cell<Option<LinkKey>>> = Rc::default();
     let mut out = table.show_items(ui, &lines, &mut |_, icx| match lines.get(icx.at) {
-        Some(line) => row(line, &look, icx.row.selected).cells(icx.cells()).state(icx.row.clone()),
+        Some(line) => row(line, &look, icx.row.selected, &page_pressed).cells(icx.cells()).state(icx.row.clone()),
         None => ListRow::spacer(),
     });
     draft.area = out.response.rect;
@@ -153,6 +160,11 @@ fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut 
     let picked = draft.picked.of(doc);
     *picked.bound() = selection;
     picked.settle(|key| model.knows(*key));
+    // The press was the page number's own, so the list didn't select its row.
+    let page_pressed = page_pressed.take();
+    if let Some(key) = page_pressed.filter(|key| !picked.contains(key)) {
+        picked.set(vec![key]);
+    }
     // The row menu opens for a row's request alone: the header's columns have a menu of their own.
     for event in &out.events {
         if let CollectionEvent::ContextMenu(request) = event {
@@ -163,7 +175,7 @@ fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut 
         }
     }
     let actions = Actions::of(app, picked.keys(), picked.lead().copied(), model);
-    let activated = take_events(draft, model, std::mem::take(&mut out.events)).filter(|_| applies(ui.ctx())).map(Run::GoTo);
+    let activated = take_events(draft, model, std::mem::take(&mut out.events)).or(page_pressed).filter(|_| applies(ui.ctx())).map(Run::GoTo);
     // Made only once the menu is open.
     let mut parts = None;
     let row_menu =
@@ -211,8 +223,8 @@ fn take_events(draft: &mut Draft, model: &Model, events: Vec<CollectionEvent<Lin
     activated
 }
 
-/// The row of `line`; the list adds its cells and state.
-fn row<'r>(line: &Line<'_>, look: &Look<'_>, selected: bool) -> ListRow<'r> {
+/// The row of `line`; the list adds its cells and state. A press on its page number puts its key in `page_pressed`.
+fn row<'r>(line: &Line<'_>, look: &Look<'_>, selected: bool, page_pressed: &Rc<Cell<Option<LinkKey>>>) -> ListRow<'r> {
     let data = line.row;
     let mut row = ListRow::new(data.name.clone()).accessible_name(data.accessible.clone()).depth(line.depth);
     if !data.children.is_empty() {
@@ -234,6 +246,7 @@ fn row<'r>(line: &Line<'_>, look: &Look<'_>, selected: bool) -> ListRow<'r> {
         row = match column {
             Column::Name => row,
             Column::Status => status_cell(row, line, look, selected),
+            Column::Page => page_cell(row, line, look, selected, page_pressed),
             Column::EffectivePpi if data.low_resolution() => {
                 let text = data.cell(column, look.lang);
                 let tip = format!("{text}\n{}", tr(look.lang, "Low resolution"));
@@ -272,6 +285,26 @@ fn thumbnail<'r>(row: ListRow<'r>, line: &Line<'_>, look: &Look<'_>) -> ListRow<
             false
         }),
     }
+}
+
+/// The Page cell: the page as a link that goes to the graphic there.
+fn page_cell<'r>(row: ListRow<'r>, line: &Line<'_>, look: &Look<'_>, selected: bool, pressed: &Rc<Cell<Option<LinkKey>>>) -> ListRow<'r> {
+    let column = Column::Page.key();
+    let row = row.cell(column.clone(), "");
+    if line.row.page.is_empty() {
+        return row;
+    }
+    let (key, pressed) = (line.row.key, Rc::clone(pressed));
+    let mut link = Link::new(line.row.page.clone()).id_salt(("links_page", key)).tooltip(tr(look.lang, "Go To Link").to_owned());
+    if selected {
+        // On the fill of a selected row it has the colour of the row's text; the underline tells it is a link.
+        link = link.shade(Shade::Normal);
+    }
+    row.cell_field(column, link, move |out| {
+        if out.clicked() {
+            pressed.set(Some(key));
+        }
+    })
 }
 
 /// The Status cell: an icon whose shape tells the state, none for a link that is up to date. The words are in the
