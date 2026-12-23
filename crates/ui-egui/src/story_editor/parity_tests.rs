@@ -339,12 +339,12 @@ fn a_shift_click_in_another_block_selects_to_the_blocks_edge() {
 
 /// What the window's one text field shows, its fixed spaces as plain ones.
 fn shown(h: &Window) -> String {
-    let field = h.get_by(|n| n.role() == Role::MultilineTextInput);
+    let field = h.get_by(|n| n.role() == Role::MultilineTextInput && !n.is_hidden());
     field.value().unwrap_or_default().replace('\u{A0}', " ")
 }
 
 fn named(h: &Window, name: &str) -> bool {
-    h.query_by(|n| n.role() == Role::Label && n.label().as_deref() == Some(name)).is_some()
+    h.query_all_by(|n| n.role() == Role::Label && !n.is_hidden() && n.label().as_deref() == Some(name)).next().is_some()
 }
 
 /// Hidden text shows as one mark, returns included: the caret steps over it, the text around it is edited as ever, and
