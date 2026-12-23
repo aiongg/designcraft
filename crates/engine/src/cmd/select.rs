@@ -15,8 +15,8 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "select.nextAbove", "Next Object Above", ["Object", "Select"], Some("Cmd+Alt+]"), "{}", has_doc, |s, _| select_stacked(s, Step::Up)),
         cmd!(noundo "select.nextBelow", "Next Object Below", ["Object", "Select"], Some("Cmd+Alt+["), "{}", has_doc, |s, _| select_stacked(s, Step::Down)),
         cmd!(noundo "select.lastBelow", "Last Object Below", ["Object", "Select"], Some("Cmd+Alt+Shift+["), "{} — the backmost object on the spread", has_doc, |s, _| select_stacked(s, Step::Bottom)),
-        cmd!(noundo "select.container", "Container", ["Object", "Select"], None, "{} — from each selected graphic to its frame, and from each selected object to the group or frame it is in → {ids, changed, unchanged: [id] (objects with nowhere to go, which stay selected), reason?}", has_selection, |s, _| select_moved(s, to_container, AT_TOP_LEVEL)),
-        cmd!(noundo "select.content", "Content", ["Object", "Select"], None, "{} — the graphics of the selected frames, or the first object of each selected group or frame with pasted-in objects → {ids, changed, unchanged: [id] (objects with nowhere to go, which stay selected), reason?}", has_selection, |s, _| select_moved(s, to_content, NO_CONTENT)),
+        cmd!(noundo "select.container", "Container", ["Object", "Select"], None, "{} — from each selected graphic to its frame, and from each selected object to the group or frame it is in → {id? (when the selection changed to one object), ids, changed, unchanged: [id] (objects with nowhere to go, which stay selected), reason?}", has_selection, |s, _| select_moved(s, to_container, AT_TOP_LEVEL)),
+        cmd!(noundo "select.content", "Content", ["Object", "Select"], None, "{} — the graphics of the selected frames, or the first object of each selected group or frame with pasted-in objects → {id? (when the selection changed to one object), ids, changed, unchanged: [id] (objects with nowhere to go, which stay selected), reason?}", has_selection, |s, _| select_moved(s, to_content, NO_CONTENT)),
         cmd!(noundo "select.nextInGroup", "Next Object in Group", ["Object", "Select"], None, "{}", has_selection, |s, _| select_sibling(s, 1)),
         cmd!(noundo "select.previousInGroup", "Previous Object in Group", ["Object", "Select"], None, "{}", has_selection, |s, _| select_sibling(s, -1)),
         cmd!(
@@ -170,6 +170,8 @@ fn select_moved(s: &mut Session, step: fn(&Document, &Selection) -> Moved, stays
     let mut out = json!({"ids": ids(&st.selection.items), "changed": moved.changed, "unchanged": ids(&moved.unchanged)});
     if !moved.changed {
         out["reason"] = json!(stays);
+    } else if let [id] = st.selection.items.as_slice() {
+        out["id"] = json!(id.0);
     }
     Ok(out)
 }
