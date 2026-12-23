@@ -241,6 +241,8 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         d.print_printers.refresh();
         #[cfg(unix)]
         d.print_queue.again();
+        #[cfg(windows)]
+        d.print_driver.again();
         ctx.request_repaint();
     }
     #[cfg(windows)]

@@ -34,6 +34,8 @@ use super::separation::{Pages, Separation};
 use super::{PageOrder, bitmap, build_job, color, groups, pass_through};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{driver, failure};
+#[cfg(windows)]
+use super::driver_dialog;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::EngineError;
 use crate::cmd::{bad, export};
@@ -312,10 +314,11 @@ pub(super) fn paper_refusal(printer: &str, queues: Option<&[String]>) -> EngineE
     }
 }
 
-/// `job` with the native dialog's settings, where they are its queue's.
+/// `job` with the native dialog's settings, where they are its queue's, and without the choices taken back after it.
 #[cfg(windows)]
 pub(super) fn with_driver_settings(job: craft_print::Job, settings: Option<craft_print::DriverSettings>) -> craft_print::Job {
     let driver_settings = settings.filter(|settings| job.printer.as_deref() == Some(settings.printer()));
+    let driver_settings = driver_settings.map(|settings| driver_dialog::settled_driver_settings(&job, settings));
     craft_print::Job { driver_settings, ..job }
 }
 

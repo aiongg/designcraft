@@ -7,6 +7,8 @@ pub(crate) mod bitmap;
 pub(crate) mod book;
 pub(crate) mod color;
 mod driver;
+#[cfg(any(windows, test))]
+mod driver_dialog;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod driver_tests;
@@ -51,6 +53,8 @@ mod tests;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use driver::{keep_pages, layout_warnings};
 pub use driver::{PrinterAbout, PrinterDriverKind, own_options, queue_layout_warnings, read_own_options};
+#[cfg(windows)]
+pub use driver_dialog::settled_driver_settings;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use failure::sending;
 #[cfg(not(target_arch = "wasm32"))]

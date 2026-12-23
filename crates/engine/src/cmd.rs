@@ -116,6 +116,8 @@ pub use print::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::{PrintStage, describe_failure as describe_print_failure};
+#[cfg(windows)]
+pub use print::settled_driver_settings as settled_print_driver_settings;
 mod qr;
 pub mod reference;
 mod rulers;

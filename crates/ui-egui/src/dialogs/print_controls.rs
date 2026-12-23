@@ -14,7 +14,7 @@ use super::print_dialog::{copy_back, edited, host::NOTICE, print_params};
 #[cfg(windows)]
 use crate::DesignApp;
 #[cfg(windows)]
-use designcraft_engine::cmd::{PrintStage, describe_print_failure};
+use designcraft_engine::cmd::{PrintStage, describe_print_failure, settled_print_driver_settings};
 #[cfg(windows)]
 use serde_json::json;
 
@@ -548,6 +548,14 @@ pub(super) struct DriverDraft {
 
 #[cfg(windows)]
 impl DriverDraft {
+    /// Asks for everything about the queue again; the answers so far hold until then.
+    pub(super) fn again(&mut self) {
+        self.about.again();
+        if let Some((_, papers)) = &mut self.papers {
+            papers.again();
+        }
+    }
+
     /// Asks about `printer` and its papers when it isn't the queue asked about, and takes the answers that have come.
     pub(super) fn poll(&mut self, ctx: &egui::Context, printer: &str, spooler: &Spooler) {
         // The system's default queue, chosen by no name, can't be asked.
@@ -618,7 +626,8 @@ fn apply_driver_properties(
 ) -> Result<(), String> {
     let mut job = designcraft_engine::cmd::print_job_options(&print_params(dialog)).map_err(|error| error.to_string())?;
     let Some(printer) = job.printer.as_deref() else { return Ok(()) };
-    job.driver_settings = dialog.print_driver.settings.clone().filter(|settings| settings.printer() == printer);
+    let settings = dialog.print_driver.settings.clone().filter(|settings| settings.printer() == printer);
+    job.driver_settings = settings.map(|settings| settled_print_driver_settings(&job, settings));
     match properties(&mut job) {
         Ok(Some(choices)) => {
             let said = copy_back(lang, dialog, choices);
@@ -676,6 +685,43 @@ mod tests {
         assert_eq!(d.s("colorMode"), "gray");
         d.set_field("printer", json!("Second"));
         assert!(d.print_driver.settings.is_none());
+    }
+
+    /// Grey and two-sided chosen in the driver's dialog and then set back in the Print dialog: neither the driver's dialog
+    /// opened again nor the job has them any more.
+    #[test]
+    fn a_choice_taken_back_leaves_the_drivers_out() {
+        // Monochrome and long edge, and the bits that say so.
+        let mut bytes = mode().as_bytes().to_vec();
+        bytes[72..76].copy_from_slice(&0x1800u32.to_le_bytes());
+        bytes[92..94].copy_from_slice(&1u16.to_le_bytes());
+        bytes[94..96].copy_from_slice(&2u16.to_le_bytes());
+        // No queue of this name, so it has no default of its own either.
+        let queue = "DesignCraft no such queue";
+        let chosen = DriverSettings::new(queue, craft_print::rgb::DevMode::from_bytes(bytes).unwrap());
+        let mut d = Dialog::new("print", json!({"printer": queue, "duplex": "default", "colorMode": "unchanged"}));
+        apply_driver_properties(&mut d, "en", |job| {
+            job.driver_settings = Some(chosen.clone());
+            Ok(Some(chosen.choices()))
+        })
+        .unwrap();
+        assert_eq!((d.s("colorMode").as_str(), d.s("duplex").as_str()), ("gray", "longEdge"));
+        d.set_field("colorMode", json!("unchanged"));
+        d.set_field("duplex", json!("default"));
+        apply_driver_properties(&mut d, "en", |job| {
+            assert_eq!(job.driver_settings.as_ref().unwrap().choices(), DriverChoices::default());
+            Ok(None)
+        })
+        .unwrap();
+    }
+
+    /// Refresh asks a printer again that had no answer about itself.
+    #[test]
+    fn refresh_asks_again_about_the_driver() {
+        let mut draft = DriverDraft { papers: Some(("Office".into(), Lookup::Failed(None))), about: Lookup::Failed(None), ..Default::default() };
+        draft.again();
+        assert!(matches!(draft.about, Lookup::NotAsked(_)));
+        assert!(matches!(draft.papers, Some((_, Lookup::NotAsked(_)))));
     }
 
     #[test]
