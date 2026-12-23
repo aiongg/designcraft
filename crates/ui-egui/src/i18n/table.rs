@@ -3342,7 +3342,6 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
             "确定将更改所有：文本和段落/字符样式。",
         ],
     ),
-    ("OVERSET", ["OVERSET", "EN EXCÈS", "OVERSET", "OVERSET", "溢流"]),
     (
         "Open source. No telemetry.",
         [
@@ -4688,16 +4687,6 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
     ("Width only", ["Width only", "Largeur uniquement", "Width only", "Width only", "仅宽度"]),
     ("Height and width", ["Height and width", "Hauteur et largeur", "Height and width", "Height and width", "高度和宽度"]),
     ("Version", ["Version", "Version", "Version", "Version", "版本"]),
-    (
-        "{count} characters don't fit",
-        [
-            "{count} characters don't fit",
-            "{count} caractères ne tiennent pas",
-            "{count} characters don't fit",
-            "{count} characters don't fit",
-            "有 {count} 个字符溢出",
-        ],
-    ),
     ("document", ["document", "document", "document", "document", "文档"]),
     ("story", ["story", "article", "story", "story", "文章"]),
     ("selection", ["selection", "sélection", "selection", "selection", "选区"]),

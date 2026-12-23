@@ -11,7 +11,7 @@ use crate::ComposedStory;
 
 const MAX_NESTING: usize = 32;
 
-fn story_any(st: &Story, depth: usize, f: &impl Fn(&Story) -> bool) -> bool {
+pub(crate) fn story_any(st: &Story, depth: usize, f: &impl Fn(&Story) -> bool) -> bool {
     if f(st) {
         return true;
     }

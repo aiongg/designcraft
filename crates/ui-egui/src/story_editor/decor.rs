@@ -1,8 +1,9 @@
-//! What the Story Editor draws in a text beyond its characters: markers as labelled chips, variables as their results,
-//! hidden conditional text, hyperlink sources and XML tags. Each kind is a [`Decorator`]; a package that has something
-//! to show in the editor adds one to [`DECORATORS`].
+//! What the Story Editor draws in a text beyond its characters: markers as labelled chips, variables by their names, one
+//! mark for hidden conditional text, and marks around hyperlink sources, cross-references and XML elements. Each kind is
+//! a [`Decorator`]; a package that has something to show in the editor adds one to [`DECORATORS`].
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -10,6 +11,8 @@ use std::sync::Arc;
 
 use designcraft_compose::ComposedStory;
 use designcraft_compose::vars::{RunningIndex, values};
+use designcraft_compose::xref::{XrefIndex, texts_in};
+use designcraft_doc::numbering::NumberStarts;
 use designcraft_doc::vars::var_index;
 use designcraft_doc::{
     ANCHOR_MARK, COLUMN_BREAK, CellAddr, Document, ENDNOTE_REF, EVEN_PAGE_BREAK, FOOTNOTE_REF, FRAME_BREAK, HyperlinkDest, HyperlinkSource,
@@ -19,12 +22,16 @@ use designcraft_doc::{
 
 use super::display::Substitute;
 
-/// The most characters of a tag's or a condition's name its label shows.
+/// The most characters of a tag's name or a marker's number its label shows.
 const LABEL_CHARS: usize = 12;
-/// The most characters of a variable's result the editor shows. Results come from the document, one for each instance.
+/// The most characters of a variable's name or result, or of a cross-reference's text, the editor shows. They come from
+/// the document, one for each instance.
 const RESULT_CHARS: usize = 120;
 /// A space no line breaks at, so a chip stays on one row.
 const FIXED_SPACE: char = '\u{A0}';
+/// The letters on the marks around a hyperlink's source and a cross-reference.
+const LINK: &str = "H";
+const XREF: &str = "X";
 
 /// What a decorator reads: a text of the document and how it is composed.
 pub(super) struct DecorCx<'a> {
@@ -48,28 +55,30 @@ impl DecorCx<'_> {
     }
 }
 
-/// The text variables' results, worked out once per page in a pass.
+/// What the fields of a pass read of the whole document, each worked out once: the text variables' results by page, what
+/// running headers and cross-references need, and where lists start.
 #[derive(Default)]
 pub(super) struct Variables {
     pub(super) running: Option<Arc<RunningIndex>>,
+    /// The pages of the text anchors, while the story holds a cross-reference.
+    pub(super) xrefs: Option<Arc<XrefIndex>>,
     pages: RefCell<HashMap<Option<usize>, Rc<Vec<String>>>>,
+    starts: OnceCell<NumberStarts>,
 }
 
 impl Variables {
-    pub(super) fn new(running: Option<Arc<RunningIndex>>) -> Variables {
-        Variables { running, pages: RefCell::default() }
+    pub(super) fn new(running: Option<Arc<RunningIndex>>, xrefs: Option<Arc<XrefIndex>>) -> Variables {
+        Variables { running, xrefs, ..Variables::default() }
     }
 
     fn on(&self, doc: &Document, page: Option<usize>) -> Rc<Vec<String>> {
         self.pages.borrow_mut().entry(page).or_insert_with(|| Rc::new(values(doc, page, self.running.as_deref()))).clone()
     }
-}
 
-/// How a mark underlines its text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Underline {
-    Solid,
-    Dotted,
+    /// Where the lists that continue across stories start in each.
+    pub(super) fn starts(&self, doc: &Document) -> &NumberStarts {
+        self.starts.get_or_init(|| doc.number_starts())
+    }
 }
 
 /// How a piece of shown text that the person edits whole is drawn.
@@ -79,25 +88,24 @@ pub(super) enum AtomLook {
     Chip(String),
     /// A name in the text, framed, in a colour of its own.
     Name(Option<[u8; 3]>),
-    /// Generated text, tinted.
-    Result,
+    /// A text variable's name, tinted.
+    Variable,
+    /// The mark at the start (`opens`) or the end of a linked text: a chip with a short label, pointed towards the text.
+    End { label: &'static str, opens: bool },
+    /// A text the document generates, with such a mark at each of its ends in the piece ([`ends`]).
+    Between(&'static str),
+    /// The text itself, with nothing drawn on it.
+    Plain,
 }
 
-/// What a decoration does with the text it covers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum DecorKind {
-    /// `shown` in place of the text, edited whole. With no text covered, it is a label the story does not hold.
-    Atom { shown: String, look: AtomLook },
-    /// The text in the faint or the link colour, underlined.
-    Mark { muted: bool, underline: Underline },
-}
-
-/// One thing drawn in a text.
+/// One thing drawn in a text: `shown` in place of the text it covers, edited whole. With no text covered, it is a label
+/// the story does not hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Decoration {
     /// The bytes of the text it covers.
     pub(super) story: Range<usize>,
-    pub(super) kind: DecorKind,
+    pub(super) shown: String,
+    pub(super) look: AtomLook,
     /// Its tooltip.
     pub(super) tip: Option<String>,
     /// Its accessible name, for a label node of its own.
@@ -112,8 +120,8 @@ pub(super) trait Decorator: Sync {
     fn decorate(&self, cx: &DecorCx<'_>, out: &mut Vec<Decoration>);
 }
 
-/// Every decorator. Of two decorations at one place the one of the earlier decorator comes first in the text, and the
-/// one of the later is painted over it.
+/// Every decorator. Of two decorations at one place the one of the earlier decorator comes first in the text, or, when
+/// both cover text there, takes the place of the other: the mark for hidden text that of a marker in it.
 const DECORATORS: &[&dyn Decorator] = &[&XmlTags, &Conditions, &Hyperlinks, &Markers, &TextVariables];
 
 /// The decorations of `cx.text`, in text order.
@@ -126,17 +134,19 @@ pub(super) fn decorate(cx: &DecorCx<'_>) -> Vec<Decoration> {
     out
 }
 
-/// The replacements `decorations` make in the text over `range`, counted from its start.
+/// The replacements `decorations` make in the text over `range`, counted from its start. One that covers more than the
+/// range, as hidden text on both sides of a table does, replaces what it covers of it.
 pub(super) fn substitutes(decorations: &[Decoration], range: &Range<usize>) -> Vec<Substitute> {
-    let atom = |d: &Decoration| match &d.kind {
-        DecorKind::Atom { shown, .. } => Some(Substitute { story: d.story.start - range.start..d.story.end - range.start, shown: shown.clone() }),
-        DecorKind::Mark { .. } => None,
+    let atom = |d: &Decoration| {
+        let (start, end) = (d.story.start.max(range.start), d.story.end.min(range.end));
+        let touches = start < end || (start == end && d.story.is_empty());
+        touches.then(|| Substitute { story: start - range.start..end - range.start, shown: d.shown.clone() })
     };
-    decorations.iter().filter(|d| d.story.start >= range.start && d.story.end <= range.end).filter_map(atom).collect()
+    decorations.iter().filter_map(atom).collect()
 }
 
 /// Which part of `decorations` (in text order) touches the text over each of `ranges` (ascending, apart): the
-/// decorations that start in it, and the marks from before it that reach into it.
+/// decorations that start in it, and those from before it that reach into it.
 pub(super) fn by_block(decorations: &[Decoration], ranges: &[Range<usize>]) -> Vec<Vec<Decoration>> {
     let mut open: Vec<&Decoration> = Vec::new();
     let mut rest = decorations.iter().peekable();
@@ -157,6 +167,32 @@ pub(super) fn by_block(decorations: &[Decoration], ranges: &[Range<usize>]) -> V
         out.push(found);
     }
     out
+}
+
+/// `at`, or where the hidden text it is inside of starts: `hidden` is what the document hides ([`Document::hidden_ranges`]),
+/// which shows as one mark, so that a mark in it moves before it.
+fn before_hidden(hidden: &[Range<usize>], at: usize) -> usize {
+    let k = hidden.partition_point(|r| r.end <= at);
+    hidden.get(k).filter(|r| r.start < at).map_or(at, |r| r.start)
+}
+
+/// The parts of a piece shown at `shown` that look [`AtomLook::Between`] marks labelled `label`: the mark at its start,
+/// the text, unless it is empty, and the mark at its end.
+pub(super) fn ends(shown: &Range<usize>, label: &'static str) -> Vec<(Range<usize>, AtomLook)> {
+    let mark = chip_text(label).len();
+    let (from, to) = (shown.start + mark, shown.end.saturating_sub(mark));
+    let end = |range: Range<usize>, opens: bool| (range, AtomLook::End { label, opens });
+    let mut out = vec![end(shown.start..from, true)];
+    if from < to {
+        out.push((from..to, AtomLook::Plain));
+    }
+    out.push(end(to.max(from)..shown.end, false));
+    out
+}
+
+/// `text` as one line of plain characters, cut to the characters the editor shows of a generated text.
+fn one_line(text: &str) -> String {
+    text.chars().take(RESULT_CHARS).map(|c| if c.is_control() || is_story_marker(c) { ' ' } else { c }).collect()
 }
 
 /// `name` cut to the characters a label shows.
@@ -226,6 +262,7 @@ impl Decorator for Markers {
         let mut footnotes: Option<Vec<String>> = None;
         let mut endnotes = None;
         let mut targets: HashMap<u64, String> = HashMap::new();
+        let mut references: Option<HashMap<usize, String>> = None;
         // The markers of each kind stand in the order of the kind's list.
         let mut seen: HashMap<char, usize> = HashMap::new();
         for (at, ch) in cx.text.text.char_indices().filter(|&(_, ch)| is_story_marker(ch)) {
@@ -255,7 +292,18 @@ impl Decorator for Markers {
                     let target = cx.text.xrefs.get(index).map_or(0, |x| x.target);
                     let to = targets.entry(target).or_insert_with(|| cx.doc.anchor(target).map(|a| a.name.clone()).unwrap_or_default());
                     let name = if to.is_empty() { cx.tr("Cross-reference") } else { named("Cross-reference to {name}", "{name}", to) };
-                    ("X".to_owned(), name)
+                    let all = 0..cx.text.text.len();
+                    let texts = references.get_or_insert_with(|| texts_in(cx.doc, cx.text, all, cx.variables.xrefs.as_deref()));
+                    let mark = chip_text(XREF);
+                    out.push(Decoration {
+                        story: at..at + ch.len_utf8(),
+                        shown: format!("{mark}{}{mark}", one_line(texts.get(&at).map_or("", String::as_str))),
+                        look: AtomLook::Between(XREF),
+                        tip: Some(name.clone()),
+                        name: Some(name),
+                        note: None,
+                    });
+                    continue;
                 }
                 INDEX_MARK => {
                     let topics = cx.text.index_refs.get(index).map(|r| r.topics.join(": ")).unwrap_or_default();
@@ -272,7 +320,8 @@ impl Decorator for Markers {
             let tip = tip.map_or_else(|| name.clone(), |tip| format!("{name}\n{tip}"));
             out.push(Decoration {
                 story: at..at + ch.len_utf8(),
-                kind: DecorKind::Atom { shown: chip_text(&label), look: AtomLook::Chip(label) },
+                shown: chip_text(&label),
+                look: AtomLook::Chip(label),
                 tip: Some(tip),
                 name: Some(name),
                 note,
@@ -281,7 +330,7 @@ impl Decorator for Markers {
     }
 }
 
-/// Text variables, as their results on the page they are on.
+/// Text variables, by their names; the tooltip and the accessible name also give the result on the page they are on.
 struct TextVariables;
 
 impl Decorator for TextVariables {
@@ -296,21 +345,22 @@ impl Decorator for TextVariables {
                 Some(_) => cx.page,
             };
             let results = cx.variables.on(cx.doc, page);
-            let result: String = results.get(index).map_or("", String::as_str).chars().take(RESULT_CHARS).collect();
-            let result: String = result.chars().map(|c| if c.is_control() || is_story_marker(c) { ' ' } else { c }).collect();
-            let shown = if result.trim().is_empty() { format!("«{}»", short(&variable.name)) } else { result.clone() };
+            let result = one_line(results.get(index).map_or("", String::as_str));
+            let label: String = one_line(&variable.name).chars().map(|c| if c.is_whitespace() { FIXED_SPACE } else { c }).collect();
+            let name = cx.tr("Variable {name}: {result}").replace("{result}", result.trim()).replace("{name}", &variable.name);
             out.push(Decoration {
                 story: at..at + ch.len_utf8(),
-                kind: DecorKind::Atom { shown, look: AtomLook::Result },
-                tip: Some(variable.name.clone()),
-                name: Some(cx.tr("Variable {name}: {result}").replace("{result}", result.trim()).replace("{name}", &variable.name)),
+                shown: format!("{FIXED_SPACE}{label}{FIXED_SPACE}"),
+                look: AtomLook::Variable,
+                tip: Some(name.clone()),
+                name: Some(name),
                 note: None,
             });
         }
     }
 }
 
-/// Text whose conditions are all hidden: muted and dotted, after the name of its first condition. It stays editable.
+/// Text whose conditions are all hidden: one mark stands for each stretch of it, named by its conditions.
 struct Conditions;
 
 impl Decorator for Conditions {
@@ -318,46 +368,43 @@ impl Decorator for Conditions {
         if cx.doc.conditions.iter().all(|c| c.visible) {
             return;
         }
-        let hidden = cx.text.attr_spans(0..cx.text.text.len()).filter(|span| cx.doc.conditions_hide(span.conditions));
-        let mut before: Option<(usize, &[String])> = None;
-        for span in hidden {
-            // A tracked change inside the text splits its spans; the name shows once.
-            let starts = before != Some((span.range.start, span.conditions));
-            before = Some((span.range.end, span.conditions));
-            let names = span.conditions.join(", ");
-            let name = cx.tr("Hidden text: {conditions}").replace("{conditions}", &names);
-            if starts {
-                out.push(Decoration {
-                    story: span.range.start..span.range.start,
-                    kind: DecorKind::Atom { shown: short(span.conditions.first().map_or("", String::as_str)), look: AtomLook::Name(None) },
-                    tip: Some(names),
-                    name: Some(name.clone()),
-                    note: None,
-                });
+        let mut found: Vec<(Range<usize>, Vec<&str>)> = Vec::new();
+        for span in cx.text.attr_spans(0..cx.text.text.len()).filter(|span| cx.doc.conditions_hide(span.conditions)) {
+            match found.last_mut() {
+                Some((range, _)) if range.end == span.range.start => range.end = span.range.end,
+                _ => found.push((span.range, Vec::new())),
             }
-            out.push(Decoration {
-                story: span.range,
-                kind: DecorKind::Mark { muted: true, underline: Underline::Dotted },
-                tip: Some(name),
-                name: None,
-                note: None,
-            });
+            if let Some((_, names)) = found.last_mut() {
+                for name in span.conditions {
+                    if !names.contains(&name.as_str()) {
+                        names.push(name);
+                    }
+                }
+            }
+        }
+        for (story, names) in found.into_iter().filter(|(story, _)| !story.is_empty()) {
+            let name = cx.tr("Hidden text: {conditions}").replace("{conditions}", &names.join(", "));
+            let label = "…".to_owned();
+            let (shown, look) = (chip_text(&label), AtomLook::Chip(label));
+            out.push(Decoration { story, shown, look, tip: Some(name.clone()), name: Some(name), note: None });
         }
     }
 }
 
-/// The sources of the document's hyperlinks in the story's text, underlined in the link colour.
+/// The sources of the document's hyperlinks in the story's text: a mark where each starts and one where it ends.
 struct Hyperlinks;
 
 impl Decorator for Hyperlinks {
     fn decorate(&self, cx: &DecorCx<'_>, out: &mut Vec<Decoration>) {
-        if cx.cell.is_some() {
+        if cx.cell.is_some() || cx.doc.hyperlinks.is_empty() {
             return;
         }
         let len = cx.text.text.len();
+        let hidden = cx.doc.hidden_ranges(cx.text);
+        let mut marks = Vec::new();
         for link in &cx.doc.hyperlinks {
             let HyperlinkSource::Text { story, start, end } = link.source else { continue };
-            let (start, end) = (start.min(len), end.min(len));
+            let (start, end) = (before_hidden(&hidden, start.min(len)), before_hidden(&hidden, end.min(len)));
             if story != cx.sid || start >= end {
                 continue;
             }
@@ -366,10 +413,18 @@ impl Decorator for Hyperlinks {
                 HyperlinkDest::Anchor(id) => cx.doc.anchor(*id).map_or_else(|| link.dest.label(), |a| a.name.clone()),
                 HyperlinkDest::Url(_) | HyperlinkDest::Email(_) => link.dest.label(),
             };
+            marks.push((start, true, Reverse(end), to.clone()));
+            marks.push((end, false, Reverse(start), to));
+        }
+        // At one place the links that end there come before those that start, and a link in another is inside its marks.
+        marks.sort_by_key(|(at, opens, other, _)| (*at, *opens, *other));
+        for (at, opens, _, to) in marks {
+            let name = cx.tr(if opens { "Hyperlink to {destination}" } else { "End of hyperlink to {destination}" });
             out.push(Decoration {
-                story: start..end,
-                kind: DecorKind::Mark { muted: false, underline: Underline::Solid },
-                name: Some(cx.tr("Hyperlink to {destination}").replace("{destination}", &to)),
+                story: at..at,
+                shown: chip_text(LINK),
+                look: AtomLook::End { label: LINK, opens },
+                name: Some(name.replace("{destination}", &to)),
                 tip: Some(to),
                 note: None,
             });
@@ -408,12 +463,11 @@ impl Decorator for XmlTags {
         let nodes = cx.doc.structure();
         let Some(tags) = Self::tags(&nodes, cx.sid) else { return };
         let len = cx.text.text.len();
+        let hidden = cx.doc.hidden_ranges(cx.text);
         let label = |at: usize, tag: &str, close: bool| Decoration {
             story: at..at,
-            kind: DecorKind::Atom {
-                shown: format!("[{}{}]", if close { "/" } else { "" }, short(tag)),
-                look: AtomLook::Name(cx.doc.xml.tags.iter().find(|t| t.name == tag).map(|t| t.color)),
-            },
+            shown: format!("[{}{}]", if close { "/" } else { "" }, short(tag)),
+            look: AtomLook::Name(cx.doc.xml.tags.iter().find(|t| t.name == tag).map(|t| t.color)),
             tip: Some(tag.to_owned()),
             name: Some(cx.tr(if close { "End of tag {name}" } else { "Tag {name}" }).replace("{name}", tag)),
             note: None,
@@ -421,7 +475,7 @@ impl Decorator for XmlTags {
         // Outer elements come before the ones in them: an element closes before the next one that starts past its end.
         let mut open: Vec<(usize, &str)> = Vec::new();
         for (range, tag) in cx.doc.derived_ranges(cx.sid).into_iter().zip(tags) {
-            let (start, end) = (range.start.min(len), range.end.min(len));
+            let (start, end) = (before_hidden(&hidden, range.start.min(len)), before_hidden(&hidden, range.end.min(len)));
             while let Some((at, tag)) = open.pop_if(|(end, _)| *end <= start) {
                 out.push(label(at, tag, true));
             }

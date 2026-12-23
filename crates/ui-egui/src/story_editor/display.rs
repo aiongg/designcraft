@@ -2,7 +2,7 @@
 //! a position or an edit of the shown text stands for.
 //!
 //! The shown text is the story's text with some stretches replaced (a marker by its chip's label, a variable by its
-//! result) and some text put in that the story does not hold (an XML tag's name). Each of these is a [`Piece`], and the
+//! name) and some text put in that the story does not hold (an XML tag's name). Each of these is a [`Piece`], and the
 //! person edits a piece whole or not at all; everywhere else the two texts are the same byte for byte.
 
 use std::ops::Range;

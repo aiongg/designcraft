@@ -64,7 +64,7 @@ fn counts_are_of_the_text_as_it_reads() {
     (chars, words) = (chars + 1 + 9, words + 2);
     assert_eq!(chars_and_words(&mut s, whole.clone()), (chars, words));
 
-    // A table counts as the text of its cells, nested tables included, but not covered cells.
+    // The text of a table's cells counts only as theirs, without the tables nested in it.
     let paragraphs = s.execute("story.counts", &whole).unwrap()["paragraphs"].as_u64().unwrap();
     let table = s
         .edit(|d, _| {
@@ -84,10 +84,10 @@ fn counts_are_of_the_text_as_it_reads() {
         })
         .unwrap();
     let r = s.execute("story.counts", &whole).unwrap();
-    assert_eq!((r["characters"].as_u64(), r["words"].as_u64()), (Some(chars + 8), Some(words + 3)), "{r}");
+    assert_eq!((r["characters"].as_u64(), r["words"].as_u64()), (Some(chars), Some(words)), "{r}");
     assert!(r["paragraphs"].as_u64().unwrap() <= paragraphs + 2, "the cells' paragraphs aren't the story's: {r}");
     let cell = |col: usize| json!({"story": sid.0, "cell": {"table": table, "row": 0, "col": col}});
-    assert_eq!(chars_and_words(&mut s, cell(0)), (8, 3));
+    assert_eq!(chars_and_words(&mut s, cell(0)), (4, 2));
     for col in [1, 2] {
         assert!(s.execute("story.counts", &cell(col)).is_err(), "column {col} is no cell of its own");
     }
@@ -164,6 +164,26 @@ fn replace_range_edits_a_footnotes_text_in_one_step() {
 
     let err = s.execute("story.replaceRange", &edit(id + 1000)).unwrap_err().to_string();
     assert!(err.contains("no such footnote"), "{err}");
+}
+
+/// Text put in right after hidden text is hidden too, unless the command asks for visible text.
+#[test]
+fn replace_range_puts_visible_text_beside_hidden_text() {
+    let (mut s, sid) = story_in([36.0, 36.0, 400.0, 400.0], "one two");
+    s.edit(|d, _| {
+        d.conditions.push(Condition { name: "Draft".into(), color: [0, 0, 0], visible: false });
+        d.story_mut(sid).unwrap().format_chars(0..3, |f| f.over.conditions = Some(vec!["Draft".into()]));
+        Ok(())
+    })
+    .unwrap();
+    let hidden = |s: &Session| {
+        let doc = &s.doc().unwrap().doc;
+        doc.hidden_ranges(doc.story(sid).unwrap()).iter().map(|r| (r.start, r.end)).collect::<Vec<_>>()
+    };
+    s.execute("story.replaceRange", &json!({"story": sid.0, "start": 3, "end": 3, "text": "X", "visible": true})).unwrap();
+    assert_eq!(hidden(&s), [(0, 3)]);
+    s.execute("story.replaceRange", &json!({"story": sid.0, "start": 3, "end": 3, "text": "Y"})).unwrap();
+    assert_eq!(hidden(&s), [(0, 4)]);
 }
 
 #[test]

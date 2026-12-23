@@ -20,6 +20,11 @@ pub fn has_xrefs(st: &Story) -> bool {
     !st.xrefs.is_empty()
 }
 
+/// Does the story (or any embedded table cell, footnote or endnote) hold a cross-reference?
+pub fn any_xrefs(st: &Story) -> bool {
+    crate::vars::story_any(st, 0, &has_xrefs)
+}
+
 impl XrefIndex {
     /// `get` composes a story (normally through the cache). Stories that hold cross-references or
     /// running headers are composed here, not through `get`: through the cache they would build
