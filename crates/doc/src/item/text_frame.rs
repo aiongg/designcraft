@@ -280,7 +280,7 @@ pub enum PathEffect {
     Ribbon3d,
     /// Letters stay upright, each with its left edge on the path.
     StairStep,
-    /// Letters stand in line with the middle of the path's box.
+    /// Level edges run along the path, upright ones are in line with the centre of the area it encloses.
     Gravity,
 }
 

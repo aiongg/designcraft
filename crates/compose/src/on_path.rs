@@ -1,9 +1,9 @@
 //! Type on a path: the one line a path frame holds, and where it lies along the path.
 
 use designcraft_doc::{Document, Item, PathAlign, PathEffect, PathSide, PathType, Story, TextFrameOptions};
-use designcraft_geom::kurbo::ParamCurveArea as _;
+use designcraft_geom::kurbo::ParamCurveMoments as _;
 use designcraft_geom::warp::PathWarp;
-use designcraft_geom::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
+use designcraft_geom::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Vec2};
 
 use crate::breaker::{self, Spacing};
 use crate::path_letters::{Letter, Letters};
@@ -133,23 +133,34 @@ const STEEPEST: f64 = 80.0 * std::f64::consts::PI / 180.0;
 /// on their heads. A vertical path is not among them, whatever its rounding.
 const LEFTWARDS: f64 = -1e-6;
 
-/// The point Gravity's letters stand in line with.
-struct Pull {
-    centre: Point,
-    /// 1 where the letters' tops point away from it, -1 where they point to it.
-    away: f64,
+/// The point Gravity's upright edges are in line with: the centre of mass of the area `path` encloses,
+/// an open path closed by a straight line. Where the path encloses no area, or its loops cancel out
+/// so far that the point lies outside its box, it is the middle of the box.
+fn centre_of(path: &BezPath) -> Point {
+    let bounds = path.bounding_box();
+    let middle = bounds.center();
+    // Measured from the middle, so that far from the origin no digits are lost.
+    let mut shape = Affine::translate(-middle.to_vec2()) * path.clone();
+    if !matches!(shape.elements().last(), None | Some(PathEl::ClosePath)) {
+        shape.close_path();
+    }
+    let (area, moments) = (shape.area(), shape.moments());
+    let of_mass = middle + Vec2::new(moments.moment_x, moments.moment_y) / area;
+    let encloses = area.abs() > 1e-6 * bounds.size().to_vec2().hypot2();
+    if encloses && bounds.contains(of_mass) { of_mass } else { middle }
 }
 
-impl Pull {
-    /// The middle of `path`'s box. The tops of the letters point to the side they are on when they
-    /// turn with the path: outwards where the text runs clockwise round the middle.
-    fn of(path: &BezPath, length: f64, flip: bool) -> Self {
-        let centre = path.bounding_box().center();
-        let to_centre = Affine::translate(-centre.to_vec2());
-        let swept: f64 = path.segments().map(|seg| (to_centre * seg).signed_area()).sum();
-        let round = if swept.abs() <= 1e-6 * length * length { 1.0 } else { swept.signum() };
-        Pull { centre, away: if flip { -round } else { round } }
-    }
+/// How a letter under Gravity stands where the path runs in direction `angle` and the centre lies
+/// `to_centre` from there: its level edges run along the path, and its upright ones lean along it
+/// until they are in line with the centre. The letter keeps its height across the path.
+fn leaning(to_centre: Vec2, angle: f64) -> Affine {
+    let (sin, cos) = angle.sin_cos();
+    let along = to_centre.x * cos + to_centre.y * sin;
+    let below = to_centre.y * cos - to_centre.x * sin;
+    let steepest = STEEPEST.tan();
+    // A centre on the line the letter stands on, as on a straight path, is no way up.
+    let lean = if below.abs() > 1e-6 * to_centre.hypot() { (along / below).clamp(-steepest, steepest) } else { 0.0 };
+    Affine::rotate(angle) * Affine::new([1.0, 0.0, lean, 1.0, 0.0, 0.0])
 }
 
 /// How letters stand where the path runs in direction `angle` when they don't turn with it
@@ -180,8 +191,8 @@ pub struct PathTextMap {
     top: f64,
     bottom: f64,
     effect: PathEffect,
-    /// Where Gravity's letters point; `None` for the other effects.
-    pull: Option<Pull>,
+    /// What Gravity's letters are in line with ([`centre_of`]); `None` for the other effects.
+    centre: Option<Point>,
     /// How far the letters stand off the path, towards their tops.
     lift: f64,
     /// The letters of the line; `None` where each part of the line lies on the path at its own x,
@@ -202,14 +213,14 @@ impl PathTextMap {
         let warp = PathWarp::new(path, pt.flip).wrapping(ft.path_wraps);
         let start = if warp.is_closed() { warp.normalize_start(pt.start) } else { pt.start };
         let length = warp.span(pt.start, pt.end);
-        let pull = (pt.effect == PathEffect::Gravity).then(|| Pull::of(path, warp.length(), pt.flip));
+        let centre = (pt.effect == PathEffect::Gravity).then(|| centre_of(path));
         let lift = match pt.to_path {
             PathSide::Top => stroke / 2.0,
             PathSide::Center => 0.0,
             PathSide::Bottom => -stroke / 2.0,
         };
         let (on, baseline, top, bottom) = (0.0, 0.0, 0.0, 0.0);
-        let mut map = PathTextMap { warp, start, length, on, baseline, top, bottom, effect: pt.effect, pull, lift, letters: None };
+        let mut map = PathTextMap { warp, start, length, on, baseline, top, bottom, effect: pt.effect, centre, lift, letters: None };
         if let Some(line) = ft.lines.first() {
             map.take_line(line, pt);
         }
@@ -233,13 +244,8 @@ impl PathTextMap {
 
     /// How letters stand at point `q` of the path, where it runs in direction `angle`.
     fn stance(&self, q: Point, angle: f64) -> Affine {
-        match (&self.pull, self.effect) {
-            (Some(pull), _) => {
-                let up = (q - pull.centre) * pull.away;
-                let far = up.hypot();
-                // In the middle itself no direction leads to it.
-                Affine::rotate(if far.is_finite() && far > 1e-6 { up.x.atan2(-up.y) } else { angle })
-            }
+        match (self.centre, self.effect) {
+            (Some(centre), _) => leaning(centre - q, angle),
             (None, PathEffect::Rainbow | PathEffect::Gravity) => Affine::rotate(angle),
             (None, effect) => upright(effect, angle),
         }

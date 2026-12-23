@@ -3,7 +3,7 @@
 use super::path_type::{Numbers, line_of, on_path};
 use super::*;
 use designcraft_doc::{PathAlign, PathEffect, PathSide, PathType, Stroke};
-use designcraft_geom::{BezPath, PathData, Shape as _, SubPath, Vec2, shapes};
+use designcraft_geom::{BezPath, PathData, PathEl, Shape as _, SubPath, Vec2, kurbo, shapes};
 
 const EFFECTS: [PathEffect; 5] = [PathEffect::Rainbow, PathEffect::Skew, PathEffect::Ribbon3d, PathEffect::StairStep, PathEffect::Gravity];
 
@@ -116,6 +116,7 @@ impl Laid<'_> {
             PathSide::Center => (0.0, 1.0),
             PathSide::Bottom => (self.stroke / 2.0, -1.0),
         };
+        let middle = middle_of(&self.path);
         let mut leftwards = 0;
         for (g, x0, _) in self.letters() {
             let foot = Point::new(if stairs { x0 } else { g.x + g.adv / 2.0 }, self.on);
@@ -134,11 +135,9 @@ impl Laid<'_> {
             let lift = landed - q;
             assert!((lift.hypot() - weight).abs() < 1e-6 && lift.dot(along).abs() < 1e-6, "{what}: off the path by {lift:?}");
             assert!(lift.dot(up) * towards >= -1e-4, "{what}: {lift:?} is on the other side");
-            if effect != PathEffect::Gravity {
-                let side = Vec2::new(along.y, -along.x);
-                assert!(across.dot(along) > -1e-5 && up.dot(side) > -1e-5, "{what}: reads the other way");
-            }
-            assert!(stands(effect, along, across, up, q - self.path.bounding_box().center()), "{what}: across {across:?}, up {up:?}");
+            let side = Vec2::new(along.y, -along.x);
+            assert!(across.dot(along) > -1e-5 && up.dot(side) > -1e-5, "{what}: reads the other way");
+            assert!(stands(effect, along, across, up, q - middle), "{what}: across {across:?}, up {up:?}");
         }
         leftwards
     }
@@ -179,8 +178,28 @@ impl Laid<'_> {
     }
 }
 
+/// The centre of mass of what `path` and the straight line between its ends enclose, or the middle of
+/// its box where that is nothing or its parts cancel out.
+fn middle_of(path: &BezPath) -> Point {
+    let mut corners: Vec<Point> = Vec::new();
+    kurbo::flatten(path.iter(), 1e-6, |el| {
+        if let PathEl::MoveTo(p) | PathEl::LineTo(p) = el {
+            corners.push(p);
+        }
+    });
+    let (mut twice, mut sum) = (0.0, Vec2::ZERO);
+    for edge in corners.windows(2) {
+        let (a, b) = (edge[0] - corners[0], edge[1] - corners[0]);
+        twice += a.cross(b);
+        sum += (a + b) / 3.0 * a.cross(b);
+    }
+    let bounds = path.bounding_box();
+    let of_mass = corners[0] + sum / twice;
+    if twice.abs() > 1e-6 && bounds.contains(of_mass) { of_mass } else { bounds.center() }
+}
+
 /// Whether a letter whose right and top point `across` and `up` stands as `effect` says, where the
-/// path runs `along` and lies `from_middle` of its box.
+/// path runs `along` and lies `from_middle` of what it encloses.
 fn stands(effect: PathEffect, along: Vec2, across: Vec2, up: Vec2, from_middle: Vec2) -> bool {
     // Steeper stretches than 80 degrees lean the letters no further.
     let steep = along.x.abs() < 0.18;
@@ -189,7 +208,14 @@ fn stands(effect: PathEffect, along: Vec2, across: Vec2, up: Vec2, from_middle: 
         PathEffect::Skew => up.x.abs() < 1e-9 && (steep || across.cross(along).abs() < 1e-6),
         PathEffect::Ribbon3d => across.y.abs() < 1e-9 && (steep || up.dot(along).abs() < 1e-6),
         PathEffect::StairStep => up.x.abs() < 1e-9 && across.y.abs() < 1e-9,
-        PathEffect::Gravity => up.cross(from_middle).abs() < 1e-4,
+        PathEffect::Gravity => {
+            let side = Vec2::new(along.y, -along.x);
+            // Towards a middle in the direction the path runs, letters lean no further than 80 degrees.
+            let leans_most = up.dot(along).abs() > 5.6;
+            let on_its_line = from_middle.dot(side).abs() < 1e-5 * from_middle.hypot();
+            let in_line = up.cross(from_middle).abs() < 1e-3 || leans_most || on_its_line;
+            (across - along).hypot() < 1e-6 && (up.dot(side) - 1.0).abs() < 1e-6 && in_line
+        }
     }
 }
 
@@ -225,6 +251,70 @@ fn letters_carets_highlights_and_hits_agree_under_every_option() {
         }
     }
     assert!(leftwards > 100 && right_to_left > 10 && spaced > 10, "{leftwards} leftwards, {right_to_left} right to left, {spaced} spaced");
+}
+
+/// The line `text` in Gravity and in Rainbow on `path`: for each letter its middle on the line, and
+/// how the two place it.
+fn gravity_and_rainbow(text: &str, path: PathData, flip: bool) -> Vec<(Point, Affine, Affine)> {
+    let (mut d, sid, id) = on_path(text, ParaAttrs::default(), &line_of(1.0), false, PathType { flip, ..Default::default() }, 2);
+    d.item_mut(id).unwrap().path = path;
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+    let (ft, path) = (&cs.frames[0], d.item(id).unwrap().path.to_bezpath());
+    let map = |effect| PathTextMap::on_path(&path, &PathType { effect, flip, ..Default::default() }, 0.0, ft);
+    let (gravity, rainbow) = (map(PathEffect::Gravity), map(PathEffect::Rainbow));
+    let line = &ft.lines[0];
+    letters(line)
+        .iter()
+        .map(|(g, ..)| (Point::new(g.x + g.adv / 2.0, line.baseline), gravity.place_glyph(g).unwrap(), rainbow.place_glyph(g).unwrap()))
+        .collect()
+}
+
+/// On an arch Gravity slants the letters: their level edges stay along the path, their height across
+/// it stays, and the upright edges of all of them point at one place, the centre of what the arch
+/// encloses. The further from the arch's middle, the more a letter leans outwards.
+#[test]
+fn gravity_slants_the_letters_of_an_arch_towards_its_centre() {
+    let (width, height) = (400.0, 100.0);
+    // The upper half of an ellipse, from left to right.
+    let arch = kurbo::Arc::new((width / 2.0, height), (width / 2.0, height), std::f64::consts::PI, std::f64::consts::PI, 0.0);
+    let arch = PathData::from_bezpath(&arch.to_path(1e-4));
+    // The centre of mass of half an ellipse lies this far above its straight side.
+    let centre = Point::new(width / 2.0, height - height * 4.0 / (3.0 * std::f64::consts::PI));
+    let mut leans = Vec::new();
+    for (foot, gravity, rainbow) in gravity_and_rainbow(&"n ".repeat(80), arch, false) {
+        let to = |m: Affine, by: Vec2| m * (foot + by) - m * foot;
+        let (along, side) = (to(rainbow, Vec2::new(1.0, 0.0)), to(rainbow, Vec2::new(0.0, -1.0)));
+        let (across, up) = (to(gravity, Vec2::new(1.0, 0.0)), to(gravity, Vec2::new(0.0, -1.0)));
+        let at = gravity * foot;
+        assert!(at.distance(rainbow * foot) < 1e-9 && (across - along).hypot() < 1e-9, "at {at:?}: the baseline left the path");
+        assert!((up.dot(side) - 1.0).abs() < 1e-9, "at {at:?}: {} times as tall", up.dot(side));
+        let off = up.cross(centre - at) / up.hypot();
+        assert!(off.abs() < 0.5, "at {at:?}: its upright edges miss the centre by {off}");
+        if (at.x - centre.x).abs() < width / 4.0 {
+            leans.push(up.dot(along));
+        }
+    }
+    assert!(leans.len() > 10 && leans.is_sorted(), "{leans:?}");
+    assert!(leans[0] < -0.5 && leans[leans.len() - 1] > 0.5, "{leans:?}");
+}
+
+/// Gravity stands letters as Rainbow does on a circle, whose middle lies straight below each of them,
+/// and on a straight line, which has no middle beside it.
+#[test]
+fn gravity_is_rainbow_on_a_circle_and_on_a_straight_line() {
+    let circle = shapes::ellipse(Rect::new(30.0, 50.0, 230.0, 250.0));
+    let slope = PathData::single(SubPath::polyline(&[Point::new(10.0, 20.0), Point::new(310.0, 137.0)], false));
+    for (path, flip) in [(&circle, false), (&circle, true), (&slope, false), (&slope, true)] {
+        let placed = gravity_and_rainbow(&"n ".repeat(80), path.clone(), flip);
+        assert!(placed.len() > 10);
+        for (foot, gravity, rainbow) in placed {
+            for corner in [Vec2::ZERO, Vec2::new(5.0, 0.0), Vec2::new(-5.0, -10.0)] {
+                let (a, b) = (gravity * (foot + corner), rainbow * (foot + corner));
+                // A circle of four curves is a hair off a true one.
+                assert!(a.distance(b) < 0.05, "flip {flip}: {a:?}, not {b:?}");
+            }
+        }
+    }
 }
 
 /// Spacing closes one gap at a corner, the letters keep their order and those on the straight parts
