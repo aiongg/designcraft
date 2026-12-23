@@ -2120,6 +2120,13 @@ pub fn lacks_rule_room(doc: &Document, story: &Story, ft: &FrameText, opts: &Tex
     })
 }
 
+/// Whether a column, frame or page break in the text sends what follows it on. A footnote's text (the
+/// one with a label) is set whole in one column, so under the current composition rules it goes on
+/// below the break; in an earlier document it is overset there.
+fn breaks_move_on(doc: &Document, opts: &ComposeOptions) -> bool {
+    opts.label.is_none() || doc.composition_revision() < 2
+}
+
 fn forced_break_start(forced: bool, has_more_lines: bool, break_char: Option<char>) -> Option<StartParagraph> {
     if forced && has_more_lines { break_char.and_then(break_start) } else { None }
 }
@@ -3914,7 +3921,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             // A column / frame / page break inside the paragraph: the rest of it continues in the
             // new column/frame/page, re-broken there. (A break that ends the paragraph moves the
             // next paragraph instead.)
-            if let Some(start) = forced_break_start(b.forced, k + 1 < breaks.len(), brk) {
+            if let Some(start) = forced_break_start(b.forced, k + 1 < breaks.len(), brk).filter(|_| breaks_move_on(doc, opts)) {
                 start_placement(cur, start, spanning, frames, cols, doc);
                 col_first_line = line_no;
                 g0 += b.next;
@@ -4728,7 +4735,7 @@ fn compose_run(
         pp.keep_with_next = keep_with_next(doc, story, &deleted, pi, &pp);
         // A break character that ends the previous paragraph sends this one on, like a start option.
         // Deleted paragraphs in between don't count, nor does a deleted or hidden break.
-        let after_break = previous_visible_break(doc, story, &para_ranges, &deleted, pi);
+        let after_break = previous_visible_break(doc, story, &para_ranges, &deleted, pi).filter(|_| breaks_move_on(doc, opts));
         if let Some(t) = story.para_table(pi).filter(|_| opts.table_depth < designcraft_doc::TABLE_LOOKUP_DEPTH) {
             let start = after_break.unwrap_or(pp.start_paragraph);
             let anchor = prange.start + story.text[prange.clone()].find(story::TABLE_ANCHOR).unwrap_or(0);

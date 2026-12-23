@@ -577,6 +577,7 @@ fn interface_strings() -> HashSet<&'static str> {
         "Color Theme",
         "Composition rules updated",
         "Enter a topic for this page reference.",
+        "Footnotes don't split yet, so the break doesn't move the text after it to the next column.",
         "Imported {count} shortcuts from “{set}”; {unmatched} items not matched, {unreadable} unreadable.",
         "Minimum Height",
         "Minimum Width",

@@ -22,7 +22,7 @@ mod substituted;
 
 use asian::{auto_tcy_cmd, grid_settings_cmd, kenten_cmd, ruby_cmd, shatai_cmd, warichu_cmd};
 use breaks::insert_break;
-pub use breaks::{BREAKS, NO_BREAK_HERE};
+pub use breaks::{BREAKS, FOOTNOTE_NOT_SPLIT, NO_BREAK_HERE};
 pub use caret::{extend_by_word, next_char, next_word, prev_char, prev_word, word_or_spaces_at};
 use caret::{move_caret, para_bounds, place, release, select_around, select_at, sentence_bounds};
 pub(crate) use caret::{story_of, validated_story_of};
@@ -122,7 +122,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Insert Break Character",
             [],
             None,
-            "{kind: column|frame|page|oddPage|evenPage|paragraph|forcedLine|discretionaryLine} — replaces the selected text with that break. Column, frame and page breaks end their paragraph, and the text after one goes on in the next column, in the next threaded frame, or in the next threaded frame on a later (odd, even) page; with none there it is overset, and no page or frame is added. In a body cell of a table in a story's text they set the row's Start Row instead; in header and footer rows, nested tables, footnotes and text on a path they are refused, and in the endnote frame every break is. → {inserted: the character's name, offset: its byte offset in the story's, cell's or footnote's text, notApplied?: [{reason}] where a discretionary line break has no effect because the document keeps its earlier composition rules}, or the row's keep options with startRow",
+            "{kind: column|frame|page|oddPage|evenPage|paragraph|forcedLine|discretionaryLine} — replaces the selected text with that break. Column, frame and page breaks end their paragraph, and the text after one goes on in the next column, in the next threaded frame, or in the next threaded frame on a later (odd, even) page; with none there it is overset, and no page or frame is added. In a body cell of a table in a story's text they set the row's Start Row instead; in header and footer rows, nested tables and text on a path they are refused, in footnotes all but the column break are, and in the endnote frame every break is. → {inserted: the character's name, offset: its byte offset in the story's, cell's or footnote's text, notApplied?: [{reason}] where the break has no effect: a discretionary line break in a document that keeps its earlier composition rules, a column break in a footnote, which does not split yet}, or the row's keep options with startRow",
             has_text,
             insert_break
         ),
