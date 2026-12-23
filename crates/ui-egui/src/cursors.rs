@@ -194,7 +194,7 @@ fn text_on_path(ink: &mut Ink, o: Pos2, takes: bool) {
 /// on the path.
 fn path_mark(ink: &mut Ink, o: Pos2, centre: bool) {
     arrow(ink, o, false);
-    let b = o + vec2(18.0, 13.0);
+    let b = o + vec2(19.0, 13.0);
     if centre {
         ink.line(b + vec2(-4.0, 3.0), b + vec2(4.0, 3.0));
         ink.line(b + vec2(0.0, 3.0), b + vec2(0.0, -4.0));
