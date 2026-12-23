@@ -152,7 +152,7 @@ fn save_unless_changed(b: &Book, agreed: Option<[u8; 32]>) -> Result<Vec<u8>> {
 /// chapters would no longer fit. The session's own unsaved changes don't count, only the file is compared. A save that lands
 /// after this check is not seen. Returns whether the book file is there: a missing one (deleted, or with a missing folder, a
 /// file in its folder's place or a link that leads nowhere on the way) holds nobody's newer book, so Update Numbering and
-/// Synchronize go on.
+/// Synchronize go on. A path the automation roots refuse can't be compared, whatever is there.
 #[cfg(not(target_arch = "wasm32"))]
 fn refuse_changed_manifest(b: &Book, command: &str) -> Result<bool> {
     manifest_known(b, command, crate::io::file_matches(&b.path, &known_digest(b)?))
@@ -175,7 +175,8 @@ fn require_known_manifest(b: &Book, command: &str) -> Result<()> {
 fn manifest_known(b: &Book, command: &str, same: std::io::Result<bool>) -> Result<bool> {
     match same {
         Ok(true) => Ok(true),
-        Err(e) if crate::file_access::is_absent(&e) => Ok(false),
+        // `NotADirectory`: a file in the place of the book's folder.
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(false),
         Ok(false) => Err(bad(command, format!("{NOT_UPDATED}: {CHANGED_ON_DISK}, then run the command again"))),
         Err(e) => Err(bad(command, format!("{NOT_UPDATED}: {} ({}: {e}){}", CANNOT_CHECK.0, b.path, CANNOT_CHECK.1))),
     }

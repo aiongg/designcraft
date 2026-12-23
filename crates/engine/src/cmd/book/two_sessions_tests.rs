@@ -49,6 +49,12 @@ impl BookFile {
     fn missing(self) -> bool {
         matches!(self, Self::Deleted | Self::FolderDeleted | Self::FileForFolder | Self::LinkTargetDeleted | Self::LinkFolderDeleted)
     }
+
+    /// Whether automation roots refuse the book's path, wherever they lie. Windows reports a file in a folder's place as
+    /// nothing being there, which they allow.
+    fn refused_by_roots(self) -> bool {
+        matches!(self, Self::LinkTargetDeleted | Self::LinkFolderDeleted) || (self == Self::FileForFolder && cfg!(unix))
+    }
 }
 
 fn open(book: &Path) -> TestResult<Session> {
@@ -136,7 +142,7 @@ fn bring_about(state: BookFile, s: &mut Session, book: &Path, file: &Path) -> Te
 
 /// Every command that writes the chapters refuses, with nothing changed, when the book file is another version or can't
 /// be compared. A missing one stops only the commands that record a table of contents in the book. What the refusal
-/// advises works. Automation roots around the whole project change none of it.
+/// advises works. Inside automation roots a path they refuse can't be compared either.
 #[test]
 fn the_updating_commands_go_by_the_book_file_this_session_knows() -> TestResult {
     use BookFile::{Changed, Deleted, LinkLoop, LinkTargetDeleted, Unreadable};
@@ -176,11 +182,13 @@ fn the_updating_commands_go_by_the_book_file_this_session_knows() -> TestResult 
 
             assert_eq!(std::fs::read(&book).ok(), book_before, "{case}: only Save Book writes the book file");
             let records_contents = matches!(command, "book.refreshToc" | "toc.update" | "toc.generate");
-            if matches!(state, Changed | Unreadable | LinkLoop) || (state.missing() && records_contents) {
+            let missing = state.missing() && !(confined && state.refused_by_roots());
+            let comparable = !matches!(state, Unreadable | LinkLoop) && missing == state.missing();
+            if state == Changed || !comparable || (missing && records_contents) {
                 let e = result.err().ok_or_else(|| format!("{case}: not refused"))?.to_string();
                 assert!(e.contains(NOT_UPDATED), "{case}: {e}");
                 assert_eq!(e.contains(CHANGED_ON_DISK), state == Changed, "{case}: {e}");
-                assert_eq!(e.contains(BOOK_MISSING), state.missing(), "{case}: {e}");
+                assert_eq!(e.contains(BOOK_MISSING), missing, "{case}: {e}");
                 assert!(contents(&chapters)? == before, "{case}: a chapter was written");
                 assert_eq!(session_book(&f.s)?, session_before, "{case}: the session's book changed");
                 let same = match (&open_before, f.s.active()) {
@@ -261,7 +269,7 @@ fn check_scope(root: &Path, command: &str, folder: &str, state: BookFile) -> Tes
 
     // The book records the table of contents, so that command needs to read the file.
     let records_contents = command == "book.refreshToc";
-    let comparable = folder == "read" || (folder == "write" && !records_contents);
+    let comparable = !state.refused_by_roots() && (folder == "read" || (folder == "write" && !records_contents));
     if comparable && state != BookFile::Changed && !(records_contents && state.missing()) {
         result.map_err(|e| format!("{case}: {e}"))?;
         assert!(contents(&chapters)? != before, "{case}: nothing was written");

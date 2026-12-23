@@ -105,7 +105,7 @@ impl AutomationRoots {
     pub fn denying_writes_in(roots: &Arc<Self>, dir: &Path) -> Result<Arc<Self>, String> {
         let mut next = Self::clone(roots);
         let folders: Vec<&Path> = next.write.iter().map(|r| r.resolved.as_path()).collect();
-        let resolved = resolve(dir, &folders).map_err(|e| format!("the settings folder {} can't be kept from agents: {}", dir.display(), e.why))?;
+        let resolved = resolve(dir, &folders).map_err(|e| format!("the settings folder {} can't be kept from agents: {e}", dir.display()))?;
         next.no_write.push(resolved);
         Ok(Arc::new(next))
     }
@@ -135,39 +135,31 @@ impl AutomationRoots {
     /// May the file or folder at `path` be read (or written)? It must lie inside one of the roots
     /// of that kind. `Err` says why not.
     pub fn check(&self, path: impl AsRef<Path>, access: Access) -> Result<(), String> {
-        self.examine(path.as_ref(), access).map_err(|refusal| refusal.why)
-    }
-
-    fn examine(&self, path: &Path, access: Access) -> Result<(), Refusal> {
+        let path = path.as_ref();
         let roots = match access {
             Access::Read => &self.read,
             Access::Write => &self.write,
         };
         if roots.is_empty() {
             return match access {
-                Access::Read => Err(format!("automation filesystem access is not granted: read authority is absent: {}", path.display()).into()),
-                Access::Write => Err(format!("automation filesystem access is not granted: write authority is absent: {}", path.display()).into()),
+                Access::Read => Err(format!("automation filesystem access is not granted: read authority is absent: {}", path.display())),
+                Access::Write => Err(format!("automation filesystem access is not granted: write authority is absent: {}", path.display())),
             };
         }
         let folders: Vec<&Path> = roots.iter().map(|r| r.resolved.as_path()).collect();
-        let resolved = resolve(path, &folders).map_err(|refusal| {
-            let nothing_there = refusal.nothing_there && nearest(path).is_some_and(|at| folders.iter().any(|root| inside(&at, root)));
-            Refusal { nothing_there, ..refusal }
-        })?;
+        let resolved = resolve(path, &folders)?;
         if access == Access::Write && self.no_write.iter().any(|dir| inside(&resolved, dir)) {
-            return Err(
-                format!("automation path rejected: inside the app's settings folder, which holds the agent settings: {}", path.display()).into()
-            );
+            return Err(format!("automation path rejected: inside the app's settings folder, which holds the agent settings: {}", path.display()));
         }
         if roots.iter().any(|r| inside(&resolved, &r.resolved)) {
             return Ok(());
         }
         let shown: Vec<String> = roots.iter().map(|r| r.shown.display().to_string()).collect();
         match (shown.as_slice(), access) {
-            ([root], Access::Read) => Err(format!("automation path rejected: outside the read root {root}: {}", path.display()).into()),
-            ([root], Access::Write) => Err(format!("automation path rejected: outside the write root {root}: {}", path.display()).into()),
-            (_, Access::Read) => Err(format!("automation path rejected: outside the read roots {}: {}", shown.join(", "), path.display()).into()),
-            (_, Access::Write) => Err(format!("automation path rejected: outside the write roots {}: {}", shown.join(", "), path.display()).into()),
+            ([root], Access::Read) => Err(format!("automation path rejected: outside the read root {root}: {}", path.display())),
+            ([root], Access::Write) => Err(format!("automation path rejected: outside the write root {root}: {}", path.display())),
+            (_, Access::Read) => Err(format!("automation path rejected: outside the read roots {}: {}", shown.join(", "), path.display())),
+            (_, Access::Write) => Err(format!("automation path rejected: outside the write roots {}: {}", shown.join(", "), path.display())),
         }
     }
 }
@@ -256,66 +248,30 @@ pub fn check_write(path: impl AsRef<Path>) -> Result<(), String> {
     current().map_or(Ok(()), |r| r.check(path, Access::Write))
 }
 
-/// [`check_read`] or [`check_write`] with a kind of error: `NotFound` when nothing is at `path` (a link that leads nowhere,
-/// a file where a folder should be) and the part of it that exists is inside a root, else `PermissionDenied`. A link inside
-/// a root that leads nowhere is `NotFound` wherever it points. Either way `path` is refused.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn check_presence(path: &Path, access: Access) -> std::io::Result<()> {
-    current().map_or(Ok(()), |roots| roots.examine(path, access)).map_err(|refusal| {
-        let kind = if refusal.nothing_there { std::io::ErrorKind::NotFound } else { std::io::ErrorKind::PermissionDenied };
-        std::io::Error::new(kind, refusal.why)
-    })
-}
-
-/// Why a path is refused.
-struct Refusal {
-    why: String,
-    /// Looking the path up found nothing there. False also when that isn't known.
-    nothing_there: bool,
-}
-
-impl From<String> for Refusal {
-    fn from(why: String) -> Self {
-        Self { why, nothing_there: false }
-    }
-}
-
-/// The nearest folder above `path` that exists (or the file in its place), links followed.
-fn nearest(path: &Path) -> Option<PathBuf> {
-    std::path::absolute(path).ok()?.ancestors().skip(1).find_map(|at| std::fs::canonicalize(at).ok())
-}
-
-/// Whether the error `e` of looking a path up says that nothing is there: no such file or folder, or a file in the place
-/// of a folder on the way.
-pub(crate) fn is_absent(e: &std::io::Error) -> bool {
-    matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
-}
-
 /// `path` made absolute with its links followed; for a path that doesn't exist (yet), its nearest
 /// existing folder's links followed and the rest appended.
 ///
 /// A Windows network, device or non-disk verbatim prefix is refused before any of that, unless one
 /// of `roots` (resolved folders) already stands on the same server and share or the same verbatim prefix.
-fn resolve(path: &Path, roots: &[&Path]) -> Result<PathBuf, Refusal> {
+fn resolve(path: &Path, roots: &[&Path]) -> Result<PathBuf, String> {
     if path.as_os_str().is_empty() {
-        return Err(Refusal::from("automation path rejected: path is empty".to_string()));
+        return Err("automation path rejected: path is empty".into());
     }
     // Checked as given: making `…\NUL` absolute gives the device path `\\.\NUL` on Windows.
     if cfg!(windows) && path.components().any(|c| matches!(c, Component::Normal(n) if is_device_name(&n.to_string_lossy()))) {
-        return Err(format!("automation path rejected: reserved device names are not allowed: {}", path.display()).into());
+        return Err(format!("automation path rejected: reserved device names are not allowed: {}", path.display()));
     }
     // Win32 trims a trailing period or space from a name where it looks one up, but not always from a name in the middle: refused as given.
     if cfg!(windows) && has_trimmed_name(path) {
-        return Err(format!("automation path rejected: a name Windows trims: {}", path.display()).into());
+        return Err(format!("automation path rejected: a name Windows trims: {}", path.display()));
     }
     // Before `absolute` too: on Windows that call asks the system about the path.
     if let Some(why) = refused_prefix(path, roots) {
-        return Err(format!("automation path rejected: {why}: {}", path.display()).into());
+        return Err(format!("automation path rejected: {why}: {}", path.display()));
     }
-    let absolute =
-        std::path::absolute(path).map_err(|e| Refusal::from(format!("automation path rejected: cannot resolve {}: {e}", path.display())))?;
+    let absolute = std::path::absolute(path).map_err(|e| format!("automation path rejected: cannot resolve {}: {e}", path.display()))?;
     if let Some(why) = refused_prefix(&absolute, roots) {
-        return Err(format!("automation path rejected: {why}: {}", path.display()).into());
+        return Err(format!("automation path rejected: {why}: {}", path.display()));
     }
     // A link is judged by its own text: canonicalizing one that leads to a network path would
     // contact that host. Only Windows has such prefixes. One walk of the whole path covers every
@@ -323,7 +279,7 @@ fn resolve(path: &Path, roots: &[&Path]) -> Result<PathBuf, Refusal> {
     if cfg!(windows)
         && let Some(why) = link_leads_to_refused_prefix(&absolute, roots)
     {
-        return Err(format!("automation path rejected: {why}: {}", path.display()).into());
+        return Err(format!("automation path rejected: {why}: {}", path.display()));
     }
     // The names below the nearest existing folder, last first.
     let mut missing: Vec<OsString> = vec![];
@@ -336,17 +292,12 @@ fn resolve(path: &Path, roots: &[&Path]) -> Result<PathBuf, Refusal> {
             }
             Err(e) => match std::fs::symlink_metadata(at) {
                 Ok(m) if m.file_type().is_symlink() => {
-                    let why = format!("automation path rejected: a link that leads nowhere: {}", path.display());
-                    // A loop of links, or a target that may not be looked at, says nothing about what is there.
-                    return Err(Refusal { why, nothing_there: is_absent(&e) });
+                    return Err(format!("automation path rejected: a link that leads nowhere: {}", path.display()));
                 }
                 // There, yet its real path can't be had (no permission): nothing to compare.
-                Ok(_) => return Err(format!("automation path rejected: cannot resolve {}: {e}", path.display()).into()),
+                Ok(_) => return Err(format!("automation path rejected: cannot resolve {}: {e}", path.display())),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    let why = format!("automation path rejected: cannot resolve {}: {e}", path.display());
-                    return Err(Refusal { why, nothing_there: is_absent(&e) });
-                }
+                Err(e) => return Err(format!("automation path rejected: cannot resolve {}: {e}", path.display())),
             },
         }
         let parent = at.parent();
@@ -356,13 +307,12 @@ fn resolve(path: &Path, roots: &[&Path]) -> Result<PathBuf, Refusal> {
                 at = parent;
             }
             (Some(Component::ParentDir), _) => {
-                let why = format!("automation path rejected: parent traversal below a folder that doesn't exist: {}", path.display());
-                return Err(Refusal { why, nothing_there: true });
+                return Err(format!("automation path rejected: parent traversal below a folder that doesn't exist: {}", path.display()));
             }
             // Down to the root (or drive) and it doesn't exist either.
             _ => {
                 let e = std::io::Error::from(std::io::ErrorKind::NotFound);
-                return Err(Refusal { why: format!("automation path rejected: cannot resolve {}: {e}", path.display()), nothing_there: true });
+                return Err(format!("automation path rejected: cannot resolve {}: {e}", path.display()));
             }
         }
     }

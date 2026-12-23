@@ -379,18 +379,14 @@ pub(crate) fn file_matches_for_write(path: impl AsRef<Path>, expected: &[u8; 32]
 }
 
 /// Compare the file at `path` with a version this session knows, for a caller that doesn't replace the file itself:
-/// with read authority, or with write authority alone where only that is granted. A path the roots refuse because nothing
-/// is there is `NotFound`, as it is without roots.
+/// with read authority, or with write authority alone where only that is granted. A path that both refuse
+/// is `PermissionDenied`, also where nothing is there (a link that leads nowhere).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn file_matches(path: impl AsRef<Path>, expected: &[u8; 32]) -> std::io::Result<bool> {
     let path = path.as_ref();
     match file_digest(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            match crate::file_access::check_presence(path, crate::file_access::Access::Write) {
-                Ok(()) => file_matches_for_write(path, expected),
-                Err(absent) if absent.kind() == std::io::ErrorKind::NotFound => Err(absent),
-                Err(_) => Err(e),
-            }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && crate::file_access::check_write(path).is_ok() => {
+            file_matches_for_write(path, expected)
         }
         digest => digest.map(|actual| actual == *expected),
     }
@@ -401,7 +397,7 @@ pub(crate) fn file_matches(path: impl AsRef<Path>, expected: &[u8; 32]) -> std::
 pub(crate) fn file_digest(path: impl AsRef<Path>) -> std::io::Result<[u8; 32]> {
     let path = path.as_ref();
     touch(path);
-    crate::file_access::check_presence(path, crate::file_access::Access::Read)?;
+    crate::file_access::check_read(path).map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
     regular_file_digest(path)
 }
 
