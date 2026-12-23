@@ -172,6 +172,7 @@ fn install_document(s: &mut Session, read: ReadDocument) -> Result<Value> {
         ReadContent::Interchange(bytes) => crate::cmd::interchange::open_idml_file(s, bytes, &path)?,
         ReadContent::Native { doc, mut warnings, links } => {
             let mut d = *doc;
+            super::bytes::drop_object_display(&mut d, &s.prefs);
             let (fonts, faces, font_warnings) = load_document_fonts(&mut d, &path);
             warnings.extend(font_warnings);
             warnings.extend(crate::cmd::style::grep_style_warnings(&d));
@@ -282,6 +283,7 @@ fn open_bytes(s: &mut Session, title: Option<&str>, b: &[u8], params: Option<&Va
         Some(loaded) => loaded,
         None => load_bytes(b)?,
     };
+    super::bytes::drop_object_display(&mut d, &s.prefs);
     crate::cmd::datamerge::resolve_sources_on_open(&mut d, None);
     // No file to resolve relative links against, and nothing moved to links.
     let links = crate::cmd::native_links::resolve(&mut d, None, false);

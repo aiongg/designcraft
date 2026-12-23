@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 #[cfg(test)]
 use super::FAIL_TO_BYTES;
 use super::{Document, EngineError, Result};
@@ -91,6 +93,28 @@ pub(super) fn to_bytes_with_preview(d: &Document, cache: &crate::Cache) -> Resul
         return Err(EngineError::Other(format!("could not write the document: encoded file is longer than {} bytes", crate::io::MAX_FILE_BYTES)));
     }
     Ok(bytes)
+}
+
+/// `d` as a file of the user's holds it: without the display settings of single graphics unless Preserve Object-Level
+/// Display Settings is on. The open document keeps them, and so does its recovery data. A document nested too deep to
+/// reach every graphic is written with them.
+pub(crate) fn as_saved<'a>(d: &'a Document, prefs: &crate::Prefs) -> Cow<'a, Document> {
+    let mut bare = Cow::Borrowed(d);
+    if !prefs.preserve_object_display {
+        let mut cleared = d.clone();
+        if cleared.clear_object_display().is_some_and(|n| n > 0) {
+            bare = Cow::Owned(cleared);
+        }
+    }
+    bare
+}
+
+/// Takes from `d`, read from a file, the display settings of single graphics unless Preserve Object-Level Display
+/// Settings is on.
+pub(super) fn drop_object_display(d: &mut Document, prefs: &crate::Prefs) {
+    if !prefs.preserve_object_display {
+        d.clear_object_display();
+    }
 }
 
 /// The bytes a save to `path` writes: an IDML package (images embedded) for a `.idml` name, else

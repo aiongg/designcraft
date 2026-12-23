@@ -771,7 +771,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "window.preferences",
         "Interface Preferences",
         None,
-        "{dynamicSpelling?: bool, storyEditorSize?: 8–36 (pt), autoCollapseIconicPanels?: bool, showThumbnailsOnPlace?: bool (the picture on the place cursor), preserveObjectDisplay?: bool (choosing a view quality keeps the display settings of single graphics)} → {dynamicSpelling, storyEditorSize, autoCollapseIconicPanels, showThumbnailsOnPlace, preserveObjectDisplay}; {} reads",
+        "{dynamicSpelling?: bool, storyEditorSize?: 8–36 (pt), autoCollapseIconicPanels?: bool, showThumbnailsOnPlace?: bool (the picture on the place cursor)} → {dynamicSpelling, storyEditorSize, autoCollapseIconicPanels, showThumbnailsOnPlace}; {} reads",
     ),
     ("window.toolsDoubleColumn", "Tools: Double Column", None, "{on?: bool (default: toggle)} → whether the Tools panel has two columns"),
     (

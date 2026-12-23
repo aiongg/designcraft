@@ -182,6 +182,7 @@ fn fitting_options_and_display_settings_survive_a_save() {
     }
     let written = serde_json::to_value(graphic(&s, plain)).unwrap();
     assert!(["contentAware", "display"].iter().all(|key| written.get(key).is_none()), "{written}");
+    s.execute("prefs.set", &json!({"preserveObjectDisplay": true})).unwrap();
     let warnings = s.execute("file.exportIdml", &json!({})).unwrap()["warnings"].to_string();
     assert!(warnings.contains("Content-Aware Fit") && warnings.contains("display settings"), "{warnings}");
 }
@@ -320,6 +321,43 @@ fn clearing_display_settings_reaches_parents_groups_and_text_in_one_step() {
     assert_eq!(steps(&s), undo + 1, "nothing to clear, no step");
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(own(&s), 3);
+}
+
+/// Preserve Object-Level Display Settings decides whether a file holds the display settings of single graphics and
+/// whether an opened one brings them. The open document keeps them either way, and so does its recovery data.
+#[test]
+fn display_settings_are_saved_only_while_they_are_preserved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let mut s = session();
+    let id = placed(&mut s, [100.0, 100.0, 200.0, 200.0], &picture(40, 20, 0..0), "a.png");
+    s.execute("object.displayQuality", &json!({"ids": [id], "mode": "fast"})).unwrap();
+    let preserve = |s: &mut Session, on: bool| s.execute("prefs.set", &json!({"preserveObjectDisplay": on})).unwrap();
+    let held = |file: &str| {
+        let d = designcraft_engine::cmd::file_from(&std::fs::read(file).unwrap()).unwrap();
+        d.item(ItemId(id)).unwrap().graphic().unwrap().display
+    };
+    for (on, stored) in [(false, ObjectDisplay::UseView), (true, ObjectDisplay::Fast), (false, ObjectDisplay::UseView)] {
+        preserve(&mut s, on);
+        s.execute("file.saveACopy", &json!({"path": path("copy.designcraft")})).unwrap();
+        s.execute("file.save", &json!({"path": path("own.designcraft")})).unwrap();
+        assert_eq!((held(&path("copy.designcraft")), held(&path("own.designcraft"))), (stored, stored), "{on}");
+        assert_eq!((graphic(&s, id).display, s.doc().unwrap().is_dirty()), (ObjectDisplay::Fast, false), "{on}");
+    }
+    preserve(&mut s, true);
+    s.execute("file.save", &json!({})).unwrap();
+    for (on, shown) in [(false, ObjectDisplay::UseView), (true, ObjectDisplay::Fast)] {
+        let mut other = Session::new();
+        preserve(&mut other, on);
+        other.execute("file.open", &json!({"path": path("own.designcraft")})).unwrap();
+        assert_eq!((graphic(&other, id).display, other.doc().unwrap().is_dirty()), (shown, false), "{on}");
+    }
+    preserve(&mut s, false);
+    s.execute("transform.move", &json!({"ids": [id], "dx": 5, "dy": 0})).unwrap();
+    s.execute("file.recovery.save", &json!({"dir": path("recovery")})).unwrap();
+    let mut after = Session::new();
+    after.execute("file.recovery.open", &json!({"dir": path("recovery")})).unwrap();
+    assert_eq!(graphic(&after, id).display, ObjectDisplay::Fast, "recovered as it was open");
 }
 
 /// A graphic's display setting is for the screen: an exported picture of the page is the same with it.

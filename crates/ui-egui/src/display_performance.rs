@@ -7,8 +7,6 @@ use serde_json::{Value, json};
 
 use crate::DesignApp;
 
-const CLEAR: &str = "object.clearDisplayQuality";
-
 /// The quality the active view draws at. Whatever draws a view, or shows how one is drawn, asks here.
 pub(crate) fn view_quality(app: &DesignApp) -> DisplayQuality {
     app.ui.display_quality
@@ -23,20 +21,15 @@ pub(crate) fn quality_name(quality: DisplayQuality) -> &'static str {
     }
 }
 
-/// Fast, Typical or High Quality Display chosen for the view: the graphics' own display settings go first, in an undo
-/// step of their own, unless Preserve Object-Level Display Settings keeps them.
-pub(crate) fn choose(app: &mut DesignApp, quality: DisplayQuality) -> Result<Value, String> {
-    if !app.ui.preserve_object_display && app.session.active().is_some() {
-        app.run(CLEAR, json!({}))?;
-    }
+/// Fast, Typical or High Quality Display chosen for the view. The graphics' own display settings stay.
+pub(crate) fn choose(app: &mut DesignApp, quality: DisplayQuality) -> Value {
     app.ui.display_quality = quality;
     // Redraw everything at the new quality.
     app.canvas.shown = None;
-    Ok(Value::Null)
+    Value::Null
 }
 
-/// Preferences › Display Performance › Default View set to `name`. A view that has that quality already is left alone:
-/// choosing it again would clear the graphics' own display settings.
+/// Preferences › Display Performance › Default View set to `name`, where the view has another quality.
 pub(crate) fn set_default_view(app: &mut DesignApp, name: &str) -> Result<(), String> {
     if name.is_empty() || name == quality_name(view_quality(app)) {
         return Ok(());
@@ -93,30 +86,23 @@ mod tests {
         app.session.doc().unwrap().doc.item(ItemId(id)).unwrap().graphic().unwrap().display
     }
 
-    /// Choosing a view quality clears the graphics' own settings in one undo step, or keeps them with Preserve on.
+    /// Neither a view quality nor a new Default View touches the graphics' own settings, whatever Preserve says.
     #[test]
-    fn a_view_quality_clears_or_keeps_the_settings_of_single_graphics() {
+    fn a_view_quality_keeps_the_settings_of_single_graphics() {
         let (mut app, [a, _]) = two_pictures();
-        app.run("view.typicalDisplay", json!({})).unwrap();
-        assert_eq!((view_quality(&app), setting(&app, a)), (DisplayQuality::Typical, ObjectDisplay::UseView));
-        app.run("edit.undo", json!({})).unwrap();
-        assert_eq!(setting(&app, a), ObjectDisplay::High, "one step brings them back");
-        app.run("window.preferences", json!({"preserveObjectDisplay": true})).unwrap();
-        app.run("view.fastDisplay", json!({})).unwrap();
-        assert_eq!((view_quality(&app), setting(&app, a)), (DisplayQuality::Fast, ObjectDisplay::High));
-    }
-
-    /// OK in Preferences with the Default View as it was leaves the graphics' own settings alone.
-    #[test]
-    fn preferences_ok_without_a_new_default_view_keeps_the_settings_of_single_graphics() {
-        let (mut app, [a, _]) = two_pictures();
-        app.run("app.preferences", json!({"section": "display"})).unwrap();
-        crate::dialogs::confirm(&mut app).unwrap();
-        assert_eq!(setting(&app, a), ObjectDisplay::High);
-        app.run("app.preferences", json!({"section": "display"})).unwrap();
-        app.ui.dialog.as_mut().unwrap().fields.insert("displayQuality".into(), json!("fast"));
-        crate::dialogs::confirm(&mut app).unwrap();
-        assert_eq!((view_quality(&app), setting(&app, a)), (DisplayQuality::Fast, ObjectDisplay::UseView));
+        let steps = app.session.doc().unwrap().history.undo.len();
+        for preserve in [false, true] {
+            app.run("view.typicalDisplay", json!({})).unwrap();
+            assert_eq!((view_quality(&app), setting(&app, a)), (DisplayQuality::Typical, ObjectDisplay::High));
+            app.run("app.preferences", json!({"section": "display"})).unwrap();
+            let d = app.ui.dialog.as_mut().unwrap();
+            d.fields.insert("displayQuality".into(), json!("fast"));
+            d.fields.insert("preserveObjectDisplay".into(), json!(preserve));
+            crate::dialogs::confirm(&mut app).unwrap();
+            assert_eq!((view_quality(&app), setting(&app, a)), (DisplayQuality::Fast, ObjectDisplay::High));
+            assert_eq!(app.session.prefs.preserve_object_display, preserve);
+        }
+        assert_eq!(app.session.doc().unwrap().history.undo.len(), steps);
     }
 
     /// The Object menu marks the setting the whole selection has, and none for a mixed one.

@@ -1,9 +1,7 @@
 //! Object › Display Performance: a placed graphic's own display quality, which replaces the view's
 //! on screen. Print and export never read it.
 
-use std::collections::BTreeSet;
-
-use designcraft_doc::{AssetId, Graphic, ObjectDisplay};
+use designcraft_doc::{Graphic, ObjectDisplay};
 use serde_json::{Value, json};
 
 use super::fitting::{self, Change, Skip, change_each, places};
@@ -20,7 +18,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Display Performance",
             [],
             None,
-            "{mode: view (as the view draws every graphic)|fast (a grey box)|typical (at 72 ppi)|high (in full), ids? (default: the selection, or the selected anchored graphic)} — how the screen draws the placed graphics while View › Display Performance › Allow Object-Level Display Settings is on; print and export always draw them in full → {changed, skipped: [{id, reason}]} (locked, layer locked, no graphic)",
+            "{mode: view (as the view draws every graphic)|fast (a grey box)|typical (at 72 ppi)|high (in full), ids? (default: the selection, or the selected anchored graphic)} — how the screen draws the placed graphics while View › Display Performance › Allow Object-Level Display Settings is on; print and export always draw them in full. The settings are saved with the document while prefs.set preserveObjectDisplay is on; else they last until it is closed → {changed, skipped: [{id, reason}]} (locked, layer locked, no graphic)",
             fitting::enabled,
             set
         ),
@@ -54,17 +52,9 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn clear(s: &mut Session) -> Result<Value> {
     let mut next = (*s.doc()?.doc).clone();
-    let assets: BTreeSet<AssetId> = next.assets.keys().copied().collect();
-    let mut cleared = 0;
-    let reached = next.graphics_of_mut(&assets, &mut |g, _| {
-        if g.display != ObjectDisplay::UseView {
-            g.display = ObjectDisplay::UseView;
-            cleared += 1;
-        }
-    });
-    if !reached {
+    let Some(cleared) = next.clear_object_display() else {
         return Err(bad(CLEAR, "the document nests too deeply to reach every graphic"));
-    }
+    };
     if cleared > 0 {
         s.edit(|d, _| {
             *d = next;

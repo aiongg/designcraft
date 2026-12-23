@@ -24,6 +24,7 @@ mod registry;
 mod save;
 mod snippets;
 
+pub(crate) use bytes::as_saved;
 pub use bytes::{DOCUMENT_SNIFF_BYTES, base64_decode, base64_encode, from_bytes, is_document, to_bytes, with_document_extension};
 #[cfg(not(target_arch = "wasm32"))]
 pub use open::{ReadDocument, read_document};

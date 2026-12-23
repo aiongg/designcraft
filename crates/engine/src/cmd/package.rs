@@ -514,6 +514,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.doc()?.doc.clone();
     let links_dir = root.child(LINKS_FOLDER)?;
     let (packed, mut files, mut warnings) = write_links(&d, &root, &links_dir, None, Some(LINKS_FOLDER))?;
+    let packed = super::file::as_saved(&packed, &s.prefs);
     let doc_path = package_output_path(&dir, &title, "designcraft")?;
     let stored = super::native_links::stored_links(&packed, &doc_path);
     root.write(&doc_path, &super::to_bytes(stored.as_ref().unwrap_or(&packed))?)?;

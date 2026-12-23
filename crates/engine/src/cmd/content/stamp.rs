@@ -187,12 +187,12 @@ impl Stamper<'_> {
         v
     }
 
-    /// Takes out of `v` the ids and counters that change without the content changing, and puts the
+    /// Takes out of `v` the ids, counters and display settings that change without the content changing, and puts the
     /// content of the assets and stories it names in the place of their ids.
     fn scrub(&mut self, v: &mut Value, depth: usize) {
         match v {
             Value::Object(fields) => {
-                for key in ["id", "layer", "rev", "frames", "locked", "overrides", "contentLink", "fileLink", "placedPage"] {
+                for key in ["id", "layer", "rev", "frames", "locked", "overrides", "contentLink", "fileLink", "placedPage", "display"] {
                     fields.remove(key);
                 }
                 self.resolve(fields);

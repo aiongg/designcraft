@@ -737,7 +737,7 @@ fn display(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
 
 fn apply_display(_: &mut DesignApp, d: &Dialog, apply: &mut Apply) -> Result<(), String> {
     if let Some(on) = d.fields.get("preserveObjectDisplay").and_then(Value::as_bool) {
-        apply.ui.insert("preserveObjectDisplay".into(), json!(on));
+        apply.prefs.insert("preserveObjectDisplay".into(), json!(on));
     }
     Ok(())
 }
