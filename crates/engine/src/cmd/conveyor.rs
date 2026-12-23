@@ -48,7 +48,7 @@ pub struct ConveyorOptions {
 
 impl Default for ConveyorOptions {
     fn default() -> Self {
-        ConveyorOptions { create_link: false, map_styles: true, collect_threaded: true, place: AfterPlacing::Remove }
+        ConveyorOptions { create_link: false, map_styles: true, collect_threaded: false, place: AfterPlacing::Remove }
     }
 }
 

@@ -81,7 +81,7 @@ fn a_full_conveyor_takes_nothing_more() {
     assert_eq!(run(&mut s, "conveyor.collect", json!({"ids": [a, b], "set": true}))["count"], 500);
 }
 
-/// A frame of a threaded story brings the others, wherever they are, unless told not to.
+/// A frame of a threaded story brings the others, wherever they are, when Collect All Threaded Frames is on.
 #[test]
 fn threaded_frames_are_collected_and_placed_together() {
     let mut s = Session::new();
@@ -89,7 +89,8 @@ fn threaded_frames_are_collected_and_placed_together() {
     let (a, story) = frame(&mut s, [36.0, 36.0, 136.0, 60.0], "One story in two frames");
     let b = run(&mut s, "frame.create", json!({"rect": [36, 100, 136, 124], "content": "text", "caret": false}))["id"].as_u64().unwrap();
     run(&mut s, "text.thread", json!({"from": a, "to": b}));
-    assert_eq!(run(&mut s, "conveyor.collect", json!({"ids": [a, b]}))["added"], 1, "one item for the story");
+    run(&mut s, "conveyor.options", json!({"collectThreaded": true}));
+    assert_eq!(run(&mut s, "conveyor.collect", json!({"ids": [a]}))["added"], 1, "one item for the story");
     let placed = run(&mut s, "conveyor.place", json!({"x": 300, "y": 300}));
     let ids: Vec<ItemId> = placed["ids"].as_array().unwrap().iter().map(|v| ItemId(v.as_u64().unwrap())).collect();
     let d = &s.doc().unwrap().doc;

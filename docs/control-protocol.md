@@ -173,7 +173,7 @@ which is `contentCollector`, `contentPlacer` or null:
 
 ```json
 {"entries": [{"id": 3, "name": "Rectangle", "set": false, "link": false, "objects": 1}], "current": 0,
- "options": {"createLink": false, "mapStyles": true, "collectThreaded": true, "place": "remove"}, "tool": "contentPlacer"}
+ "options": {"createLink": false, "mapStyles": true, "collectThreaded": false, "place": "remove"}, "tool": "contentPlacer"}
 ```
 
 Headless window screenshots (locked screen, hidden window): `cargo run -p designcraft-ui-egui --example ui_shot -- script.jsonl`, where each line is one of the requests above, `{"shot": "/abs/out.png"}` or `{"steps": n}` (renders the whole UI offscreen with wgpu).
