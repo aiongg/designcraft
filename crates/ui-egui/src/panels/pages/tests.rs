@@ -332,7 +332,12 @@ mod framework_path {
     }
 
     /// The panel on the installed framework, with a canvas for its clicks to move.
-    fn open(mut app: DesignApp, size: egui::Vec2) -> Installed {
+    fn open(app: DesignApp, size: egui::Vec2) -> Installed {
+        open_with(app, size, show)
+    }
+
+    /// `contents` on the installed framework, with a canvas for its clicks to move.
+    fn open_with(mut app: DesignApp, size: egui::Vec2, contents: impl Fn(&mut DesignApp, &mut egui::Ui) + 'static) -> Installed {
         app.canvas_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 800.0)));
         let ctx = egui::Context::default();
         app.install_framework(&ctx);
@@ -345,7 +350,7 @@ mod framework_path {
                     ready = true;
                     return;
                 }
-                show(app, ui);
+                contents(app, ui);
             },
             app,
         );
@@ -1012,6 +1017,62 @@ mod framework_path {
         }
         assert!(h.query_by_label("Page 50").is_some(), "Page 50 scrolled into view");
         assert!(h.query_by_label("Page 1").is_none(), "Page 1 scrolled out of it");
+    }
+
+    /// Pages that fit their area leave it nothing to scroll to, with alternate layouts beside each other too.
+    #[test]
+    fn a_pages_area_that_shows_every_page_does_not_scroll() {
+        for alternate in [false, true] {
+            let mut app = app_with(1, false);
+            if alternate {
+                app.run("layout.createAlternate", json!({"name": "Tablet H", "width": 1024, "height": 768})).unwrap();
+            }
+            let mut h = open(app, vec2(600.0, 520.0));
+            let page = |h: &Installed| h.get_all_by_label("Page 1").map(|n| n.rect()).min_by(|a, b| a.min.x.total_cmp(&b.min.x)).unwrap();
+            let before = page(&h);
+            event(&mut h, Event::PointerMoved(before.center()), Modifiers::NONE);
+            for delta in [vec2(0.0, -40.0), vec2(-40.0, 0.0)] {
+                for _ in 0..5 {
+                    let wheel = Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta,
+                        phase: egui::TouchPhase::Move,
+                        modifiers: Modifiers::NONE,
+                        source: egui::MouseWheelSource::Wheel,
+                    };
+                    event(&mut h, wheel, Modifiers::NONE);
+                }
+                steps(&mut h, 10);
+                assert_eq!(page(&h), before, "alternate layouts: {alternate}, wheel {delta:?}");
+            }
+        }
+    }
+
+    /// A right-click opens the menu of what is under the pointer: the empty part under the pages has the short menu, and
+    /// a layer in the Layers panel docked below has its own menu alone.
+    #[test]
+    fn a_right_click_in_the_panel_below_opens_no_pages_menu() {
+        let app = app_with(1, false);
+        let layer = app.session.doc().unwrap().doc.layers[0].name.clone();
+        let pages = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(280.0, 400.0));
+        let mut h = open_with(app, vec2(280.0, 800.0), move |app, ui| {
+            for (rect, layers) in [(pages, false), (pages.translate(vec2(0.0, 400.0)), true)] {
+                ui.scope_builder(egui::UiBuilder::new().id_salt(layers).max_rect(rect), |ui| {
+                    ui.set_clip_rect(rect);
+                    if layers { crate::panels::layers::show(app, ui) } else { show(app, ui) }
+                });
+            }
+        });
+        let empty = pos_of(&h, "Page 1") + vec2(0.0, 80.0);
+        assert!(pages.contains(empty));
+        click_at(&mut h, empty, PointerButton::Secondary);
+        assert!(h.query_by_label("Insert Pages…").is_some(), "the empty part under the page has the short menu");
+        key(&mut h, Key::Escape);
+        assert!(h.query_by_label("Insert Pages…").is_none(), "Escape closes it");
+        let row = h.get_all_by_label(&layer).map(|n| n.rect().center()).find(|at| at.y > pages.max.y).expect("the layer's row");
+        click_at(&mut h, row, PointerButton::Secondary);
+        assert!(h.query_by_label("Delete Unused Layers").is_some(), "the layer's menu opens");
+        assert!(h.query_by_label("Insert Pages…").is_none(), "the Pages menu stays closed");
     }
 
     /// The area follows the current page: going to a page far down brings its spread into view, once.
