@@ -73,6 +73,10 @@ pub const NOT_UPDATED: &str = "no document was updated";
 pub const CANNOT_CHECK: (&str, &str) =
     ("cannot check the book file for another session's changes", "; write the book to another file with book.saveAs, then run the command again");
 
+/// Why a command that records a table of contents in the book refuses without a book file: the file, its folder or the
+/// target of a link to it is missing.
+pub const BOOK_MISSING: &str = "the book file is missing; write it again with book.save, or to another file with book.saveAs when its folder is missing too, then run the command again";
+
 /// Whether the error `e` is a refusal over a book file another session changed.
 pub fn changed_on_disk(e: &str) -> bool {
     e.contains(CHANGED_ON_DISK) || e.contains(CHANGED_SINCE_AGREED)
@@ -144,9 +148,9 @@ fn save_unless_changed(b: &Book, agreed: Option<[u8; 32]>) -> Result<Vec<u8>> {
 
 /// Refuse `command`, which is about to write chapters in the order and with the style source of the session's book `b`,
 /// when the book file no longer holds the bytes this session last read or wrote: another session saved a book the
-/// chapters would no longer fit. The session's own unsaved changes don't count, only the file is compared. A deleted file
-/// holds nobody's newer book, so the command goes on, as Save Book does. A save that lands after this check is not seen.
-/// Returns whether the book file is there.
+/// chapters would no longer fit. The session's own unsaved changes don't count, only the file is compared. A save that lands
+/// after this check is not seen. Returns whether the book file is there: a missing one holds nobody's newer book, so
+/// Update Numbering and Synchronize go on, as Save Book does.
 #[cfg(not(target_arch = "wasm32"))]
 fn refuse_changed_manifest(b: &Book, command: &str) -> Result<bool> {
     match crate::io::file_matches(&b.path, &known_digest(b)?) {
@@ -155,6 +159,12 @@ fn refuse_changed_manifest(b: &Book, command: &str) -> Result<bool> {
         Ok(false) => Err(bad(command, format!("{NOT_UPDATED}: {CHANGED_ON_DISK}, then run the command again"))),
         Err(e) => Err(bad(command, format!("{NOT_UPDATED}: {} ({}: {e}){}", CANNOT_CHECK.0, b.path, CANNOT_CHECK.1))),
     }
+}
+
+/// The refusal of `command` over a missing book file ([`BOOK_MISSING`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn missing_manifest(command: &str) -> EngineError {
+    bad(command, format!("{NOT_UPDATED}: {BOOK_MISSING}"))
 }
 
 /// The sha256 (hex) of the book's file as it is now, for `book.save`'s `replaces`; `None` when there is no file.
@@ -202,7 +212,12 @@ fn save_book(s: &mut Session, replace: Replace) -> Result<Value> {
     let mut b = s.book.as_ref().ok_or_else(no_book)?.clone();
     b.on_disk = match replace {
         Replace::Known => save_unless_changed(&b, None)?,
-        Replace::Agreed(digest) => save_unless_changed(&b, Some(digest))?,
+        // Refused before the comparison without read authority, so the answer doesn't tell whether a guess at the file's
+        // contents was right.
+        Replace::Agreed(digest) => {
+            crate::file_access::check_read(&b.path).map_err(|e| bad("book.save", format!("`replaces` needs read access to the book file: {e}")))?;
+            save_unless_changed(&b, Some(digest))?
+        }
         Replace::Any => save(&b)?,
     };
     b.modified = false;
@@ -1809,7 +1824,7 @@ pub fn specs() -> Vec<CommandSpec> {
             ok()
         }),
         cmd!(noundo "book.save", "Save Book", [], None,
-        "{overwrite?: bool, replaces?: string} — write the session's book, with every book change since it was opened or last saved, to its file: recreates a deleted file; a file another session changed is replaced only with overwrite. With replaces, the SHA-256 (64 hex digits) of the file version the caller agreed to replace, overwrite replaces only that version or the one this session last read or saved → {path, bytes}", has_book, |s, p| {
+        "{overwrite?: bool, replaces?: string} — write the session's book, with every book change since it was opened or last saved, to its file: recreates a deleted file; a file another session changed is replaced only with overwrite. With replaces, the SHA-256 (64 hex digits) of the file version the caller agreed to replace, overwrite replaces only that version or the one this session last read or saved (automation needs read access to the file for this) → {path, bytes}", has_book, |s, p| {
             save_book(s, replace_param(p)?)
         }),
         cmd!(noundo "book.saveAs", "Save Book As…", [], None,
@@ -1890,7 +1905,7 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(json!({"chapters": chapters}))
         }),
         cmd!(noundo "book.refreshToc", "Refresh Table of Contents", [], None,
-        "{allowOutside?: bool} — close all Book documents first; stabilize one configured Entire Book TOC and Book numbering in at most four passes, then save (chapters outside the book's folder only with allowOutside, see book.outsideFolder). Refused, with no document written, when another session changed the book file since this one read or saved it (see book.save) → {story, entries, tocs: [{story, entries}], passes, fresh, pendingSave, history, bookTocWarning? (the book file is missing: what to save so that the book records the table)}", refresh_available, refresh_toc),
+        "{allowOutside?: bool} — close all Book documents first; stabilize one configured Entire Book TOC and Book numbering in at most four passes, then save (chapters outside the book's folder only with allowOutside, see book.outsideFolder). Refused, with no document written, when the book file is missing or another session changed it since this one read or saved it (see book.save) → {story, entries, tocs: [{story, entries}], passes, fresh, pendingSave, history}", refresh_available, refresh_toc),
         cmd!(query "book.tocFreshness", "Book Table of Contents Freshness", [], None,
         "{check?: bool} → {configured, fresh, reason?}; read-only validation of saved Book TOC sources, numbering and content. configured is false with fresh false and a reason when the Book could not be checked for an Entire Book table (an unreadable chapter, or a size limit). With check false it only looks for an Entire Book table and returns {configured} without fresh when there is one", has_book, |s, p| toc_freshness(s, p)),
         cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a built-in PDF preset, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, compressImages, title; standard, tagged, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, warnings} (no path: {base64, …})", has_book, |s, p| {
