@@ -229,7 +229,7 @@ config works across the suite) keep the agent to the folders you give it:
   writing any chapter, when another session changed the book file since this one read or saved it. Reopen the book, or replace
   the file with `book.save` `{"overwrite": true}`, then run the command again. With `replaces`, the SHA-256 of the file as
   you read it, that overwrite replaces only that version or the one this session last read or saved, compared just before
-  the file is replaced; it needs read access to the file. A book file that can't be read or compared is refused too: write
+  the file is replaced; it needs read access to the file. A book file that can't be compared is refused too: write
   the book to another file with `book.saveAs`. The commands for a table of contents also refuse when the book file is
   missing (deleted, its folder missing, or a link that leads nowhere): write it again with `book.save`, or to another file
   with `book.saveAs` when that fails.

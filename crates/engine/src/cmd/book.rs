@@ -155,7 +155,25 @@ fn save_unless_changed(b: &Book, agreed: Option<[u8; 32]>) -> Result<Vec<u8>> {
 /// Synchronize go on.
 #[cfg(not(target_arch = "wasm32"))]
 fn refuse_changed_manifest(b: &Book, command: &str) -> Result<bool> {
-    match crate::io::file_matches(&b.path, &known_digest(b)?) {
+    manifest_known(b, command, crate::io::file_matches(&b.path, &known_digest(b)?))
+}
+
+/// [`refuse_changed_manifest`] for a command that records a table of contents in the book, so it needs the book file there
+/// and readable. Compared with read authority only: without it no advice about the file's version would help.
+#[cfg(not(target_arch = "wasm32"))]
+fn require_known_manifest(b: &Book, command: &str) -> Result<()> {
+    let known = known_digest(b)?;
+    if manifest_known(b, command, crate::io::file_digest(&b.path).map(|digest| digest == known))? {
+        return Ok(());
+    }
+    Err(bad(command, format!("{NOT_UPDATED}: {BOOK_MISSING}")))
+}
+
+/// Whether the book file is there, from its comparison with the version this session knows; another version, or one that
+/// can't be compared, refuses `command`.
+#[cfg(not(target_arch = "wasm32"))]
+fn manifest_known(b: &Book, command: &str, same: std::io::Result<bool>) -> Result<bool> {
+    match same {
         Ok(true) => Ok(true),
         Err(e) if crate::file_access::is_absent(&e) => Ok(false),
         Ok(false) => Err(bad(command, format!("{NOT_UPDATED}: {CHANGED_ON_DISK}, then run the command again"))),

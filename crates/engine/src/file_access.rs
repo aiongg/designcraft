@@ -257,8 +257,8 @@ pub fn check_write(path: impl AsRef<Path>) -> Result<(), String> {
 }
 
 /// [`check_read`] or [`check_write`] with a kind of error: `NotFound` when nothing is at `path` (a link that leads nowhere,
-/// a file where a folder should be) and the part of it that exists is inside a root, else `PermissionDenied`. Either way
-/// `path` is refused.
+/// a file where a folder should be) and the part of it that exists is inside a root, else `PermissionDenied`. A link inside
+/// a root that leads nowhere is `NotFound` wherever it points. Either way `path` is refused.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn check_presence(path: &Path, access: Access) -> std::io::Result<()> {
     current().map_or(Ok(()), |roots| roots.examine(path, access)).map_err(|refusal| {

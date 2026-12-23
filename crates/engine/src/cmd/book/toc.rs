@@ -2,8 +2,8 @@
 use super::super::bad;
 use super::super::toc::{book_toc, one_book_toc};
 use super::{
-    BOOK_MISSING, Book, ChapterBatch, MAX_BATCH_CHAPTERS, NOT_UPDATED, Numbering, allowed_outside, chapters, identity, load, no_book,
-    refuse_changed_manifest, within_batch_limit, writable_chapter, written_outside,
+    Book, ChapterBatch, MAX_BATCH_CHAPTERS, Numbering, allowed_outside, chapters, identity, load, no_book, require_known_manifest,
+    within_batch_limit, writable_chapter, written_outside,
 };
 use crate::{EngineError, Result, Session};
 use designcraft_doc::{Document, Toc, TocScope};
@@ -98,12 +98,6 @@ fn outside_consent(s: &Session, command: &str, p: &Value) -> Result<()> {
     allowed_outside(command, &written_outside(b, REFRESH), p)
 }
 
-/// [`refuse_changed_manifest`], and refuse a missing book file too: the book records the table of contents, so unlike
-/// Update Numbering this needs the file.
-fn require_known_manifest(b: &Book) -> Result<()> {
-    if refuse_changed_manifest(b, REFRESH)? { Ok(()) } else { Err(bad(REFRESH, format!("{NOT_UPDATED}: {BOOK_MISSING}"))) }
-}
-
 struct Chapter {
     /// As the manifest stores it: the freshness checkpoint names chapters by it, not by their location on this computer.
     name: String,
@@ -164,7 +158,7 @@ impl Snapshot {
             return Err(bad(REFRESH, "at most 4096 Book documents are supported"));
         }
         if writing {
-            require_known_manifest(&book)?;
+            require_known_manifest(&book, REFRESH)?;
         }
         let book_identity = identity(&book.path)?;
         let mut chapters_out = Vec::new();
@@ -445,7 +439,7 @@ impl Prepared {
         }
         // Final preflight happens after serialization/staging, before any Book/chapter mutation.
         snapshot.verify(s)?;
-        require_known_manifest(&snapshot.book)?;
+        require_known_manifest(&snapshot.book, REFRESH)?;
         let mut book = snapshot.book.clone();
         book.toc_state = None;
         // A write that fails partway leaves some chapters renumbered, so the numbering is owed from here on; only the
