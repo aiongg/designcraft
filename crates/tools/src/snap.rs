@@ -22,19 +22,25 @@ use crate::{Overlay, ToolContext};
 ///
 /// Zero-size rect, and every edge flag on, so the point can meet a guide or an alignment target.
 pub fn snap_point(cx: &ToolContext, sr: SpreadRef, p: Point) -> (Point, Vec<Overlay>) {
-    let s = point_snap(cx, sr, p, [true; 3]);
+    let s = point_snap(cx, sr, p);
     (p + s.delta, s.guides)
 }
 
-/// [`snap_point`] with its `x_edges` flags: three false ones keep the point's x.
-pub(crate) fn point_snap(cx: &ToolContext, sr: SpreadRef, p: Point, x_edges: [bool; 3]) -> Snap {
+/// Whether point `p` on the spread is next to a guide or a grid line it would snap to, or on one.
+/// Lining up with an object is neither.
+pub fn next_to_guide(cx: &ToolContext, sr: SpreadRef, p: Point) -> bool {
+    let guides = SnapView { smart_guides: false, ..cx.snap };
+    point_snap(&ToolContext { snap: guides, ..cx.with_selection(cx.selection) }, sr, p).hit
+}
+
+fn point_snap(cx: &ToolContext, sr: SpreadRef, p: Point) -> Snap {
     snap(
         cx,
         SnapRequest {
             spread: sr,
             gesture: Gesture::Point,
             rect: Rect::from_points(p, p),
-            x_edges,
+            x_edges: [true, true, true],
             y_edges: [true, true, true],
             exclude: &[],
             exclude_guides: &[],

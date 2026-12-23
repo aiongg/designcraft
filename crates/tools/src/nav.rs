@@ -178,7 +178,7 @@ impl Tool for PlaceGun {
                         // Under the drag threshold it's a click, as the overlay shows: actual size or
                         // column-width frame there.
                         let snapped = matches!(cx.loaded, Some(LoadedCursor::Text)).then(|| crate::thread::click_point(cx, a)).flatten();
-                        let (sr, sa) = snapped.map_or((sr, sa), |to| (to.spread, to.at));
+                        let (sr, sa) = snapped.map_or((sr, sa), |(sr, to, _)| (sr, to));
                         params.insert("spread".into(), crate::spread_json(sr));
                         params.insert("x".into(), json!(sa.x));
                         params.insert("y".into(), json!(sa.y));
@@ -309,7 +309,7 @@ impl Tool for PlaceGun {
             if let (Some(LoadedCursor::Text), Some(h)) = (cx.loaded, self.hover)
                 && text_target(cx, h).is_none()
             {
-                out.extend(crate::thread::click_point(cx, h).into_iter().flat_map(|to| to.guides));
+                out.extend(crate::thread::click_point(cx, h).into_iter().flat_map(|(_, _, guides)| guides));
             }
             return out;
         };

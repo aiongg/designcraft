@@ -165,24 +165,23 @@ fn semi_autoflow_from_a_port_ends_with_the_text() {
     assert!(s.loaded_text().is_none());
 }
 
-/// The cursor shows that a click snaps exactly where the frame it makes starts on the line: not at a
-/// line down the page, which gives way to the column's width, nor over an object.
+/// The cursor of loaded text shows a guide next to it, across the page or down it, and nothing for
+/// lining up with an object. The heights away from the guides are between two lines of the baseline grid.
 #[test]
-fn the_snap_sign_shows_where_a_new_frame_starts_on_a_line() {
+fn the_loaded_cursor_shows_a_guide_next_to_it() {
     let mut s = session(json!({"pages": 1, "facingPages": false}));
-    s.execute("guide.add", &json!({"orientation": "horizontal", "position": 200})).unwrap();
+    s.execute("guide.add", &json!({"orientation": "horizontal", "position": 198})).unwrap();
     s.execute("guide.add", &json!({"orientation": "vertical", "position": 150})).unwrap();
     let id = frame(&mut s, json!({"rect": [400, 60, 500, 120], "content": "text", "text": WORDS.repeat(30), "caret": false}));
-    frame(&mut s, json!({"rect": [250, 500, 350, 600], "content": "graphic"}));
+    frame(&mut s, json!({"rect": [250, 500, 350, 592], "content": "graphic"}));
     let view = ViewInfo { snap: SnapView::FACTORY, ..ViewInfo::at_zoom(1.0) };
     let cases = [
-        ("near the guide across", (100.0, 202.0), true),
-        ("on it", (100.0, 200.0), true),
-        ("near the guide down", (152.0, 340.0), false),
-        ("on it", (150.0, 340.0), false),
-        ("near both", (152.0, 202.0), true),
-        ("near none", (100.0, 340.0), false),
-        ("in the middle of an object", (300.0, 550.0), false),
+        ("near the guide across", (100.0, 199.5), true),
+        ("on it", (100.0, 198.0), true),
+        ("near the guide down", (152.0, 342.0), true),
+        ("on it", (150.0, 342.0), true),
+        ("near none", (100.0, 342.0), false),
+        ("in the middle of an object", (300.0, 546.0), false),
         ("in the middle of the text's own frame", (450.0, 90.0), false),
     ];
     let signs = |s: &mut Session, from: &str| {
@@ -203,12 +202,12 @@ fn the_snap_sign_shows_where_a_new_frame_starts_on_a_line() {
 
     load(&mut s, "file.txt", WORDS);
     signs(&mut s, "a file");
-    let p = s.layout().to_canvas(SpreadRef::Doc(0), Point::new(152.0, 202.0));
+    let p = s.layout().to_canvas(SpreadRef::Doc(0), Point::new(152.0, 199.5));
     for kind in [PointerKind::Down, PointerKind::Up] {
         s.pointer(&PointerEvent::new(kind, p.x, p.y), view).unwrap();
     }
     let d = doc(&s);
-    let made = d.spreads[0].items.iter().map(|it| it.bounds()).find(|b| (b.y0 - 200.0).abs() < 1e-6).expect("a frame that starts on the guide");
+    let made = d.spreads[0].items.iter().map(|it| it.bounds()).find(|b| (b.y0 - 198.0).abs() < 1e-6).expect("a frame that starts on the guide");
     assert!(made.x0 < 100.0, "as wide as its column: {made:?}");
 }
 

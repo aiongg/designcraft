@@ -3,8 +3,8 @@
 
 use designcraft_doc::TextDirection;
 use designcraft_geom::Point;
-use designcraft_tools::thread::{click_point, port_at};
-use designcraft_tools::{Cursor, Mods};
+use designcraft_tools::snap::next_to_guide;
+use designcraft_tools::thread::port_at;
 use serde_json::Value;
 
 use super::{UiRequest, ViewInfo};
@@ -26,7 +26,7 @@ pub struct LoadedTextLook {
     pub vertical: bool,
     /// The text's columns run right to left.
     pub right_to_left: bool,
-    /// A click there makes a frame that starts on a guide or grid line in reach.
+    /// The text is loaded and the pointer is next to a guide or grid line things snap to.
     pub snaps: bool,
 }
 
@@ -51,14 +51,11 @@ impl Session {
                 None => s.tool.loaded_frame(cx.doc).or_else(|| port_at(cx, p).map(|(frame, _)| frame)).and_then(of_frame),
             };
             let story = story.and_then(|id| cx.doc.story(id));
-            // Over the frame whose port is loaded the cursor is the same, but a click does nothing.
-            let new_frame = (s.loaded.is_some() || s.tool.loaded_frame(cx.doc).is_some())
-                && cx.hit_text_frame(p).or_else(|| cx.hit(p)).is_none()
-                && s.gesture_tool().cursor(cx, p, Mods::default()) == Cursor::LoadedText;
+            let loaded = s.loaded.is_some() || s.tool.loaded_frame(cx.doc).is_some();
             LoadedTextLook {
                 vertical: story.is_some_and(|st| st.vertical),
                 right_to_left: story.map_or_else(|| cx.doc.new_story_direction(), |st| st.direction) == TextDirection::RightToLeft,
-                snaps: new_frame && click_point(cx, p).is_some_and(|to| to.snaps),
+                snaps: loaded && cx.layout.spread_at(p).is_some_and(|(sr, at)| next_to_guide(cx, sr, at)),
             }
         })
         .unwrap_or_default()
