@@ -11,6 +11,8 @@ use crate::cmd::bad;
 /// How the refusal of a job starts whose pages have no odd, or no even, one among them.
 const NO_ODD_PAGE: &str = "Odd pages only leaves no page";
 const NO_EVEN_PAGE: &str = "Even pages only leaves no page";
+/// Follows them where a blank page may have been the one looked for.
+const LEFT_OUT_BLANK: &str = " Blank pages are left out.";
 
 /// Whether `refusal`, of `file.print` or its summary or layout, says that `sequence` leaves no page.
 pub fn is_sequence_refusal(refusal: &str) -> bool {
@@ -107,11 +109,13 @@ impl PageOrder {
         self.sequence.matches(position)
     }
 
-    /// The refusal of a print of several documents of whose pages `sequence` takes none.
+    /// The refusal of a print of several documents of whose pages `sequence` takes none. `blank` says that blank pages were left
+    /// out before.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn none_taken(&self) -> crate::EngineError {
+    pub(super) fn none_taken(&self, blank: bool) -> crate::EngineError {
         let (lead, word) = if self.sequence == PageSequence::Even { (NO_EVEN_PAGE, "even") } else { (NO_ODD_PAGE, "odd") };
-        bad("file.print", format!("{lead}: the chosen documents contain no {word} page."))
+        let left_out = if blank { LEFT_OUT_BLANK } else { "" };
+        bad("file.print", format!("{lead}: the chosen documents contain no {word} page.{left_out}"))
     }
 
     /// The pages of a job that asks for `base` (0-based; every page without a list), in print order, without those on hidden
@@ -137,8 +141,8 @@ impl PageOrder {
     }
 
     /// The refusal of a print of the pages `selected` (0-based) of `d`, of which `sequence` takes none. They are given by
-    /// position, as odd and even go by it, not by a page's name.
-    pub(super) fn no_page_left(&self, d: &Document, selected: &[usize]) -> crate::EngineError {
+    /// position, as odd and even go by it, not by a page's name. `blank` says that blank pages were left out before.
+    pub(super) fn no_page_left(&self, d: &Document, selected: &[usize], blank: bool) -> crate::EngineError {
         let (lead, word) = match self.sequence {
             _ if selected.is_empty() => return bad("file.print", "there are no pages to print"),
             PageSequence::All => return bad("file.print", "none of the pages can be printed"),
@@ -158,7 +162,8 @@ impl PageOrder {
             }
         };
         let counted = if hidden { ", not counting pages on hidden spreads" } else { "" };
-        bad("file.print", format!("{lead}: the selected pages ({selected}) contain no {word} page{counted}."))
+        let left_out = if blank { LEFT_OUT_BLANK } else { "" };
+        bad("file.print", format!("{lead}: the selected pages ({selected}) contain no {word} page{counted}.{left_out}"))
     }
 
     /// The sheets or pages `base` (0-based; all `count` without a list) in print order, odd and even

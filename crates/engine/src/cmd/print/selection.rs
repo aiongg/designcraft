@@ -179,7 +179,7 @@ pub(super) fn visible_jobs(d: &Document, cache: &Cache, p: &Value, opts: &PdfOpt
         }
     }
     if let Some(pages) = unmatched.filter(|_| out.list.is_empty()) {
-        return Err(order.no_page_left(d, &pages));
+        return Err(order.no_page_left(d, &pages, !out.skipped_blank.is_empty()));
     }
     out.sizes = sizes.len();
     for (_, pages) in &out.list {

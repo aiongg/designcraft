@@ -248,10 +248,10 @@ pub(super) fn make_plan(members: &[Arc<MemberPages>], how: &Grouping<'_>) -> Res
 
 /// The refusal of a print of no page: `asked` pages were left before `sequence` took its own.
 fn nothing_left(left_out: &[LeftOut], asked: usize, order: &PageOrder) -> crate::EngineError {
-    if asked > 0 {
-        return order.none_taken();
-    }
     let (hidden, blank) = (left_out.iter().any(|left| left.hidden > 0), left_out.iter().any(|left| !left.blank.is_empty()));
+    if asked > 0 {
+        return order.none_taken(blank);
+    }
     bad(
         super::ID,
         match (hidden, blank) {
