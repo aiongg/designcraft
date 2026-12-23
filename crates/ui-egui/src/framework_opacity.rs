@@ -12,6 +12,8 @@
 //!   preview back;
 //! - the value is a whole percent: the field steps by 1, snaps a typed value to it and rounds a committed one;
 //! - a locked object's opacity stays editable.
+//!
+//! The Control bar's Opacity has the same [`chevron`], for the level chosen there.
 
 use crate::DesignApp;
 use crate::panels::properties::sub;
@@ -57,7 +59,12 @@ enum Gesture {
 pub(crate) fn row(app: &mut DesignApp, ui: &mut egui::Ui, block: Rect, label: &str, opacity: f64) -> Option<f64> {
     // The field and the chevron are two controls, two Tab stops, side by side with room between them.
     let typed = field(app, ui, sub(block, 96.0, 0.0, 49.0, FIELD_H), label, opacity);
-    chevron(app, ui, sub(block, 147.0, 0.0, 18.0, FIELD_H), label, opacity);
+    let id = ui.scope_id().with("framework-opacity-more");
+    let (more, track) = chevron(app, ui, sub(block, 147.0, 0.0, 18.0, FIELD_H), id, label, opacity, None);
+    app.framework_opacity_fields.push(("more".to_string(), more));
+    if let Some(track) = track {
+        app.framework_opacity_fields.push(("slider".to_string(), track));
+    }
     typed.and_then(ratio)
 }
 
@@ -145,14 +152,25 @@ fn slider(ui: &mut egui::Ui, label: &str, opacity: f64) -> (Option<Gesture>, Opt
     (gesture, rect, held)
 }
 
-/// The chevron beside the field at `at`, a framework button and the row's own Tab stop, and the slider popover it
-/// opens and closes. The popover's slider runs the panel's live preview, so a drag shows on the page and its release
-/// is one undo step.
-fn chevron(app: &mut DesignApp, ui: &mut egui::Ui, at: Rect, label: &str, opacity: f64) {
-    let id = ui.scope_id().with("framework-opacity-more");
+/// The chevron `id` beside an opacity field at `at`, a framework button and a Tab stop of its own, and the slider
+/// popover it opens and closes. The popover's slider starts at `opacity` (0..=1) and runs the live preview of
+/// `object.opacity` at `level` (`None`: the level a call without one takes), so a drag shows on the page and its
+/// release is one undo step. The rects of the chevron and, while the popover is open, of the slider's track.
+pub(crate) fn chevron(
+    app: &mut DesignApp,
+    ui: &mut egui::Ui,
+    at: Rect,
+    id: egui::Id,
+    label: &str,
+    opacity: f64,
+    level: Option<designcraft_doc::Level>,
+) -> (Rect, Option<Rect>) {
+    let params = |ratio: f64| match level {
+        Some(level) => json!({"opacity": ratio, "level": level.id()}),
+        None => json!({"opacity": ratio}),
+    };
     let opener =
         IconButton::new(IconSpec::svg(crate::icons::id("chevron-right"))).id(id).label(label.to_owned()).popup(PopupKind::Dialog).show_at(ui, at);
-    app.framework_opacity_fields.push(("more".to_string(), opener.response.rect));
     // The open state is the popover's own, kept in its opener's slot: a click on the chevron opens and closes it, and
     // Escape, a press outside or the focus leaving close it.
     let shown = Popover::new(label.to_owned(), Bind::kept())
@@ -166,26 +184,23 @@ fn chevron(app: &mut DesignApp, ui: &mut egui::Ui, at: Rect, label: &str, opacit
     // Closed: it reported a close this pass, or it isn't shown. `PopoverOutput::open` is not used: under `Bind::kept()`
     // with an overlay opener it reads false while the popover is shown and its body runs.
     let closed = shown.output.closed.is_some() || !body_ran;
-    if let Some(rect) = rect {
-        app.framework_opacity_fields.push(("slider".to_string(), rect));
-    }
-    // Whether the open preview is this row's drag: the marker is true only while the preview the row opened is still
+    // Whether the open preview is this chevron's drag: the marker names it only while the preview it opened is still
     // open, and both cancel branches below are guarded by it.
-    let owned = app.live_preview_open() && ui.ctx().data(|d| d.get_temp::<bool>(owned_marker()).unwrap_or(false));
+    let owned = app.live_preview_open() && ui.ctx().data(|d| d.get_temp::<egui::Id>(owned_marker())) == Some(id);
     match gesture {
         Some(Gesture::Update(v)) => {
             if let Some(r) = ratio(v) {
-                app.live_preview("Opacity", "object.opacity", json!({"opacity": r}));
-                mark_owned(ui.ctx(), true);
+                app.live_preview("Opacity", "object.opacity", params(r));
+                mark_owned(ui.ctx(), id, true);
             }
         }
         Some(Gesture::Commit(v)) => {
             // The release is one undo step, at the value the drag reached.
             if let Some(r) = ratio(v) {
-                app.live_preview("Opacity", "object.opacity", json!({"opacity": r}));
+                app.live_preview("Opacity", "object.opacity", params(r));
             }
             app.end_live_preview();
-            mark_owned(ui.ctx(), false);
+            mark_owned(ui.ctx(), id, false);
         }
         Some(Gesture::Cancel) => {
             // Only this row's own drag may take a preview back: a Cancel from a popover whose drag never started here
@@ -193,20 +208,20 @@ fn chevron(app: &mut DesignApp, ui: &mut egui::Ui, at: Rect, label: &str, opacit
             if owned {
                 app.cancel_live_preview();
             }
-            mark_owned(ui.ctx(), false);
+            mark_owned(ui.ctx(), id, false);
         }
         Some(Gesture::Set(v)) => {
             app.end_live_preview();
-            mark_owned(ui.ctx(), false);
+            mark_owned(ui.ctx(), id, false);
             if let Some(r) = ratio(v) {
-                let _ = app.run("object.opacity", json!({"opacity": r}));
+                let _ = app.run("object.opacity", params(r));
             }
         }
         // The popover went with a drag of this row still open (Escape closed it, or a press outside did): the drag's
         // preview goes back through `edit.cancelPreview`, so the document is what it was and no step is pushed.
         None if owned && closed => {
             app.cancel_live_preview();
-            mark_owned(ui.ctx(), false);
+            mark_owned(ui.ctx(), id, false);
         }
         // A pass with no new value in the middle of the row's own drag (the pointer is still down) keeps the preview open:
         // the slider's response does not report the press the framework holds, so `owned` (a preview this row opened
@@ -214,17 +229,24 @@ fn chevron(app: &mut DesignApp, ui: &mut egui::Ui, at: Rect, label: &str, opacit
         None if held || owned => app.hold_live_preview(),
         None => {}
     }
+    (opener.response.rect, rect)
 }
 
-/// The egui key that says whether the open preview is this row's drag, so a cancel from here never touches another
-/// panel's preview.
+/// The egui key that holds the chevron whose drag opened the preview that is open now, so a cancel from one never
+/// touches the preview of another or of another panel.
 fn owned_marker() -> egui::Id {
     egui::Id::unique("framework-opacity-preview")
 }
 
-/// Records whether this row's drag opened the preview that is open now.
-fn mark_owned(ctx: &egui::Context, owned: bool) {
-    ctx.data_mut(|d| d.insert_temp(owned_marker(), owned));
+/// Records whether the drag of the chevron `id` opened the preview that is open now.
+fn mark_owned(ctx: &egui::Context, id: egui::Id, owned: bool) {
+    ctx.data_mut(|d| {
+        if owned {
+            d.insert_temp(owned_marker(), id);
+        } else if d.get_temp::<egui::Id>(owned_marker()) == Some(id) {
+            d.remove::<egui::Id>(owned_marker());
+        }
+    });
 }
 
 /// The rects the row recorded in the last pass — the field (`opacity`), the field component's own box (`component`),

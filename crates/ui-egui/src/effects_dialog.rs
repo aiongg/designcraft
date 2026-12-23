@@ -190,10 +190,10 @@ pub(crate) fn edit_target(app: &DesignApp, level: Level) -> Option<egui::Id> {
 pub(crate) struct FxMenu {
     /// The effects turned on there, as their pages.
     pub(crate) applied: Vec<&'static str>,
-    /// Every effect: its page and its name.
+    /// Every effect: its page and its menu row, which opens the dialog on it.
     pub(crate) effects: Vec<(&'static str, String)>,
-    /// The button's accessible name: "Effects" and the names of the effects turned on.
-    pub(crate) name: String,
+    /// The button's accessible description: the names of the effects turned on. `None` without any.
+    pub(crate) description: Option<String>,
 }
 
 impl FxMenu {
@@ -201,10 +201,18 @@ impl FxMenu {
     pub(crate) fn of(lang: &str, first: Option<&designcraft_doc::Item>, level: Level) -> FxMenu {
         let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
         let applied = first.and_then(|it| it.transparency(level)).map(|t| applied_pages(&t.effects)).unwrap_or_default();
-        let effects: Vec<(&'static str, String)> = PAGES.iter().skip(1).map(|(page, label)| (*page, tr(label))).collect();
-        let on = effects.iter().filter(|(page, _)| applied.contains(page)).map(|(_, name)| name.clone());
-        let name = std::iter::once(tr("Effects")).chain(on).collect::<Vec<_>>().join(", ");
-        FxMenu { applied, effects, name }
+        let effects = PAGES.iter().skip(1).map(|(page, label)| (*page, format!("{}…", tr(label)))).collect();
+        let on: Vec<String> = PAGES.iter().filter(|(page, _)| applied.contains(page)).map(|(_, label)| tr(label)).collect();
+        let description = (!on.is_empty()).then(|| tr("Effects applied: {effects}").replace("{effects}", &on.join(", ")));
+        FxMenu { applied, effects, description }
+    }
+
+    /// The menu, opened by `opener`: the page of the effect chosen in this pass.
+    pub(crate) fn show(&self, ui: &mut egui::Ui, id: egui::Id, lang: &str, opener: &craft_ui_widgets::buttons::ButtonOutput) -> Option<&'static str> {
+        use crate::framework_transform::{MenuRow, menu};
+        let rows: Vec<MenuRow<'_, &'static str>> =
+            self.effects.iter().map(|(page, label)| MenuRow { key: *page, label, checked: None, enabled: true, shortcut: None }).collect();
+        menu(ui, id, crate::i18n::tr(lang, "Effects"), opener, &[rows])
     }
 }
 

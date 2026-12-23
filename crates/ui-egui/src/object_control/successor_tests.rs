@@ -380,9 +380,9 @@ fn level(h: &Bar, id: u64, level: designcraft_doc::Level) -> designcraft_doc::Tr
     h.state().app.session.active().unwrap().doc.item(designcraft_doc::ItemId(id)).unwrap().transparency(level).unwrap()
 }
 
-/// The level button of the Control bar chooses the level its Opacity and its Effects menu act on, the one the Effects
-/// panel shows. Drop Shadow goes on and off without the dialog, another effect opens it, Clear Effects keeps the
-/// level's opacity and Clear All Transparency does not. Each change is one undo step, and clearing says what it did.
+/// The level button of the Control bar chooses the level its Opacity, its Drop Shadow button and its fx menu act on, the
+/// one the Effects panel shows. Drop Shadow goes on and off without the dialog; each effect of the menu opens it. Each
+/// change is one undo step.
 #[test]
 fn control_bar_effects_act_on_the_level_chosen_there() {
     use designcraft_doc::Level;
@@ -399,38 +399,69 @@ fn control_bar_effects_act_on_the_level_chosen_there() {
     assert!(level(&h, id, Level::Fill).opacity < 0.5 && level(&h, id, Level::Object).opacity > 0.9, "the fill alone is lighter");
     assert_eq!(undo_steps(&h), steps + 1);
 
-    // Another effect than Drop Shadow opens the dialog on its page, at this level.
-    let rows = open_bar_menu(&mut h, "Effects", Role::MenuItemCheckBox);
-    assert_eq!((rows.len(), checked(&rows).len()), (crate::effects_dialog::PAGES.len() - 1, 0), "{rows:?}");
-    choose_row(&mut h, Role::MenuItemCheckBox, "Inner Glow…");
-    let d = h.state().app.ui.dialog.as_ref().expect("the Effects dialog");
-    assert_eq!((&d.fields["page"], &d.fields["level"], &d.fields["fx"]["innerGlow"]["on"]), (&json!("innerGlow"), &json!("fill"), &json!(true)));
-    let ok = h.get_by_role_and_label(Role::Button, "OK").rect().center();
-    test_window::click_at(&mut h, ok);
-    h.run_steps(3);
-    assert!(level(&h, id, Level::Fill).effects.inner_glow.on);
-    assert_eq!(undo_steps(&h), steps + 2);
+    for (count, on) in [(2, true), (3, false)] {
+        let at = bar_button(&h, "Drop Shadow").1;
+        test_window::click_at(&mut h, at);
+        h.run_steps(3);
+        assert_eq!(level(&h, id, Level::Fill).effects.drop_shadow.on, on);
+        assert!(!level(&h, id, Level::Object).effects.drop_shadow.on && h.state().app.ui.dialog.is_none(), "at once, on the fill alone");
+        assert_eq!(undo_steps(&h), steps + count);
+    }
 
-    assert_eq!(checked(&open_bar_menu(&mut h, "Effects, Inner Glow", Role::MenuItemCheckBox)), ["Inner Glow…"]);
-    choose_row(&mut h, Role::MenuItemCheckBox, "Drop Shadow");
-    assert!(level(&h, id, Level::Fill).effects.drop_shadow.on && h.state().app.ui.dialog.is_none(), "on at once");
-    assert_eq!(undo_steps(&h), steps + 3);
-
-    let _ = open_bar_menu(&mut h, "Effects, Drop Shadow", Role::MenuItemCheckBox);
-    choose_row(&mut h, Role::MenuItem, "Clear Effects");
-    let fill = level(&h, id, Level::Fill);
-    assert!(fill.effects == designcraft_doc::Effects::default() && fill.opacity < 0.5, "the opacity stays");
-    assert_eq!(h.state().app.ui.status, "Effects removed from Fill");
-    let _ = open_bar_menu(&mut h, "Effects", Role::MenuItemCheckBox);
-    choose_row(&mut h, Role::MenuItem, "Clear All Transparency");
-    assert!(level(&h, id, Level::Fill).opacity > 0.9);
-    assert_eq!(h.state().app.ui.status, "Transparency cleared");
-    assert_eq!(undo_steps(&h), steps + 5);
+    for (at, (page, row)) in [("innerGlow", "Inner Glow…"), ("dropShadow", "Drop Shadow…")].into_iter().enumerate() {
+        let rows = open_bar_menu(&mut h, "Effects", Role::MenuItem);
+        let effects = rows.iter().filter(|(label, _)| label.ends_with('…')).count();
+        assert_eq!((effects, checked(&rows).len()), (crate::effects_dialog::PAGES.len() - 1, 0), "{rows:?}");
+        choose_row(&mut h, Role::MenuItem, row);
+        let d = h.state().app.ui.dialog.as_ref().expect("the Effects dialog");
+        assert_eq!((&d.fields["page"], &d.fields["level"], &d.fields["fx"][page]["on"]), (&json!(page), &json!("fill"), &json!(true)));
+        let ok = h.get_by_role_and_label(Role::Button, "OK").rect().center();
+        test_window::click_at(&mut h, ok);
+        h.run_steps(3);
+        assert_eq!(undo_steps(&h), steps + 4 + at);
+    }
+    let fill = level(&h, id, Level::Fill).effects;
+    assert!(fill.inner_glow.on && fill.drop_shadow.on);
+    assert_eq!(bar_button(&h, "Effects").0, "Effects", "one name, whatever the level has");
 
     h.state_mut().app.run("edit.deselectAll", json!({})).unwrap();
     h.run_steps(3);
-    assert!(bar_button(&h, "Apply Effects To").2 && bar_button(&h, "Effects").2, "nothing selected");
+    for name in ["Apply Effects To", "Drop Shadow", "Effects", "Opacity"] {
+        assert!(bar_button(&h, name).2, "{name}: nothing selected");
+    }
     assert!(field(&h, "Opacity").accesskit_node().is_disabled());
+}
+
+/// The arrow beside the Control bar's Opacity opens a slider for the level chosen there: the page follows the drag, and the
+/// whole drag is one undo step, with the Opacity slider of the Properties panel on screen too.
+#[test]
+fn control_bar_opacity_slider_drags_the_chosen_level() {
+    use designcraft_doc::Level;
+    let (mut h, id) = window_with_a_text_frame();
+    h.state_mut().app.run("window.panel", json!({"panel": "properties"})).unwrap();
+    h.state_mut().app.ui.select_effects_level(Level::Fill);
+    h.run_steps(3);
+    let steps = undo_steps(&h);
+    let at = bar_button(&h, "Opacity").1;
+    test_window::click_at(&mut h, at);
+    h.run_steps(3);
+    let track = h.get_by_role_and_label(Role::Slider, "Opacity").rect();
+    let on_track = |part: f32| egui::pos2(track.left() + track.width() * part, track.center().y);
+    h.hover_at(on_track(0.99));
+    h.run_steps(1);
+    h.drag_at(on_track(0.99));
+    h.run_steps(1);
+    for part in [0.9, 0.8, 0.7] {
+        h.hover_at(on_track(part));
+        h.run_steps(2);
+    }
+    assert!(level(&h, id, Level::Fill).opacity < 0.9, "the page follows the drag");
+    assert_eq!(undo_steps(&h), steps, "a drag in progress is no undo step");
+    h.drop_at(on_track(0.5));
+    h.run_steps(3);
+    let (fill, object) = (level(&h, id, Level::Fill).opacity, level(&h, id, Level::Object).opacity);
+    assert!((0.3..0.7).contains(&fill) && object > 0.9, "fill {fill}, object {object}");
+    assert_eq!(undo_steps(&h), steps + 1);
 }
 
 /// A selection without the current level moves the Control bar to its Object level and says so, also with the Effects

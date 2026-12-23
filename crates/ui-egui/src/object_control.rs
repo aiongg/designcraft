@@ -52,7 +52,7 @@ pub(crate) mod framework {
     use craft_ui_widgets::menu::{Menu, MenuItem};
     use craft_ui_widgets::primitives::IconSpec;
     use craft_ui_widgets::runtime::env::{UnitKind, with_env};
-    use craft_ui_widgets::text::{NumberField, StepArrows};
+    use craft_ui_widgets::text::NumberField;
     use designcraft_doc::Level;
     use designcraft_geom::{Unit, corners::CornerShape};
     use egui::{Rect, Sense, Ui, vec2};
@@ -152,32 +152,10 @@ pub(crate) mod framework {
         picked.filter(|picked| Some(picked) != held.as_ref())
     }
 
-    /// The icon of the level button while `level` is the current one; `group`: the object level is a group's.
-    fn level_icon(level: Level, group: bool) -> &'static str {
-        match level {
-            Level::Object if group => "pf-add",
-            Level::Object => "shape-rect",
-            Level::Stroke => "panel-stroke",
-            Level::Fill => "fill-proxy",
-            Level::Text => "tool-type",
-            Level::Graphic => "tool-rect-frame",
-        }
-    }
-
-    /// What the Control bar's fx menu runs.
-    #[derive(Clone, Copy)]
-    enum FxRow {
-        /// Drop Shadow on or off, without the dialog.
-        DropShadow,
-        /// The Effects dialog on this page, its effect turned on.
-        Page(&'static str),
-        ClearEffects,
-        ClearAll,
-    }
-
     /// The transparency controls of the selected objects at the Effects panel's current level, which they share with
-    /// the panel: the level button with its menu, the level's opacity, and the fx menu. Without a selection all three
-    /// are disabled.
+    /// the panel: above, the level button with its menu, the Drop Shadow button, which puts a shadow on or takes it off,
+    /// and the fx button, whose menu opens the Effects dialog on an effect; below, the level's opacity with its slider.
+    /// Without a selection all of them are disabled.
     fn effects_cells(app: &mut DesignApp, ui: &mut Ui, rect: Rect, selected: bool) {
         use crate::effects_dialog::{self as effects, FxMenu, level_label};
         use crate::panels::properties::effects_menu;
@@ -196,7 +174,7 @@ pub(crate) mod framework {
         let level = if on { app.ui.effects_level } else { Level::Object };
         let label = tr("Apply Effects To: {level}").replace("{level}", &tr(level_label(level, group)));
         let picked = cell(ui, rect, 138.0, 0, 20.0, on, |ui, at| {
-            let opener = IconButton::new(IconSpec::svg(crate::icons::id(level_icon(level, group))))
+            let opener = IconButton::new(IconSpec::svg(crate::icons::id("effects-level")))
                 .id(id("effects_level"))
                 .label(label.clone())
                 .tooltip(label.clone())
@@ -219,18 +197,40 @@ pub(crate) mod framework {
                 .inner
                 .flatten()
         });
-        let values = info.as_ref().and_then(|info| info.values(level));
+        let editable = on && crate::menus::enabled(app, "object.clearEffects");
+        let fx = FxMenu::of(&language, first(app).filter(|_| on), level);
+        let shadow = fx.applied.contains(&"dropShadow");
+        let switched = cell(ui, rect, 162.0, 0, 20.0, editable, |ui, at| {
+            kit::icon_toggle(ui, at, id("drop_shadow"), "drop-shadow", &tr("Drop Shadow"), shadow)
+        });
+        let chosen = cell(ui, rect, 186.0, 0, 20.0, editable, |ui, at| {
+            let mut opener = IconButton::new(IconSpec::svg(crate::icons::id("fx")))
+                .id(id("effects"))
+                .label(tr("Effects"))
+                .tooltip(tr("Effects"))
+                .selected(!fx.applied.is_empty())
+                .glyphs(craft_ui_widgets::style::GlyphRole::Tool)
+                .popup(PopupKind::Menu);
+            if let Some(applied) = &fx.description {
+                opener = opener.description(applied.clone());
+            }
+            let opener = opener.show_at(ui, crate::icons::small_button_at(ui, at));
+            fx.show(ui, id("effects_menu"), &language, &opener)
+        });
+        let opacity_label = tr("Opacity");
+        // The field carries the name.
+        cell(ui, rect, 138.0, 1, 16.0, on, |ui, at| kit::icon_tip(ui, at, "opacity", &opacity_label, on));
         // Objects whose opacities differ show "Mixed", and a typed value sets them all.
+        let values = info.as_ref().and_then(|info| info.values(level));
         let opacity = values.map(|v| v.opacity.map(|o| (f64::from(o) * 100.0).round()));
         let mixed = opacity == Some(None);
         let shown = if mixed { craft_behavior::Mixed::Mixed } else { craft_behavior::Mixed::Same(opacity.flatten()) };
-        let typed = cell(ui, rect, 158.0, 0, 66.0, on, |ui, at| {
-            let field = NumberField::new(tr("Opacity"), Bind::given(shown))
+        let typed = cell(ui, rect, 158.0, 1, 46.0, on, |ui, at| {
+            let field = NumberField::new(opacity_label.clone(), Bind::given(shown))
                 .id(id("opacity"))
                 .enabled(on)
                 .unit_kind(UnitKind::Percent)
                 .range(0.0..=100.0)
-                .step_arrows(StepArrows::Leading)
                 .mixed_word(mixed);
             // An unfinished edit belongs to these objects and this level: it never lands on another.
             let field = match effects::edit_target(app, level) {
@@ -239,74 +239,23 @@ pub(crate) mod framework {
             };
             field.show_at(ui, at).edit.events.committed().copied()
         });
-        let editable = on && crate::menus::enabled(app, "object.clearEffects");
-        let fx = FxMenu::of(&language, first(app), level);
-        let ran = cell(ui, rect, 138.0, 1, 20.0, editable, |ui, at| {
-            let opener = IconButton::new(IconSpec::svg(crate::icons::id("fx")))
-                .id(id("effects"))
-                .label(fx.name.clone())
-                .tooltip(tr("Effects"))
-                .selected(on && !fx.applied.is_empty())
-                .glyphs(craft_ui_widgets::style::GlyphRole::Tool)
-                .popup(PopupKind::Menu)
-                .show_at(ui, crate::icons::small_button_at(ui, at));
-            let rows: Vec<(FxRow, String, bool)> = fx
-                .effects
-                .iter()
-                .map(|(page, name)| {
-                    let applied = fx.applied.contains(page);
-                    if *page == "dropShadow" {
-                        (FxRow::DropShadow, name.clone(), applied)
-                    } else {
-                        (FxRow::Page(page), format!("{name}…"), applied)
-                    }
-                })
-                .collect();
-            let rows: Vec<_> = rows
-                .iter()
-                .map(|(key, label, applied)| kit::MenuRow { key: *key, label, checked: Some(*applied), enabled: true, shortcut: None })
-                .collect();
-            let (clear, clear_all) = (tr("Clear Effects"), tr("Clear All Transparency"));
-            let clears = vec![
-                kit::MenuRow {
-                    key: FxRow::ClearEffects,
-                    label: &clear,
-                    checked: None,
-                    enabled: values.is_some_and(|v| v.has_effects()),
-                    shortcut: None,
-                },
-                kit::MenuRow {
-                    key: FxRow::ClearAll,
-                    label: &clear_all,
-                    checked: None,
-                    enabled: effects_menu::available(app, effects_menu::CLEAR_ALL) == Some(true),
-                    shortcut: None,
-                },
-            ];
-            kit::menu(ui, id("effects_menu"), &tr("Effects"), &opener, &[rows, clears])
+        // Where the opacities differ, the slider starts at the first object's.
+        let start = first(app).filter(|_| on).and_then(|it| it.transparency(level)).map_or(1.0, |t| f64::from(t.opacity));
+        cell(ui, rect, 206.0, 1, 18.0, on, |ui, at| {
+            crate::framework_opacity::chevron(app, ui, at, id("opacity_slider"), &opacity_label, start, Some(level))
         });
+        // Refusals are on the status line.
         if let Some(Some(percent)) = typed
             && percent.is_finite()
         {
             let p = json!({"opacity": (percent / 100.0).clamp(0.0, 1.0), "level": level.id()});
             let _ = effects_menu::apply(app, "object.opacity", p);
         }
-        match ran {
-            Some(FxRow::DropShadow) => {
-                let p = json!({"on": !fx.applied.contains(&"dropShadow"), "level": level.id()});
-                let _ = effects_menu::apply(app, "object.dropShadow", p);
-            }
-            Some(FxRow::Page(page)) => {
-                // A refusal is on the status line.
-                let _ = effects::open(app, page);
-            }
-            Some(FxRow::ClearEffects) => {
-                let _ = effects_menu::clear(app, group, &[level]);
-            }
-            Some(FxRow::ClearAll) => {
-                let _ = effects_menu::clear_all(app, info.as_ref().map_or(&[][..], |info| info.available.as_slice()));
-            }
-            None => {}
+        if switched {
+            let _ = effects_menu::apply(app, "object.dropShadow", json!({"on": !shadow, "level": level.id()}));
+        }
+        if let Some(page) = chosen {
+            let _ = effects::open(app, page);
         }
         // Last: what was typed in this pass belongs to the level the field showed.
         if let Some(level) = picked {
@@ -350,7 +299,7 @@ pub(crate) mod framework {
     }
 
     /// The object Control panel: reference point, X/Y/W/H, scale, rotation and shear, rotate and flip, fill, stroke,
-    /// the effects level with its opacity and effects, text wrap, corners, fitting, alignment, and a text frame's columns and gutter, vertical justification, inset and auto-size.
+    /// the effects level, Drop Shadow, effects and opacity of that level, text wrap, corners, fitting, alignment, and a text frame's columns and gutter, vertical justification, inset and auto-size.
     pub(super) fn show(app: &mut DesignApp, ui: &mut Ui) {
         let language = app.ui.language.clone();
         let tr = |text: &str| crate::i18n::tr(&language, text).to_owned();

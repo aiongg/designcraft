@@ -64,6 +64,8 @@ icon_set![
     "double-chevron-right",
     "drop-chars",
     "drop-lines",
+    "drop-shadow",
+    "effects-level",
     "eye",
     "fill-proxy",
     "find-format",

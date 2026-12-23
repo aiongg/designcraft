@@ -363,7 +363,7 @@ mod framework {
         wrap_linked, wrap_offsets_set,
     };
     use crate::effects_dialog::LevelsInfo;
-    use crate::framework_transform::{Letters, MenuRow, Number, Quantity, button, caption as text, check, choice, menu, number_field, swatch_select};
+    use crate::framework_transform::{Letters, Number, Quantity, button, caption as text, check, choice, number_field, swatch_select};
     use crate::panels::properties::effects_drag::{self, FxDrag};
     use crate::panels::properties::effects_menu::{self, Scene};
     use crate::panels::properties::{block, sub};
@@ -1257,25 +1257,22 @@ mod framework {
         if bottom_button(ui, sub(b, end - 84.0, 0.0, 22.0, 20.0), id, "none", &tip, editable) {
             let _ = effects_menu::clear_all(app, &info.available);
         }
-        // The button's name says which effects the current level has, as the menu's checks do.
         let fx = crate::effects_dialog::FxMenu::of(&lang, first.as_ref(), cur);
-        let tip = tr(if fx.applied.is_empty() { "Add an object effect to the selected target" } else { "Edit effects of the selected target" });
+        let tip = tr("Add an object effect to the selected target");
         let id = cid(ui, "fx");
-        let opener =
-            craft_ui_widgets::buttons::IconButton::new(craft_ui_widgets::primitives::IconSpec::glyph(&Letters { text: "fx", struck: false }))
-                .id(id)
-                .label(fx.name.clone())
-                .tooltip(tip)
-                .enabled(editable)
-                .popup(craft_ui_widgets::contract::PopupKind::Menu)
-                .show_at(ui, sub(b, end - 58.0, 0.0, 28.0, 20.0));
-        let labels: Vec<(&str, String)> = fx.effects.iter().map(|(page, name)| (*page, format!("{name}…"))).collect();
-        let rows: Vec<MenuRow<'_, &str>> = labels
-            .iter()
-            .map(|(page, label)| MenuRow { key: *page, label, checked: Some(fx.applied.contains(page)), enabled: true, shortcut: None })
-            .collect();
+        let letters = Letters { text: "fx", struck: false };
+        let mut opener = craft_ui_widgets::buttons::IconButton::new(craft_ui_widgets::primitives::IconSpec::glyph(&letters))
+            .id(id)
+            .label(tip.clone())
+            .tooltip(tip)
+            .enabled(editable)
+            .popup(craft_ui_widgets::contract::PopupKind::Menu);
+        if let Some(applied) = &fx.description {
+            opener = opener.description(applied.clone());
+        }
+        let opener = opener.show_at(ui, sub(b, end - 58.0, 0.0, 28.0, 20.0));
         let id = cid(ui, "fx-menu");
-        if let Some(page) = menu(ui, id, &tr("Effects"), &opener, &[rows]) {
+        if let Some(page) = fx.show(ui, id, &lang, &opener) {
             // A refusal is on the status line, except with no document open.
             let _ = crate::effects_dialog::open(app, page);
         }
@@ -2712,11 +2709,12 @@ mod framework_panel_tests {
         assert!(rows.len() == 1 && rows[0].starts_with("Group:"), "a group has one level: {rows:?}");
     }
 
-    /// The fx menu lists the nine effects, checked where the current level has them, and its button names those. Choosing
-    /// one opens the dialog on that level's page with the effect on in the draft and in the preview; the document waits for
-    /// OK.
+    /// The fx button keeps its name on every level, and its description lists the effects the current one has. Its menu
+    /// lists the nine effects. Choosing one opens the dialog on that level's page with the effect on in the draft and in the
+    /// preview; the document waits for OK.
     #[test]
-    fn the_fx_menu_names_the_current_levels_effects() {
+    fn the_fx_button_describes_the_current_levels_effects() {
+        const FX: &str = "Add an object effect to the selected target";
         let mut app = document();
         let id = rectangle(&mut app);
         app.run("object.dropShadow", json!({"on": true, "level": "stroke", "ids": [id]})).expect("a stroke shadow");
@@ -2725,25 +2723,18 @@ mod framework_panel_tests {
         for (level, applied) in [(designcraft_doc::Level::Stroke, "Drop Shadow"), (designcraft_doc::Level::Fill, "Inner Glow")] {
             h.state_mut().ui.select_effects_level(level);
             steps(&mut h, 3);
-            click(&mut h, Role::Button, &format!("Effects, {applied}"));
+            let described = h.get_by_role_and_label(Role::Button, FX).accesskit_node().description();
+            assert!(described.as_ref().is_some_and(|d| d.ends_with(&format!(": {applied}"))), "{described:?}");
+            click(&mut h, Role::Button, FX);
             steps(&mut h, 3);
-            let rows: Vec<(String, bool)> = h
-                .query_all_by_role(Role::MenuItemCheckBox)
-                .filter_map(|n| {
-                    let node = n.accesskit_node();
-                    node.label().map(|l| (l.to_string(), node.toggled() == Some(egui::accesskit::Toggled::True)))
-                })
-                .collect();
-            assert_eq!(rows.len(), crate::effects_dialog::PAGES.len() - 1, "{rows:?}");
-            let checked: Vec<&str> = rows.iter().filter(|(_, on)| *on).map(|(l, _)| l.as_str()).collect();
-            assert_eq!(checked, [format!("{applied}…")]);
+            assert_eq!(h.query_all_by_role(Role::MenuItem).count(), crate::effects_dialog::PAGES.len() - 1);
             if level == designcraft_doc::Level::Stroke {
                 h.key_press(egui::Key::Escape);
                 steps(&mut h, 3);
             }
         }
         let before = undo_steps(&h);
-        click(&mut h, Role::MenuItemCheckBox, "Satin…");
+        click(&mut h, Role::MenuItem, "Satin…");
         let d = h.state().ui.dialog.as_ref().expect("the Effects dialog");
         assert_eq!((d.fields["level"].clone(), d.fields["page"].clone()), (json!("fill"), json!("satin")));
         assert_eq!(d.fields["fx"]["satin"]["on"], json!(true));
