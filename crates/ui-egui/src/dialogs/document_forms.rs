@@ -311,27 +311,21 @@ const COMPOSITION_CHANGES: &[&str] = &[
     "type on a path is one line of whole words, and on a closed path it can run over the first point",
 ];
 
-/// The hint under "Use current composition rules", naming `changes`.
-fn composition_hint(lang: &str, changes: &[&str]) -> String {
-    if changes.is_empty() {
-        return crate::i18n::tr(lang, "No composition rules differ yet.").to_owned();
-    }
-    let clauses: Vec<&str> = changes.iter().map(|clause| crate::i18n::tr(lang, clause)).collect();
+/// The hint under "Use current composition rules".
+fn composition_hint(lang: &str) -> String {
+    let clauses: Vec<&str> = COMPOSITION_CHANGES.iter().map(|clause| crate::i18n::tr(lang, clause)).collect();
     crate::i18n::tr(lang, "Changes how some text composes in documents made with earlier versions: {changes}.")
         .replace("{changes}", &clauses.join("; "))
 }
 
-/// "Use current composition rules" and its hint. Only a document with earlier rules (`earlier`)
-/// can change it, and only to on.
-fn composition_rules(ui: &mut Ui, d: &mut Dialog, lang: &str, earlier: bool) {
-    let hint = composition_hint(lang, COMPOSITION_CHANGES);
-    let description = if earlier { hint.clone() } else { crate::i18n::tr(lang, "This document already uses the current rules").to_owned() };
-    let on = !earlier || d.b(USE_CURRENT_RULES);
+/// "Use current composition rules" and its hint, for a document with earlier rules.
+fn composition_rules(ui: &mut Ui, d: &mut Dialog, lang: &str) {
+    let hint = composition_hint(lang);
+    let on = d.b(USE_CURRENT_RULES);
     let out = Checkbox::new(Bind::given(on))
         .label(crate::i18n::tr(lang, "Use current composition rules").to_owned())
-        .description(description)
+        .description(hint.clone())
         .id_salt("document_setup_composition_rules")
-        .enabled(earlier)
         .show(ui);
     if let Some(next) = out.events.committed().copied().filter(|next| *next != on) {
         d.fields.insert(USE_CURRENT_RULES.into(), json!(next));
@@ -340,8 +334,8 @@ fn composition_rules(ui: &mut Ui, d: &mut Dialog, lang: &str, earlier: bool) {
 }
 
 /// File › Document Setup: intent, pages, start page, binding and the facing pages and primary text frame flags, then Page
-/// Size, Margins, Bleed and Slug, the composition rules and Adjust Layout. Adjust Layout accepts the dialog at once with
-/// `adjustLayout` set, so the objects follow the new size.
+/// Size, Margins, Bleed and Slug, the composition rules (in a document with earlier ones) and Adjust Layout. Adjust Layout
+/// accepts the dialog at once with `adjustLayout` set, so the objects follow the new size.
 fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
@@ -452,7 +446,9 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                 }
             });
         });
-        Stack::new().id_salt("document_setup_composition").fill_width().show(ui, |ui, _| composition_rules(ui, d, &lang, earlier_rules));
+        if earlier_rules {
+            Stack::new().id_salt("document_setup_composition").fill_width().show(ui, |ui, _| composition_rules(ui, d, &lang));
+        }
         // Adjust Layout sets `adjustLayout` and accepts at once.
         Row::new().id_salt("document_setup_adjust").fill_width().show(ui, |ui, _| {
             Icon::new(IconSpec::svg(crate::icons::id("info"))).id_salt("document_setup_info").show(ui);
