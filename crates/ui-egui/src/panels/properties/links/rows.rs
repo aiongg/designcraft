@@ -660,6 +660,19 @@ impl Model {
         keys
     }
 
+    /// The rows before and after the row `key` in `lines`, the list as it is shown. A row in a closed group stands right
+    /// after the row that holds it.
+    pub fn beside(&self, lines: &Lines<'_>, key: LinkKey) -> [Option<LinkKey>; 2] {
+        let key_at = |at: usize| lines.get(at).map(|line| line.row.key);
+        if let Some(at) = lines.index_of(&key) {
+            return [at.checked_sub(1).and_then(key_at), key_at(at + 1)];
+        }
+        let all = self.in_order();
+        let Some(at) = all.iter().position(|other| *other == key) else { return [None, None] };
+        let shown = |key: &&LinkKey| lines.index_of(key).is_some();
+        [all[..at].iter().rev().find(shown).copied(), all[at + 1..].iter().find(shown).copied()]
+    }
+
     pub fn find(&self, key: LinkKey) -> Option<&Row> {
         at_path(&self.rows, self.row_paths.get(&key)?, |row| row.children.as_slice())
     }

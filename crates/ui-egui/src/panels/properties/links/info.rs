@@ -1,15 +1,19 @@
 //! The Links panel's Link Info: what is known about the selected link, under the list.
 
-use craft_ui_widgets::contract::{Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
-use craft_ui_widgets::display::{Divider, Picture, PictureSize, Shade, Text};
-use craft_ui_widgets::layout_components::Stack;
+use craft_ui_widgets::buttons::IconButton;
+use craft_ui_widgets::contract::{Props as _, Scroll, Show as _, ShowContainer as _, Sizing, TooltipSpec};
+use craft_ui_widgets::display::{Divider, Elide, Picture, PictureSize, Shade, Text};
+use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::{ThumbAspect, ThumbPoints, ThumbSize};
+use craft_ui_widgets::primitives::IconSpec;
+use craft_ui_widgets::runtime::env::Env;
 use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::table::{MetadataGroup, MetadataRow, MetadataTable};
 use egui::{Rect, pos2};
 use serde_json::Value;
 
 use super::columns::{self, Column};
+use super::menu::CHOOSE;
 use super::pass::Listed;
 use super::rows::{LOW_PPI, LinkStatus, Use, content_groups, pair, ppi_text, size_text, text, time_text, uses_of};
 use super::{LinkKey, eps, proxy_thumb};
@@ -27,6 +31,9 @@ const UNBOUNDED_ROOM: f32 = 480.0;
 const SHOWN_PAGES: usize = 6;
 /// What stands for a value the file doesn't give, or that isn't known yet.
 const NO_VALUE: &str = "—";
+
+/// The rows before and after the one Link Info shows, in the list as it is shown.
+pub(super) type Beside = [Option<LinkKey>; 2];
 
 /// The height of the panel whose whole body `ui` is.
 pub(super) fn panel_room(ui: &egui::Ui) -> f32 {
@@ -49,26 +56,33 @@ pub(crate) fn lead_link(app: &mut DesignApp, doc: DocKey) -> Option<LinkKey> {
     lead_of(app.ui.lists.links.of(doc))
 }
 
-fn lead_of(picked: &ListSelection<LinkKey>) -> Option<LinkKey> {
+pub(super) fn lead_of(picked: &ListSelection<LinkKey>) -> Option<LinkKey> {
     picked.lead().filter(|key| picked.contains(key)).or_else(|| picked.keys().last()).copied()
 }
 
-/// The section for the rows `picked` in the list `listed`, in a panel `room` points high. Nothing while Link Information
-/// is off.
-pub(super) fn section(app: &DesignApp, ui: &mut egui::Ui, listed: &Listed, picked: &ListSelection<LinkKey>, room: f32, lang: &str) {
+/// The section for the rows `picked` in the list `listed`, in a panel `room` points high; `beside` are the rows around the
+/// one it shows. Nothing while Link Information is off. Returns the row a pressed arrow goes to.
+pub(super) fn section(
+    app: &DesignApp,
+    ui: &mut egui::Ui,
+    listed: &Listed,
+    picked: &ListSelection<LinkKey>,
+    beside: Option<Beside>,
+    room: f32,
+    lang: &str,
+) -> Option<LinkKey> {
     if !app.ui.links_info_shown {
-        return;
+        return None;
     }
     let top = ui.cursor().top();
     Divider::horizontal().id_salt("links_info_rule").show(ui);
     let title = tr(lang, "Link Info").to_owned();
-    // Not in a row of egui's: that shows taller than the framework measures it, which cuts off the panel's last line.
-    Text::new(title.clone()).role(TypeRole::BodyStrong).show(ui);
+    let pressed = heading(ui, &title, listed, beside, lang);
     let shown = lead_of(picked).and_then(|key| Some((key, listed.model.find(key)?.asset, listed.model.value(key)?)));
     let Some((key, asset, value)) = shown else {
         let hint = tr(lang, "Select a link to see its details.").to_owned();
         Text::new(hint).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
-        return;
+        return pressed;
     };
     let fields = groups(value, key, lang);
     // Decoded in a measuring run too, once for both: whether it can be decides the layout.
@@ -89,6 +103,43 @@ pub(super) fn section(app: &DesignApp, ui: &mut egui::Ui, listed: &Listed, picke
         }
         let _ = MetadataTable::new(title.clone(), &fields).show(ui);
     });
+    pressed
+}
+
+/// The heading `title` with an arrow to the previous and one to the next link at its end. Returns the row a pressed arrow
+/// goes to.
+fn heading(ui: &mut egui::Ui, title: &str, listed: &Listed, beside: Option<Beside>, lang: &str) -> Option<LinkKey> {
+    let [previous, next] = beside.unwrap_or_default();
+    let rtl = Env::of(ui).view().direction().is_rtl();
+    let arrows = [("Previous Link", previous, "This is the first link", rtl), ("Next Link", next, "This is the last link", !rtl)];
+    // Not a row of egui's: that shows taller than the framework measures it, which cuts off the panel's last line.
+    let shown = Row::new().id_salt("links-info-heading").fill_width().show(ui, |ui, _| {
+        // It takes the room left, so the arrows stay at the heading's end.
+        Stack::new().id_salt("links-info-title").fill_width().show(ui, |ui, _| {
+            Text::new(title.to_owned()).role(TypeRole::BodyStrong).elide(Elide::End).sizing(Sizing::FillWidth).show(ui);
+        });
+        let mut pressed = None;
+        for (label, to, at_end, points_right) in arrows {
+            let label = tr(lang, label).to_owned();
+            let reason = to.is_none().then(|| tr(lang, if beside.is_none() { CHOOSE } else { at_end }).to_owned());
+            let tip = reason.iter().fold(label.clone(), |tip, text| format!("{tip}\n{text}"));
+            // The same button for every row, so it keeps the keyboard focus from one link to the next.
+            let mut button = IconButton::new(IconSpec::svg(crate::icons::id(if points_right { "next" } else { "prev" })))
+                .id_salt(("links-info-arrow", listed.doc, at_end))
+                .size(craft_theme::ControlSize::Sm)
+                .label(label)
+                .tooltip(TooltipSpec::new(tip.clone()).disabled_text(tip))
+                .enabled(to.is_some());
+            if let Some(reason) = reason {
+                button = button.description(reason);
+            }
+            if button.show(ui).clicked() {
+                pressed = to;
+            }
+        }
+        pressed
+    });
+    shown.inner.flatten()
 }
 
 /// "50 %"; one decimal where it has one.

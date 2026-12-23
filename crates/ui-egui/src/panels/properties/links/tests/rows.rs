@@ -225,6 +225,72 @@ fn links_a_double_click_on_the_modified_icon_updates_that_link() {
     assert_eq!((undo(h.state()), h.state().ui.links_info_shown), (steps + 1, !was));
 }
 
+/// The arrows beside Link Info select the link before or after the one it shows, in the order the list has on the screen,
+/// and leave the canvas alone. They are off at the list's ends and without a link.
+#[test]
+fn links_the_arrows_beside_link_info_select_the_link_before_or_after() {
+    let (app, items, assets) = grouped();
+    let mut h = harness(app);
+    let doc = doc_id(&h);
+    let (group, single) = (LinkKey::Asset(assets[0]), LinkKey::Asset(assets[2]));
+    let [first, second] = [items[0], items[1]].map(LinkKey::Item);
+    let off = |h: &Harness<'_, DesignApp>| ["Previous Link", "Next Link"].map(|label| button(h, label).facts.unwrap().disabled);
+    let step = |h: &mut Harness<'_, DesignApp>, label: &str| {
+        let rect = button(h, label).rect;
+        click_at(h, rect);
+        picked(h)
+    };
+    assert_eq!(off(&h), [true, true], "nothing is selected");
+
+    pick(&mut h, "photo.svg");
+    assert_eq!(off(&h), [true, false], "the first link");
+    assert_eq!(step(&mut h, "Next Link"), [single], "past the closed group");
+    assert_eq!(off(&h), [false, true], "the last link");
+
+    h.state_mut().ui.links_views.of(doc).open.insert(group);
+    idle(&mut h, 3);
+    assert_eq!(step(&mut h, "Previous Link"), [second]);
+    assert_eq!(step(&mut h, "Previous Link"), [first]);
+    h.state_mut().ui.links_views.of(doc).open.clear();
+    idle(&mut h, 3);
+    assert_eq!(picked(&h), [first], "a placement in a closed group stays selected");
+    assert_eq!(step(&mut h, "Next Link"), [single]);
+
+    // Of several rows the lead counts: the group, which sorting by name puts last.
+    h.state_mut().ui.links_views.of(doc).sort = Some(columns::next_sort(None, &columns::Column::Name.key()));
+    h.state_mut().ui.lists.links.of(doc).set(vec![single, group]);
+    idle(&mut h, 3);
+    assert_eq!(off(&h), [false, true], "sorted by name");
+    assert_eq!(step(&mut h, "Previous Link"), [single]);
+    assert_eq!(command_count(h.state(), "links.goTo"), 0);
+    assert!(h.state().session.active().unwrap().selection.items.is_empty());
+}
+
+/// The list scrolls to the link an arrow selects, a screen reader hears its name, and the arrow keeps the keyboard focus.
+#[test]
+fn links_an_arrow_beside_link_info_scrolls_the_list_and_can_be_pressed_again_by_key() {
+    let (app, _, assets) = many(40);
+    let mut h = harness(app);
+    let doc = doc_id(&h);
+    pick(&mut h, &numbered(0));
+    let next = button(&h, "Next Link").id;
+    for _ in 0..20 {
+        if h.ctx.memory(|m| m.focused()) != Some(next) {
+            key(&mut h, Key::Tab);
+        }
+    }
+    assert_eq!(h.ctx.memory(|m| m.focused()), Some(next), "Tab reaches the arrow");
+    let _ = craft_ui::runtime::frame::take_output(&h.ctx);
+    for _ in 0..21 {
+        key(&mut h, Key::Enter);
+    }
+    let said = craft_ui::runtime::frame::take_output(&h.ctx).announcements;
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[21])]);
+    let area: egui::Rect = h.ctx.data(|d| d.get_temp(pass::area_memory(doc))).unwrap();
+    assert!(area.expand(0.5).contains_rect(row(&h, &numbered(21))), "{:?}", rows(&h));
+    assert!(said.iter().any(|text| text.contains(&numbered(21))), "{said:?}");
+}
+
 /// The question about edited text was asked of one document; answered over another one with the same ids, it must not
 /// replace that one's text.
 #[test]

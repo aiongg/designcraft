@@ -113,7 +113,12 @@ pub(super) fn follow(st: &DocState, view: &mut LinksView, list: &mut ListSelecti
         list.bound().lead = first;
     }
     let named = first.filter(|_| news).and_then(|key| model.find(key));
-    Followed { reveal: first, say: named.map(|row| tr(lang, "Selected link: {name}").replace("{name}", &row.name)) }
+    Followed { reveal: first, say: named.map(|row| selected_link(&row.name, lang)) }
+}
+
+/// What is announced when the row `name` was selected from outside the list.
+pub(super) fn selected_link(name: &str, lang: &str) -> String {
+    tr(lang, "Selected link: {name}").replace("{name}", name)
 }
 
 /// Whether the canvas had to change between the document's pages and the parent pages to show item `id`. The change

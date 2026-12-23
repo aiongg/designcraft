@@ -101,6 +101,8 @@ impl Listed {
                 names.clone().keep(ctx);
             }
         }
+        let step = view.step.take().filter(|key| model.knows(*key));
+        let stepped = step.and_then(|key| model.find(key)).map(|row| navigate::selected_link(&row.name, lang));
         let top = ui.cursor().top();
         let in_view = area.is_positive() && area.top() >= top && area.bottom() <= top + room;
         let columns = app.ui.links_columns.clone();
@@ -109,12 +111,13 @@ impl Listed {
             document: Arc::clone(&st.doc),
             model,
             unavailable,
-            reveal: followed.reveal,
+            reveal: followed.reveal.or(step),
+            // Not for a step: its arrow stays under the pointer.
             show_list: followed.reveal.is_some() && !in_view,
             names,
             held,
             draft: Draft { view, picked, columns, area, menu_open, name_a_row: false, run: None },
-            say: followed.say,
+            say: followed.say.or(stepped),
         })
     }
 }

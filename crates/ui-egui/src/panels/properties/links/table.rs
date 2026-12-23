@@ -55,11 +55,14 @@ pub(super) fn links_body(app: &DesignApp, pass: &Pass, ui: &mut egui::Ui, room: 
         nothing_placed(ui);
         return Outcome { draft: Some(draft) };
     }
-    let (from_list, actions) = list(app, ui, listed, &mut draft, lang);
+    let (from_list, actions, beside) = list(app, ui, listed, &mut draft, lang);
     ui.add_space(6.0);
     let picked = draft.picked.of(listed.doc);
     let from_footer = footer::show(ui, listed.doc, picked.lead().copied(), &actions);
-    info::section(app, ui, listed, picked, room, lang);
+    if let Some(key) = info::section(app, ui, listed, picked, beside, room, lang) {
+        picked.set(vec![key]);
+        draft.view.step = Some(key);
+    }
     draft.run = from_list.or(from_footer);
     Outcome { draft: Some(draft) }
 }
@@ -111,8 +114,15 @@ struct Look<'a> {
 }
 
 /// Shows the list and takes what the user did in it into `draft`. Returns what a row's menu or a double click on a row
-/// runs, or Go To Link for the row Enter or its page number activated, and the actions of the rows selected after it.
-fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut Draft, lang: &str) -> (Option<Run>, Actions<'m>) {
+/// runs, or Go To Link for the row Enter or its page number activated, the actions of the rows selected after it, and the
+/// rows beside the one Link Info shows.
+fn list<'m>(
+    app: &DesignApp,
+    ui: &mut egui::Ui,
+    listed: &'m Listed,
+    draft: &mut Draft,
+    lang: &str,
+) -> (Option<Run>, Actions<'m>, Option<info::Beside>) {
     let (doc, model) = (listed.doc, &*listed.model);
     let look = Look {
         ctx: ui.ctx().clone(),
@@ -175,6 +185,7 @@ fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut 
         }
     }
     let actions = Actions::of(app, picked.keys(), picked.lead().copied(), model);
+    let beside = info::lead_of(picked).map(|lead| model.beside(&lines, lead));
     let activated = match take_events(draft, model, std::mem::take(&mut out.events)) {
         // A key has no clicks.
         Some(key) if out.activation_clicks > 0 => {
@@ -199,7 +210,7 @@ fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut 
     });
     let (chosen, by_name) = shown.inner.unwrap_or_default();
     draft.name_a_row = by_name;
-    (chosen.or(activated), actions)
+    (chosen.or(activated), actions, beside)
 }
 
 /// What a double click on the row `key` alone runs, whatever else was selected: on the Modified icon Update Link, which

@@ -13,7 +13,7 @@ use crate::i18n::tr;
 use crate::panels::action_menu;
 pub(crate) use crate::panels::action_menu::show;
 
-const CHOOSE: &str = "Choose a link.";
+pub(super) const CHOOSE: &str = "Choose a link.";
 const PART_OF_DOCUMENT: &str = "This graphic is part of the document: it has no file to update";
 const MISSING: &str = "The file is missing: relink the graphic first";
 const CHECKING: &str = "The file is still being checked";

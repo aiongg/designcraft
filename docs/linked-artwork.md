@@ -136,7 +136,7 @@ The context menu of a row has the same actions, without the last group, and Sele
 
 ### Link Info and File Information
 
-Link Info, under the list, shows the details of the selected row: name (and the file's when the object has a name of its own), status, path, type, size and dates, then pixel size, color space, profile, actual and effective resolution and scale, and the page and crop of a placed PDF. A value the file doesn't have shows "—"; a missing file shows the values the document recorded. Link Information in the panel menu, or the arrow at the start of the bar under the list, hides and shows the section.
+Link Info, under the list, shows the details of the selected row: name (and the file's when the object has a name of its own), status, path, type, size and dates, then pixel size, color space, profile, actual and effective resolution and scale, and the page and crop of a placed PDF. A value the file doesn't have shows "—"; a missing file shows the values the document recorded. Link Information in the panel menu, or the arrow at the start of the bar under the list, hides and shows the section. The two arrows beside its heading select the previous and the next link in the order the list shows and scroll the list to it; the canvas stays where it is.
 
 File Information shows the camera data, IPTC fields and XMP properties stored in the graphic's file. It is read-only.
 
