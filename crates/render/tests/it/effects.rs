@@ -1479,6 +1479,58 @@ fn a_shadow_that_honors_other_effects_fades_with_the_object() {
     }
 }
 
+/// A shadow that honors other effects has the shape of all the object shows apart from it: its feathers, its outer glow
+/// and its bevel's bands outside the edge, each alone and together. Black throughout, a hard shadow straight below is
+/// the object without one again, pixel for pixel; one that doesn't honor them leaves out what lies outside the object.
+#[test]
+fn a_shadow_that_honors_other_effects_has_the_shape_of_what_the_object_shows() {
+    use designcraft_color::{BlendMode, swatch::BLACK};
+    use designcraft_doc::{BevelStyle, BevelTechnique, Content, DirectionalFeather, DropShadow, OuterGlow};
+    use designcraft_geom::Point;
+    const DOWN: u32 = 72;
+    let r = Rect::new(45.0, 22.0, 115.0, 50.0);
+    let styles = [None, Some(BevelStyle::InnerBevel), Some(BevelStyle::OuterBevel), Some(BevelStyle::Emboss), Some(BevelStyle::PillowEmboss)];
+    for (case, threads) in (0..styles.len() * 8).flat_map(|case| [(case, 0), (case, 3)]) {
+        let (style, group, feathered, glows) = (styles[case / 8], case & 1 != 0, case & 2 != 0, case & 4 != 0);
+        let mut d = doc();
+        let id = if group { group_of(&mut d, &[r]) } else { rect_item(&mut d, r, BLACK) };
+        let it = d.item_mut(id).unwrap();
+        if let Content::Group { items } = &mut it.content {
+            std::sync::Arc::make_mut(&mut items[0]).fill = Fill::swatch(BLACK);
+        }
+        let e = &mut it.effects;
+        e.directional_feather = DirectionalFeather { on: feathered, widths: [0.0, 0.0, 0.0, 30.0], ..Default::default() };
+        e.outer_glow = OuterGlow { on: glows, color: BLACK.into(), size: 6.0, spread: 50.0, mode: BlendMode::Normal, ..Default::default() };
+        let b = &mut e.bevel;
+        // The light on the left: the highlight lies past the left edge, the shadow past the right one.
+        (b.on, b.global_light, b.angle, b.size, b.depth) = (style.is_some(), false, 180.0, 6.0, 300.0);
+        (b.style, b.technique) = (style.unwrap_or_default(), BevelTechnique::ChiselHard);
+        (b.highlight, b.highlight_mode, b.shadow_mode) = (BLACK.into(), BlendMode::Normal, BlendMode::Normal);
+        let alone = render_with(&d, threads);
+        let mut cast = |honors_effects| {
+            d.item_mut(id).unwrap().effects.drop_shadow = DropShadow { honors_effects, ..black_shadow(90.0, f64::from(DOWN)) };
+            render_with(&d, threads)
+        };
+        let (plain, honored) = (cast(false), cast(true));
+        let what = format!("group {group}, {threads} threads, feathered {feathered}, glow {glows}, {style:?}");
+        // Bands inside the edge lie over the object: they darken it where a feather lets through, and are no outline.
+        let bands = feathered && style.is_some_and(|s| s != BevelStyle::OuterBevel);
+        for (x, y) in (0..DOWN).flat_map(|y| (0..SIZE).map(move |x| (x, y))) {
+            if bands && r.contains(Point::new(f64::from(x), f64::from(y))) {
+                continue;
+            }
+            let (want, got) = (lum(alone.pixel(x, y)), lum(honored.pixel(x, y + DOWN)));
+            assert!(want.abs_diff(got) <= 12, "{what}: the shadow of {x},{y} is {got}, the object {want}");
+        }
+        let left = matches!(style, Some(BevelStyle::OuterBevel | BevelStyle::Emboss));
+        let right = matches!(style, Some(BevelStyle::OuterBevel | BevelStyle::PillowEmboss));
+        for (x, shown) in [(42, glows || left), (117, glows || right)] {
+            let (off, on) = (lum(plain.pixel(x, 36 + DOWN)), lum(honored.pixel(x, 36 + DOWN)));
+            assert!(off >= WHITE - 3 && (on < WHITE - 60) == shown, "{what}: at {x} {off} without the option, {on} with it");
+        }
+    }
+}
+
 /// A Precise outer glow keeps closer to the edge than a Softer one.
 #[test]
 fn a_precise_outer_glow_stays_near_the_edge() {

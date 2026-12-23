@@ -125,7 +125,8 @@ impl Renderer {
     /// The rest as for [`Renderer::silhouette`], with `reach` from [`Renderer::group_reach`].
     pub(super) fn group_silhouette(&mut self, ctx: &RenderContext, f: &Frame, who: Caster, reach: Rect, spread: f64) -> Option<Silhouette> {
         let raised = std::mem::replace(&mut self.raised, false);
-        let mut silhouette = self.silhouette(ctx, f, reach, spread, |me, c, fr| me.draw_silhouette(c, fr, who, Cast { faded: false, shape: true }));
+        let cast = Cast { shape: true, ..Default::default() };
+        let mut silhouette = self.silhouette(ctx, f, reach, spread, |me, c, fr| me.draw_silhouette(c, fr, who, cast));
         if let Some(s) = &mut silhouette {
             s.as_painted &= !self.raised;
         }

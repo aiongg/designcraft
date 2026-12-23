@@ -13,7 +13,9 @@
 //!   blurring it: what is painted grows by an exact distance transform of its coverage, so a
 //!   transparent part of an image casts nothing along its frame. The shadow's opacity rides on
 //!   the filter colour's alpha.
-//!   With Object Knocks Out Shadow, the object's shape is cleared out of the finished shadow.
+//!   With Object Knocks Out Shadow, the object's shape is cleared out of the finished shadow. With Shadow Honors
+//!   Other Effects, the silhouette is what the object shows there apart from the shadow: faded by its feathers, with its
+//!   outer glow and a bevel's bands outside it.
 //! - Inner shadow: the inverse of the offset shape, blurred, clipped to the shape, on top.
 //! - Inner glow, bevel and emboss, satin: built like the inner shadow (an offset inverse of the
 //!   shape, blurred and clipped) with their blend modes; satin shows where two offset copies'
@@ -87,15 +89,28 @@ fn levels_outset(it: &Item, scale: f64) -> f64 {
 
 /// [`outset_scaled`] for one set of effects.
 fn effects_outset(e: &Effects, scale: f64) -> f64 {
-    let extra = |size: f64, pct: f64| split(size, pct).1 * (scale - 1.0).max(0.0);
-    let mut o: f64 = 0.0;
-    if e.drop_shadow.on {
-        let s = &e.drop_shadow;
-        o = o.max(bound(s.distance).abs() + bound(s.size).abs() * 1.6 + 1.0 + extra(s.size, s.spread));
+    let lit = lit_outset(e, scale);
+    if !e.drop_shadow.on {
+        return lit;
     }
+    let s = &e.drop_shadow;
+    let shadow = bound(s.distance).abs() + bound(s.size).abs() * 1.6 + 1.0 + grown_extra(s.size, s.spread, scale);
+    lit.max(if s.honors_effects { shadow + lit } else { shadow })
+}
+
+/// How much further the growth of an effect of `size` and `pct` percent spread reaches where lengths are stretched by
+/// `scale`.
+fn grown_extra(size: f64, pct: f64, scale: f64) -> f64 {
+    split(size, pct).1 * (scale - 1.0).max(0.0)
+}
+
+/// [`effects_outset`] of the effects that aren't shadows: the outer glow and a bevel's bands outside the shape, which
+/// a shadow that honors other effects is cast by too.
+fn lit_outset(e: &Effects, scale: f64) -> f64 {
+    let mut o: f64 = 0.0;
     if e.outer_glow.on {
         let g = &e.outer_glow;
-        o = o.max(bound(g.size).abs() * 1.6 + 1.0 + extra(g.size, g.spread));
+        o = o.max(bound(g.size).abs() * 1.6 + 1.0 + grown_extra(g.size, g.spread, scale));
     }
     if bevels_outside(e) {
         o = o.max(bevel::outer_reach(&e.bevel));
@@ -625,6 +640,8 @@ pub(crate) enum Slot {
 struct Cast {
     /// The object's own feathers fade it.
     faded: bool,
+    /// The object's own outer glow and the bands of its bevel outside its shape are cast with it.
+    lit: bool,
     /// Its shape: its parts and objects at full strength whatever their opacity, without their effects.
     shape: bool,
 }

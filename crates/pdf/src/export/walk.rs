@@ -560,12 +560,12 @@ impl Exporter<'_> {
             let translucent =
                 [Level::Fill, Level::Stroke, Level::Text, Level::Graphic].iter().any(|l| it.transparency(*l).is_some_and(|t| t.opacity < 1.0));
             let fx = &it.effects;
-            let faded = fx.feather > 0.0 || fx.directional_feather.on || fx.gradient_feather.on;
+            let shaped = fx.feather > 0.0 || fx.directional_feather.on || fx.gradient_feather.on || fx.shows_outside();
             if ds.knockout && translucent {
                 self.warn("Object Knocks Out Shadow was left out: a drop shadow drawn without an image shows through its translucent object");
             }
-            if ds.honors_effects && faded {
-                self.warn("Shadow Honors Other Effects was left out: a drop shadow drawn without an image doesn't fade with its object");
+            if ds.honors_effects && shaped {
+                self.warn("Shadow Honors Other Effects was left out: a drop shadow drawn without an image has the shape of the object alone");
             }
             let a = self.doc.light_angle(ds.angle, ds.global_light).to_radians();
             let off = Vec2::new(-a.cos() * ds.distance, a.sin() * ds.distance);

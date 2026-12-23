@@ -38,10 +38,10 @@ pub fn needs_raster(doc: &Document, it: &Item) -> bool {
             m == "application/pdf" || m.contains("postscript") || m.contains("illustrator")
         })
     };
-    // PowerPoint's shadow lies under a translucent fill and ignores soft edges, and its glow has one softness.
+    // PowerPoint's shadow lies under a translucent fill and ignores soft edges and glows, and its glow has one softness.
     let ds = &fx.drop_shadow;
     let translucent = [&it.levels.fill, &it.levels.stroke].iter().any(|l| l.opacity < 0.999);
-    let shaped = ds.on && (ds.knockout && translucent || ds.honors_effects && fx.feather > 0.0)
+    let shaped = ds.on && (ds.knockout && translucent || ds.honors_effects && (fx.feather > 0.0 || fx.outer_glow.on))
         || fx.outer_glow.on && fx.outer_glow.technique == designcraft_doc::GlowTechnique::Precise;
     let on_path = it.text_frame().is_some_and(|t| t.options.path.is_some());
     let paint = |t: &Transparency| t.blend != BlendMode::Normal || t.effects.any();
