@@ -14,7 +14,7 @@ The settings in the **Print** dialog win over the printer's own settings for the
 
 On Windows, the two-sided and grayscale choices you make in the printer's own dialog are copied into the **Print** dialog when you click OK there. You can still change them afterwards. The paper you pick in the printer's own dialog is not used.
 
-Leave the printer's own page layout features off, such as several pages per sheet, booklet or poster. DesignCraft already arranges the pages. To print a booklet, use **File**, then **Print Booklet…**.
+Leave the printer's own page layout features off, such as several pages per sheet, booklet or poster. DesignCraft already arranges the pages. On macOS and Linux, defaults you saved for a printer with `lpoptions`, such as several pages per sheet or odd pages only, don't change a job. A booklet or poster setting in the printer's driver does: the **Summary** warns you about it, and you can turn it off for the job under **Advanced**. To print a booklet, use **File**, then **Print Booklet…**.
 
 ## See or change the driver
 
@@ -22,6 +22,6 @@ The **Print** dialog names the driver under the printer when the system says whi
 
 ## When a print fails
 
-The dialog stays open and says what went wrong and what to try, with the system's own words last.
+The dialog stays open and says what went wrong and what to try, with the system's own words last. When it isn't certain that the job failed, it asks you to check the printer's queue first, so that you don't print twice.
 
 To keep the job as a file instead, choose **PDF File** at the end of the **Printer** menu, then **Save**. A document that is open, or a file that is linked in the one you print, can't be replaced this way.
