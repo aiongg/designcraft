@@ -144,9 +144,9 @@ fn the_updating_commands_go_by_the_book_file_this_session_knows() -> TestResult 
     // The last two update the open contents document and write the other chapters.
     let commands = [("book.paginate", false), ("book.syncStyles", false), ("book.refreshToc", false), ("toc.update", true), ("toc.generate", true)];
     for (command, contents_open) in commands {
-        // Roots matter where the file or its folder isn't there to look up, and to one command of each kind.
+        // One command of each kind also inside roots: where looking the file up differs, and for the advice to overwrite.
         let with_roots = matches!(command, "book.paginate" | "book.refreshToc");
-        let confined = BookFile::ALL.into_iter().filter(|s| with_roots && (s.missing() || *s == LinkLoop)).map(|s| (s, true));
+        let confined = BookFile::ALL.into_iter().filter(|s| with_roots && (s.missing() || matches!(s, Changed | LinkLoop))).map(|s| (s, true));
         for (state, confined) in BookFile::ALL.into_iter().map(|s| (s, false)).chain(confined) {
             let case = format!("{command}-{state:?}-{confined}");
             let docs = vec![("toc", toc_document(160.0, 140.0, true, "\t")), ("head", chapter("Head", 4, 1)?), ("tail", chapter("Tail", 3, 1)?)];
@@ -295,6 +295,33 @@ fn the_roots_around_the_book_file_decide_how_an_update_compares_it() -> TestResu
             for state in [Unchanged, Changed, Deleted, FolderDeleted, FileForFolder, LinkTargetDeleted] {
                 check_scope(root.path(), command, folder, state)?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// Advice to save the book would not help while a chapter can't be written, and following it would replace the other
+/// session's book for nothing.
+#[test]
+fn a_chapter_that_cannot_be_written_is_refused_before_the_book_file() -> TestResult {
+    let root = tempfile::tempdir()?;
+    for (command, contents_open) in [("book.paginate", false), ("book.refreshToc", false), ("toc.update", true)] {
+        for state in [BookFile::Changed, BookFile::Deleted] {
+            let case = format!("{command}-{state:?}");
+            let docs = vec![("toc", toc_document(160.0, 140.0, true, "\t")), ("head", chapter("Head", 4, 1)?), ("tail", chapter("Tail", 3, 1)?)];
+            let mut f = BookFixture::new(root.path(), &case, docs)?;
+            if !contents_open {
+                f.s.execute("file.close", &json!({}))?;
+            }
+            f.s.execute("book.move", &json!({"from": 0, "to": 2}))?;
+            let book = f.dir.join("test.dcbook");
+            bring_about(state, &mut f.s, &book, &book)?;
+            let elsewhere = root.path().join(format!("{case}-elsewhere"));
+            std::fs::create_dir(&elsewhere)?;
+            let roots = AutomationRoots::new(&[&f.dir], &[&elsewhere])?;
+            let e = confine(roots.as_ref(), || f.s.execute(command, &json!({}))).unwrap_err().to_string();
+            assert!(e.contains("outside the write root"), "{case}: {e}");
+            assert!(!e.contains(CHANGED_ON_DISK) && !e.contains(BOOK_MISSING), "{case}: {e}");
         }
     }
     Ok(())
