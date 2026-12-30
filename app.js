@@ -178,9 +178,12 @@ function prepare(d) {
     if (!g) { g = { name: f.group, slug: slug(f.group), features: [], area: a }; a.gmap.set(f.group, g); a.groups.push(g); }
     g.features.push(f);
     f.items = [];
+    f.gaps = [];
     f._h = [f.id, f.name, f.ui_path, f.description, f.group, a.short, ...(f.options || [])].join(' ').toLowerCase();
   }
   d.areas = d.areas.filter((a) => a.features.length);
+  d.gaps = d.gaps || [];
+  for (const g of d.gaps) for (const id of g.features) d.byId.get(id)?.gaps.push(g);
   d.itemsByArea = new Map(d.areas.map((a) => [a.key, []]));
   for (const it of d.items) {
     it._h = [it.title, it.number, it.summary, ...(it.labels || [])].join(' ').toLowerCase();
@@ -247,6 +250,7 @@ function render(moveFocus = true) {
   } else if (view === 'features') { title = 'Features'; viewFeatures(q); }
   else if (view === 'issues') { title = 'Issues'; viewIssues(q); }
   else if (view === 'method') { title = 'Method'; viewMethod(); }
+  else if (view === 'gaps') { title = 'Known gaps'; viewGaps(q); }
   else viewOverview(q);
   document.title = `${title} · DesignCraft feature tracker`;
   const path = parts.join('/');
@@ -307,6 +311,7 @@ function viewOverview(q) {
         <li><span class="fig">${fmt(core.missing)}</span><a href="#/features?tier=core&status=missing">core ${core.missing === 1 ? 'feature is' : 'features are'} missing</a></li>
         <li><span class="fig">${fmt(parity.length)}</span><a href="#/issues">open issues and PRs add missing features (${fmt(gapN)}) or fix behaviour (${fmt(parity.length - gapN)})</a></li>
         <li><span class="fig">${fmt(noIssue)}</span><a href="#/features?status=missing&issue=none">missing features have no issue yet</a></li>
+        ${d.gaps.length ? `<li><span class="fig">${fmt(d.gaps.length)}</span><a href="#/gaps">known ${d.gaps.length === 1 ? 'gap' : 'gaps'} in finished work, with when each gets fixed</a></li>` : ''}
         ${aud.audited ? `<li><span class="fig">${pct(aud.audited - aud.differ, aud.audited)}%</span><a href="#/method">of grades held when re-checked blind (${fmt(aud.audited)} sampled)</a></li>` : ''}
       </ul>
       <p class="note">Partial means the feature exists but lacks options or UI, from one setting to most of them, so the bars show present, partial and missing side by side instead of one score. <a href="#/method">How this was measured</a></p>
@@ -383,7 +388,9 @@ function areaFacts(a) {
   const noIssue = a.features.filter((f) => f.status === 'missing' && !f.items.length).length;
   const rt = a.features.filter((f) => f.needs_runtime_check).length;
   const au = (S.data.meta && S.data.meta.audit && S.data.meta.audit[a.key]) || null;
+  const gn = S.data.gaps.filter((g) => g.area === a.key).length;
   return `<dl class="kv">
+    ${gn ? `<dt>Known gaps</dt><dd><a href="#/gaps?area=${a.key}">${plural(gn, 'known gap')}</a></dd>` : ''}
     <dt>Open issues and PRs</dt><dd><a href="#/issues?area=${a.key}">${fmt(gap)} add features, ${fmt(fid)} fix behaviour</a></dd>
     ${inProgress(a.features) ? `<dt>Work in progress</dt><dd>${inProgress(a.features)} in progress</dd>` : ''}
     <dt>Missing, no issue</dt><dd><a href="#/features?area=${a.key}&status=missing&issue=none">${plural(noIssue, 'feature')}</a></dd>
@@ -505,6 +512,7 @@ function viewFeature(f) {
         ${(f.evidence || []).length ? `<ul class="ev">${f.evidence.map((e) => `<li>${evidence(e)}</li>`).join('')}</ul>
         <p class="note">Links open the DesignCraft source at the graded commit.</p>` : '<p class="muted">None recorded.</p>'}
       </div>
+      ${f.gaps.length ? `<div class="sec"><h2>Known gaps</h2><ul class="ilist">${f.gaps.map((g) => gapRow(g)).join('')}</ul></div>` : ''}
       <div class="sec"><h2>Open issues and PRs</h2>
         ${items.length ? `<ul class="ilist">${items.map(irow).join('')}</ul>` : `<p class="muted">None linked${f.status === 'missing' ? ': this missing feature has no issue yet.' : '.'}</p>`}
       </div>
@@ -533,6 +541,53 @@ function irow(it) {
   return `<li><div class="ititle">${it.url ? `<a href="${esc(it.url)}" rel="noreferrer">${esc(it.title)}</a>` : esc(it.title)}</div>
     <div class="imeta">${typeChip(it.type)}<span>${itemLink(it)}${it.draft ? ' · draft' : ''}</span>${areas.length ? `<span>${areas.map((a) => `<a href="#/area/${a.key}">${esc(a.short)}</a>`).join(', ')}</span>` : ''}${feats.length ? `<span>${feats.slice(0, 6).map((id) => `<a href="#/feature/${id}">${id}</a>`).join(' ')}${feats.length > 6 ? ` +${feats.length - 6}` : ''}</span>` : ''}</div>
     ${it.summary ? `<p class="isum">${esc(it.summary)}</p>` : ''}</li>`;
+}
+
+// ---------- known gaps ----------
+// Fix steps in the order the filter lists them.
+const FIXES = ['Print part 2', 'Print part 3', 'Clean-up after Print part 3', 'craft-libs updates', 'Transparency', 'Colour',
+  'Prepress part 2', 'PDF export', 'Pages part 2', 'Pages part 3', 'Text', 'Graphics', 'No date yet'];
+function gapRow(g, showFeatures = false) {
+  const text = esc(g.text).replace(/\b(designcraft|craft-libs)#(\d+)/g,
+    (all, repo, n) => `<a href="${repo === 'craft-libs' ? LIBS : REPO}/issues/${n}" rel="noreferrer">${all}</a>`);
+  const feats = showFeatures ? g.features.filter((id) => S.data.byId.has(id)) : [];
+  const pr = Number(g.pr);
+  return `<li><div>${text}</div>
+    <div class="imeta"><span class="chip">${g.fix === 'No date yet' ? 'No date yet' : 'Fix: ' + esc(g.fix)}</span>
+    <span>${esc(g.work)}${g.on_main ? '' : ` · not on main yet (<a href="${REPO}/pull/${pr}" rel="noreferrer">PR #${pr}</a>)`}</span>
+    ${feats.length ? `<span>${feats.map((id) => `<a href="#/feature/${id}">${id}</a>`).join(' ')}</span>` : ''}</div></li>`;
+}
+
+function viewGaps(q) {
+  const d = S.data;
+  const p = { fix: q.get('fix') || '', area: q.get('area') || '' };
+  const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
+  const n = (k, v) => d.gaps.filter((g) => g[k] === v).length;
+  main.innerHTML = `${crumbs([['Overview', '#/'], ['Known gaps']])}
+  <h1>Known gaps</h1>
+  <p class="lede">What is still wrong or left out in finished work, and the step that fixes it. “No date yet” means no step has been named.</p>
+  <form class="filters" id="gf" onsubmit="return false">
+    <label>Fix step<select name="fix">${opt('', 'Any', p.fix)}${FIXES.filter((x) => n('fix', x)).map((x) => opt(x, `${x} (${n('fix', x)})`, p.fix)).join('')}</select></label>
+    <label>Area<select name="area">${opt('', 'Any', p.area)}${d.areas.filter((a) => n('area', a.key)).map((a) => opt(a.key, a.short, p.area)).join('')}</select></label>
+  </form>
+  <div id="gsum" class="muted"></div>
+  <div id="gl"></div>`;
+  const form = $('#gf');
+  const apply = (announce) => {
+    const np = { fix: form.elements.fix.value, area: form.elements.area.value };
+    setQuery('gaps', np);
+    const gs = d.gaps.filter((g) => (!np.fix || g.fix === np.fix) && (!np.area || g.area === np.area));
+    $('#gsum').textContent = plural(gs.length, 'known gap');
+    $('#gl').innerHTML = d.areas.map((a) => {
+      const own = gs.filter((g) => g.area === a.key);
+      return own.length ? `<section class="panel stack" style="margin-top:12px" aria-labelledby="gh-${a.key}">
+        <div class="headrow"><h2 id="gh-${a.key}"><a href="#/area/${a.key}">${esc(a.short)}</a></h2><small>${plural(own.length, 'gap')}</small></div>
+        <ul class="ilist">${own.map((g) => gapRow(g, true)).join('')}</ul></section>` : '';
+    }).join('') || '<p class="muted">No gaps match. Clear a filter to see more.</p>';
+    if (announce) $('#live').textContent = `${plural(gs.length, 'known gap')} shown`;
+  };
+  form.addEventListener('change', () => apply(true));
+  apply(false);
 }
 
 // ---------- features (search and filters) ----------
