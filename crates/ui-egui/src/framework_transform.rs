@@ -3,19 +3,19 @@
 //! made of, and Properties › Transform's X/Y/W/H rows.
 //!
 //! A length is kept in points and shown in the document's ruler unit. Where the framework names that unit, the field
-//! is its `NumberField` over the unit (its own range, step and keys); where it does not — picas, which it writes as
-//! decimal picas instead of the app's `1p6`, and ciceros, agates, Q, Ha and pixels, which it has no kind for — the
-//! field is the framework's `TextField` over the app's own spelling of a measure ([`MeasureCodec`]), so the person
-//! sees and types exactly what the rest of the app writes and nothing is converted behind their back. Either way
-//! a commit (Enter, Tab, focus loss, a step key on a number field) is one engine command and one undo step; live
-//! updates are not applied, so the document does not move while a value is being typed.
+//! is its `NumberField` over the unit (its own range, step and keys). Where it does not — picas, which it writes as
+//! decimal picas instead of the app's `1p6`, and ciceros, agates, Q, Ha, pixels and the app's points — the field is a
+//! `NumberField` over the points that reads and writes them as the app does ([`measure_text`]), so the person sees and
+//! types exactly what the rest of the app writes and nothing is converted behind their back. Either way a commit
+//! (Enter, Tab, focus loss, a step key) is one engine command and one undo step; live updates are not applied, so the
+//! document does not move while a value is being typed.
 //!
 //! The framework's runtime must be installed on the context once, outside a pass, before its first one
 //! ([`install_with`], called from the shell's creation context).
 
 use crate::DesignApp;
 use crate::panels::SelInfo;
-use craft_behavior::{Codec, Mixed, NotAValue};
+use craft_behavior::{Codec, Mixed, NotAValue, ValueText};
 use craft_theme::Srgba;
 use craft_ui_widgets::buttons::{Button, ButtonOutput, IconButton, ToggleButton};
 use craft_ui_widgets::choice::Checkbox;
@@ -26,7 +26,7 @@ use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::primitives::{Glyph, IconSpec};
 use craft_ui_widgets::runtime::env::{LengthUnits, UnitKind};
 use craft_ui_widgets::style::{GlyphRole, UiTokens, Variant};
-use craft_ui_widgets::text::{NumberField, NumberPick, StepArrows, TextField};
+use craft_ui_widgets::text::{NumberField, NumberPick, StepArrows};
 use designcraft_geom::Unit;
 use designcraft_geom::units::{format_measure, parse_measure};
 use egui::{Rect, pos2, vec2};
@@ -310,73 +310,6 @@ impl<'a> Number<'a> {
     }
 }
 
-/// A text field over the app's own spelling of a length in `unit`, at `at` or in the flow: the value it committed
-/// (points), `Some(None)` when it was emptied. A field left as it shows its value commits nothing: reading the shown
-/// text back would round the value (13Q is 9.2126 pt, shown as 9.213). Up and Down Arrow step the value by the unit's
-/// step (1 pt, 1/16 in, 1 mm; one point in picas), Shift by ten steps, as the app's spinners did.
-#[allow(clippy::too_many_arguments)]
-fn measure_text(
-    ui: &mut egui::Ui,
-    at: Option<Rect>,
-    id: egui::Id,
-    label: &str,
-    value: Option<f64>,
-    unit: Unit,
-    enabled: bool,
-    derived: bool,
-    revert_refused: bool,
-) -> Option<Option<f64>> {
-    let mut stepped = if enabled { measure_step(ui, id, unit) } else { None };
-    // A placed field has the up and down step halves at its start, as the app's spinners had; the framework's text
-    // field has none of its own.
-    let at = at.map(|at| {
-        let halves = Rect::from_min_size(at.min, vec2(STEP_W, at.height()));
-        if let Some(by) = step_halves(ui, halves, id, label, crate::widgets::NumKind::Measure(unit).step(), enabled) {
-            stepped = Some(by);
-        }
-        Rect::from_min_max(egui::pos2(halves.max.x, at.min.y), at.max)
-    });
-    let codec = MeasureCodec { unit, derived };
-    let field = TextField::with_codec(label.to_owned(), Bind::given(value), codec).id(id).enabled(enabled);
-    // Read before the field takes the key: a refused Enter is no submit, and the field consumes it.
-    let enter = revert_refused && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    let out = match at {
-        Some(at) => field.show_at(ui, at),
-        None => field.show(ui),
-    };
-    // The framework's text field has no way to drop refused text on Enter, only when focus leaves it: Enter over text
-    // that is no length (the field holds unparsed text, which only the focused field can) gives the focus up for one
-    // pass, so the field puts its value back, then takes it again on the next pass. A field not drawn on that pass
-    // (the panel changed) takes nothing back later. Screen readers announce the field again when it takes focus back.
-    let refocus = id.with("refocus-after-refused");
-    let pass = ui.ctx().cumulative_pass_nr();
-    if let Some((part, given_up)) = ui.data(|d| d.get_temp::<(egui::Id, u64)>(refocus)) {
-        ui.data_mut(|d| d.remove::<(egui::Id, u64)>(refocus));
-        if given_up + 1 == pass {
-            ui.memory_mut(|m| m.request_focus(part));
-        }
-    } else if enter
-        && out.unparsed
-        && let Some(part) = ui.memory(|m| m.focused())
-    {
-        ui.memory_mut(|m| m.surrender_focus(part));
-        ui.data_mut(|d| d.insert_temp(refocus, (part, pass)));
-        ui.ctx().request_repaint();
-    }
-    // A blank value (mixed, or none yet) takes no step.
-    if let Some(by) = stepped
-        && let Some(v) = value
-    {
-        return Some(Some(v + by));
-    }
-    out.events.committed().copied().filter(|v| match (v, value) {
-        (Some(v), Some(old)) => v.is_finite() && format_measure(*v, unit) != format_measure(old, unit),
-        (Some(v), None) => v.is_finite(),
-        // An emptied field: a value that may be unset (`Number::ignore`) is cleared.
-        (None, old) => old.is_some(),
-    })
-}
-
 /// The width of a measure field's step halves.
 pub(crate) const STEP_W: f32 = 14.0;
 
@@ -405,7 +338,15 @@ fn step_halves(ui: &mut egui::Ui, at: Rect, id: egui::Id, label: &str, step: f64
     by
 }
 
-/// The up and down step halves of a measure text field shown in the flow, before the field: a strip as tall as a field,
+/// The up and down step halves at the start of `at`: the change a click asked for this pass, and the rect left for
+/// the field.
+fn halves_before(ui: &mut egui::Ui, at: Rect, id: egui::Id, label: &str, step: f64, enabled: bool) -> (Option<f64>, Rect) {
+    let halves = Rect::from_min_size(at.min, vec2(STEP_W, at.height()));
+    let by = step_halves(ui, halves, id, label, step, enabled);
+    (by, Rect::from_min_max(egui::pos2(halves.max.x, at.min.y), at.max))
+}
+
+/// The up and down step halves of a dialog's measure text field shown in the flow, before the field: a strip as tall as a field,
 /// named for `label`. The step a click asked for this pass, in points (the unit's step, ten with Shift). The framework's
 /// text field has no step arrows of its own; a dialog's measure field shows these in a row with it.
 pub(crate) fn measure_steps(ui: &mut egui::Ui, id: egui::Id, label: &str, unit: Unit, enabled: bool) -> Option<f64> {
@@ -429,25 +370,53 @@ impl Glyph for StepChevron {
     }
 }
 
-/// The step an Up or Down Arrow pressed in the measure field `id` asks for this pass, in points: the unit's step, ten
-/// with Shift, down for Down. The field has the keyboard (as of the last pass), so the keys are its: they are taken
-/// before it runs, and the canvas does not nudge the selection with them.
-fn measure_step(ui: &mut egui::Ui, id: egui::Id, unit: Unit) -> Option<f64> {
-    if !craft_ui_widgets::runtime::focus::has(ui.ctx(), id) {
-        return None;
+/// A length in `unit` as the app writes and reads it (`format_measure` and `parse_measure`), as a [`NumberField`]'s
+/// own text. The field's number is the length in points.
+fn measure_text(unit: Unit) -> &'static ValueText {
+    macro_rules! text {
+        ($unit:ident) => {{
+            static TEXT: ValueText = ValueText::new(
+                concat!("designcraft.measure.", stringify!($unit)),
+                |text, _| read_measure(text, Unit::$unit),
+                |points, _| format_measure(points, Unit::$unit),
+            );
+            &TEXT
+        }};
     }
-    let step = crate::widgets::NumKind::Measure(unit).step();
-    ui.input_mut(|input| {
-        let mut by = 0.0;
-        for (key, sign) in [(egui::Key::ArrowUp, 1.0), (egui::Key::ArrowDown, -1.0)] {
-            for (modifiers, times) in [(egui::Modifiers::SHIFT, 10.0), (egui::Modifiers::NONE, 1.0)] {
-                while input.consume_key(modifiers, key) {
-                    by += sign * times * step;
-                }
-            }
-        }
-        (by != 0.0).then_some(by)
-    })
+    match unit {
+        Unit::Points => text!(Points),
+        Unit::Picas => text!(Picas),
+        Unit::Inches => text!(Inches),
+        Unit::InchesDecimal => text!(InchesDecimal),
+        Unit::Millimeters => text!(Millimeters),
+        Unit::Centimeters => text!(Centimeters),
+        Unit::Ciceros => text!(Ciceros),
+        Unit::Agates => text!(Agates),
+        Unit::Pixels => text!(Pixels),
+        Unit::Q => text!(Q),
+        Unit::Ha => text!(Ha),
+    }
+}
+
+/// A typed length in points, a bare number in `unit`. A derived value's parentheses are no part of it.
+fn read_measure(text: &str, unit: Unit) -> Option<f64> {
+    let text = text.trim().trim_start_matches('(').trim_end_matches(')');
+    parse_measure(text, unit).ok()
+}
+
+/// A number field over a length in points, written and read in `unit` as the app does. Up and Down Arrow add the
+/// unit's step to the value as it is, ten steps with Shift, as the app's spinners did.
+fn measure_field<'a>(label: &str, value: Option<f64>, unit: Unit) -> NumberField<'a, Option<f64>> {
+    NumberField::new(label.to_owned(), Bind::given(value))
+        .value_text(measure_text(unit))
+        .step(crate::widgets::NumKind::Measure(unit).step())
+        .bar_steps()
+}
+
+/// Whether committing `points` changes what a field in `unit` shows: reading the shown text back would round the value
+/// (13Q is 9.2126 pt, shown as 9.213).
+fn changes(points: f64, value: Option<f64>, unit: Unit) -> bool {
+    points.is_finite() && value.is_none_or(|old| format_measure(points, unit) != format_measure(old, unit))
 }
 
 /// The number field `n` at `at` (or in the flow when `None`), with the id `id`: `Some(Some(v))` when it committed
@@ -457,50 +426,48 @@ pub(crate) fn number_field(ui: &mut egui::Ui, at: Option<Rect>, id: egui::Id, n:
     let clamp = |v: f64| range.as_ref().map_or(v, |r| v.clamp(*r.start(), *r.end()));
     // A length the framework's field cannot spell in the app's way: a unit it has no kind for, or points, where the app
     // reads every unit it knows ("13Q", "5mm", "2H") and the framework's length field has no kind for Q or H. A points
-    // field with presets (a type size's list) stays the framework's number field, to keep its list and step keys.
+    // field with presets (a type size's list) stays the framework's length field, to keep its list.
     let spelled = match quantity {
         Quantity::Length(unit) if unit_kind(unit).is_none() => Some(unit),
         Quantity::Points if presets.is_empty() => Some(Unit::Points),
         _ => None,
     };
-    if let Some(unit) = spelled {
-        return match measure_text(ui, at, edit_target.map_or(id, |owner| id.with(owner)), label, value, unit, enabled, derived, revert_refused)? {
-            Some(v) => Some(Some(clamp(v))),
-            None => ignore.map(|_| None),
-        };
-    }
     let rows: Vec<Entry<NumberPick>> = ignore
         .map(|word| Entry::new(NumberPick::Choice(IGNORE), word.to_owned()))
         .into_iter()
         .chain(presets.iter().map(|&v| Entry::new(NumberPick::Number(v), preset_label(quantity, v))))
         .collect();
-    let field = match quantity {
-        Quantity::Length(unit) => {
-            let shown = unit_kind(unit).unwrap_or(UnitKind::Points);
-            NumberField::length(label.to_owned(), Bind::given(value), LengthUnits::new(UnitKind::Points, shown, 72.0))
-                .step(crate::widgets::NumKind::Measure(unit).step() / unit.points())
-        }
-        Quantity::Points => NumberField::length(label.to_owned(), Bind::given(value), LengthUnits::new(UnitKind::Points, UnitKind::Points, 72.0)),
-        Quantity::Percent => NumberField::new(label.to_owned(), Bind::given(value)).unit_kind(UnitKind::Percent),
-        Quantity::Degrees => NumberField::new(label.to_owned(), Bind::given(value)).unit_kind(UnitKind::Degrees),
-        Quantity::Plain { decimals } => NumberField::new(label.to_owned(), Bind::given(value)).commit_decimals(decimals),
+    let field = match spelled {
+        Some(unit) => measure_field(label, value, unit),
+        None => match quantity {
+            Quantity::Length(unit) => {
+                let shown = unit_kind(unit).unwrap_or(UnitKind::Points);
+                NumberField::length(label.to_owned(), Bind::given(value), LengthUnits::new(UnitKind::Points, shown, 72.0))
+                    .step(crate::widgets::NumKind::Measure(unit).step() / unit.points())
+            }
+            Quantity::Points => NumberField::length(label.to_owned(), Bind::given(value), LengthUnits::new(UnitKind::Points, UnitKind::Points, 72.0)),
+            Quantity::Percent => NumberField::new(label.to_owned(), Bind::given(value)).unit_kind(UnitKind::Percent),
+            Quantity::Degrees => NumberField::new(label.to_owned(), Bind::given(value)).unit_kind(UnitKind::Degrees),
+            Quantity::Plain { decimals } => NumberField::new(label.to_owned(), Bind::given(value)).commit_decimals(decimals),
+        },
     };
-    // The up and down step halves at the field's start, as the app's spinners had: inside its box, or before it.
+    // The up and down step halves at the field's start, as the app's spinners had: inside its box, or before it. A
+    // spelled field always has them before it.
     let mut stepped = None;
     let at = match at {
-        Some(at) if steps_outside => {
-            let halves = Rect::from_min_size(at.min, vec2(STEP_W, at.height()));
+        Some(at) if steps_outside || spelled.is_some() => {
             // The value is in points for a length, whose step is in the shown unit.
             let by = match quantity {
                 Quantity::Length(unit) => step.map_or(crate::widgets::NumKind::Measure(unit).step(), |s| s * unit.points()),
                 _ => step.unwrap_or(1.0),
             };
-            stepped = step_halves(ui, halves, id, label, by, enabled);
-            Some(Rect::from_min_max(egui::pos2(halves.max.x, at.min.y), at.max))
+            let (by, rest) = halves_before(ui, at, edit_target.map_or(id, |owner| id.with(owner)), label, by, enabled);
+            stepped = by;
+            Some(rest)
         }
         at => at,
     };
-    let arrows = if steps_outside && at.is_some() { StepArrows::Hidden } else { StepArrows::Leading };
+    let arrows = if spelled.is_some() || (steps_outside && at.is_some()) { StepArrows::Hidden } else { StepArrows::Leading };
     let mut field = field.id(id).enabled(enabled).derived(derived).step_arrows(arrows);
     if let Some(owner) = edit_target {
         field = field.edit_target(owner);
@@ -509,7 +476,8 @@ pub(crate) fn number_field(ui: &mut egui::Ui, at: Option<Rect>, id: egui::Id, n:
         field = field.range(range);
     }
     if let Some(step) = step {
-        field = field.step(step);
+        // A spelled field's number is in points, a caller's step in the shown unit.
+        field = field.step(spelled.map_or(step, |unit| step * unit.points()));
     }
     if !rows.is_empty() {
         field = field.presets(&rows);
@@ -530,7 +498,7 @@ pub(crate) fn number_field(ui: &mut egui::Ui, at: Option<Rect>, id: egui::Id, n:
     }
     match (committed, out.preset) {
         (_, Some(NumberPick::Choice(IGNORE))) if ignore.is_some() => Some(None),
-        (Some(Some(v)), _) if v.is_finite() => Some(Some(v)),
+        (Some(Some(v)), _) if v.is_finite() && spelled.is_none_or(|unit| changes(v, value, unit)) => Some(Some(v)),
         (Some(None), _) if ignore.is_some() => Some(None),
         (_, Some(NumberPick::Number(v))) => Some(Some(clamp(v))),
         _ => None,
@@ -800,25 +768,24 @@ pub(crate) fn unit_kind(unit: Unit) -> Option<UnitKind> {
         Unit::Millimeters => UnitKind::Millimetres,
         Unit::Centimeters => UnitKind::Centimetres,
         // Picas: the framework shows and reads decimal picas ("1.5 pica") and refuses the app's `1p6`. A cicero (12
-        // didot points), an agate, Q, Ha and pixels have no kind in the framework. These fields are text fields over
-        // the app's own measure spelling instead.
+        // didot points), an agate, Q, Ha and pixels have no kind in the framework. These fields write and read the
+        // app's own measure spelling instead.
         Unit::Picas | Unit::Ciceros | Unit::Agates | Unit::Pixels | Unit::Q | Unit::Ha => return None,
     })
 }
 
-/// A length in points as the app writes and reads it in a document unit: `format_measure` and `parse_measure`, the
-/// spelling of every measurement field of the app (`3p6`, `2c4`, `12 pt + 1p`). Empty text is no value.
+/// A length in points as the app writes and reads it in a document unit, for a text field: `format_measure` and
+/// `parse_measure`, the spelling of every measurement field of the app (`3p6`, `2c4`, `12 pt + 1p`). Empty text is no
+/// value.
 #[derive(Clone)]
 pub(crate) struct MeasureCodec {
     unit: Unit,
-    /// The value is derived (automatic leading): it shows in parentheses, as "(14.4 pt)".
-    derived: bool,
 }
 
 impl MeasureCodec {
     /// The codec of a length shown in `unit` as the app writes it.
     pub(crate) fn new(unit: Unit) -> Self {
-        Self { unit, derived: false }
+        Self { unit }
     }
 }
 
@@ -826,17 +793,15 @@ impl Codec for MeasureCodec {
     type Value = Option<f64>;
 
     fn format(&self, value: &Option<f64>) -> String {
-        let shown = value.filter(|v| v.is_finite()).map(|v| format_measure(v, self.unit)).unwrap_or_default();
-        if self.derived && !shown.is_empty() { format!("({shown})") } else { shown }
+        value.filter(|v| v.is_finite()).map(|v| format_measure(v, self.unit)).unwrap_or_default()
     }
 
     fn parse(&self, text: &str, _start: &Option<f64>) -> Result<Option<f64>, NotAValue> {
-        // An emptied field is no value: the caller unsets a value that may be unset and keeps any other.
+        // An emptied field is no value: the caller keeps the value it had.
         if text.trim().is_empty() {
             return Ok(None);
         }
-        let text = text.trim().trim_start_matches('(').trim_end_matches(')');
-        parse_measure(text, self.unit).map(Some).map_err(|_| NotAValue)
+        read_measure(text, self.unit).map(Some).ok_or(NotAValue)
     }
 }
 
@@ -867,28 +832,40 @@ pub(crate) fn length_field_for_target(
     target: Option<egui::Id>,
 ) -> (Option<f64>, Rect) {
     let Length { value, unit, range } = length;
-    let (committed, recorded) = craft_ui_widgets::runtime::inspect::record(ui, id.with("record"), |ui| match unit_kind(unit) {
-        Some(shown) => {
+    let (committed, recorded) = craft_ui_widgets::runtime::inspect::record(ui, id.with("record"), |ui| {
+        let spelled = unit_kind(unit).is_none();
+        let mut stepped = None;
+        let (field, at) = match unit_kind(unit) {
             // The arrow and wheel step the native field had (1 pt, 1/16 in, 1 mm), in the shown unit the framework
             // steps in.
-            let step = crate::widgets::NumKind::Measure(unit).step() / unit.points();
-            let mut field = NumberField::length(label.to_owned(), Bind::given(value), LengthUnits::new(UnitKind::Points, shown, 72.0))
-                .id(id)
-                .step(step)
-                .step_arrows(StepArrows::Leading)
-                .enabled(enabled);
-            if let Some(range) = range.clone() {
-                field = field.range(range);
+            Some(shown) => {
+                let field = NumberField::length(label.to_owned(), Bind::given(value), LengthUnits::new(UnitKind::Points, shown, 72.0))
+                    .step(crate::widgets::NumKind::Measure(unit).step() / unit.points())
+                    .step_arrows(StepArrows::Leading);
+                (field, at)
             }
-            if let Some(target) = target {
-                field = field.edit_target(target);
+            None => {
+                let halves = target.map_or(id, |target| id.with(target));
+                let (by, rest) = halves_before(ui, at, halves, label, crate::widgets::NumKind::Measure(unit).step(), enabled);
+                stepped = by;
+                (measure_field(label, value, unit).step_arrows(StepArrows::Hidden), rest)
             }
-            field.show_at(ui, at).edit.events.committed().copied().flatten()
+        };
+        let mut field = field.id(id).enabled(enabled);
+        if let Some(range) = range.clone() {
+            field = field.range(range);
         }
-        // TextField has no edit-target property in this pin. Give the text field and its step buttons a target-scoped ID.
-        None => measure_text(ui, Some(at), target.map_or(id, |target| id.with(target)), label, value, unit, enabled, false, false)
-            .flatten()
-            .map(|v| range.as_ref().map_or(v, |range| v.clamp(*range.start(), *range.end()))),
+        if let Some(target) = target {
+            field = field.edit_target(target);
+        }
+        let committed = field.show_at(ui, at).edit.events.committed().copied().flatten();
+        // A step half pressed in the pass that commits typed text steps from that text.
+        if let Some(by) = stepped
+            && let Some(v) = committed.or(value)
+        {
+            return Some(range.as_ref().map_or(v + by, |range| (v + by).clamp(*range.start(), *range.end())));
+        }
+        committed.filter(|&v| !spelled || changes(v, value, unit))
     });
     let mut rect = at;
     if let Some(recorded) = recorded {

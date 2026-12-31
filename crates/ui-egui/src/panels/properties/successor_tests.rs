@@ -298,15 +298,15 @@ fn effects_panel_shadow_fields_use_the_document_unit() {
     let mut h = panel_harness(app, effects_panel);
     h.run_steps(3);
     let values =
-        |h: &Harness<'static, DesignApp>| -> Vec<String> { h.get_all_by_role(egui::accesskit::Role::TextInput).filter_map(|n| n.value()).collect() };
+        |h: &Harness<'static, DesignApp>| -> Vec<String> { h.get_all_by_role(egui::accesskit::Role::SpinButton).filter_map(|n| n.value()).collect() };
     let shown = values(&h);
     assert!(shown.contains(&"0p7".to_string()) && shown.contains(&"0p5".to_string()), "{shown:?}");
     for (old, typed, want) in [("0p7", "7", (84.0, 5.0)), ("0p5", "3mm", (84.0, 3.0 * designcraft_geom::units::PT_PER_MM))] {
-        let field = h.get_all_by_role(egui::accesskit::Role::TextInput).find(|n| n.value().as_deref() == Some(old)).unwrap();
+        let field = h.get_all_by_role(egui::accesskit::Role::SpinButton).find(|n| n.value().as_deref() == Some(old)).unwrap();
         field.focus();
         h.run_steps(1);
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        h.get_all_by_role(egui::accesskit::Role::TextInput).find(|n| n.is_focused()).unwrap().type_text(typed);
+        h.get_all_by_role(egui::accesskit::Role::SpinButton).find(|n| n.is_focused()).unwrap().type_text(typed);
         h.run_steps(1);
         h.key_press(egui::Key::Enter);
         h.run_steps(3);

@@ -4,7 +4,7 @@
 //! One scenario matters here: a person types a width into the framework's field, the panel's own `transform.set` runs,
 //! the frame in the document is that wide, and `edit.undo` puts it back in one step. The others are the guards the
 //! same section needs: a locked frame's fields take no edit, a document unit the framework's number field cannot name
-//! (picas as `1p6`, ciceros) is still typed in a framework field in the app's own spelling, and the field rects are
+//! (picas as `1p6`, ciceros) is typed in a number field in the app's own spelling, and the field rects are
 //! this frame's only.
 //!
 //! Geometry is the framework's own: every field is drawn inside `inspect::record`, and the rect these tests press is
@@ -16,7 +16,7 @@ use crate::panels::sel_info;
 use designcraft_geom::Rect;
 use egui::{Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::json;
 
 /// The frame the tests transform.
@@ -148,10 +148,8 @@ fn a_locked_frames_fields_take_no_edit() {
     assert!((bounds(&h, id).width() - 150.0).abs() < 1e-3, "transform.set moves a locked frame, so the UI guard is what held");
 }
 
-/// Successor of the test that kept the native fields for such a unit: the framework's text field over the app's own
-/// measure spelling now draws them, and what is typed there is read as the rest of the app reads it.
 #[test]
-fn a_unit_the_number_field_cannot_name_is_typed_in_the_apps_own_spelling() {
+fn a_unit_the_framework_cannot_name_is_a_number_field_in_the_apps_own_spelling() {
     let (mut app, id) = app_with_frame();
     {
         let st = app.session.doc_mut().expect("a document");
@@ -160,10 +158,10 @@ fn a_unit_the_number_field_cannot_name_is_typed_in_the_apps_own_spelling() {
     }
     let mut h = properties_harness(app);
     assert_eq!(h.state().framework_fields.len(), 4, "the framework draws the four fields for ciceros too: {:?}", h.state().framework_fields);
-    // A cicero has no kind in the framework's number field: the width is the framework's text field instead.
-    // `query_all`, not `get_all`: kittest's `get_all` panics when nothing matches, which is the outcome checked here.
-    assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::SpinButton, "W").count(), 0, "no number field for ciceros");
-    assert_eq!(h.get_all_by_role_and_label(egui::accesskit::Role::TextInput, "W").count(), 1, "the width is a framework text field");
+    // A screen reader hears a spin button that reads the app's spelling.
+    let width = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "W");
+    let shown = designcraft_geom::units::format_measure(bounds(&h, id).width(), designcraft_geom::Unit::Ciceros);
+    assert_eq!(width.accesskit_node().value().as_deref(), Some(shown.as_str()), "the spin button reads the app's spelling");
     let steps = undo_steps(&h);
     let field = field_rect(&h, "width");
     type_value(&mut h, field, "10");
@@ -171,6 +169,32 @@ fn a_unit_the_number_field_cannot_name_is_typed_in_the_apps_own_spelling() {
     let after = bounds(&h, id);
     assert!((after.width() - expected).abs() < 1e-3, "a bare number is ciceros, as the app reads it: {after:?} (want {expected} pt)");
     assert_eq!(undo_steps(&h) - steps, 1, "one gesture, one undo step ({steps} → {})", undo_steps(&h));
+}
+
+/// The text of a field is rounded (13Q is 9.2126 pt, shown as 9.213): leaving it as it shows must not write the
+/// rounded value back.
+#[test]
+fn a_field_left_as_it_shows_its_value_changes_nothing() {
+    let (mut app, id) = app_with_frame();
+    {
+        let st = app.session.doc_mut().expect("a document");
+        let doc = std::sync::Arc::make_mut(&mut st.doc);
+        doc.settings.horizontal_units = designcraft_geom::Unit::Q;
+    }
+    let mut h = properties_harness(app);
+    let (before, steps) = (bounds(&h, id), undo_steps(&h));
+    let at = field_rect(&h, "width").center();
+    h.event(Event::PointerMoved(at));
+    h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    for key in [Key::Enter, Key::Tab] {
+        h.event(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+        h.event(Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+    }
+    assert_eq!(bounds(&h, id), before);
+    assert_eq!(undo_steps(&h), steps);
 }
 
 #[test]
@@ -239,8 +263,8 @@ fn the_field_rects_are_this_frames_and_go_when_the_fields_do() {
     let (app, _id) = app_with_frame();
     let mut h = window_harness(app);
     assert_eq!(h.state().framework_fields.len(), 4, "the four fields are on screen: {:?}", h.state().framework_fields);
-    // Picas: the fields change from number fields to text fields over the app's spelling, and no rect from the frames
-    // before stays beside this frame's four.
+    // Picas: the fields change from the framework's length fields to fields in the app's spelling, and no rect from the
+    // frames before stays beside this frame's four.
     h.state_mut().run("document.preferences", json!({"horizontalUnits": "picas", "verticalUnits": "picas"})).expect("picas");
     h.run_steps(3);
     assert_eq!(h.state().framework_fields.len(), 4, "this frame's four fields only, after the change of field: {:?}", h.state().framework_fields);
@@ -264,6 +288,9 @@ fn arrow_keys_step_a_picas_field_by_a_point_and_shift_by_ten() {
         (doc.settings.horizontal_units, doc.settings.vertical_units) = (designcraft_geom::Unit::Picas, designcraft_geom::Unit::Picas);
     }
     let mut h = properties_harness(app);
+    // Off the point grid, so a step that lands on a multiple instead of adding shows.
+    let field = field_rect(&h, "width");
+    type_value(&mut h, field, "16p8.5");
     let at = field_rect(&h, "width").center();
     h.event(Event::PointerMoved(at));
     h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });

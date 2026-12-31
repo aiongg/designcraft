@@ -947,7 +947,7 @@ fn the_paragraph_control_panel_has_lists_shading_and_border() {
     // The field is labelled by its icon.
     let at = h
         .query_all_by_label("Last Line Right Indent")
-        .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
+        .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::SpinButton)
         .map(|n| n.rect())
         .find(|r| in_bar(*r))
         .expect("the last line indent")
@@ -1716,7 +1716,7 @@ fn parent_resize_panel(properties: bool) {
 
 fn check_parent_margin_edits(h: &mut egui_kittest::Harness<'_, DesignApp>) {
     let saved = h.state().session.doc().unwrap().doc.clone();
-    assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Top").value().as_deref(), Some("3p0"));
+    assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Top").value().as_deref(), Some("3p0"));
     edit_parent_resize_field(h, "3p0", "72 pt");
     let edited = &h.state().session.doc().unwrap().doc;
     assert_eq!(edited.parents[1].pages[1].margins, designcraft_doc::Margins::uniform(72.0));
@@ -1747,7 +1747,7 @@ fn check_parent_margin_edits(h: &mut egui_kittest::Harness<'_, DesignApp>) {
 }
 
 fn edit_parent_resize_field(h: &mut egui_kittest::Harness<'_, DesignApp>, value: &str, input: &str) {
-    h.query_all_by(|n| n.role() == egui::accesskit::Role::TextInput && n.value().as_deref() == Some(value)).next().expect("page size field").click();
+    h.query_all_by(|n| n.role() == egui::accesskit::Role::SpinButton && n.value().as_deref() == Some(value)).next().expect("page size field").click();
     h.run_steps(2);
     h.event(egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
     h.event(egui::Event::Text(input.into()));

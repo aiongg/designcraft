@@ -787,10 +787,10 @@ mod auto_fit_workflow_tests {
         let traversal_before = mark(&h);
         let traversal_start = h.state().app.session.journal.len();
         // The X field is named by its caption, as the framework names a field.
-        let entry = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "X").rect();
+        let entry = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "X").rect();
         assert!(h.state().toolbar.unwrap().contains_rect(entry), "the unique X editor is in the actual toolbar");
         click_at(&mut h, entry.center());
-        assert!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "X").is_focused());
+        assert!(h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "X").is_focused());
         assert!(h.ctx.text_edit_focused(), "ordinary pointer input entered the real numeric TextEdit");
         let entry_owner = h.ctx.memory(|m| m.focused()).expect("the toolbar editor owns actual focus");
         assert_ne!(entry_owner, canvas_owner);

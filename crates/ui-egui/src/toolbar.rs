@@ -837,7 +837,7 @@ mod line_workflow_tests {
     fn tab_to_line(h: &mut Harness<'_, Rig>) {
         // Tab on the page is the app's: it hides the panels (InDesign), and the canvas holds the keyboard while
         // nothing else does. Traversal starts where a person starts it, from a click in the Control panel's X field.
-        let x = h.query_all_by_role_and_label(egui::accesskit::Role::TextInput, "X").next().expect("the Control panel's X field").rect().center();
+        let x = h.query_all_by_role_and_label(egui::accesskit::Role::SpinButton, "X").next().expect("the Control panel's X field").rect().center();
         click(h, x);
         let mut visited = HashSet::new();
         loop {
