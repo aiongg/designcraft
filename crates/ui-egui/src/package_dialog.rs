@@ -314,15 +314,15 @@ mod framework_form {
     use super::{INSTRUCTION_FIELDS, PAGES, page_of, page_table, summary_lines};
     use crate::DesignApp;
     use crate::dialogs::Dialog;
-    use crate::dialogs::form_look::{FormPage, fields};
+    use crate::dialogs::form_look::{FormPage, bare, fields, labelled};
+    use crate::dialogs::framework::PagesPart;
     use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection};
     use craft_theme::variant::Tone;
     use craft_ui_widgets::choice::Checkbox;
     use craft_ui_widgets::contract::{
         Bind, ColumnSpec, Entry, Gap, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
     };
-    use craft_ui_widgets::display::{Divider, Elide, Text};
-    use craft_ui_widgets::form::Field;
+    use craft_ui_widgets::display::{Elide, Text};
     use craft_ui_widgets::layout_components::{Row, Stack};
     use craft_ui_widgets::list::{List, ListRow};
     use craft_ui_widgets::pickers::Select;
@@ -416,12 +416,13 @@ mod framework_form {
         // The document the dialog summarises and the active one: a change of either retires the old controls.
         let doc = d.fields.get("doc").and_then(Value::as_u64);
         let live = app.session.active().map(|st| (st.uid, st.identity_epoch));
-        Row::new().id_salt(("package_form", doc, live)).fill_width().show(ui, |ui, _| {
-            Stack::new().id_salt("package_pages_column").show(ui, |ui, _| pages(app, ui, d, &page));
-            Divider::vertical().show(ui);
-            Stack::new().id_salt("package_page").fill_width().show(ui, |ui, _| {
-                let title = PAGES.iter().find(|p| p.0 == page).map_or("Summary", |p| p.1);
-                Text::new(tr(app, title)).role(TypeRole::BodyStrong).show(ui);
+        let title = PAGES.iter().find(|p| p.0 == page).map_or("Summary", |p| p.1);
+        Stack::new().id_salt(("package_form", doc, live)).fill_width().show(ui, |ui, _| {
+            crate::dialogs::framework::pages(ui, "package", Some(tr(app, title)), |ui, part| {
+                if part == PagesPart::List {
+                    pages(app, ui, d, &page);
+                    return;
+                }
                 match page_table(&app.ui.language, d, &page) {
                     Some(listed) => list(ui, listed.id, tr(app, title), &listed.header, &listed.rows),
                     None => summary(app, ui, d),

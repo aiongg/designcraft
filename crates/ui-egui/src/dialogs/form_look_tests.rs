@@ -153,11 +153,90 @@ fn faults(h: &Harness<'_, DesignApp>, rtl: bool) -> Vec<String> {
     out
 }
 
+/// What breaks a rule of the button row in the dialog `h` shows, and whether it has Preview. Every button is inside the
+/// window, and Preview stands on their line at the start, before the first of them.
+fn button_row_faults(h: &Harness<'_, DesignApp>, lang: &str) -> (Vec<String>, bool) {
+    let Some(d) = h.state().ui.dialog.as_ref() else { return (vec!["the dialog closed".to_owned()], false) };
+    let tr = |key: &str| crate::i18n::tr(lang, key).trim().to_owned();
+    let (ok, cancel) = super::footer_labels(d);
+    let mut names = vec![tr(ok)];
+    if super::has_cancel(d) {
+        names.push(tr(cancel));
+    }
+    let extra = framework::form(d.id.as_str()).map_or(&[][..], |form| form.extra);
+    names.extend(extra.iter().map(|(label, _)| tr(label)));
+    let window = Rect::from_min_size(egui::Pos2::ZERO, h.ctx.content_rect().size());
+    let (mut out, nodes) = (Vec::new(), nodes(h));
+    let mut buttons = Vec::new();
+    for name in names {
+        // The button row is the last thing a dialog shows: a button of the same name in the form comes before it.
+        match nodes.iter().rfind(|(role, text, _)| *role == Role::Button && *text == name) {
+            Some((_, _, rect)) => buttons.push((name, *rect)),
+            None => out.push(format!("there is no button {name:?}")),
+        }
+    }
+    for (name, rect) in &buttons {
+        if !window.expand(SLACK).contains_rect(*rect) {
+            out.push(format!("the button {name:?} lies outside the window: {rect:?}"));
+        }
+    }
+    let preview = nodes.iter().find(|(role, text, _)| *role == Role::CheckBox && *text == tr("Preview")).map(|(_, _, rect)| *rect);
+    if let Some(preview) = preview {
+        for (name, rect) in &buttons {
+            let before = if crate::i18n::is_rtl(lang) { preview.min.x >= rect.max.x } else { preview.max.x <= rect.min.x };
+            if !before || !rect.y_range().contains(preview.center().y) {
+                out.push(format!("Preview at {preview:?} is not before the button {name:?} at {rect:?}"));
+            }
+        }
+    }
+    (out, preview.is_some())
+}
+
+/// The dialogs with pages: the draft's key for the page shown, and the pages.
+const PAGES: &[(&str, &str, &[&str])] = &[
+    ("cellOptions", "tab", &["text", "graphics", "strokesFills", "rowsColumns", "diagonalLines"]),
+    ("textFrameOptions", "section", &["general", "rules", "baseline", "autosize"]),
+    ("tableOptions", "section", &["setup", "rowStrokes", "columnStrokes", "fills", "headers", "caption"]),
+    (
+        "paragraphStyleOptions",
+        "section",
+        &[
+            "general",
+            "chars",
+            "advanced",
+            "indents",
+            "tabs",
+            "rules",
+            "border",
+            "shading",
+            "keep",
+            "hyph",
+            "justify",
+            "span",
+            "nested",
+            "grep",
+            "bullets",
+            "color",
+            "openType",
+            "underline",
+            "strikethrough",
+            "export",
+        ],
+    ),
+    ("characterStyleOptions", "section", &["general", "chars", "advanced", "color", "openType", "underline", "strikethrough"]),
+    ("paragraphLocal", "section", &["border", "shading"]),
+    ("footnoteOptions", "tab", &["numbering", "layout"]),
+    ("findChange", "mode", &["text", "glyph", "object"]),
+    ("effects", "page", &["transparency", "dropShadow", "bevel", "gradientFeather"]),
+    ("ruby", "section", &["cjk.rubyPlacement", "cjk.rubyFont", "cjk.rubyLonger", "cjk.rubyColor"]),
+    ("package", "page", &["summary", "fonts", "links"]),
+];
+
 /// Every dialog with a form, each page of it on its own: the id and the draft it opens with.
 fn dialogs() -> Vec<(&'static str, Value)> {
     let mut out = Vec::new();
     for (id, _) in framework::FORMS {
-        match pages.iter().find(|(paged, _, _)| paged == id) {
+        match PAGES.iter().find(|(paged, _, _)| paged == id) {
             Some((_, key, pages)) => out.extend(pages.iter().map(|page| (*id, json!({*key: *page, "new": true})))),
             None => out.push((*id, json!({}))),
         }
@@ -211,4 +290,63 @@ fn the_form_look_holds_for_long_labels_and_right_to_left_in_the_smallest_window(
     let cases = [("de", SMALLEST), ("ar", SMALLEST), ("de", (SMALLEST / 1.5).floor())];
     let faults: Vec<String> = cases.into_iter().flat_map(|(lang, size)| all_faults(lang, size)).collect();
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// Every dialog with pages, opened on its first page and taken to each of the others and back, with what `check` finds on
+/// each: the dialog's id, the page, whether the dialog has shown them all, and the harness.
+fn each_page(size: egui::Vec2, mut check: impl FnMut(&str, &str, bool, &Harness<'_, DesignApp>) -> Option<String>) -> Vec<String> {
+    let mut h = harness_sized(app(3, true), size);
+    h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    let mut out = Vec::new();
+    for (id, key, pages) in PAGES {
+        h.state_mut().ui.dialog = Some(Dialog::new(*id, json!({*key: pages[0], "name": "[Basic Paragraph]"})));
+        for round in 0..2 {
+            for page in *pages {
+                h.state_mut().ui.dialog.as_mut().expect("the dialog is open").fields.insert((*key).to_owned(), json!(page));
+                steps(&mut h, 6);
+                out.extend(check(id, page, round > 0, &h).map(|fault| format!("{id} {page}: {fault}")));
+            }
+        }
+        h.state_mut().ui.dialog = None;
+        steps(&mut h, 2);
+    }
+    out
+}
+
+/// A dialog grows to its largest page and then keeps that size: no page makes it smaller, and once it has shown all of them
+/// nothing moves any more.
+#[test]
+fn a_dialog_keeps_one_size_over_its_pages() {
+    for size in [vec2(1400.0, 1000.0), SMALLEST] {
+        let mut before: Option<(String, egui::Vec2)> = None;
+        let faults = each_page(size, |id, _, shown_all, h| {
+            let (_, _, rect) = nodes(h).into_iter().find(|(role, _, _)| matches!(role, Role::Dialog | Role::AlertDialog))?;
+            let held = before.replace((id.to_owned(), rect.size())).filter(|(last, _)| last == id)?.1;
+            let (wider, higher) = (rect.width() - held.x, rect.height() - held.y);
+            let moved = if shown_all { wider.abs() > SLACK || higher.abs() > SLACK } else { wider < -SLACK || higher < -SLACK };
+            moved.then(|| format!("the dialog goes from {held:?} to {:?}", rect.size()))
+        });
+        assert!(faults.is_empty(), "{size:?}\n{}", faults.join("\n"));
+    }
+}
+
+/// The page beside a list of pages has its name at the top, once.
+#[test]
+fn a_page_beside_a_list_of_pages_is_titled_with_its_name() {
+    let mut titled = 0;
+    let faults = each_page(vec2(1400.0, 1000.0), |_, _, _, h| {
+        // The row of the list that is selected; a dialog with tabs at the top has none.
+        let (name, row) = h.root().children_recursive().find_map(|node| {
+            let node = node.accesskit_node();
+            let at = node
+                .bounding_box()
+                .filter(|_| node.is_selected() == Some(true) && matches!(node.role(), Role::ListItem | Role::ListBoxOption | Role::Row))?;
+            Some((node.label()?, Rect::from_min_max(egui::pos2(at.x0 as f32, at.y0 as f32), egui::pos2(at.x1 as f32, at.y1 as f32))))
+        })?;
+        titled += 1;
+        let titles = painted(h).into_iter().filter(|text| text.text == name && text.rect.min.x > row.max.x).count();
+        (titles != 1).then(|| format!("{name:?} is shown {titles} times beside the list"))
+    });
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+    assert!(titled > 50, "the lists of pages are found: {titled}");
 }

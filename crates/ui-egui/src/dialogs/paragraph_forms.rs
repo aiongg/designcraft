@@ -54,7 +54,7 @@ fn paragraph_local(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
             if let Some(next) = tabs(ui, "paragraph_local", crate::i18n::tr(lang, "Paragraph Borders and Shading"), current, &tab_list) {
                 d.fields.insert("section".into(), json!(next));
             }
-            border_shading(lang, ui, d, &a, &doc, current == "border");
+            super::framework::tab_page(ui, "paragraph_local_page", |ui| border_shading(lang, ui, d, &a, &doc, current == "border"));
         }
     });
     None

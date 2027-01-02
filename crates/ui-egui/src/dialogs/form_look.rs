@@ -60,6 +60,17 @@ pub(crate) fn form_look<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     )
 }
 
+/// Runs `body` as what stands under a page's title: its first group has a line above it, as the others have.
+pub(crate) fn under_title<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
+    with_values(
+        ui,
+        |values| {
+            values.set(QuietHeader::Ruled);
+        },
+        body,
+    )
+}
+
 /// Whether `ui` shows a dialog's form.
 pub(crate) fn in_form(ui: &Ui) -> bool {
     Env::of(ui).view().get::<InForm>().0

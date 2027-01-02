@@ -5,10 +5,9 @@
 //! options through `table.options`, and Table › Insert › Rows… and Columns…, which run `table.insertRow` and
 //! `table.insertColumn` with a number and a side.
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup, Segmented};
-use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Props as _, Show as _, ShowContainer as _};
-use craft_ui_widgets::display::{Divider, Shade, Text};
-use craft_ui_widgets::form::Field;
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::display::{Shade, Text};
+use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::{ComboBox, Select};
 use craft_ui_widgets::text::{NumberField, StepArrows};
 use designcraft_doc::{AltStrokes, CellStroke};
@@ -17,7 +16,7 @@ use egui::Ui;
 use serde_json::{Map, Value, json};
 
 use super::frame_forms as fields;
-use super::framework::Form;
+use super::framework::{Form, PagesPart};
 use super::{Dialog, SEPARATORS, same_separators, table_style_field};
 use crate::DesignApp;
 use crate::dialogs::form_look::{FormPage, fields, group, labelled, with_fields};
@@ -812,44 +811,26 @@ pub(crate) fn confirm_table_options(app: &mut DesignApp, d: &Dialog) -> Result<V
     app.run("table.options", Value::Object(params))
 }
 
-/// The least height of the Table Options pages; they keep the tallest page's height on top of it.
-const PAGE_HEIGHT: f32 = 360.0;
-/// The most a page's measured height counts for: a run in a narrower room, where the text wraps, does not stretch the
-/// pages.
-const PAGE_MOST: f32 = 640.0;
-
-/// The section list beside the page shown, a divider between them, as Text Frame Options has them. The pages keep the
-/// height of the tallest page shown so far, so OK and Cancel under them stay where they are on every page.
+/// The section list beside the page shown, as Text Frame Options has them.
 fn table_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
     let sections: Vec<(&str, String)> = SECTIONS.iter().map(|(id, caption)| (*id, tr(caption))).collect();
-    let tallest = egui::Id::unique("table_options_page_height");
-    let held: f32 = ui.data(|data| data.get_temp(tallest)).unwrap_or(0.0);
-    Row::new().id_salt("table_options_layout").fill_width().gap(Gap::Section).least_height(LeastHeight::Points(held.max(PAGE_HEIGHT))).show(
-        ui,
-        |ui, _| {
-            Stack::new().id_salt("table_options_sections").show(ui, |ui, _| {
-                if let Some(next) = super::framework::section_list(ui, "table_options_sections", tr("Table Options"), &sections, &d.s("section")) {
-                    d.fields.insert("section".into(), json!(next));
-                }
-                mark_shown(d);
-            });
-            Divider::vertical().show(ui);
-            let page = Stack::new().id_salt("table_options_page").fill_width().show(ui, |ui, _| match d.s("section").as_str() {
-                "rowStrokes" => strokes_page(app, ui, d, &STROKE_AXES[0]),
-                "columnStrokes" => strokes_page(app, ui, d, &STROKE_AXES[1]),
-                "headers" => headers_page(app, ui, d),
-                "fills" => fills_page(app, ui, d),
-                "caption" => caption_page(app, ui, d),
-                _ => setup_page(app, ui, d),
-            });
-            // Only the run that is drawn tells how tall a page is: a measuring run's height would never shrink again.
-            let measuring = ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx());
-            let used = page.output.rect.height().min(PAGE_MOST);
-            if !measuring && used > held {
-                ui.data_mut(|data| data.insert_temp(tallest, used));
+    let title = super::framework::page_caption(&sections, &d.s("section"));
+    super::framework::pages(ui, "table_options", title, |ui, part| match part {
+        PagesPart::List => {
+            if let Some(next) = super::framework::section_list(ui, "table_options_sections", tr("Table Options"), &sections, &d.s("section")) {
+                d.fields.insert("section".into(), json!(next));
             }
+            mark_shown(d);
+        }
+        PagesPart::Page => match d.s("section").as_str() {
+            "rowStrokes" => strokes_page(app, ui, d, &STROKE_AXES[0]),
+            "columnStrokes" => strokes_page(app, ui, d, &STROKE_AXES[1]),
+            "headers" => headers_page(app, ui, d),
+            "fills" => fills_page(app, ui, d),
+            "caption" => caption_page(app, ui, d),
+            _ => setup_page(app, ui, d),
         },
     });
     None
@@ -986,7 +967,7 @@ fn caption_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         .chain(app.session.active().into_iter().flat_map(|st| st.doc.styles.paragraph.iter().map(|s| (s.name.clone(), s.name.clone()))))
         .collect();
     FormPage::new().id_salt("table_options_caption").show(ui, |ui, _| {
-        group(tr("Caption")).id_salt("table_options_caption_box").show(ui, |ui, _| {
+        FormPage::untitled_group().id_salt("table_options_caption_box").show(ui, |ui, _| {
             fields(tr("Caption")).id_salt("table_options_caption_fields").show(ui, |ui, _| {
                 count_row(ui, d, "captionParagraphs", &tr("Caption Paragraphs"), (0.0, MAX_CAPTION_PARAGRAPHS));
                 let position = tr("Position");

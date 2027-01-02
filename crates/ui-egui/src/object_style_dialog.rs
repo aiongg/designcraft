@@ -340,12 +340,13 @@ mod framework {
     use super::{ATTRIBUTES, get, included, set, settings};
     use crate::DesignApp;
     use crate::dialogs::Dialog;
-    use crate::dialogs::form_look::{FieldWidth, FitsValue as _, FormPage};
+    use crate::dialogs::form_look::{FieldWidth, FitsValue as _, FormPage, bare, labelled};
+    use crate::dialogs::framework::PagesPart;
     use crate::effects_dialog::form::{check, choose, edited, level, number};
     use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection, SelectionChange};
     use craft_ui_widgets::choice::Checkbox;
     use craft_ui_widgets::contract::{
-        ActivateOn, Bind, CollectionEvent, ColumnSpec, Entry, Gap, LeastHeight, Pad, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _,
+        ActivateOn, Bind, CollectionEvent, ColumnSpec, Entry, LeastHeight, Pad, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _,
         ShowContainer as _, Sizing,
     };
     use craft_ui_widgets::display::{Shade, Text};
@@ -392,13 +393,11 @@ mod framework {
             if !status.is_empty() {
                 Text::new(status).show(ui);
             }
-            // The page lists beside the page shown, at the top of the row; the page takes the rest of the dialog's width.
-            // A row, as Paragraph Style Options', not a grid with a fill column: a grid that fills gives that column the
-            // whole room the host allows a dialog, and the dialog opened that wide. In the row the dialog is its least
-            // width or its content's.
-            Row::new().id_salt("object_style_columns").fill_width().gap(Gap::Section).show(ui, |ui, _| {
-                Stack::new().id_salt("object_style_list").show(ui, |ui, _| navigation(app, ui, d));
-                FormPage::new().id_salt("object_style_page").show(ui, |ui, _| page_form(app, ui, d, &page));
+            crate::dialogs::framework::pages(ui, "object_style", None, |ui, part| match part {
+                PagesPart::List => navigation(app, ui, d),
+                PagesPart::Page => {
+                    FormPage::new().id_salt("object_style_page").show(ui, |ui, _| page_form(app, ui, d, &page));
+                }
             });
             if d.b("new")
                 && let Some(on) = check(ui, "object_style_apply", &tr("Apply Style to Selection"), d.b("apply"))
@@ -522,7 +521,7 @@ mod framework {
         let lang = app.ui.language.as_str();
         let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
         if let Some((_, title)) = ATTRIBUTES.iter().find(|a| a.0 == page) {
-            Text::new(tr(title)).role(TypeRole::Heading).show(ui);
+            crate::dialogs::framework::page_title(ui, &tr(title));
         }
         match page {
             "general" => {

@@ -10,6 +10,7 @@ pub(crate) mod cjk_forms;
 pub(crate) mod tab_forms;
 
 use super::Form;
+use super::PagesPart;
 use crate::DesignApp;
 use crate::dialogs::form_look::{FieldWidth, FormPage, bare, fields, group, with_fields};
 use crate::dialogs::text_forms::{self, Attrs};
@@ -71,6 +72,11 @@ fn section_nav(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, sections: &[(&str, 
             ui.ctx().request_repaint();
         }
     });
+}
+
+/// The title of the page `current` of `sections` ([`super::pages`]).
+fn section_title(app: &DesignApp, sections: &[(&str, &str)], current: &str) -> Option<String> {
+    sections.iter().find(|(id, _)| *id == current).or(sections.first()).map(|(_, caption)| tr(app, caption))
 }
 
 /// The summary of what OK would leave a style setting: its Based On, then each setting.
@@ -159,10 +165,10 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> 
         let lang = app.ui.language.as_str();
         let attrs = Attrs::new("p.", &pv);
         Stack::new().id_salt("paragraph_style_options").fill_width().show(ui, |ui, _| {
-            Row::new().id_salt("paragraph_style_layout").fill_width().gap(Gap::Section).show(ui, |ui, _| {
-                section_nav(app, ui, d, &sections, &title);
-                Divider::vertical().show(ui);
-                Stack::new().id_salt("paragraph_style_page").fill_width().show(ui, |ui, _| match section.as_str() {
+            let caption = section_title(app, &sections, &section);
+            super::pages(ui, "paragraph_style", caption, |ui, part| match part {
+                PagesPart::List => section_nav(app, ui, d, &sections, &title),
+                PagesPart::Page => match section.as_str() {
                     "export" => export_tagging(app, ui, d, &name),
                     "nested" => paragraph_forms::nested_styles(lang, ui, d, &attrs, &cnames, &|| true),
                     "grep" => paragraph_forms::grep_styles(lang, ui, d, &attrs, &cnames),
@@ -400,10 +406,10 @@ fn character_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> 
         let title = tr(app, "Character Style Options");
         let section = d.s("section");
         Stack::new().id_salt("character_style_options").fill_width().show(ui, |ui, _| {
-            Row::new().id_salt("character_style_layout").fill_width().gap(Gap::Section).show(ui, |ui, _| {
-                section_nav(app, ui, d, &sections, &title);
-                Divider::vertical().show(ui);
-                Stack::new().id_salt("character_style_page").fill_width().show(ui, |ui, _| match section.as_str() {
+            let caption = section_title(app, &sections, &section);
+            super::pages(ui, "character_style", caption, |ui, part| match part {
+                PagesPart::List => section_nav(app, ui, d, &sections, &title),
+                PagesPart::Page => match section.as_str() {
                     // The shared character sections (dialogs/char_sections.rs, from the frame dialogs' branch).
                     "chars" => crate::dialogs::char_sections::basic(app, ui, d, &cf),
                     "advanced" => crate::dialogs::char_sections::advanced(app, ui, d, &cf),

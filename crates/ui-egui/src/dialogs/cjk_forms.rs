@@ -3,13 +3,13 @@
 //! Composition, Grid and Warichu settings. They edit `c.<attr>` and `p.<attr>` draft fields like the other sections;
 //! the section list and the commands stay `style_cjk`'s and the controller's.
 
+use super::super::PagesPart;
 use crate::DesignApp;
 use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
 use crate::dialogs::style_cjk::{RUBY_SECTIONS, kinsoku_sets, mojikumi_built_in, mojikumi_sets, mojikumi_value, pick_kenten};
 use crate::dialogs::text_forms::{self, Spec, Swatches, field, line, message, number_edit, pick, swatch_value, toggle};
 use crate::dialogs::{CharFields, Dialog};
-use craft_ui_widgets::contract::{Gap, Props as _, Show as _, ShowContainer as _};
-use craft_ui_widgets::display::Divider;
+use craft_ui_widgets::contract::{Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Row;
 use designcraft_doc::cjk_settings::KentenKind;
 use egui::Ui;
@@ -674,11 +674,9 @@ pub(crate) fn ruby(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
     FormPage::new().id_salt("ruby_dialog").show(ui, |ui, _| {
         field(ui, &ruby_label, "ruby_text", |ui| text_forms::text(ui, d, &ruby_reading, "text", &ruby_label, true));
         message(ui, &hint, false);
-        heading(ui, &title);
-        Row::new().id_salt("ruby_layout").fill_width().gap(Gap::Section).show(ui, |ui, _| {
-            super::section_nav(app, ui, d, RUBY_SECTIONS, &title);
-            Divider::vertical().show(ui);
-            page(app, ui, d, &section, &cf, None, &doc);
+        super::super::pages(ui, "ruby", super::section_title(app, RUBY_SECTIONS, &section), |ui, part| match part {
+            PagesPart::List => super::section_nav(app, ui, d, RUBY_SECTIONS, &title),
+            PagesPart::Page => page(app, ui, d, &section, &cf, None, &doc),
         });
     });
     None

@@ -9,6 +9,7 @@
 
 use super::Dialog;
 use super::frame_forms::field;
+use super::framework::PagesPart;
 use crate::DesignApp;
 use crate::dialogs::form_look::{FormPage, fields};
 use craft_behavior::Mixed;
@@ -16,8 +17,8 @@ use craft_ui_panels::dialog::Dialog as FrameworkDialog;
 use craft_ui_panels::sections::{DialogRole, FooterButton};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Segmented};
-use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Pad, Props as _, Show as _, ShowContainer as _, Sizing};
-use craft_ui_widgets::display::{Divider, Text};
+use craft_ui_widgets::contract::{Bind, Entry, LeastHeight, Pad, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui_widgets::display::Text;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::UnitKind;
@@ -370,13 +371,17 @@ pub(super) fn options_dialog(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let out = super::framework::in_own_window(dialog, super::framework::own_windows(app), true)
         .show(ui, |ui, _| {
             let section = sections.iter().find(|(id, _)| *id == fd.s("section")).map_or(sections[0].0, |(id, _)| *id);
-            Row::new().id_salt("obj_format_layout").fill_width().gap(Gap::Section).show(ui, |ui, _| {
-                if let Some(next) = super::framework::section_list(ui, "obj_format_sections", tr(lang, title), &sections, section) {
-                    fd.fields.insert("section".into(), json!(next));
-                    ui.ctx().request_repaint();
+            let caption = super::framework::page_caption(&sections, section);
+            super::framework::pages(ui, "obj_format", caption, |ui, part| match part {
+                PagesPart::List => {
+                    if let Some(next) = super::framework::section_list(ui, "obj_format_sections", tr(lang, title), &sections, section) {
+                        fd.fields.insert("section".into(), json!(next));
+                        ui.ctx().request_repaint();
+                    }
                 }
-                Divider::vertical().show(ui);
-                FormPage::new().id_salt("obj_format_page").show(ui, |ui, _| page(lang, ui, &mut fd, section, find, &swatches, &styles));
+                PagesPart::Page => {
+                    FormPage::new().id_salt("obj_format_page").show(ui, |ui, _| page(lang, ui, &mut fd, section, find, &swatches, &styles));
+                }
             });
         })
         .output;

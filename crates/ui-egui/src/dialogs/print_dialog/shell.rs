@@ -1,7 +1,8 @@
 //! The Print dialog's window: the printer over a list of sections, each section's rows beside the list and the preview
 //! under it, with Print, Done and Cancel at the foot. Its size doesn't depend on the section shown.
 
-use crate::dialogs::form_look::{form_look, with_fields};
+use crate::dialogs::form_look::{form_look, labelled, with_fields};
+use crate::dialogs::framework::page_title;
 use std::any::TypeId;
 
 use craft_behavior::{PartKey, keyed};
@@ -126,6 +127,11 @@ pub(super) fn show(ui: &mut Ui, shown: &Shown<'_>, fields: &mut DialogFields, mu
                             |at| ListRow::new(name(*at)),
                             |ui| {
                                 let Some((name, params)) = shown.sections.get(shown.current) else { return };
+                                let titled =
+                                    params.first().is_some_and(|first| matches!(first.kind, ParamKind::Section) && first.label.as_str() == name);
+                                if !titled {
+                                    page_title(ui, name);
+                                }
                                 let refusals: Vec<(String, Label)> = shown.refused.iter().cloned().collect();
                                 let mut rows = with_fields(ui, |ui| {
                                     ParamRows::new(name.clone(), params, Bind::bound(&mut *values)).field_refusals(&refusals).show(ui)

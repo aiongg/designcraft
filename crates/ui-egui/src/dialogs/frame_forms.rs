@@ -7,16 +7,15 @@
 //! is resolved with `parse_measure` and written back with `format_measure`, as the native spinner fields do.
 
 use super::Dialog;
-use super::framework::Form;
+use super::framework::{Form, PagesPart};
 use crate::DesignApp;
 use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, labelled, with_fields};
 use craft_behavior::{Anchor9, EditEvent, Mixed};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
-use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Props as _, Show as _, ShowContainer as _};
-use craft_ui_widgets::display::{Divider, Shade, Text};
-use craft_ui_widgets::form::Field;
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::display::{Shade, Text};
+use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::{ReferencePoint, Select};
 use craft_ui_widgets::text::{NumberField, StepArrows, TextField, link_toggle};
 use designcraft_geom::{format_measure, units::parse_measure};
@@ -190,16 +189,7 @@ fn text_frame_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Optio
     None
 }
 
-/// The least height of the Text Frame Options pages, as the native dialog's fixed height (one more row for a
-/// non-rectangular frame's Inset): the pages keep the tallest page's height on top of it.
-const TEXT_FRAME_PAGE_HEIGHT: f32 = 330.0;
-/// The most a page's measured height counts for: a run in a room narrower than the dialog's, where the text wraps, does
-/// not stretch the pages.
-const TEXT_FRAME_PAGE_MOST: f32 = 560.0;
-
-/// The sections beside the page shown, a divider between them, as InDesign's. The pages are as tall as the tallest one
-/// shown so far and as wide as the widest (General, which the dialog opens on, is both), so the dialog keeps one size
-/// and OK and Cancel under the pages stay where they are on every page; the dialog is as tall as that, not the window.
+/// The sections beside the page shown, as InDesign's.
 fn text_frame_body(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
@@ -208,41 +198,18 @@ fn text_frame_body(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
             .iter()
             .map(|(id, caption)| (*id, tr(caption)))
             .collect();
-    let tallest = egui::Id::unique(("text_frame_options_page_height", d.b("_shaped")));
-    let held: f32 = ui.data(|data| data.get_temp(tallest)).unwrap_or(0.0);
-    let least = if d.b("_shaped") { TEXT_FRAME_PAGE_HEIGHT + 30.0 } else { TEXT_FRAME_PAGE_HEIGHT };
-    let widest = egui::Id::unique(("text_frame_options_body_width", d.b("_shaped")));
-    let held_width: f32 = ui.data(|data| data.get_temp(widest)).unwrap_or(0.0);
-    // Every run, the framework's measuring runs included (they size the dialog), asks for the widest body drawn so far,
-    // so a narrower page keeps that width instead of narrowing the dialog. Only a drawn run records a width (see the
-    // height below).
-    let measuring = ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx());
-    ui.set_min_width(held_width.min(ui.available_width()));
-    let body = Row::new().id_salt("frame_options_layout").fill_width().gap(Gap::Section).least_height(LeastHeight::Points(held.max(least))).show(
-        ui,
-        |ui, _| {
-            Stack::new().id_salt("frame_options_sections").show(ui, |ui, _| {
-                if let Some(next) = super::framework::section_list(ui, "frame_options_sections", tr("Text Frame Options"), &sections, &d.s("section"))
-                {
-                    d.fields.insert("section".into(), json!(next));
-                }
-            });
-            Divider::vertical().show(ui);
-            // The page's own height, which the row's least height does not stretch (the page fills the row's width, not its
-            // height).
-            let page = Stack::new().id_salt("frame_options_page").fill_width().show(ui, |ui, _| match d.s("section").as_str() {
-                "baseline" => baseline_page(app, ui, d),
-                "autosize" => auto_size_page(app, ui, d),
-                "rules" => column_rules_page(app, ui, d),
-                _ => general(app, ui, d),
-            });
-            // Only the run that is drawn tells how tall a page is: the framework runs a body more than once to find its size,
-            // in a narrow room where the text wraps, and a height taken from such a run would never shrink again.
-            let measuring = ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx());
-            let used = page.output.rect.height().min(TEXT_FRAME_PAGE_MOST);
-            if !measuring && used > held {
-                ui.data_mut(|data| data.insert_temp(tallest, used));
+    let title = super::framework::page_caption(&sections, &d.s("section"));
+    super::framework::pages(ui, "frame_options", title, |ui, part| match part {
+        PagesPart::List => {
+            if let Some(next) = super::framework::section_list(ui, "frame_options_sections", tr("Text Frame Options"), &sections, &d.s("section")) {
+                d.fields.insert("section".into(), json!(next));
             }
+        }
+        PagesPart::Page => match d.s("section").as_str() {
+            "baseline" => baseline_page(app, ui, d),
+            "autosize" => auto_size_page(app, ui, d),
+            "rules" => column_rules_page(app, ui, d),
+            _ => general(app, ui, d),
         },
     });
 }
@@ -465,7 +432,7 @@ fn auto_size_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
         ],
     );
     FormPage::new().id_salt("frame_auto_size").show(ui, |ui, _| {
-        group(tr("Auto-Size")).id_salt("frame_auto_size_box").show(ui, |ui, _| {
+        FormPage::untitled_group().id_salt("frame_auto_size_box").show(ui, |ui, _| {
             fields(tr("Auto-Size")).id_salt("frame_auto_size_fields").show(ui, |ui, _| {
                 field(ui, &tr("Auto-Sizing"), "mode", |ui| select(ui, d, "autoSize", &tr("Auto-Sizing"), &modes, true));
                 field(ui, &tr("Reference Point"), "reference", |ui| {

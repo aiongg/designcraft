@@ -43,12 +43,14 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if overset > 0 {
             message(ui, &tr("Some selected cells are overset: their contents do not fit."), true);
         }
-        Pages::new("cell_options_pages", &PAGES, &tab).show(ui, |ui, page| match *page {
-            "text" => text_tab(&lang, ui, d),
-            "graphics" => graphics_tab(&lang, ui, d),
-            "rowsColumns" => rows_columns_tab(&lang, ui, d),
-            "diagonalLines" => diagonal_lines(app, ui, d),
-            _ => strokes_fills(app, ui, d),
+        super::framework::tab_page(ui, "cell_options_page", |ui| {
+            Pages::new("cell_options_pages", &PAGES, &tab).show(ui, |ui, page| match *page {
+                "text" => text_tab(&lang, ui, d),
+                "graphics" => graphics_tab(&lang, ui, d),
+                "rowsColumns" => rows_columns_tab(&lang, ui, d),
+                "diagonalLines" => diagonal_lines(app, ui, d),
+                _ => strokes_fills(app, ui, d),
+            });
         });
     });
     None

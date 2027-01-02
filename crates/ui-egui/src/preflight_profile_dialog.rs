@@ -387,6 +387,7 @@ fn body(lang: &str, ui: &mut Ui, d: &mut Dialog) {
         Divider::vertical().show(ui);
         let rules = Stack::new().id_salt(("preflight_profile_rules", *current)).fill_width().scroll(Scroll::vertical()).room_height(room);
         rules.show(ui, |ui, _| {
+            framework::page_title(ui, &tr(current));
             FormPage::new().id_salt("preflight_profile_rule_list").show(ui, |ui, _| {
                 for def in RULES.iter().filter(|def| categories.contains(&def.category)) {
                     rule(lang, ui, d, def);

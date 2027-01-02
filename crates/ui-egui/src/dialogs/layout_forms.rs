@@ -58,12 +58,28 @@ fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
                         labelled(ui, label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
                     }
                 });
-                FormPage::untitled_group().id_salt("margins_target").show(ui, |ui, _| {
-                    checkbox(ui, d, "adjustLayout", &tr("Adjust Layout"));
-                    target_row(ui, d, &lang, all_pages);
-                });
+                let linked = d.b("link");
+                let out = link_toggle(tr("Make all settings the same"), Bind::given(linked)).id_salt("margins_link").show(ui);
+                let mut next = linked;
+                for event in &out.events {
+                    event.apply(&mut next);
+                }
+                if next != linked {
+                    d.fields.insert("link".into(), json!(next));
+                }
             });
-            checkbox(ui, d, "preview", &tr("Preview"));
+        });
+        group(tr("Columns")).id_salt("columns_group").show(ui, |ui, _| {
+            fields(tr("Columns")).id_salt("columns_fields").show(ui, |ui, _| {
+                let number = crate::i18n::tr_context(&lang, "Number:", "count").to_owned();
+                labelled(ui, number.clone()).id_salt("columns_number_field").show(ui, |ui, _| text_field(ui, d, "columns", &number));
+                let gutter = tr("Gutter:");
+                labelled(ui, gutter.clone()).id_salt("columns_gutter_field").show(ui, |ui, _| measure_field(ui, d, "gutter", &gutter));
+            });
+        });
+        FormPage::untitled_group().id_salt("margins_target").show(ui, |ui, _| {
+            checkbox(ui, d, "adjustLayout", &tr("Adjust Layout"));
+            target_row(ui, d, &lang, all_pages);
         });
         preview_and_status(app, ui, d, "layout.marginsAndColumns", "Margins and Columns");
     });
@@ -90,14 +106,13 @@ fn create_guides(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                         });
                     });
                 });
-                group(tr("Options")).id_salt("guides_options_group").show(ui, |ui, _| {
-                    fit_to(ui, d, &tr("Fit Guides to:"), &tr("Margins"), &tr("Page"));
-                    checkbox(ui, d, "removeExisting", &tr("Remove Existing Ruler Guides"));
-                });
-                FormPage::untitled_group().id_salt("guides_target").show(ui, |ui, _| target_row(ui, d, &lang, false));
-            });
-            checkbox(ui, d, "preview", &tr("Preview"));
+            }
         });
+        group(tr("Options")).id_salt("guides_options_group").show(ui, |ui, _| {
+            fit_to(ui, d, &tr("Fit Guides to:"), &tr("Margins"), &tr("Page"));
+            checkbox(ui, d, "removeExisting", &tr("Remove Existing Ruler Guides"));
+        });
+        FormPage::untitled_group().id_salt("guides_target").show(ui, |ui, _| target_row(ui, d, &lang, false));
         preview_and_status(app, ui, d, "layout.createGuides", "Create Guides");
     });
     None

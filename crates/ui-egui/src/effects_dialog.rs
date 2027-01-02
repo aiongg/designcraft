@@ -645,7 +645,8 @@ pub(crate) mod form {
     };
     use crate::DesignApp;
     use crate::dialogs::Dialog;
-    use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group};
+    use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, labelled};
+    use crate::dialogs::framework::PagesPart;
     use craft_behavior::{
         Codec, ColumnKey, ColumnWidth, DisplayOrder, EditEvents, ItemSource, NotAValue, Selection, SelectionChange, Value as Bindable,
     };
@@ -982,7 +983,7 @@ pub(crate) mod form {
             d.fields.get(GLOBAL_LIGHT).and_then(Value::as_f64).unwrap_or_else(|| dialog_doc(app, d).map_or(120.0, |st| st.doc.settings.global_light));
         let title = PAGES.iter().find(|p| p.0 == page).map_or("Transparency", |p| p.1);
         FormPage::new().id_salt(("fx_page", page.to_owned())).show(ui, |ui, _| {
-            Text::new(tr(title)).role(TypeRole::Heading).show(ui);
+            crate::dialogs::framework::page_title(ui, &tr(title));
             match page {
                 "transparency" => section(ui, tr("Basic Blending"), |ui| {
                     Row::new().show(ui, |ui, _| {
@@ -1178,8 +1179,8 @@ pub(crate) mod form {
                     show_level(d, &to);
                 }
             });
-            Row::new().id_salt("effects_columns").show(ui, |ui, _| {
-                Stack::new().id_salt("effects_list").show(ui, |ui, _| {
+            crate::dialogs::framework::pages(ui, "effects", None, |ui, part| {
+                if part == PagesPart::List {
                     let fx = d.fields.get("fx").cloned().unwrap_or(Value::Null);
                     let rows = Rows(
                         PAGES.iter().map(|(key, label)| ((*key).to_owned(), tr(label), (*key != "transparency").then(|| is_on(&fx, key)))).collect(),
