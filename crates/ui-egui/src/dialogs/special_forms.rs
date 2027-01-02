@@ -56,19 +56,14 @@ fn step_and_repeat(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
     FormPage::new().id_salt("step_and_repeat").show(ui, |ui, _| {
-        Row::new().id_salt("step_and_repeat_columns").fill_width().show(ui, |ui, _| {
-            Stack::new().id_salt("step_and_repeat_fields").fill_width().show(ui, |ui, _| {
-                group(tr("Repeat")).id_salt("step_and_repeat_count").show(ui, |ui, _| {
-                    let counts: &[(&str, &str)] = if d.b("grid") { &[("rows", "Rows:"), ("columns", "Columns:")] } else { &[("count", "Count:")] };
-                    with_fields(ui, |ui| {
-                        for (key, caption) in counts {
-                            // A grid's columns, not a text frame's.
-                            let label = crate::i18n::tr_context(&lang, caption, "grid").to_string();
-                            field(ui, &label, key, |ui| {
-                                text(ui, d, key, &label, true);
-                            });
-                        }
-                        check(ui, d, "grid", &tr("Create as a Grid"), true);
+        group(tr("Repeat")).id_salt("step_and_repeat_count").show(ui, |ui, _| {
+            let counts: &[(&str, &str)] = if d.b("grid") { &[("rows", "Rows:"), ("columns", "Columns:")] } else { &[("count", "Count:")] };
+            with_fields(ui, |ui| {
+                for (key, caption) in counts {
+                    // A grid's columns, not a text frame's.
+                    let label = crate::i18n::tr_context(&lang, caption, "grid").to_string();
+                    field(ui, &label, key, |ui| {
+                        text(ui, d, key, &label, true);
                     });
                 }
                 check(ui, d, "grid", &tr("Create as a Grid"), true);

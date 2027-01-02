@@ -9,10 +9,10 @@ use super::text_forms::{
     Attrs, Spec, Swatches, captioned, check, choice, field, measure, measure_edit, message, number, number_edit, select_at, swatch_choice, tabs, text,
 };
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, columns, fields, group, with_fields};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui_widgets::contract::{Bind, Gap, Politeness, Props as _, Show as _, ShowContainer as _, announce};
+use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Show as _, ShowContainer as _, WrapWidth, announce};
 use craft_ui_widgets::display::Text;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::text::{TextField, link_toggle};
@@ -698,7 +698,7 @@ fn sides(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, legend: 
         true
     };
     let mut body = |ui: &mut Ui| {
-        Row::new().id_salt(("paragraph_sides", key.to_owned())).gap(Gap::Section).show(ui, |ui, _| {
+        columns(ui, ("paragraph_sides", key.to_owned()), |ui, beside| {
             for (column, indices) in [[0, 2], [1, 3]].into_iter().enumerate() {
                 fields(if !legend.is_empty() {
                     legend.to_owned()
@@ -708,7 +708,7 @@ fn sides(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, legend: 
                     tr("Offsets")
                 })
                 .id_salt(("paragraph_sides_fields", key.to_owned(), column))
-                .in_row(column)
+                .column(beside, column)
                 .show(ui, |ui, _| {
                     for i in indices {
                         let caption = tr(["Top:", "Left:", "Bottom:", "Right:"][i]);
@@ -750,26 +750,32 @@ fn corners(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, units:
     let mut changed = None;
     let shapes: Vec<String> = CornerShape::ALL.iter().map(|shape| tr(shape.label())).collect();
     group(tr("Corner Size and Shape")).id_salt(("paragraph_corners_box", key.to_owned())).show(ui, |ui, _| {
-        Row::new().id_salt(("paragraph_corners", key.to_owned())).gap(Gap::Section).fill_width().show(ui, |ui, _| {
+        columns(ui, ("paragraph_corners", key.to_owned()), |ui, beside| {
             for (column, corner_rows) in
                 [[(0, "Top Left Corner"), (3, "Bottom Left Corner")], [(1, "Top Right Corner"), (2, "Bottom Right Corner")]].into_iter().enumerate()
             {
-                fields(tr("Corner Size and Shape")).id_salt(("paragraph_corner_fields", key.to_owned(), column)).in_row(column).show(ui, |ui, _| {
-                    for (i, caption) in corner_rows {
-                        let caption = tr(caption);
-                        field(ui, &caption, &format!("{key}{i}"), |ui| {
-                            Row::new().id_salt(("paragraph_corner", key.to_owned(), i)).show(ui, |ui, _| {
-                                let salt = format!("{}{i}", a.field(key));
-                                if let Some(size) = measure_edit(ui, &salt, &caption, Some(values[i].size), units, (0.0, 10_000.0), true) {
-                                    values[i].size = size;
-                                    changed = Some(i);
-                                }
-                                let at = CornerShape::ALL.iter().position(|shape| *shape == values[i].shape);
-                                let label = format!("{} {}", caption, tr("Corner Shape"));
-                                if let Some(picked) = select_at(ui, &format!("{salt}shape"), &label, &shapes, at, None, true) {
-                                    values[i].shape = CornerShape::ALL[picked];
-                                    changed = Some(i);
-                                }
+                fields(tr("Corner Size and Shape")).id_salt(("paragraph_corner_fields", key.to_owned(), column)).column(beside, column).show(
+                    ui,
+                    |ui, _| {
+                        for (i, caption) in corner_rows {
+                            let caption = tr(caption);
+                            field(ui, &caption, &format!("{key}{i}"), |ui| {
+                                Row::new().id_salt(("paragraph_corner", key.to_owned(), i)).wrap(true).wrap_width(WrapWidth::Room).show(
+                                    ui,
+                                    |ui, _| {
+                                        let salt = format!("{}{i}", a.field(key));
+                                        if let Some(size) = measure_edit(ui, &salt, &caption, Some(values[i].size), units, (0.0, 10_000.0), true) {
+                                            values[i].size = size;
+                                            changed = Some(i);
+                                        }
+                                        let at = CornerShape::ALL.iter().position(|shape| *shape == values[i].shape);
+                                        let label = format!("{} {}", caption, tr("Corner Shape"));
+                                        if let Some(picked) = select_at(ui, &format!("{salt}shape"), &label, &shapes, at, None, true) {
+                                            values[i].shape = CornerShape::ALL[picked];
+                                            changed = Some(i);
+                                        }
+                                    },
+                                );
                             });
                         }
                     },
@@ -900,9 +906,9 @@ pub(super) fn border_shading(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs,
             corners(lang, ui, d, a, &key("Corners"), units);
             // One Offsets group holds the four distances and, beside them, the edges and width the box follows.
             group(tr("Offsets")).id_salt(("paragraph_offsets_box", border)).show(ui, |ui, _| {
-                Row::new().id_salt(("paragraph_offsets_row", border)).gap(Gap::Section).show(ui, |ui, _| {
+                columns(ui, ("paragraph_offsets_row", border), |ui, beside| {
                     sides(lang, ui, d, a, &key("Offsets"), "", Side::Offset(units));
-                    fields(tr("Offsets")).id_salt(("paragraph_edges", border)).in_row(2).show(ui, |ui, _| {
+                    fields(tr("Offsets")).id_salt(("paragraph_edges", border)).column(beside, 2).show(ui, |ui, _| {
                         field(ui, &tr("Top Edge:"), &key("Top"), |ui| choice(ui, d, a, &key("Top"), &tr("Top Edge:"), &tops, true));
                         field(ui, &tr("Bottom Edge:"), &key("Bottom"), |ui| choice(ui, d, a, &key("Bottom"), &tr("Bottom Edge:"), &bottoms, true));
                         field(ui, &tr("Width:"), &key("Width"), |ui| choice(ui, d, a, &key("Width"), &tr("Width:"), &widths, true));

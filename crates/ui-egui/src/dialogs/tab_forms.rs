@@ -13,7 +13,7 @@ use craft_behavior::{Metrics, PressPhase, Sense};
 use craft_ui_widgets::buttons::ToggleButton;
 use craft_ui_widgets::contract::{
     Bind, Common, Component, Cx, Input, MeasureCx, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Show as _,
-    ShowContainer as _, Sizing,
+    ShowContainer as _, Sizing, WrapWidth,
 };
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::primitives::IconSpec;
@@ -389,7 +389,7 @@ pub(crate) fn tabs(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, pv: &Value, doc
     let mut result: Option<Result<Option<usize>, String>> = None;
     let mut indent: Option<(&str, f64)> = None;
     FormPage::new().id_salt("style_tabs").show(ui, |ui, _| {
-        Row::new().id_salt("style_tabs_controls").fill_width().show(ui, |ui, _| {
+        Row::new().id_salt("style_tabs_controls").fill_width().wrap(true).wrap_width(WrapWidth::Room).show(ui, |ui, _| {
             for (a, tip) in crate::panels::tabs::ALIGNS {
                 let shown = stop.as_ref().map_or(align, |s| s.align) == a;
                 let out = ToggleButton::new(tr(tip), Bind::given(shown))

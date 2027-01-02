@@ -171,6 +171,105 @@ pub(crate) fn section_list(ui: &mut Ui, id_salt: &str, label: String, sections: 
     selected.items.first().filter(|picked| **picked != at).and_then(|picked| sections.get(*picked)).map(|(id, _)| (*id).to_owned())
 }
 
+/// A part of a dialog with pages that [`pages`] asks the dialog to draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PagesPart {
+    /// The list of the pages.
+    List,
+    /// The page shown.
+    Page,
+}
+
+/// The list of a dialog's pages beside the page shown, with a line between them and the page's name `title` in bold at
+/// the top of the page; `None` for a page that shows its name itself. The dialog keeps one size over its
+/// pages ([`keep_size`]).
+pub(crate) fn pages(ui: &mut Ui, id_salt: &'static str, title: Option<String>, mut part: impl FnMut(&mut Ui, PagesPart)) {
+    use craft_ui_widgets::contract::{Gap, Props as _, Show as _, ShowContainer as _};
+    use craft_ui_widgets::display::Divider;
+    use craft_ui_widgets::layout_components::{Row, Stack};
+
+    keep_size(ui, id_salt, |ui, least| {
+        let mut height = 0.0;
+        let row = Row::new().id_salt(id_salt).fill_width().gap(Gap::Section).least_height(least).show(ui, |ui, _| {
+            Stack::new().id_salt((id_salt, "list")).show(ui, |ui, _| part(ui, PagesPart::List));
+            Divider::vertical().show(ui);
+            // The page's own height, which the row's least height does not stretch.
+            let page = Stack::new().id_salt((id_salt, "page")).fill_width().show(ui, |ui, _| match &title {
+                Some(title) => {
+                    page_title(ui, title);
+                    super::form_look::under_title(ui, |ui| part(ui, PagesPart::Page));
+                }
+                None => part(ui, PagesPart::Page),
+            });
+            height = page.output.rect.height();
+        });
+        (row.output.rect, height)
+    });
+}
+
+/// The page shown under the tabs of a dialog: the dialog keeps one size over its pages ([`keep_size`]).
+pub(crate) fn tab_page(ui: &mut Ui, id_salt: &'static str, mut page: impl FnMut(&mut Ui)) {
+    use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
+    use craft_ui_widgets::layout_components::{Row, Stack};
+
+    keep_size(ui, id_salt, |ui, least| {
+        let mut height = 0.0;
+        let row = Row::new().id_salt(id_salt).fill_width().least_height(least).show(ui, |ui, _| {
+            height = Stack::new().id_salt((id_salt, "page")).fill_width().show(ui, |ui, _| page(ui)).output.rect.height();
+        });
+        (row.output.rect, height)
+    });
+}
+
+/// The caption of the page `current` in `sections`, for the title of the page ([`pages`]).
+pub(crate) fn page_caption(sections: &[(&str, String)], current: &str) -> Option<String> {
+    sections.iter().find(|(id, _)| *id == current).or(sections.first()).map(|(_, caption)| caption.clone())
+}
+
+/// The name of the page shown, in bold at its top.
+pub(crate) fn page_title(ui: &mut Ui, title: &str) {
+    use craft_ui_widgets::contract::Show as _;
+    craft_ui_widgets::display::Text::new(title.to_owned()).role(craft_ui_widgets::style::TypeRole::Heading).show(ui);
+}
+
+/// The largest page a dialog has drawn, and when it did: another opening of a dialog, and another size of the main
+/// window, start over.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct PageSize {
+    opening: u64,
+    window: egui::Vec2,
+    size: egui::Vec2,
+}
+
+/// Keeps one size over the pages of a dialog: `body` draws the page shown in a row at least as high as it is told, and
+/// returns where the row is and how high the page is by itself. Every page gets the size of the largest one shown
+/// since the dialog opened, so a smaller page leaves the dialog and its buttons as they are. A page is never drawn only to
+/// be measured, because drawing one fills in the draft.
+pub(crate) fn keep_size(
+    ui: &mut Ui,
+    id_salt: &'static str,
+    body: impl FnOnce(&mut Ui, craft_ui_widgets::contract::LeastHeight) -> (egui::Rect, f32),
+) {
+    let window = main_window_rect(ui.ctx()).size();
+    let opening = current_opening(ui.ctx());
+    let id = egui::Id::unique(("dialog_page_size", id_salt));
+    let held = ui.data(|data| data.get_temp::<PageSize>(id)).filter(|held| held.opening == opening && held.window == window);
+    let held = held.unwrap_or(PageSize { opening, window, size: egui::Vec2::ZERO });
+    // The measuring runs ask for the size too: they size the dialog.
+    ui.set_min_width(held.size.x.min(ui.available_width()));
+    let (row, high) = body(ui, craft_ui_widgets::contract::LeastHeight::Points(held.size.y));
+    // Only a run that is drawn tells how large a page is: a measuring run can be in a narrow room, where the text wraps,
+    // and a height taken from it would never shrink again.
+    if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) || !row.is_finite() || !high.is_finite() {
+        return;
+    }
+    // Where a page is higher than the dialog can show, the others scroll as it does, so that the scroll bar stays too.
+    let size = held.size.max(egui::vec2(row.width(), high));
+    if size != held.size {
+        ui.data_mut(|data| data.insert_temp(id, PageSize { size, ..held }));
+    }
+}
+
 /// The share of the window's width a framework dialog may take before its body scrolls (`Overlay::dialog`'s cap).
 const DIALOG_WIDTH_SHARE: f32 = 0.8;
 
@@ -271,6 +370,11 @@ pub(super) fn opening(ctx: &egui::Context, id: &str) -> u64 {
         held.pass = Some(pass);
         held.count
     })
+}
+
+/// The opening of the dialog the host shows, as [`opening`] counted it.
+pub(super) fn current_opening(ctx: &egui::Context) -> u64 {
+    ctx.data(|data| data.get_temp::<Opening>(opening_key())).unwrap_or_default().count
 }
 
 /// Forgets the dialog the host showed last, once it closed: the next dialog to show is a new opening, even in the next

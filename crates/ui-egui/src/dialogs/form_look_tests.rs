@@ -299,7 +299,7 @@ fn each_page(size: egui::Vec2, mut check: impl FnMut(&str, &str, bool, &Harness<
     h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     let mut out = Vec::new();
     for (id, key, pages) in PAGES {
-        h.state_mut().ui.dialog = Some(Dialog::new(*id, json!({*key: pages[0], "name": "[Basic Paragraph]"})));
+        h.state_mut().ui.dialog = Some(Dialog::new(id, json!({*key: pages[0], "name": "[Basic Paragraph]"})));
         for round in 0..2 {
             for page in *pages {
                 h.state_mut().ui.dialog.as_mut().expect("the dialog is open").fields.insert((*key).to_owned(), json!(page));
@@ -349,4 +349,27 @@ fn a_page_beside_a_list_of_pages_is_titled_with_its_name() {
     });
     assert!(faults.is_empty(), "{}", faults.join("\n"));
     assert!(titled > 50, "the lists of pages are found: {titled}");
+}
+
+/// Two columns of fields stand side by side where the page has the room, and one below the other, in the page's label
+/// column, where it has not.
+#[test]
+fn the_columns_of_paragraph_border_stand_one_below_the_other_in_a_narrow_page() {
+    let weights = |size: egui::Vec2| {
+        let mut start = app(3, true);
+        start.ui.language = "de".to_owned();
+        let mut h = harness_sized(start, size);
+        h.state_mut().ui.dialog = Some(Dialog::new("paragraphStyleOptions", json!({"section": "border", "new": true})));
+        steps(&mut h, 6);
+        let fields = nodes(&h);
+        let of = |key: &str| {
+            let name = crate::i18n::tr("de", key);
+            fields.iter().find(|(role, text, _)| *role == Role::SpinButton && text == name).map(|(_, _, rect)| *rect).expect("the field is shown")
+        };
+        (of("Top:"), of("Left:"))
+    };
+    let (top, left) = weights(vec2(1400.0, 1000.0));
+    assert!(left.min.x > top.max.x && (left.min.y - top.min.y).abs() <= SLACK, "side by side: {top:?} {left:?}");
+    let (top, left) = weights((SMALLEST / 1.5).floor());
+    assert!(left.min.y > top.max.y && (left.min.x - top.min.x).abs() <= SLACK, "one below the other: {top:?} {left:?}");
 }
