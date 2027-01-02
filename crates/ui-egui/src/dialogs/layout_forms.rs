@@ -2,7 +2,7 @@
 //! the native bodies (`margins_and_columns_dialog`, `create_guides_dialog`) edit, and the live preview is the same
 //! `layout_dialog_preview`: Preview shows the change on the page without an undo step and OK makes it once.
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui_widgets::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Validity};
+use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Validity};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::Select;
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::framework::{Form, preview_footer};
 use super::{Dialog, MARGIN_FIELDS, layout_dialog_preview, link_margins};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, labelled};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, columns, fields, group, labelled};
 
 /// Layout › Margins and Columns.
 pub(crate) const MARGINS_AND_COLUMNS: Form = Form::new(margins_and_columns).footer(preview_footer);
@@ -45,14 +45,14 @@ fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
     link_margins(d);
     FormPage::new().id_salt("margins_form").show(ui, |ui, _| {
         group(tr("Margins")).id_salt("margins_group").show(ui, |ui, _| {
-            Row::new().id_salt("margins_sides").gap(Gap::Section).fill_width().show(ui, |ui, _| {
-                fields(tr("Margins")).id_salt("margins_vertical").in_row(0).show(ui, |ui, _| {
+            columns(ui, "margins_sides", |ui, beside| {
+                fields(tr("Margins")).id_salt("margins_vertical").column(beside, 0).show(ui, |ui, _| {
                     for (key, facing_label, single_label) in &MARGIN_FIELDS[..2] {
                         let label = tr(if facing { facing_label } else { single_label });
                         labelled(ui, label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
                     }
                 });
-                fields(tr("Margins")).id_salt("margins_horizontal").in_row(1).show(ui, |ui, _| {
+                fields(tr("Margins")).id_salt("margins_horizontal").column(beside, 1).show(ui, |ui, _| {
                     for (key, facing_label, single_label) in &MARGIN_FIELDS[2..] {
                         let label = tr(if facing { facing_label } else { single_label });
                         labelled(ui, label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
@@ -92,11 +92,11 @@ fn create_guides(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let lang = app.ui.language.clone();
     let tr = |s: &'static str| crate::i18n::tr(&lang, s).to_owned();
     FormPage::new().id_salt("guides_form").show(ui, |ui, _| {
-        Row::new().id_salt("guides_grid").gap(Gap::Section).show(ui, |ui, _| {
+        columns(ui, "guides_grid", |ui, beside| {
             for (at, (title, number, gutter, salt)) in
                 [("Rows", "rows", "rowGutter", "guides_rows"), ("Columns", "columns", "columnGutter", "guides_columns")].into_iter().enumerate()
             {
-                FormPage::in_row(at).id_salt((salt, "column")).show(ui, |ui, _| {
+                FormPage::in_row(if beside { at } else { 0 }).id_salt((salt, "column")).show(ui, |ui, _| {
                     group(tr(title)).id_salt(salt).show(ui, |ui, _| {
                         fields(tr(title)).id_salt((salt, "fields")).show(ui, |ui, _| {
                             let count = crate::i18n::tr_context(&lang, "Number:", "count").to_owned();

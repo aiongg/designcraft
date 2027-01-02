@@ -210,11 +210,17 @@ impl Fields {
         if beside { self.in_row(at) } else { self }
     }
 
-    /// [`in_row`](Self::in_row)`(1)` for a page whose groups have several such rows: the label column is at least as wide
-    /// as the widest of `labels`, the second-column labels of the whole page, so those fields start on one line too.
+    /// [`in_row`](Self::in_row)`(1)` for fields that start on one line with others which don't share their label column:
+    /// the column is at least as wide as the widest of `labels`, the labels of all of them.
     pub(crate) fn second_column(mut self, ui: &Ui, labels: &[String]) -> Self {
         self.1 = labels.iter().map(|label| Text::new(label.clone()).measure_in(ui, Proposal::Ideal).x).fold(0.0_f32, f32::max);
         self.in_row(1)
+    }
+
+    /// [`column`](Self::column)`(beside, 1)` whose labels, beside the first column, are aligned as in
+    /// [`second_column`](Self::second_column).
+    pub(crate) fn second_of(self, beside: bool, ui: &Ui, labels: &[String]) -> Self {
+        if beside { self.second_column(ui, labels) } else { self }
     }
 
     /// Draws the fields and returns where they are.
@@ -235,39 +241,42 @@ impl Fields {
     }
 }
 
-/// How wide columns of fields are side by side, and the opening of the dialog they were measured in.
-#[derive(Clone, Copy, Debug, Default)]
-struct ColumnsWidth {
-    opening: u64,
-    width: f32,
+/// Columns of [`fields`] side by side, or one below the other where the page is too narrow for them. `body` draws them,
+/// each with [`Fields::column`], and is told whether they stand side by side. It runs once more than it shows, to measure
+/// the columns beside each other.
+pub(crate) fn columns(ui: &mut Ui, id_salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut Ui, bool)) {
+    let id = ui.make_persistent_id(("dialog_columns", id_salt));
+    let row = || Row::new().id_salt((id, "row")).gap(Gap::Section);
+    if own_width(ui, row(), |ui| body(ui, true)) <= ui.available_width() + 0.5 {
+        row().show(ui, |ui, _| body(ui, true));
+    } else {
+        Stack::new().id_salt((id, "stack")).fill_width().show(ui, |ui, _| body(ui, false));
+    }
 }
 
-/// Columns of [`fields`] side by side, or one below the other where the page is too narrow for them. `body` draws them,
-/// each with [`Fields::column`], is told whether they stand side by side, and returns where the last thing it drew is.
-/// They are measured where they are drawn side by side, so a page that turns out too narrow has them one below the other
-/// from the next pass on.
-pub(crate) fn columns(ui: &mut Ui, id_salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut Ui, bool) -> Rect) {
-    let id = ui.make_persistent_id(("dialog_columns", id_salt));
-    let opening = super::framework::current_opening(ui.ctx());
-    let held = ui.data(|data| data.get_temp::<ColumnsWidth>(id)).filter(|held| held.opening == opening).unwrap_or_default();
-    let held = ColumnsWidth { opening, ..held };
-    let room = ui.available_width();
-    if held.width > room + 0.5 {
-        Stack::new().id_salt(id).fill_width().show(ui, |ui, _| {
-            body(ui, false);
-        });
-        return;
-    }
-    let mut last = Rect::NOTHING;
-    let row = Row::new().id_salt(id).gap(Gap::Section).show(ui, |ui, _| last = body(ui, true)).output.rect;
-    // The row is no wider than the page; what it holds goes past its end.
-    let width = row.union(last).width();
-    if width.is_finite() && width > held.width {
-        ui.data_mut(|data| data.insert_temp(id, ColumnsWidth { width, ..held }));
-        if width > room + 0.5 {
-            ui.ctx().request_repaint();
+/// Two controls that share a row in halves, or stand one below the other where the page is too narrow for them, as
+/// [`columns`]. `body` draws the first for 0 and the second for 1.
+pub(crate) fn pair(ui: &mut Ui, id_salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut Ui, usize)) {
+    let id = ui.make_persistent_id(("dialog_pair", id_salt));
+    let row = || Row::new().id_salt((id, "row"));
+    // In the page each of them fills its half; as wide as they need, they tell what the halves must hold.
+    let wide = own_width(ui, row(), |ui| {
+        for at in 0..2 {
+            fields("").id_salt(at).in_row(at).show(ui, |ui, _| body(ui, at));
         }
+    });
+    if wide <= ui.available_width() + 0.5 {
+        row().show(ui, |ui, _| (0..2).for_each(|at| body(ui, at)));
+    } else {
+        Stack::new().id_salt((id, "stack")).fill_width().show(ui, |ui, _| (0..2).for_each(|at| body(ui, at)));
     }
+}
+
+/// How wide `row` with `body` is where nothing limits it.
+fn own_width(ui: &Ui, mut row: Row, mut body: impl FnMut(&mut Ui)) -> f32 {
+    // More room than any row of controls needs, and finite: a child that fills can't divide an endless one.
+    const AMPLE: f32 = 10_000.0;
+    row.measure_with_env(ui.ctx(), &Env::of(ui), Proposal::Width(AMPLE), |ui, _| body(ui)).x
 }
 
 /// Runs `body` with its check boxes lined up with the fields of the page.

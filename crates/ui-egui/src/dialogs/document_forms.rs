@@ -7,12 +7,12 @@ use super::frame_forms::{captioned, check, field, message, select, text, text_si
 use super::framework::Form;
 use super::{Bound, Dialog, FILE_INFO_FIELDS, SETUP_EDGES, load_color_profile};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, columns, fields, group, with_fields};
 use craft_behavior::ColumnWidth;
 use craft_ui_panels::sections::Section;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Segmented;
-use craft_ui_widgets::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Icon, Shade, Text};
 use craft_ui_widgets::layout::{GridFit, empty_cell};
 use craft_ui_widgets::layout_components::{Grid, Row};
@@ -385,13 +385,13 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
         });
         group(tr("Margins")).id_salt("document_setup_margins_box").show(ui, |ui, _| {
             // Two columns: Top and Bottom, then Inside and Outside (Left and Right); the link after them.
-            Row::new().id_salt("document_setup_margins").gap(Gap::Section).fill_width().show(ui, |ui, _| {
-                fields(tr("Margins")).id_salt("document_setup_margins_vertical").in_row(0).show(ui, |ui, _| {
+            columns(ui, "document_setup_margins", |ui, beside| {
+                fields(tr("Margins")).id_salt("document_setup_margins_vertical").column(beside, 0).show(ui, |ui, _| {
                     for (caption, e) in [("Top:", "Top"), ("Bottom:", "Bottom")] {
                         field(ui, &tr(caption), &format!("margin{e}"), |ui| edge(ui, d, "margin", e, &tr(caption)));
                     }
                 });
-                fields(tr("Margins")).id_salt("document_setup_margins_horizontal").in_row(1).show(ui, |ui, _| {
+                fields(tr("Margins")).id_salt("document_setup_margins_horizontal").column(beside, 1).show(ui, |ui, _| {
                     for (caption, e) in [(inside, "Inside"), (outside, "Outside")] {
                         field(ui, &tr(caption), &format!("margin{e}"), |ui| edge(ui, d, "margin", e, &tr(caption)));
                     }
@@ -543,13 +543,13 @@ fn adjust_layout(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                 }
             }
             let before_margins: [String; 4] = SETUP_EDGES.map(|e| d.s(&format!("margin{e}")));
-            Row::new().id_salt("adjust_layout_margins").gap(Gap::Section).fill_width().show(ui, |ui, _| {
-                fields(tr("Margins")).id_salt("adjust_layout_margins_vertical").in_row(0).show(ui, |ui, _| {
+            columns(ui, "adjust_layout_margins", |ui, beside| {
+                fields(tr("Margins")).id_salt("adjust_layout_margins_vertical").column(beside, 0).show(ui, |ui, _| {
                     for (caption, e) in [("Top:", "Top"), ("Bottom:", "Bottom")] {
                         field(ui, &tr(caption), &format!("margin{e}"), |ui| edge(ui, d, "margin", e, &tr(caption)));
                     }
                 });
-                fields(tr("Margins")).id_salt("adjust_layout_margins_horizontal").in_row(1).show(ui, |ui, _| {
+                fields(tr("Margins")).id_salt("adjust_layout_margins_horizontal").column(beside, 1).show(ui, |ui, _| {
                     for (caption, e) in [(inside, "Inside"), (outside, "Outside")] {
                         field(ui, &tr(caption), &format!("margin{e}"), |ui| edge(ui, d, "margin", e, &tr(caption)));
                     }

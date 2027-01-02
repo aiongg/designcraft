@@ -54,7 +54,9 @@ fn paragraph_local(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
             if let Some(next) = tabs(ui, "paragraph_local", crate::i18n::tr(lang, "Paragraph Borders and Shading"), current, &tab_list) {
                 d.fields.insert("section".into(), json!(next));
             }
-            super::framework::tab_page(ui, "paragraph_local_page", |ui| border_shading(lang, ui, d, &a, &doc, current == "border"));
+            super::framework::tab_page(ui, "paragraph_local_page", |ui| {
+                border_shading(lang, ui, d, &a, &doc, current == "border")
+            });
         }
     });
     None
@@ -725,7 +727,6 @@ fn sides(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, legend: 
                     changed = true;
                 }
             }
-            out.response.rect
         });
     };
     // With no legend the sides stand in the group the caller has them in (the stroke's weights, over its type and colour).
@@ -790,7 +791,6 @@ fn corners(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, units:
                     changed = Some(0);
                 }
             }
-            out.response.rect
         });
     });
     if let Some(i) = changed {
@@ -912,7 +912,7 @@ pub(super) fn border_shading(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs,
                         field(ui, &tr("Top Edge:"), &key("Top"), |ui| choice(ui, d, a, &key("Top"), &tr("Top Edge:"), &tops, true));
                         field(ui, &tr("Bottom Edge:"), &key("Bottom"), |ui| choice(ui, d, a, &key("Bottom"), &tr("Bottom Edge:"), &bottoms, true));
                         field(ui, &tr("Width:"), &key("Width"), |ui| choice(ui, d, a, &key("Width"), &tr("Width:"), &widths, true));
-                    })
+                    });
                 });
             });
             FormPage::untitled_group().id_salt(("paragraph_box_options", border)).show(ui, |ui, _| {

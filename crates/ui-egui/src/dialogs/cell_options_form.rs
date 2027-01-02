@@ -6,11 +6,11 @@ use super::Dialog;
 use super::framework::Form;
 use super::text_forms::{field, measure_edit, message, select_at, tabs, toggle};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FormPage, fields, group, labelled, with_fields};
+use crate::dialogs::form_look::{FormPage, columns, fields, group, labelled, with_fields};
 use crate::panels::cell_stroke::{self, framework as stroke};
 use craft_behavior::Mixed;
 use craft_ui_widgets::choice::Segmented;
-use craft_ui_widgets::contract::{Bind, Entry, Gap, Pages, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::contract::{Bind, Entry, Pages, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::primitives::{Glyph, IconSpec};
@@ -105,22 +105,21 @@ fn sides(graphic: bool) -> [&'static str; 4] {
 fn inset_fields(lang: &str, ui: &mut Ui, d: &mut Dialog, salt: &str, sides: [&str; 4], link: Option<&str>) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let mut typed = None;
-    Row::new().id_salt((salt, "grid")).gap(Gap::Section).fill_width().show(ui, |ui, _| {
-        fields(tr("Cell Insets")).id_salt((salt, "vertical")).in_row(0).show(ui, |ui, _| {
+    columns(ui, (salt.to_owned(), "grid"), |ui, beside| {
+        fields(tr("Cell Insets")).id_salt((salt, "vertical")).column(beside, 0).show(ui, |ui, _| {
             for (caption, key) in [("Top", sides[0]), ("Bottom", sides[2])] {
                 field(ui, &tr(caption), key, |ui| typed = measure(ui, d, key, &tr(caption), (0.0, MAX_INSET), true).or(typed));
             }
         });
-        fields(tr("Cell Insets")).id_salt((salt, "horizontal")).in_row(1).show(ui, |ui, _| {
+        fields(tr("Cell Insets")).id_salt((salt, "horizontal")).column(beside, 1).show(ui, |ui, _| {
             for (caption, key) in [("Left", sides[1]), ("Right", sides[3])] {
                 field(ui, &tr(caption), key, |ui| typed = measure(ui, d, key, &tr(caption), (0.0, MAX_INSET), true).or(typed));
             }
         });
-        if let Some(link) = link {
-            let out = link_toggle(tr("Make all settings the same"), Bind::given(d.b(link))).id_salt((salt, "link")).show(ui);
-            if let Some(linked) = out.events.committed().copied() {
-                d.fields.insert(link.into(), json!(linked));
-            }
+        let Some(link) = link else { return };
+        let out = link_toggle(tr("Make all settings the same"), Bind::given(d.b(link))).id_salt((salt, "link")).show(ui);
+        if let Some(linked) = out.events.committed().copied() {
+            d.fields.insert(link.into(), json!(linked));
         }
     });
     if let (Some(points), Some(link)) = (typed, link)

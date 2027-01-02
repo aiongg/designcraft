@@ -9,11 +9,11 @@
 use super::Dialog;
 use super::framework::{Form, PagesPart};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, labelled, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, columns, fields, group, labelled, with_fields};
 use craft_behavior::{Anchor9, EditEvent, Mixed};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
-use craft_ui_widgets::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::{ReferencePoint, Select};
@@ -198,14 +198,15 @@ fn text_frame_body(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
             .iter()
             .map(|(id, caption)| (*id, tr(caption)))
             .collect();
-    let title = super::framework::page_caption(&sections, &d.s("section"));
+    let section = d.s("section");
+    let title = super::framework::page_caption(&sections, &section);
     super::framework::pages(ui, "frame_options", title, |ui, part| match part {
         PagesPart::List => {
             if let Some(next) = super::framework::section_list(ui, "frame_options_sections", tr("Text Frame Options"), &sections, &d.s("section")) {
                 d.fields.insert("section".into(), json!(next));
             }
         }
-        PagesPart::Page => match d.s("section").as_str() {
+        PagesPart::Page => match section.as_str() {
             "baseline" => baseline_page(app, ui, d),
             "autosize" => auto_size_page(app, ui, d),
             "rules" => column_rules_page(app, ui, d),
@@ -242,8 +243,8 @@ pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 field(ui, &tr("Columns:"), "columns_kind", |ui| select(ui, d, "columnsKind", &tr("Columns:"), &kinds, true));
             });
             // Number and Gutter on the left, Width and Maximum on the right, as InDesign lays them out.
-            Row::new().id_salt("frame_general_columns_grid").gap(Gap::Section).fill_width().show(ui, |ui, _| {
-                fields(tr("Columns")).id_salt("frame_general_columns_count").in_row(0).show(ui, |ui, _| {
+            columns(ui, "frame_general_columns_grid", |ui, beside| {
+                fields(tr("Columns")).id_salt("frame_general_columns_count").column(beside, 0).show(ui, |ui, _| {
                     field(ui, &number_caption, "columns", |ui| {
                         if let Some(columns) = number(ui, d, "columns", &number_caption, (1.0, 40.0), true, None) {
                             d.fields.insert("columns".into(), json!(columns.round().to_string()));
@@ -253,7 +254,7 @@ pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                         measure(ui, d, "gutter", &tr("Gutter:"), true);
                     });
                 });
-                fields(tr("Columns")).id_salt("frame_general_columns_size").second_column(ui, &second).show(ui, |ui, _| {
+                fields(tr("Columns")).id_salt("frame_general_columns_size").second_of(beside, ui, &second).show(ui, |ui, _| {
                     field(ui, &tr("Width:"), "column_width", |ui| {
                         if d.s("columnsKind") == "fixedWidth" {
                             measure(ui, d, "columnWidth", &tr("Width:"), true);
@@ -294,13 +295,13 @@ pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
             // A non-rectangular frame: the four sides are dimmed and one Inset sets the distance kept from the outline.
             let shaped = d.b("_shaped");
             // Top and Bottom on the left, Left and Right on the right, then the link.
-            Row::new().id_salt("frame_general_inset_grid").gap(Gap::Section).fill_width().show(ui, |ui, _| {
-                fields(tr("Inset Spacing")).id_salt("frame_general_inset_vertical").in_row(0).show(ui, |ui, _| {
+            columns(ui, "frame_general_inset_grid", |ui, beside| {
+                fields(tr("Inset Spacing")).id_salt("frame_general_inset_vertical").column(beside, 0).show(ui, |ui, _| {
                     for (caption, key) in [("Top:", SIDES[0]), ("Bottom:", SIDES[2])] {
                         field(ui, &tr(caption), key, |ui| inset_side(ui, d, &tr(caption), key, shaped));
                     }
                 });
-                fields(tr("Inset Spacing")).id_salt("frame_general_inset_horizontal").second_column(ui, &second).show(ui, |ui, _| {
+                fields(tr("Inset Spacing")).id_salt("frame_general_inset_horizontal").second_of(beside, ui, &second).show(ui, |ui, _| {
                     for (caption, key) in [("Left:", SIDES[1]), ("Right:", SIDES[3])] {
                         field(ui, &tr(caption), key, |ui| inset_side(ui, d, &tr(caption), key, shaped));
                     }

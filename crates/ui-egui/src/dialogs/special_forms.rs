@@ -7,10 +7,10 @@ use super::frame_forms::{check, field, message, resolved, text, text_sized};
 use super::framework::{Form, preview_footer};
 use super::text_forms::{line, pick, pick_list, push};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, named_group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, columns, fields, group, named_group, with_fields};
 use crate::theme::Tokens;
 use craft_ui_widgets::buttons::IconButton;
-use craft_ui_widgets::contract::{Bind, Gap, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui_widgets::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui_widgets::display::Picture;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::ThumbAspect;
@@ -224,13 +224,13 @@ fn toc(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if entire_book {
             message(ui, &tr("Entire Book updates numbering and TOC layout automatically. Close other Book documents before updating."));
         }
-        Row::new().id_salt("toc_title").gap(Gap::Section).show(ui, |ui, _| {
-            fields(tr("Title:")).id_salt("toc_title_fields").in_row(0).show(ui, |ui, _| {
+        columns(ui, "toc_title", |ui, beside| {
+            fields(tr("Title:")).id_salt("toc_title_fields").column(beside, 0).show(ui, |ui, _| {
                 field(ui, &tr("Title:"), "title", |ui| {
                     text_sized(ui, d, "title", &tr("Title:"), true, FieldWidth::Text);
                 });
             });
-            fields(tr("Title:")).id_salt("toc_title_style").in_row(1).show(ui, |ui, _| {
+            fields(tr("Title:")).id_salt("toc_title_style").column(beside, 1).show(ui, |ui, _| {
                 field(ui, &tr("Style:"), "title_style", |ui| style_pick(ui, "title", &tr("Style:"), &output_styles, "TOC Title", &mut title_style));
             });
         });

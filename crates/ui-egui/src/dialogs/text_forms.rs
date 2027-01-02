@@ -14,13 +14,13 @@
 use super::Dialog;
 use super::framework::{Form, preview_footer};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, labelled};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, columns, fields, group, labelled};
 use craft_behavior::{ColumnWidth, DisplayOrder, EditEvent, ItemSource, Mixed, Selection};
 use craft_theme::variant::Tone;
 use craft_ui_widgets::choice::{Checkbox, Segmented};
 use craft_ui_widgets::contract::Pages;
 use craft_ui_widgets::contract::{
-    Bind, Entry, Gap, LeastHeight, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
+    Bind, Entry, LeastHeight, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::layout::empty_cell;
@@ -641,7 +641,7 @@ fn footnote_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<
         // The dialog keeps one size whichever page is shown, from when it opens: the pages take turns in one place as
         // large as the largest (Numbering and Formatting with and without the custom marks, and Layout), so a tab switch
         // or Custom… moves neither OK nor Cancel. The marks scroll in a place of their own, so adding marks doesn't
-        // either; in a window too small for the pages, the pages scroll and OK and Cancel stay in view.
+        // either.
         let current = if tab == "layout" { FootnotePage::Layout } else { FootnotePage::Numbering { custom } };
         Stack::new().id_salt("footnote_options_scroll").fill_width().scroll(Scroll::vertical()).room_height(FOOTNOTE_PAGE_MOST).show(ui, |ui, _| {
             Pages::new("footnote_options_pages", &FOOTNOTE_PAGES, &current).show(ui, |ui, page| {
@@ -859,9 +859,10 @@ pub(crate) fn rules_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, prefix: &
             check(ui, d, &a, "on", &tr("Rule On"), true);
         });
         // Two columns of paired fields, as the native dialog's: Weight beside Type, Color beside Tint, Gap Color beside
-        // Gap Tint, Width beside Offset and Left beside Right Indent. Each column lines up its own labels.
-        Row::new().id_salt(("paragraph_rules_columns", which)).fill_width().gap(Gap::Section).show(ui, |ui, _| {
-            fields(tr("Paragraph Rules")).id_salt(("paragraph_rules_fields", which)).in_row(0).show(ui, |ui, _| {
+        // Gap Tint, Width beside Offset and Left beside Right Indent. Each column lines up its own labels. In a narrow
+        // page the second column stands below the first.
+        columns(ui, ("paragraph_rules_columns", which), |ui, beside| {
+            fields(tr("Paragraph Rules")).id_salt(("paragraph_rules_fields", which)).column(beside, 0).show(ui, |ui, _| {
                 field(ui, &tr("Weight:"), "weight", |ui| number(ui, d, &a, "weight", &tr("Weight:"), &Spec::real(0.0, 1000.0).unit("pt"), on));
                 field(ui, &tr("Color:"), "color", |ui| {
                     if let Some(picked) = swatch_choice(ui, d, &a, "color", &tr("Color:"), &colors, on) {
@@ -885,7 +886,7 @@ pub(crate) fn rules_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, prefix: &
                 });
                 field(ui, &tr("Left Indent:"), "leftIndent", |ui| measure(ui, d, &a, "leftIndent", &tr("Left Indent:"), h_units, on));
             });
-            fields(tr("Paragraph Rules")).id_salt(("paragraph_rules_fields_paired", which)).in_row(1).show(ui, |ui, _| {
+            fields(tr("Paragraph Rules")).id_salt(("paragraph_rules_fields_paired", which)).column(beside, 1).show(ui, |ui, _| {
                 field(ui, &tr("Type:"), "type", |ui| {
                     if let Some(picked) = select_at(ui, &a.field("type"), &tr("Type:"), &type_captions, type_at, None, on)
                         && let Some(kind) = types.get(picked)

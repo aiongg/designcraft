@@ -645,7 +645,7 @@ pub(crate) mod form {
     };
     use crate::DesignApp;
     use crate::dialogs::Dialog;
-    use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, labelled};
+    use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, labelled, pair};
     use crate::dialogs::framework::PagesPart;
     use craft_behavior::{
         Codec, ColumnKey, ColumnWidth, DisplayOrder, EditEvents, ItemSource, NotAValue, Selection, SelectionChange, Value as Bindable,
@@ -986,53 +986,68 @@ pub(crate) mod form {
             crate::dialogs::framework::page_title(ui, &tr(title));
             match page {
                 "transparency" => section(ui, tr("Basic Blending"), |ui| {
-                    Row::new().show(ui, |ui, _| {
-                        field(ui, &tr("Mode:"), |ui| {
-                            let cur = d.fields.get("blend").and_then(Value::as_str).unwrap_or("Normal").to_owned();
-                            let entries: Vec<Entry<String>> =
-                                designcraft_color::BlendMode::ALL.iter().map(|m| Entry::new(m.label().to_owned(), tr(m.label()))).collect();
-                            if let Some(m) = choose(ui, "fx_blend", &tr("Mode:"), cur, &entries) {
-                                d.fields.insert("blend".into(), json!(m));
-                                mark_edited(d, &["blend"]);
-                            }
-                        });
-                        field(ui, &tr("Opacity:"), |ui| {
-                            let o = d.fields.get("opacity").and_then(Value::as_f64).unwrap_or(1.0);
-                            if let Some(v) = number(ui, "fx_opacity", &tr("Opacity:"), (o * 100.0).round(), UnitKind::Percent, 0.0..=100.0, 0) {
-                                d.fields.insert("opacity".into(), json!(v / 100.0));
-                                mark_edited(d, &["opacity"]);
-                            }
-                        });
+                    pair(ui, "fx_pair_0", |ui, at| {
+                        if at == 0 {
+                            field(ui, &tr("Mode:"), |ui| {
+                                let cur = d.fields.get("blend").and_then(Value::as_str).unwrap_or("Normal").to_owned();
+                                let entries: Vec<Entry<String>> =
+                                    designcraft_color::BlendMode::ALL.iter().map(|m| Entry::new(m.label().to_owned(), tr(m.label()))).collect();
+                                if let Some(m) = choose(ui, "fx_blend", &tr("Mode:"), cur, &entries) {
+                                    d.fields.insert("blend".into(), json!(m));
+                                    mark_edited(d, &["blend"]);
+                                }
+                            });
+                        } else {
+                            field(ui, &tr("Opacity:"), |ui| {
+                                let o = d.fields.get("opacity").and_then(Value::as_f64).unwrap_or(1.0);
+                                if let Some(v) = number(ui, "fx_opacity", &tr("Opacity:"), (o * 100.0).round(), UnitKind::Percent, 0.0..=100.0, 0) {
+                                    d.fields.insert("opacity".into(), json!(v / 100.0));
+                                    mark_edited(d, &["opacity"]);
+                                }
+                            });
+                        }
                     });
                 }),
                 "dropShadow" | "innerShadow" => {
                     let key = page;
                     section(ui, tr("Blending"), |ui| {
                         field(ui, &tr("Mode:"), |ui| mode(ui, d, key, &tr("Mode:"), &tr));
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Color:"), |ui| swatch(app, ui, d, &[key, "color"], &tr("Color:")));
-                            field(ui, &tr("Opacity:"), |ui| percent_of_one(ui, d, &[key, "opacity"], &tr("Opacity:")));
+                        pair(ui, "fx_pair_1", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Color:"), |ui| swatch(app, ui, d, &[key, "color"], &tr("Color:")));
+                            } else {
+                                field(ui, &tr("Opacity:"), |ui| percent_of_one(ui, d, &[key, "opacity"], &tr("Opacity:")));
+                            }
                         });
                     });
                     section(ui, tr("Position"), |ui| {
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Distance:"), |ui| distance(ui, d, &[key, "distance"], &tr("Distance:"), unit));
-                            field(ui, &tr("X Offset:"), |ui| offset(ui, d, key, &tr("X Offset:"), unit, global, false));
+                        pair(ui, "fx_pair_2", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Distance:"), |ui| distance(ui, d, &[key, "distance"], &tr("Distance:"), unit));
+                            } else {
+                                field(ui, &tr("X Offset:"), |ui| offset(ui, d, key, &tr("X Offset:"), unit, global, false));
+                            }
                         });
-                        Row::new().show(ui, |ui, _| {
+                        pair(ui, "fx_pair_3", |ui, at| {
                             let gl = fx(d, &[key, "globalLight"]).as_bool().unwrap_or(false);
-                            field(ui, &tr("Angle:"), |ui| angle(ui, d, &[key, "angle"], &tr("Angle:"), !gl, global));
-                            field(ui, &tr("Y Offset:"), |ui| offset(ui, d, key, &tr("Y Offset:"), unit, global, true));
+                            if at == 0 {
+                                field(ui, &tr("Angle:"), |ui| angle(ui, d, &[key, "angle"], &tr("Angle:"), !gl, global));
+                            } else {
+                                field(ui, &tr("Y Offset:"), |ui| offset(ui, d, key, &tr("Y Offset:"), unit, global, true));
+                            }
                         });
                         flag(ui, d, &[key, "globalLight"], &tr("Use Global Light"));
                     });
                     section(ui, tr("Options"), |ui| {
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Size:"), |ui| distance(ui, d, &[key, "size"], &tr("Size:"), unit));
-                            if key == "dropShadow" {
-                                field(ui, &tr("Spread:"), |ui| percent(ui, d, &[key, "spread"], &tr("Spread:"), 0.0..=100.0));
+                        pair(ui, "fx_pair_4", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Size:"), |ui| distance(ui, d, &[key, "size"], &tr("Size:"), unit));
                             } else {
-                                field(ui, &tr("Choke:"), |ui| percent(ui, d, &[key, "choke"], &tr("Choke:"), 0.0..=100.0));
+                                if key == "dropShadow" {
+                                    field(ui, &tr("Spread:"), |ui| percent(ui, d, &[key, "spread"], &tr("Spread:"), 0.0..=100.0));
+                                } else {
+                                    field(ui, &tr("Choke:"), |ui| percent(ui, d, &[key, "choke"], &tr("Choke:"), 0.0..=100.0));
+                                }
                             }
                         });
                     });
@@ -1041,72 +1056,102 @@ pub(crate) mod form {
                     let key = page;
                     section(ui, tr("Blending"), |ui| {
                         field(ui, &tr("Mode:"), |ui| mode(ui, d, key, &tr("Mode:"), &tr));
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Color:"), |ui| swatch(app, ui, d, &[key, "color"], &tr("Color:")));
-                            field(ui, &tr("Opacity:"), |ui| percent_of_one(ui, d, &[key, "opacity"], &tr("Opacity:")));
+                        pair(ui, "fx_pair_5", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Color:"), |ui| swatch(app, ui, d, &[key, "color"], &tr("Color:")));
+                            } else {
+                                field(ui, &tr("Opacity:"), |ui| percent_of_one(ui, d, &[key, "opacity"], &tr("Opacity:")));
+                            }
                         });
                     });
                     section(ui, tr("Options"), |ui| {
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Size:"), |ui| distance(ui, d, &[key, "size"], &tr("Size:"), unit));
-                            if key == "outerGlow" {
-                                field(ui, &tr("Spread:"), |ui| percent(ui, d, &[key, "spread"], &tr("Spread:"), 0.0..=100.0));
+                        pair(ui, "fx_pair_6", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Size:"), |ui| distance(ui, d, &[key, "size"], &tr("Size:"), unit));
                             } else {
-                                field(ui, &tr("Choke:"), |ui| percent(ui, d, &[key, "choke"], &tr("Choke:"), 0.0..=100.0));
+                                if key == "outerGlow" {
+                                    field(ui, &tr("Spread:"), |ui| percent(ui, d, &[key, "spread"], &tr("Spread:"), 0.0..=100.0));
+                                } else {
+                                    field(ui, &tr("Choke:"), |ui| percent(ui, d, &[key, "choke"], &tr("Choke:"), 0.0..=100.0));
+                                }
                             }
                         });
                         if key == "innerGlow" {
-                            Row::new().show(ui, |ui, _| {
-                                field(ui, &tr("Technique:"), |ui| {
-                                    let options = [(json!("softer"), "Softer"), (json!("precise"), "Precise")];
-                                    option(ui, d, &["innerGlow", "technique"], &tr("Technique:"), &options, json!("softer"), &tr);
-                                });
-                                field(ui, &tr("Source:"), |ui| {
-                                    let options = [(json!(false), "Edge"), (json!(true), "Center")];
-                                    option(ui, d, &["innerGlow", "center"], &tr("Source:"), &options, json!(false), &tr);
-                                });
+                            pair(ui, "fx_pair_7", |ui, at| {
+                                if at == 0 {
+                                    field(ui, &tr("Technique:"), |ui| {
+                                        let options = [(json!("softer"), "Softer"), (json!("precise"), "Precise")];
+                                        option(ui, d, &["innerGlow", "technique"], &tr("Technique:"), &options, json!("softer"), &tr);
+                                    });
+                                } else {
+                                    field(ui, &tr("Source:"), |ui| {
+                                        let options = [(json!(false), "Edge"), (json!(true), "Center")];
+                                        option(ui, d, &["innerGlow", "center"], &tr("Source:"), &options, json!(false), &tr);
+                                    });
+                                }
                             });
                         }
                     });
                 }
                 "bevel" => {
                     section(ui, tr("Structure"), |ui| {
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Size:"), |ui| distance(ui, d, &["bevel", "size"], &tr("Size:"), unit));
-                            field(ui, &tr("Depth:"), |ui| percent(ui, d, &["bevel", "depth"], &tr("Depth:"), 1.0..=1000.0));
+                        pair(ui, "fx_pair_8", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Size:"), |ui| distance(ui, d, &["bevel", "size"], &tr("Size:"), unit));
+                            } else {
+                                field(ui, &tr("Depth:"), |ui| percent(ui, d, &["bevel", "depth"], &tr("Depth:"), 1.0..=1000.0));
+                            }
                         });
                     });
                     section(ui, tr("Shading"), |ui| {
-                        Row::new().show(ui, |ui, _| {
+                        pair(ui, "fx_pair_9", |ui, at| {
                             let gl = fx(d, &["bevel", "globalLight"]).as_bool().unwrap_or(false);
-                            field(ui, &tr("Angle:"), |ui| angle(ui, d, &["bevel", "angle"], &tr("Angle:"), !gl, global));
-                            flag(ui, d, &["bevel", "globalLight"], &tr("Use Global Light"));
+                            if at == 0 {
+                                field(ui, &tr("Angle:"), |ui| angle(ui, d, &["bevel", "angle"], &tr("Angle:"), !gl, global));
+                            } else {
+                                flag(ui, d, &["bevel", "globalLight"], &tr("Use Global Light"));
+                            }
                         });
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Highlight:"), |ui| swatch(app, ui, d, &["bevel", "highlight"], &tr("Highlight:")));
-                            field(ui, &tr("Opacity:"), |ui| percent_of_one(ui, d, &["bevel", "highlightOpacity"], &tr("Opacity:")));
+                        pair(ui, "fx_pair_10", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Highlight:"), |ui| swatch(app, ui, d, &["bevel", "highlight"], &tr("Highlight:")));
+                            } else {
+                                field(ui, &tr("Opacity:"), |ui| percent_of_one(ui, d, &["bevel", "highlightOpacity"], &tr("Opacity:")));
+                            }
                         });
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Shadow:"), |ui| swatch(app, ui, d, &["bevel", "shadow"], &tr("Shadow:")));
-                            field(ui, &tr("Opacity:"), |ui| percent_of_one(ui, d, &["bevel", "shadowOpacity"], &tr("Opacity:")));
+                        pair(ui, "fx_pair_11", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Shadow:"), |ui| swatch(app, ui, d, &["bevel", "shadow"], &tr("Shadow:")));
+                            } else {
+                                field(ui, &tr("Opacity:"), |ui| percent_of_one(ui, d, &["bevel", "shadowOpacity"], &tr("Opacity:")));
+                            }
                         });
                     });
                 }
                 "satin" => {
                     section(ui, tr("Blending"), |ui| {
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Color:"), |ui| swatch(app, ui, d, &["satin", "color"], &tr("Color:")));
-                            field(ui, &tr("Opacity:"), |ui| percent_of_one(ui, d, &["satin", "opacity"], &tr("Opacity:")));
+                        pair(ui, "fx_pair_12", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Color:"), |ui| swatch(app, ui, d, &["satin", "color"], &tr("Color:")));
+                            } else {
+                                field(ui, &tr("Opacity:"), |ui| percent_of_one(ui, d, &["satin", "opacity"], &tr("Opacity:")));
+                            }
                         });
                     });
                     section(ui, tr("Options"), |ui| {
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Angle:"), |ui| angle(ui, d, &["satin", "angle"], &tr("Angle:"), true, global));
-                            field(ui, &tr("Distance:"), |ui| distance(ui, d, &["satin", "distance"], &tr("Distance:"), unit));
+                        pair(ui, "fx_pair_13", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Angle:"), |ui| angle(ui, d, &["satin", "angle"], &tr("Angle:"), true, global));
+                            } else {
+                                field(ui, &tr("Distance:"), |ui| distance(ui, d, &["satin", "distance"], &tr("Distance:"), unit));
+                            }
                         });
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Size:"), |ui| distance(ui, d, &["satin", "size"], &tr("Size:"), unit));
-                            flag(ui, d, &["satin", "invert"], &tr("Invert"));
+                        pair(ui, "fx_pair_14", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Size:"), |ui| distance(ui, d, &["satin", "size"], &tr("Size:"), unit));
+                            } else {
+                                flag(ui, d, &["satin", "invert"], &tr("Invert"));
+                            }
                         });
                     });
                 }
@@ -1120,34 +1165,39 @@ pub(crate) mod form {
                 }),
                 "directionalFeather" => section(ui, tr("Feather Widths"), |ui| {
                     for (row, sides) in [[(0, "Top:"), (1, "Left:")], [(2, "Bottom:"), (3, "Right:")]].into_iter().enumerate() {
-                        Row::new().id_salt(("fx_widths", row)).show(ui, |ui, _| {
-                            for (i, l) in sides {
-                                field(ui, &tr(l), |ui| {
-                                    let mut widths: Vec<f64> =
-                                        (0..4).map(|k| fx(d, &["directionalFeather", "widths"])[k].as_f64().unwrap_or(0.0)).collect();
-                                    if let Some(v) = measure(ui, ("fx_width", i), &tr(l), widths[i], unit, Some((0.0, 10_000.0))) {
-                                        widths[i] = v;
-                                        set(d, &["directionalFeather", "widths"], json!(widths));
-                                    }
-                                });
-                            }
+                        pair(ui, ("fx_widths", row), |ui, at| {
+                            let (i, l) = sides[at];
+                            field(ui, &tr(l), |ui| {
+                                let mut widths: Vec<f64> =
+                                    (0..4).map(|k| fx(d, &["directionalFeather", "widths"])[k].as_f64().unwrap_or(0.0)).collect();
+                                if let Some(v) = measure(ui, ("fx_width", i), &tr(l), widths[i], unit, Some((0.0, 10_000.0))) {
+                                    widths[i] = v;
+                                    set(d, &["directionalFeather", "widths"], json!(widths));
+                                }
+                            });
                         });
                     }
                 }),
                 "gradientFeather" => {
                     section(ui, tr("Gradient Stops"), |ui| {
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Start Opacity:"), |ui| percent_of_one(ui, d, &["gradientFeather", "start"], &tr("Start Opacity:")));
-                            field(ui, &tr("End Opacity:"), |ui| percent_of_one(ui, d, &["gradientFeather", "end"], &tr("End Opacity:")));
+                        pair(ui, "fx_pair_16", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Start Opacity:"), |ui| percent_of_one(ui, d, &["gradientFeather", "start"], &tr("Start Opacity:")));
+                            } else {
+                                field(ui, &tr("End Opacity:"), |ui| percent_of_one(ui, d, &["gradientFeather", "end"], &tr("End Opacity:")));
+                            }
                         });
                     });
                     section(ui, tr("Options"), |ui| {
-                        Row::new().show(ui, |ui, _| {
-                            field(ui, &tr("Type:"), |ui| {
-                                let options = [(json!(false), "Linear"), (json!(true), "Radial")];
-                                option(ui, d, &["gradientFeather", "radial"], &tr("Type:"), &options, json!(false), &tr);
-                            });
-                            field(ui, &tr("Angle:"), |ui| angle(ui, d, &["gradientFeather", "angle"], &tr("Angle:"), true, global));
+                        pair(ui, "fx_pair_17", |ui, at| {
+                            if at == 0 {
+                                field(ui, &tr("Type:"), |ui| {
+                                    let options = [(json!(false), "Linear"), (json!(true), "Radial")];
+                                    option(ui, d, &["gradientFeather", "radial"], &tr("Type:"), &options, json!(false), &tr);
+                                });
+                            } else {
+                                field(ui, &tr("Angle:"), |ui| angle(ui, d, &["gradientFeather", "angle"], &tr("Angle:"), true, global));
+                            }
                         });
                     });
                 }
