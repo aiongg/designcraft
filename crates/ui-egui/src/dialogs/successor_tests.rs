@@ -241,7 +241,7 @@ fn toc_form_adds_a_style_and_ok_makes_the_table_of_contents() {
     }
     let undo = kit::undo_steps(&h);
     assert!(h.state().session.doc().unwrap().doc.tocs.is_empty(), "nothing is made before OK");
-    kit::click(&mut h, &[Role::Button], "OK", 0);
+    kit::click(&mut h, &[Role::Button], "Create", 0);
     assert!(h.state().ui.dialog.is_none());
     let d = &h.state().session.doc().unwrap().doc;
     let toc = d.tocs[0].clone();
@@ -269,7 +269,7 @@ fn toc_form_saved_style_fills_the_form_and_ok_makes_a_table_from_it() {
     let d = kit::draft(&h);
     assert_eq!(d.s("title"), "Covers");
     assert_eq!(super::toc_rows(d).iter().map(|row| row.style.as_str()).collect::<Vec<_>>(), ["Cover Title"]);
-    kit::click(&mut h, &[Role::Button], "OK", 0);
+    kit::click(&mut h, &[Role::Button], "Create", 0);
     assert!(h.state().ui.dialog.is_none());
     let doc = &h.state().session.doc().unwrap().doc;
     assert_eq!(doc.tocs.iter().map(|t| t.style.as_deref()).collect::<Vec<_>>(), [Some("Covers")]);
@@ -358,14 +358,14 @@ fn toc_form_bookmarks_checkbox_sets_and_reopens_the_persisted_option() {
     h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("included".into(), json!([{"style": "Headline", "level": 1}]));
     kit::steps(&mut h, 3);
     assert!(kit::shows(&h, "Create PDF Bookmarks"));
-    kit::click(&mut h, &[Role::Button], "OK", 0);
+    kit::click(&mut h, &[Role::Button], "Create", 0);
     assert!(h.state().ui.dialog.is_none());
     assert!(h.state().session.doc().unwrap().doc.tocs[0].create_bookmarks);
     assert!(!h.state().session.doc().unwrap().doc.bookmarks.is_empty());
     kit::reopen(&mut h, "toc.generate");
     kit::click(&mut h, &[Role::CheckBox], "Create PDF Bookmarks", 0);
     assert!(!kit::draft(&h).b("createBookmarks"));
-    kit::click(&mut h, &[Role::Button], "OK", 0);
+    kit::click(&mut h, &[Role::Button], "Create", 0);
     assert!(h.state().session.doc().unwrap().doc.bookmarks.is_empty());
     kit::reopen(&mut h, "toc.generate");
     assert!(!kit::draft(&h).b("createBookmarks"));

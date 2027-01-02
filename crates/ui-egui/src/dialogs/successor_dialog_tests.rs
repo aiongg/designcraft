@@ -449,7 +449,7 @@ fn new_character_style_form_starts_from_the_selected_text() {
     assert!(kit::shows(&h, "Apply Style to Selection"));
     h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("rename".into(), json!("eggs"));
     kit::steps(&mut h, 2);
-    kit::click(&mut h, &[Role::Button], "OK", 0);
+    kit::click(&mut h, &[Role::Button], "Create", 0);
     assert!(h.state().ui.dialog.is_none());
     let app = h.state_mut();
     let style = app.session.doc().unwrap().doc.styles.char_style("eggs").cloned().unwrap();

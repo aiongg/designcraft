@@ -915,7 +915,7 @@ mod tests {
         pick(&mut h, "Type:", "Plain Text");
         assert!(h.query_by_role_and_label(Role::TextInput, "URL:").is_none(), "the URL field goes with the type");
         type_in(&mut h, Role::TextInput, "Text:", "hello");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Create");
         assert!(h.state().ui.dialog.is_none());
         let sent = commands(&h, "object.qrCode");
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -936,7 +936,7 @@ mod tests {
         let (parent, page) = items(&app);
         app.ui.dialog = Some(Dialog::new("qrCode", json!({"type": "url", "content": "https://example.com", "color": "[Black]"})));
         let mut h = harness(app);
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Create");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(items(h.state()), (parent + 1, page));
     }

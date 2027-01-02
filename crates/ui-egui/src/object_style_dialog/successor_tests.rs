@@ -35,7 +35,8 @@ fn st<'a>(h: &'a mut egui_kittest::Harness<'static, DesignApp>) -> &'a mut Desig
 
 /// Presses the accept button: Create for a new style, OK for one that is there.
 fn ok(h: &mut egui_kittest::Harness<'static, DesignApp>) {
-    kit::click(h, &[Role::Button], "OK", 0);
+    let label = crate::dialogs::footer_labels(h.state().ui.dialog.as_ref().unwrap()).0.trim();
+    kit::click(h, &[Role::Button], label, 0);
 }
 
 /// Successor of `a_new_object_style_from_the_selection_and_its_options` (the course's chapter 15): New Object Style from a frame with

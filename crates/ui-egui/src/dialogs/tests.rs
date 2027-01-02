@@ -4001,7 +4001,7 @@ fn interactive_pdf_export_asks_for_options_and_exports_spreads() {
     assert!(written.lock().unwrap().is_empty(), "nothing is written before the options are confirmed");
     assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("interactivePdfExport"));
     let mut h = kit::harness(app);
-    kit::click(&mut h, &[Role::Button], "OK", 0);
+    kit::click(&mut h, &[Role::Button], "Export", 0);
     h.state_mut().settle_dialogs();
     assert!(h.state().ui.dialog.is_none());
     let pages = std::mem::take(&mut *written.lock().unwrap());
@@ -4010,7 +4010,7 @@ fn interactive_pdf_export_asks_for_options_and_exports_spreads() {
     kit::reopen(&mut h, "app.exportInteractivePdf");
     kit::click(&mut h, &[Role::RadioButton], "Spreads", 0);
     assert!(kit::draft(&h).b("spreads"));
-    kit::click(&mut h, &[Role::Button], "OK", 0);
+    kit::click(&mut h, &[Role::Button], "Export", 0);
     h.state_mut().settle_dialogs();
     let spreads = std::mem::take(&mut *written.lock().unwrap());
     assert_eq!(designcraft_render::pdf_page_count(&spreads), Some(3), "one PDF page per spread");
@@ -4252,7 +4252,7 @@ fn interactive_pdf_export_announces_refusals_and_clears_them_on_form_edits() {
     kit::type_into(&mut h, pages, 0, "1");
     assert!(kit::draft(&h).s("status").is_empty());
     kit::type_into(&mut h, pages, 0, "bad");
-    kit::click(&mut h, &[Role::Button], "OK", 0);
+    kit::click(&mut h, &[Role::Button], "Export", 0);
     assert!(kit::draft(&h).s("status").contains("does not exist"));
     kit::click(&mut h, &[Role::RadioButton], "All", 0);
     assert!(disabled(&h, pages));
@@ -4260,7 +4260,7 @@ fn interactive_pdf_export_announces_refusals_and_clears_them_on_form_edits() {
     kit::click(&mut h, &[Role::CheckBox], "Flip Pages Every", 0);
     assert!(!disabled(&h, "seconds"));
     kit::type_into(&mut h, "seconds", 0, "0");
-    kit::click(&mut h, &[Role::Button], "OK", 0);
+    kit::click(&mut h, &[Role::Button], "Export", 0);
     assert!(kit::draft(&h).s("status").contains("Flip Pages Every"));
     kit::click(&mut h, &[Role::CheckBox], "Flip Pages Every", 0);
     assert!(disabled(&h, "seconds"));

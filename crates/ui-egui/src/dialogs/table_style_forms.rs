@@ -1129,7 +1129,7 @@ mod tests {
         let mut h = open(setup());
         choose(&mut h, "Replace with:", "Plain");
         assert_eq!(dialog(&h).s("replaceWith"), "Plain");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Delete");
         assert!(h.state().ui.dialog.is_none());
         assert!(cell_style(&h, "Shaded").is_none());
         assert_eq!(journal(&h, "style.delete"), [json!({"kind": "cell", "name": "Shaded", "replaceWith": "Plain"})]);
@@ -1144,7 +1144,7 @@ mod tests {
         super::style_forms::open_delete(&mut app, designcraft_doc::StyleKind::Table, &["Ruled".to_owned()]);
         let mut h = open(app);
         choose(&mut h, "Replace with:", "Data");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Delete");
         let styles = &h.state().session.active().unwrap().doc.styles;
         assert!(styles.table.iter().all(|t| t.name != "Ruled"));
         assert_eq!(styles.table.iter().find(|t| t.name == "Boxed").unwrap().based_on.as_deref(), Some("Data"));

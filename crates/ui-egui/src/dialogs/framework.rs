@@ -404,10 +404,10 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let Some(d) = app.ui.dialog.clone() else { return };
     let dialog_id = d.id.clone();
     let title = super::dialog_title(app, &d);
-    let (ok, cancel) = super::footer_labels(app, &d);
+    let (ok, cancel) = super::footer_labels(&d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
-    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(enabled).stays_open(true)];
+    let mut buttons = vec![FooterButton::new(tr(ok), DialogRole::Accept).enabled(enabled).stays_open(true)];
     if super::has_cancel(&d) {
         buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
     }

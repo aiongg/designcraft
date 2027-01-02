@@ -798,7 +798,7 @@ mod color_theme_tests {
         // After page 1 with A, at first; then At Start of Document, with B-Cover.
         pick(&mut h, "Insert:", "At Start of Document");
         pick(&mut h, "Parent:", "B-Cover");
-        kit::click(&mut h, &[Role::Button], "OK", 0);
+        kit::click(&mut h, &[Role::Button], "Insert", 0);
         assert!(h.state().ui.dialog.is_none());
         let now = ids(h.state());
         assert_eq!(now[1..], old[..], "the new page is first");
@@ -810,7 +810,7 @@ mod color_theme_tests {
         pick(&mut h, "Insert:", "Before Page");
         pick(&mut h, "Page", "4");
         pick(&mut h, "Parent:", "[None]");
-        kit::click(&mut h, &[Role::Button], "OK", 0);
+        kit::click(&mut h, &[Role::Button], "Insert", 0);
         let then = ids(h.state());
         assert_eq!(then.len(), 6);
         assert_eq!(then[..3], now[..3], "the pages before it stay");
@@ -4034,31 +4034,46 @@ pub(crate) fn has_cancel(d: &Dialog) -> bool {
     }
 }
 
-/// The labels of the dialog's accept and cancel buttons.
-pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static str) {
-    if let Some((ok, cancel)) = framework::style_forms::footer_labels(d) {
-        return (crate::i18n::tr(&app.ui.language, ok).to_string(), cancel);
-    }
-    let ok_label = match d.id.as_str() {
-        "colorTheme" => crate::i18n::tr(&app.ui.language, "Add to Swatches").to_string(),
-        "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
-        "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
-        crate::panels::preflight::REPLACE_DIALOG => crate::i18n::tr(&app.ui.language, "Replace").to_string(),
-        crate::book_preflight::ID => crate::i18n::tr(&app.ui.language, "Preflight").to_string(),
-        crate::panels::preflight::REMOVE_DIALOG => crate::i18n::tr(&app.ui.language, "Remove").to_string(),
-        crate::preflight_output::ALERT => crate::i18n::tr(&app.ui.language, "Show Preflight").to_string(),
-        link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
-        relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
-        trap_forms::DELETE_ID => crate::i18n::tr(&app.ui.language, "Yes").to_string(),
-        trap_assign_form::ID => crate::i18n::tr(&app.ui.language, "Assign").to_string(),
-        "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
-        "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
-        "findChange" => crate::i18n::tr(&app.ui.language, "Done").to_string(),
-        "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
-        crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
-        crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package…").to_string(),
-        crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
-        _ => crate::i18n::tr(&app.ui.language, "  OK  ").to_string(),
+/// The labels of the dialog's accept and cancel buttons, as i18n keys. A dialog that does something at once (it makes,
+/// inserts, deletes, exports, prints or places something) names it on the accept button; one that sets options has OK.
+pub(crate) fn footer_labels(d: &Dialog) -> (&'static str, &'static str) {
+    let new = d.b("new");
+    let ok = match d.id.as_str() {
+        "newDocument" | "frameSize" | "newWorkspace" | "newParent" | "createGuides" | "insertXref" | "qrCode" | TOC => "Create",
+        "insertTable" if d.b("create") => "Create",
+        "insertTable" | "insertPages" | table_forms::INSERT_ROWS_ID | table_forms::INSERT_COLUMNS_ID => "Insert",
+        "paragraphStyleOptions" | "characterStyleOptions" | "cellStyleOptions" | "tableStyleOptions" | trap_forms::OPTIONS_ID if new => "Create",
+        crate::object_style_dialog::ID if new => "Create",
+        "convertTextToTable" | "convertTableToText" => "Convert",
+        "applyParent" => "Apply",
+        table_sort_form::ID => "Sort",
+        "deletePages" | "deleteCellStyle" | "deleteTableStyle" | trap_forms::DELETE_ID => "Delete",
+        id if framework::style_forms::IDS.contains(&id) => return framework::style_forms::footer_labels(d),
+        "loadStyles" | trap_forms::LOAD_ID => "Load",
+        "importOptions" | "spreadsheetImportOptions" | "contactSheet" => "Place",
+        // The options of a page that is already placed, or the page to place.
+        "pdfImport" if !d.b("replace") => "Place",
+        "pdfExport" | "epubExport" | "exportImages" | INTERACTIVE_PDF_EXPORT => "Export",
+        crate::export_batch_dialog::ID => "Export…",
+        "printBooklet" => "Print",
+        crate::package_dialog::ID => "Package…",
+        crate::package_dialog::INSTRUCTIONS => "Continue",
+        "closeDocument" | "idmlLoss" => "Save",
+        "updateLink" => "Update",
+        "bookOutsideFolder" => "Update Anyway",
+        relink_forms::EXTENSION => "Relink",
+        relink_forms::UNLINK_MISSING => "Unlink",
+        link_forms::WARNING | link_forms::OUTPUT => link_forms::accept_label(&d.id),
+        crate::panels::preflight::REPLACE_DIALOG => "Replace",
+        crate::panels::preflight::REMOVE_DIALOG => "Remove",
+        crate::book_preflight::ID => "Preflight",
+        crate::preflight_output::ALERT => "Show Preflight",
+        trap_assign_form::ID => "Assign",
+        "colorTheme" => "Add to Swatches",
+        "findFont" => "Replace All",
+        "findChange" => "Done",
+        // The catalogs hold OK with spaces around it; a button shows it without them.
+        _ => "  OK  ",
     };
     let cancel = match d.id.as_str() {
         "newDocument" => "Close",

@@ -501,7 +501,7 @@ mod tests {
         let _ = h.get_by_role_and_label(Role::Dialog, "Place Contact Sheet");
         kit::type_and_commit(&mut h, "Columns", 0, "x");
         kit::type_and_commit(&mut h, "Gutter", 0, "9pt");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Place", 0);
         let d = kit::draft(&h);
         assert_eq!((d.id.as_str(), d.s("columns"), d.s("gutter")), ("contactSheet", "x".to_owned(), "9pt".to_owned()));
         let _ = h.get_by_label("Columns must be a whole number");
@@ -516,7 +516,7 @@ mod tests {
         kit::pick(&mut h, "Crop to:", "Trim");
         assert_eq!(kit::draft(&h).s("crop"), "trim");
         kit::type_and_commit(&mut h, "Page (1\u{2013}3):", 0, "2-3");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Place", 0);
         assert_eq!(kit::draft(&h).id, "pdfImport", "the dialog stays");
         let _ = h.get_by_label("Enter a single page number; one page is placed at a time");
         kit::key(&mut h, Key::Escape, Modifiers::NONE);

@@ -1088,6 +1088,11 @@ mod tests {
                     assert_eq!(self.sdk(role, name).0, id, "ordinary interaction keeps the control's identity");
                 }
             }
+            /// Presses the accept button: Create for a new style, OK for one that is there.
+            fn accept(&mut self) {
+                let label = crate::dialogs::footer_labels(self.app.ui.dialog.as_ref().unwrap()).0.trim();
+                self.footer(label);
+            }
             fn footer(&mut self, name: &str) {
                 let (_, rect) = self.ax_control(Role::Button, name);
                 self.click_at(rect.center());
@@ -1189,7 +1194,7 @@ mod tests {
             old_saved: &std::sync::Arc<designcraft_doc::Document>,
             applying: &Effects,
         ) -> std::sync::Arc<designcraft_doc::Document> {
-            w.footer("OK");
+            w.accept();
             assert!(w.app.ui.dialog.is_none());
             let os = object_style(&w.app, "Workflow");
             assert!(os.fill.is_none() && os.stroke.is_some() && os.effects.as_ref().unwrap().drop_shadow.on);
@@ -1265,7 +1270,7 @@ mod tests {
             w.open(None);
             let before = effects(&w.app);
             w.name("");
-            w.footer("OK");
+            w.accept();
             let d = w.app.ui.dialog.as_ref().unwrap();
             assert_eq!(d.s("name"), "");
             assert_eq!(d.s("status"), "Enter a style name.");
@@ -1274,7 +1279,7 @@ mod tests {
             w.click(Role::CheckBox, "Stroke");
             let draft = w.app.ui.dialog.as_ref().unwrap().fields.clone();
             // The checkbox still owns Enter; submit through the visible footer instead.
-            w.footer("OK");
+            w.accept();
             let d = w.app.ui.dialog.as_ref().unwrap();
             assert!(d.s("status").contains("already named"));
             assert_eq!(d.fields["inc"], draft["inc"]);
@@ -1303,7 +1308,7 @@ mod tests {
             // An edit rename collision follows the same retained-status/draft path.
             w.open(Some("Mine"));
             w.name("Taken");
-            w.footer("OK");
+            w.accept();
             assert!(w.app.ui.dialog.as_ref().unwrap().s("status").contains("already named"));
             assert_eq!(w.app.ui.dialog.as_ref().unwrap().s("name"), "Taken");
             w.quiet(&before);
@@ -1322,7 +1327,7 @@ mod tests {
             w.app.session.set_active(1);
             let switched = effects(&w.app);
             w.idle();
-            w.footer("OK");
+            w.accept();
             assert!(w.app.ui.dialog.as_ref().unwrap().s("status").contains("active document changed"));
             assert_eq!(w.app.ui.dialog.as_ref().unwrap().s("name"), "Stale uid");
             w.quiet(&switched);
@@ -1340,7 +1345,7 @@ mod tests {
             assert_ne!(document_key(&w.app), opened, "real revert changes the captured identity epoch");
             let reverted = effects(&w.app);
             w.idle();
-            w.footer("OK");
+            w.accept();
             assert!(w.app.ui.dialog.as_ref().unwrap().s("status").contains("active document changed"));
             assert_eq!(w.app.ui.dialog.as_ref().unwrap().s("name"), "Stale epoch");
             w.quiet(&reverted);
@@ -1356,7 +1361,7 @@ mod tests {
             let before_apply = w.app.session.active().unwrap().doc.clone();
             let undo = w.app.session.active().unwrap().history.undo.len();
             w.idle();
-            w.footer("OK");
+            w.accept();
             assert!(w.app.ui.dialog.is_none());
             assert_eq!(item_style(&w.app, a), "Surviving targets");
             assert_ne!(item_style(&w.app, c), "Surviving targets");
@@ -1385,7 +1390,7 @@ mod tests {
             let undo = w.app.session.active().unwrap().history.undo.len();
             let journal = w.app.session.journal.len();
             w.idle();
-            w.footer("OK");
+            w.accept();
             assert!(w.app.ui.dialog.is_none());
             // Source-derived baseline behavior, not a new lock policy: apply_object uses explicit
             // targets and Session::edit has no lock rejection. The historical dialog comment is
@@ -1543,7 +1548,7 @@ mod tests {
             w.key(Key::Space);
             assert!(w.app.ui.dialog.as_ref().unwrap().b("applyNext"));
             assert_eq!(effects(&w.app), before);
-            w.footer("OK");
+            w.accept();
             let created = object_style(&w.app, "Paragraph workflow");
             assert_eq!(created.paragraph_style.as_deref(), Some("Workflow Body"));
             assert!(created.apply_next_style);
@@ -1554,7 +1559,7 @@ mod tests {
             w.click(Role::ListItem, "General");
             w.name("Precise renamed");
             assert_eq!(effects(&w.app), before_rename);
-            w.footer("OK");
+            w.accept();
             assert!(w.app.ui.dialog.is_none());
             let mut expected = original;
             expected.name = "Precise renamed".into();

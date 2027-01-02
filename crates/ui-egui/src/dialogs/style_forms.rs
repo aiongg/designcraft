@@ -795,9 +795,18 @@ pub(crate) fn title(d: &Dialog) -> &'static str {
     }
 }
 
-/// The accept and cancel labels where they are not OK and Cancel: Delete Style Group's confirmation asks Yes or No.
-pub(crate) fn footer_labels(d: &Dialog) -> Option<(&'static str, &'static str)> {
-    (d.id == DELETE_GROUP_ID && page_of(d) == 0).then_some(("Yes", "No"))
+/// The accept and cancel labels of the dialogs in [`IDS`]. Delete Style Group first asks Yes or No, and deletes with the
+/// answer for its last style.
+pub(crate) fn footer_labels(d: &Dialog) -> (&'static str, &'static str) {
+    let ok = match d.id.as_str() {
+        GROUP_NAME_ID if d.fields.contains_key("group") => "Rename",
+        GROUP_NAME_ID => "Create",
+        COPY_TO_GROUP_ID => "Copy",
+        DELETE_GROUP_ID if page_of(d) == 0 => return ("Yes", "No"),
+        DELETE_GROUP_ID if !d.b("applyAll") && page_of(d) < names_in(d, "names").len() => "  OK  ",
+        _ => "Delete",
+    };
+    (ok, "Cancel")
 }
 
 /// The question over a Delete Style page.
@@ -1782,7 +1791,7 @@ pub(crate) mod tests {
         assert!(shows(&h, "This style is in use. Text using it will be reassigned to:"));
         choose(&mut h, "This style is in use. Text using it will be reassigned to:", "Other");
         assert_eq!(dialog(&h).s("replaceWith"), "Other");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Delete");
         assert!(h.state().ui.dialog.is_none());
         assert!(h.state().session.active().unwrap().doc.styles.para("Body").is_none(), "style removed");
         assert_eq!(story_style(&h), "Other", "text reassigned to the chosen style");
@@ -1806,7 +1815,7 @@ pub(crate) mod tests {
         let mut h = open(setup());
         assert_eq!(dialog(&h).s("replaceWith"), designcraft_doc::NO_CHAR_STYLE, "the default replacement");
         assert!(shows(&h, "Replace with:"));
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Delete");
         assert!(h.state().ui.dialog.is_none());
         assert!(h.state().session.active().unwrap().doc.styles.char_style("Key Term").is_none());
 
@@ -1847,7 +1856,7 @@ pub(crate) mod tests {
         click(&mut h, Role::ListItem, "Keep Options");
         click(&mut h, Role::CheckBox, "Keep Lines Together");
         assert_eq!(dialog(&h).fields["p.keepLinesTogether"], json!(true));
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Create");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(para_style(&h, "Headline").para.keep_lines_together, Some(true));
         assert_eq!(journal(&h, "style.paragraph.create").len(), 1);
@@ -2122,7 +2131,7 @@ pub(crate) mod tests {
         let mut h = open(setup());
         click(&mut h, Role::Button, "Yes");
         click(&mut h, Role::CheckBox, "Apply to All");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Delete");
         assert!(h.state().ui.dialog.is_none());
         let sent = journal(&h, "style.group.delete");
         assert_eq!(sent.len(), 1, "one command for the whole group");

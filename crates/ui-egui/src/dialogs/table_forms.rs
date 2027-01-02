@@ -1252,7 +1252,7 @@ mod tests {
         assert_eq!(d.s("tableStyle"), "Grid");
         assert!(kit::journal(&h, "table.insert").is_empty(), "the fields only edit the draft");
         assert_eq!(kit::undo_steps(&h), undo);
-        kit::click(&mut h, &[Role::Button], "OK", 0);
+        kit::click(&mut h, &[Role::Button], "Insert", 0);
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(
             kit::journal(&h, "table.insert"),
@@ -1343,7 +1343,7 @@ mod tests {
         kit::type_and_commit(&mut h, "Row Separator:", 0, "Paragraph");
         kit::type_and_commit(&mut h, "Number of Columns:", 0, "2");
         assert!(kit::journal(&h, "table.convertFromText").is_empty());
-        kit::click(&mut h, &[Role::Button], "OK", 0);
+        kit::click(&mut h, &[Role::Button], "Convert", 0);
         assert!(h.state().ui.dialog.is_none());
         let commands = kit::journal(&h, "table.convertFromText");
         assert_eq!(commands.len(), 1);
@@ -1366,7 +1366,7 @@ mod tests {
         let mut h = kit::harness(app);
         assert!(h.query_by_label("Number of Columns:").is_none(), "no column count when converting to text");
         kit::type_and_commit(&mut h, "Column Separator:", 0, ", ");
-        kit::click(&mut h, &[Role::Button], "OK", 0);
+        kit::click(&mut h, &[Role::Button], "Convert", 0);
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(
             kit::journal(&h, "table.convertToText"),

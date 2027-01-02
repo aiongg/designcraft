@@ -1426,7 +1426,7 @@ mod tests {
             d.fields.insert("linkTo".into(), json!(link_to));
             d.fields.insert("target".into(), json!(target));
             kit::steps(&mut h, 2);
-            kit::click(&mut h, &[Role::Button], "OK", 0);
+            kit::click(&mut h, &[Role::Button], "Create", 0);
             assert!(h.state().ui.dialog.is_some(), "{link_to}: a target of the other kind keeps the dialog open");
             assert!(!kit::draft(&h).s("status").is_empty(), "{link_to}: the dialog says what to choose");
             assert!(kit::journal(&h, "xref.insert").is_empty(), "{link_to}: nothing was inserted");
@@ -1443,13 +1443,13 @@ mod tests {
         let mut h = kit::harness(app);
         let undo = kit::undo_steps(&h);
         assert!(!kit::draft(&h).s("format").is_empty(), "the first format is chosen");
-        kit::click(&mut h, &[Role::Button], "OK", 0);
+        kit::click(&mut h, &[Role::Button], "Create", 0);
         assert!(h.state().ui.dialog.is_some(), "no destination chosen");
         assert!(!kit::draft(&h).s("status").is_empty());
         assert_eq!(kit::undo_steps(&h), undo);
         kit::click_first(&mut h, "Two");
         assert_eq!(kit::draft(&h).s("target"), format!("{story}:1"));
-        kit::click(&mut h, &[Role::Button], "OK", 0);
+        kit::click(&mut h, &[Role::Button], "Create", 0);
         assert!(h.state().ui.dialog.is_none());
         let commands = kit::journal(&h, "xref.insert");
         assert_eq!(commands.len(), 1);

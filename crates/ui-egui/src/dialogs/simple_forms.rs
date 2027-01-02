@@ -948,7 +948,7 @@ mod tests {
         click(&mut h, Role::CheckBox, "Don't Show Again");
         assert!(dialog(&h).b("dontShowAgain"));
         assert_eq!(pages(&h), 3, "the check box only edits the draft");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Delete");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(pages(&h), 2);
         assert!(h.state().ui.skip_delete_pages_warning);
@@ -1017,7 +1017,7 @@ mod tests {
         click(&mut h, Role::CheckBox, "Menu Customization");
         assert!(!dialog(&h).b("menuCustomization") && dialog(&h).b("panelLocations"));
         assert!(h.state().ui.custom_workspaces.is_empty(), "the draft saves nothing until OK");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Create");
         assert!(h.state().ui.dialog.is_none());
         let saved = &h.state().ui.custom_workspaces;
         assert_eq!(saved.len(), 1);
@@ -1028,7 +1028,7 @@ mod tests {
     #[test]
     fn new_workspace_without_a_name_asks_again_and_cancel_saves_nothing() {
         let mut h = open(workspace_dialog());
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Create");
         assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.id.as_str()), Some("newWorkspace"), "no name: the command asks again");
         assert!(h.state().ui.custom_workspaces.is_empty());
         type_into(&mut h, Role::TextInput, "Name:", "Never saved");
@@ -1058,7 +1058,7 @@ mod tests {
         let (shown_w, shown_h) = (dialog(&h).m_in("width", Unit::Inches), dialog(&h).m_in("height", Unit::Millimeters));
         assert!(shown_w.is_some_and(|w| (w - 144.0).abs() < 0.01), "the width reads in inches: {shown_w:?}");
         assert!(shown_h.is_some_and(|mm| (mm - 50.0 / 25.4 * 72.0).abs() < 0.01), "the height reads in millimetres: {shown_h:?}");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Create");
         assert!(h.state().ui.dialog.is_none());
         let after = &h.state().session.doc().unwrap().doc;
         let added: Vec<_> = after.spreads[0].items.iter().filter(|i| !before.spreads[0].items.iter().any(|b| b.id == i.id)).collect();
@@ -1089,15 +1089,15 @@ mod tests {
         let before = items(&h);
         let width = dialog(&h).s("width");
         type_into(&mut h, Role::TextInput, "Width", "abc");
-        assert!(disabled(&h, Role::Button, "OK"), "OK waits while `abc` is no width");
-        click(&mut h, Role::Button, "OK");
+        assert!(disabled(&h, Role::Button, "Create"), "OK waits while `abc` is no width");
+        click(&mut h, Role::Button, "Create");
         assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.id.as_str()), Some("frameSize"), "a refused draft keeps the dialog open");
         assert_eq!(items(&h), before, "no frame is made for `abc`");
         assert_eq!(dialog(&h).s("width"), width, "the refused draft leaves the width it was given");
         // A press on a disabled button leaves the focus where it was, so `abc` stays in Width until the user leaves it.
-        assert!(disabled(&h, Role::Button, "OK"), "OK still waits while `abc` stays in Width");
+        assert!(disabled(&h, Role::Button, "Create"), "OK still waits while `abc` stays in Width");
         key(&mut h, Key::Tab);
-        assert!(!disabled(&h, Role::Button, "OK"), "leaving `abc` puts the width back, so OK answers again");
+        assert!(!disabled(&h, Role::Button, "Create"), "leaving `abc` puts the width back, so OK answers again");
         // A draft that reads as a measure is the measure in points, in the unit the dialog showed, and OK makes the frame
         // it names.
         let ids: Vec<_> = h.state().session.doc().unwrap().doc.spreads[0].items.iter().map(|i| i.id).collect();
@@ -1107,8 +1107,8 @@ mod tests {
         type_into(&mut h, Role::TextInput, "Height", "1in");
         key(&mut h, Key::Tab);
         assert_eq!((dialog(&h).s("width"), dialog(&h).s("height")), (format_measure(144.0, unit), format_measure(72.0, unit)));
-        assert!(!disabled(&h, Role::Button, "OK"), "two sizes that read as measures answer OK");
-        click(&mut h, Role::Button, "OK");
+        assert!(!disabled(&h, Role::Button, "Create"), "two sizes that read as measures answer OK");
+        click(&mut h, Role::Button, "Create");
         assert!(h.state().ui.dialog.is_none());
         let after = &h.state().session.doc().unwrap().doc;
         let added: Vec<_> = after.spreads[0].items.iter().filter(|i| !ids.contains(&i.id)).collect();
@@ -1205,7 +1205,7 @@ mod tests {
             crate::dialogs::open_insert_pages(&mut app, 0);
             let mut h = open(app);
             pick(&mut h, "Insert:", place);
-            click(&mut h, Role::Button, "OK");
+            click(&mut h, Role::Button, "Insert");
             assert_eq!(h.state().session.doc().unwrap().doc.spreads.len(), spreads + 1, "{place}");
         }
     }
@@ -1226,7 +1226,7 @@ mod tests {
         assert_eq!(dialog(&h).s("insert"), "end");
         assert!(h.get_by_role_and_label(Role::ComboBox, "Page").accesskit_node().is_disabled(), "At End needs no page");
         assert_eq!(pages(&h), 3, "the draft changes nothing until OK");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Insert");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(pages(&h), 5);
         assert_eq!(journal(&h, "layout.pages.insert"), vec![json!({"count": 2, "after": 2, "parent": parent})]);
@@ -1346,7 +1346,7 @@ mod tests {
         key(&mut h, Key::Tab);
         pick(&mut h, "Page Size:", "A4");
         click(&mut h, Role::RadioButton, "Landscape");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Create");
         assert!(h.state().ui.dialog.is_none());
 
         let doc = &h.state().session.doc().unwrap().doc;
@@ -1436,7 +1436,7 @@ mod tests {
         steps(&mut h, 3);
         type_into(&mut h, Role::TextInput, "Name:", "Cover");
         h.state_mut().run("file.activate", json!({"index": 1})).unwrap();
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Create");
         assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.id.as_str()), Some("newParent"), "newParent draft stays open on switched document");
         assert_eq!(dialog(&h).s("name"), "Cover");
         assert!(!dialog(&h).s("status").is_empty());
@@ -1467,7 +1467,7 @@ mod tests {
         assert!(d.n("pages").is_some_and(|n| (1.0..=10.0).contains(&n)), "stored page count");
         assert!(crate::dialogs::exact_measure(&d, "width").is_some() && crate::dialogs::exact_measure(&d, "height").is_some());
         let mut h = open(app);
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Create");
         assert!(h.state().ui.dialog.is_none(), "{:?}", h.state().ui.dialog.as_ref().map(|d| d.s("status")));
         assert_eq!(h.state().session.doc().unwrap().doc.parents.len(), 2);
 
@@ -1521,7 +1521,7 @@ mod tests {
         type_into(&mut h, Role::TextInput, "To Pages:", "1-3, 5");
         assert_eq!(parents(&h), [Some(a); 5], "the draft changes nothing until OK");
 
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Apply");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(parents(&h), [Some(b), Some(b), Some(b), Some(a), Some(b)]);
         assert_eq!(journal(&h, "layout.pages.applyParent"), vec![json!({"pages": "1-3, 5", "parent": b.0})]);
@@ -1533,7 +1533,7 @@ mod tests {
         steps(&mut h, 3);
         pick(&mut h, "Apply Parent:", "[None]");
         type_into(&mut h, Role::TextInput, "To Pages:", "all");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Apply");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(parents(&h), [None; 5]);
 
@@ -1542,7 +1542,7 @@ mod tests {
         crate::dialogs::open_apply_parent(h.state_mut(), &[0]);
         steps(&mut h, 3);
         assert_eq!(dialog(&h).s("parent"), "", "page without a parent prefills [None]");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Apply");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(parents(&h), [None; 5]);
 
@@ -1568,7 +1568,7 @@ mod tests {
 
         // Out-of-range keeps the dialog open with what was typed and why, announced once.
         type_into(&mut h, Role::TextInput, "To Pages:", "2-9");
-        let announced = click_announcements(&mut h, Role::Button, "OK");
+        let announced = click_announcements(&mut h, Role::Button, "Apply");
         assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.id.as_str()), Some("applyParent"));
         assert_eq!(dialog(&h).s("pages"), "2-9");
         let reason = dialog(&h).s("status");
@@ -1583,7 +1583,7 @@ mod tests {
 
         // Empty range is refused rather than applying to all pages.
         type_into(&mut h, Role::TextInput, "To Pages:", "");
-        let empty_announced = click_announcements(&mut h, Role::Button, "OK");
+        let empty_announced = click_announcements(&mut h, Role::Button, "Apply");
         assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.id.as_str()), Some("applyParent"));
         assert_eq!(dialog(&h).s("pages"), "");
         let empty_reason = dialog(&h).s("status");
@@ -1596,7 +1596,7 @@ mod tests {
         // Editing the range clears the stale error and allows confirming a valid range.
         type_into(&mut h, Role::TextInput, "To Pages:", "2-3");
         assert!(dialog(&h).fields.get("status").is_none(), "editing clears stale error");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Apply");
         assert!(h.state().ui.dialog.is_none());
         let doc = &h.state().session.doc().unwrap().doc;
         let b = doc.parents[1].id;
@@ -1625,7 +1625,7 @@ mod tests {
         assert!(h.get_by_role_and_label(Role::TextInput, "To Pages:").accesskit_node().is_disabled());
         assert!(!shows(&h, "C-Parent"), "other document parents never show");
 
-        let announced = click_announcements(&mut h, Role::Button, "OK");
+        let announced = click_announcements(&mut h, Role::Button, "Apply");
         let d = h.state().ui.dialog.as_ref().expect("switched-document confirmation keeps applyParent open");
         assert_eq!((d.id.as_str(), d.s("pages").as_str(), d.s("parent").as_str()), ("applyParent", "all", ""));
         let reason = d.s("status");
@@ -1640,7 +1640,7 @@ mod tests {
         assert!(!h.get_by_role_and_label(Role::ComboBox, "Apply Parent:").accesskit_node().is_disabled());
         assert!(!h.get_by_role_and_label(Role::TextInput, "To Pages:").accesskit_node().is_disabled());
         pick(&mut h, "Apply Parent:", "B-Parent");
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Apply");
         assert!(h.state().ui.dialog.is_none());
         for i in 0..3 {
             assert_eq!(h.state().session.documents()[0].doc.page(i).unwrap().parent, Some(b));
@@ -1666,7 +1666,7 @@ mod tests {
         assert!(h.get_by_role_and_label(Role::ComboBox, "Apply Parent:").accesskit_node().is_disabled());
         assert!(h.get_by_role_and_label(Role::TextInput, "To Pages:").accesskit_node().is_disabled());
 
-        let announced = click_announcements(&mut h, Role::Button, "OK");
+        let announced = click_announcements(&mut h, Role::Button, "Apply");
         let d = h.state().ui.dialog.as_ref().expect("reverted-document confirmation keeps applyParent open");
         assert_eq!((d.id.as_str(), d.s("pages").as_str(), d.s("parent").as_str()), ("applyParent", "all", ""));
         let reason = d.s("status");
@@ -1681,7 +1681,7 @@ mod tests {
         h.state_mut().ui.dialog = Some(non_string);
         steps(&mut h, 3);
         assert_eq!(h.get_by_role_and_label(Role::TextInput, "To Pages:").accesskit_node().value().as_deref(), Some("3"));
-        click(&mut h, Role::Button, "OK");
+        click(&mut h, Role::Button, "Apply");
         assert!(h.state().ui.dialog.is_none());
         let doc = &h.state().session.doc().unwrap().doc;
         assert_eq!((doc.page(0).unwrap().parent, doc.page(1).unwrap().parent, doc.page(2).unwrap().parent), (Some(initial_a), Some(initial_a), None));

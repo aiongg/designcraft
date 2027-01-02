@@ -383,7 +383,7 @@ mod tests {
         kit::type_and_commit(&mut h, "Number:", 1, "2");
         kit::pick(&mut h, "Apply to:", "This Page");
         kit::click(&mut h, &[Role::CheckBox], "Preview", 0);
-        kit::click(&mut h, &[Role::Button], "OK", 0);
+        kit::click(&mut h, &[Role::Button], "Create", 0);
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(kit::journal(&h, "layout.createGuides").len(), 1);
         assert_eq!(guide_counts(&h), vec![0, 2, 0, 0, 0, 0], "This page narrows the guides to the page in view");
@@ -400,7 +400,7 @@ mod tests {
         let before = h.state().session.doc().unwrap().doc.clone();
         kit::type_and_commit(&mut h, "Number:", 1, "2");
         kit::type_and_commit(&mut h, "Gutter:", 1, "wide");
-        kit::click(&mut h, &[Role::Button], "OK", 0);
+        kit::click(&mut h, &[Role::Button], "Create", 0);
         assert!(h.state().ui.dialog.is_some(), "the dialog stays open to be corrected");
         assert!(!kit::draft(&h).s("status").is_empty());
         assert_eq!(h.state().session.doc().unwrap().doc, before);

@@ -572,7 +572,7 @@ mod tests {
         kit::click(&mut h, CHECK, "Tagged PDF", 0);
         assert_eq!(kit::draft(&h).s("preset"), "Custom", "an edit leaves the preset");
         assert_eq!(kit::draft(&h).s("standard"), "x4");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Export", 0);
         h.state_mut().settle_dialogs();
         let got = writes.lock().unwrap();
         assert_eq!(got.len(), 1, "one file is written");
@@ -595,7 +595,7 @@ mod tests {
         let _ = h.get_by_role_and_label(Role::Dialog, "Print Booklet");
         kit::pick(&mut h, "Paper Size:", "A4");
         kit::pick(&mut h, "Orientation:", "Portrait");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Print", 0);
         h.state_mut().settle_dialogs();
         let got = writes.lock().unwrap();
         assert_eq!(got.len(), 1, "one file is written");
@@ -704,7 +704,7 @@ mod tests {
         // An unreadable resolution keeps the dialog open.
         kit::type_and_commit(&mut h, "Resolution (ppi): Color Images", 0, "x");
         assert_eq!(kit::draft(&h).s("colorPpi"), "x");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Export", 0);
         h.state_mut().settle_dialogs();
         kit::steps(&mut h, 3);
         let reason = kit::draft(&h).s("status");
@@ -732,7 +732,7 @@ mod tests {
         let _ = h.get_by_role_and_label(Role::Dialog, "Export PDF");
         assert!(kit::shows(&h, &note), "the note is shown");
         kit::type_and_commit(&mut h, "Resolution (ppi): Color Images", 0, "x");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Export", 0);
         h.state_mut().settle_dialogs();
         kit::steps(&mut h, 3);
         let reason = kit::draft(&h).s("status");
@@ -808,7 +808,7 @@ mod tests {
         assert!(kit::disabled(&h, COMBO, "Standard:", 0));
         assert!(kit::disabled(&h, CHECK, "Tagged PDF", 0));
         assert!(!kit::disabled(&h, COMBO, "Preset:", 1), "the flattener preset still works");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Export", 0);
         h.state_mut().settle_dialogs();
         assert!(std::fs::read(pdf).unwrap().starts_with(b"%PDF"));
         let kept = &h.state().ui.pdf_export;
@@ -830,7 +830,7 @@ mod tests {
         standard_preset.fields.insert("preset".into(), json!("PDF/X-4"));
         assert!(crate::dialogs::keep_merge_options_off(&mut standard_preset));
         assert_eq!(standard_preset.s("preset"), "Custom");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Export", 0);
         h.state_mut().settle_dialogs();
         assert!(pdf.exists(), "the merge was exported");
         let sent = sent(&h);
@@ -908,7 +908,7 @@ mod tests {
         assert!(!kit::disabled(&h, COMBO, "Preset:", 0) && !kit::disabled(&h, COMBO, "Standard:", 0) && !kit::disabled(&h, CHECK, "Tagged PDF", 0));
         kit::pick(&mut h, "Standard:", "PDF/X-4");
         kit::click(&mut h, CHECK, "Tagged PDF", 0);
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Export", 0);
         h.state_mut().settle_dialogs();
         let sent = sent(&h);
         assert_eq!((sent["standard"].as_str(), sent["tagged"].as_bool(), sent["pages"].as_str()), (Some("x4"), Some(true), Some("3-4")));
@@ -1092,7 +1092,7 @@ mod tests {
         assert!(!kit::disabled(&h, CHECK, "Tagged PDF", 0));
         kit::pick(&mut h, "Preset:", "PDF/X-4");
         assert_eq!(kit::draft(&h).s("standard"), "x4");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Export", 0);
         h.state_mut().settle_dialogs();
         assert!(String::from_utf8_lossy(&std::fs::read(pdf).unwrap()).contains("/OutputIntents"));
         let kept = &h.state().ui.pdf_export;
@@ -1112,7 +1112,7 @@ mod tests {
         assert_eq!((d.s("preset"), d.s("standard"), d.b("tagged")), ("Custom".to_owned(), "none".to_owned(), false));
         let mut h = kit::harness(app);
         assert!(!kit::disabled(&h, COMBO, "Standard:", 0), "it can still be chosen");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Export", 0);
         h.state_mut().settle_dialogs();
         assert!(pdf.exists());
         let sent = sent(&h);
@@ -1133,7 +1133,7 @@ mod tests {
         let mut h = kit::harness(app);
         kit::pick(&mut h, "Preset:", "Screen and Email");
         assert!(!kit::draft(&h).b("marksCrop"), "the book dialog took the preset's settings");
-        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Export", 0);
         h.state_mut().settle_dialogs();
         assert!(std::fs::read(pdf).unwrap().starts_with(b"%PDF"));
         assert_eq!(h.state().ui.pdf_export, before);
