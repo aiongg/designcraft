@@ -793,7 +793,7 @@ mod ui223_datamerge_workflow_tests {
         assert!(h.state().app.ui.status.contains("no file to update"), "inline sources retain the engine's Update refusal");
         assert_eq!(effects(&h), before);
         text_target(&mut h);
-        click(&mut h, "Button", "Insert field: Name");
+        click(&mut h, "Button", "Insert Field: Name");
         let template = h.state().app.session.active().unwrap().doc.clone();
         let commands = count(&h, "data.source.remove");
         let history = h.state().app.session.active().unwrap().history.undo.len();
@@ -817,7 +817,7 @@ mod ui223_datamerge_workflow_tests {
         let mut h = fixture(app(1, false));
         let story = text_target(&mut h);
         let history = h.state().app.session.active().unwrap().history.undo.len();
-        click(&mut h, "Button", "Insert field: Name");
+        click(&mut h, "Button", "Insert Field: Name");
         assert_eq!(payload(&h, "data.placeholder.add"), json!({"field": "Name", "role": "text"}));
         assert_eq!(h.state().app.session.active().unwrap().doc.story(designcraft_doc::StoryId(story)).unwrap().text, "<<Name>>");
         assert_eq!(h.state().app.session.active().unwrap().history.undo.len(), history + 1);
@@ -830,7 +830,7 @@ mod ui223_datamerge_workflow_tests {
         for (field, role) in [("Photo", designcraft_doc::PlaceholderRole::Image), ("Code", designcraft_doc::PlaceholderRole::Qr)] {
             let before = h.state().app.session.active().unwrap().doc.clone();
             let history = h.state().app.session.active().unwrap().history.undo.len();
-            click(&mut h, "Button", &format!("Bind to frame: {field}"));
+            click(&mut h, "Button", &format!("Bind to Frame: {field}"));
             assert_eq!(payload(&h, "data.placeholder.add"), json!({"field": field}));
             let st = h.state().app.session.active().unwrap();
             assert_eq!(st.doc.data_merge.placeholders.len(), 1);
@@ -848,7 +848,7 @@ mod ui223_datamerge_workflow_tests {
     fn ui223_datamerge_field_refusals_keep_source_document_and_history() {
         let mut h = fixture(app(1, false));
         let before = effects(&h);
-        for name in ["Insert field: Name", "Bind to frame: Photo", "Bind to frame: Code"] {
+        for name in ["Insert Field: Name", "Bind to Frame: Photo", "Bind to Frame: Code"] {
             click(&mut h, "Button", name);
             assert!(!h.state().app.ui.status.is_empty());
             assert_eq!(effects(&h), before, "selection-less insertion/binding must preserve real engine state");
@@ -976,7 +976,7 @@ mod ui223_datamerge_workflow_tests {
     fn ui223_datamerge_invalid_range_refuses_merge_then_recovers_in_order() {
         let mut h = fixture(app(1, false));
         let story = text_target(&mut h);
-        click(&mut h, "Button", "Insert field: Name");
+        click(&mut h, "Button", "Insert Field: Name");
         choose(&mut h, "Merge Options", "Range");
         range(&mut h, "9");
         assert_eq!(options(&h).range, "9", "range text is live; grammar is not prematurely refused by the widget");
@@ -1009,7 +1009,7 @@ mod ui223_datamerge_workflow_tests {
     fn ui223_datamerge_one_record_merge_preserves_template_saved_state_and_undo() {
         let mut h = fixture(app(1, false));
         let story = text_target(&mut h);
-        let insert = control(&h, "Button", "Insert field: Name", 0);
+        let insert = control(&h, "Button", "Insert Field: Name", 0);
         tab_to(&mut h, &insert);
         key(&mut h, Key::Enter);
         choose(&mut h, "Merge Options", "One Record");
@@ -1037,7 +1037,7 @@ mod ui223_datamerge_workflow_tests {
     fn ui223_datamerge_multiple_records_tile_only_two_cards_in_memory() {
         let mut h = fixture(app(1, false));
         text_target(&mut h);
-        click(&mut h, "Button", "Insert field: Name");
+        click(&mut h, "Button", "Insert Field: Name");
         choose(&mut h, "Records per Page", "Multiple Records");
         choose(&mut h, "Arrangement", "Columns First");
         number(&mut h, "Limit", 0, "2");
@@ -1211,7 +1211,7 @@ mod ui223_datamerge_workflow_tests {
         let mut h = fixture_width(app, 240.0);
         let story = text_target(&mut h);
 
-        for name in ["Insert field: Name", "Insert field: Position", "Insert field: VeryLongColumnHeaderNameForNarrowPanel"] {
+        for name in ["Insert Field: Name", "Insert Field: Position", "Insert Field: VeryLongColumnHeaderNameForNarrowPanel"] {
             let btn = control(&h, "Button", name, 0);
             assert!(btn.rect.left() >= 0.0 && btn.rect.right() <= 240.0, "{name} must stay inside narrow panel: {:?}", btn.rect);
         }
@@ -1232,9 +1232,9 @@ mod ui223_datamerge_workflow_tests {
                     "Name"
                         | "Position"
                         | "VeryLongColumnHeaderNameForNarrowPanel"
-                        | "Insert field: Name"
-                        | "Insert field: Position"
-                        | "Insert field: VeryLongColumnHeaderNameForNarrowPanel"
+                        | "Insert Field: Name"
+                        | "Insert Field: Position"
+                        | "Insert Field: VeryLongColumnHeaderNameForNarrowPanel"
                 )
             })
             .collect();
@@ -1242,15 +1242,15 @@ mod ui223_datamerge_workflow_tests {
             ordered_labels,
             vec![
                 "Name",
-                "Insert field: Name",
+                "Insert Field: Name",
                 "Position",
-                "Insert field: Position",
+                "Insert Field: Position",
                 "VeryLongColumnHeaderNameForNarrowPanel",
-                "Insert field: VeryLongColumnHeaderNameForNarrowPanel",
+                "Insert Field: VeryLongColumnHeaderNameForNarrowPanel",
             ]
         );
 
-        click(&mut h, "Button", "Insert field: Name");
+        click(&mut h, "Button", "Insert Field: Name");
         let text = h.state().app.session.active().unwrap().doc.story(designcraft_doc::StoryId(story)).unwrap().text.clone();
         assert_eq!(text, "<<Name>>");
         h.check_accessibility();

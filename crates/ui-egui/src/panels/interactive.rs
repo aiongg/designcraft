@@ -1784,8 +1784,8 @@ mod ui223_interactive_actions_tests {
         let mut h = harness(app, articles);
         // The real Article export checkboxes retain compact paint but must have useful,
         // distinguishable names in the actual AccessKit tree, not just descriptions.
-        let _ = h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Include when exporting: Main");
-        let _ = h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Include when exporting: Sidebar");
+        let _ = h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Include When Exporting: Main");
+        let _ = h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Include When Exporting: Sidebar");
         let add = compact_row_button(&h, "Main", "Add", "New Article from Selection");
         assert!(!add.facts.as_ref().unwrap().disabled);
         for _ in 0..8 {

@@ -957,7 +957,7 @@ fn the_printer_profile_names_what_the_mode_prints_into() {
         .unwrap();
     app.ui.dialog = Some(super::draft(&mut app, json!({"colorMode": "cmyk", "section": "colorManagement"})));
     let mut h = kit::harness(app);
-    assert!(kit::picker_shows(&h, "Printer Profile", &format!("Document CMYK - {own}")));
+    assert!(kit::picker_shows(&h, "Printer Profile", &format!("Document CMYK - {}", designcraft_color::cms::display_name(own))));
     kit::pick_named_like(&mut h, "Printer Profile", 0, press);
     set(h.state_mut(), "colorMode", json!("rgb"));
     kit::steps(&mut h, 3);
