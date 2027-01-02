@@ -690,6 +690,7 @@ fn a_dialog_with_pages_follows_its_window() {
 #[test]
 fn the_arrow_keys_turn_the_pages_and_the_list_follows() {
     let mut h = harness_sized(app(3, true), SMALLEST);
+    h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     h.state_mut().ui.dialog = Some(Dialog::new("paragraphStyleOptions", json!({"section": "general", "new": true, "name": "Body"})));
     steps(&mut h, 4);
     let row = |h: &Harness<'_, DesignApp>| {
@@ -701,12 +702,26 @@ fn the_arrow_keys_turn_the_pages_and_the_list_follows() {
     };
     let first = row(&h);
     super::table_layout_kit::click_at(&mut h, first.center());
-    for _ in 0..19 {
-        super::table_layout_kit::key(&mut h, egui::Key::ArrowDown, egui::Modifiers::NONE);
-    }
+    let down = |h: &mut Harness<'_, DesignApp>, page: &str| {
+        for _ in 0..19 {
+            if super::table_layout_kit::draft(h).s("section") == page {
+                return;
+            }
+            super::table_layout_kit::key(h, egui::Key::ArrowDown, egui::Modifiers::NONE);
+        }
+        assert_eq!(super::table_layout_kit::draft(h).s("section"), page);
+    };
+    let scrolled = || framework::PAGES_SHOWN.get().map(|shown| shown.scrolled);
+    down(&mut h, "border");
+    scroll_to_the_end(&mut h);
+    assert!(scrolled() > Some(0.0), "Paragraph Border scrolls");
+    down(&mut h, "shading");
     steps(&mut h, 20);
-    assert_eq!(super::table_layout_kit::draft(&h).s("section"), "export");
-    assert_eq!(framework::PAGES_SHOWN.get().map(|shown| shown.scrolled), Some(0.0));
+    assert_eq!(scrolled(), Some(0.0), "Paragraph Shading, which scrolls too, starts at its top");
+    scroll_to_the_end(&mut h);
+    assert!(scrolled() > Some(0.0), "Paragraph Shading scrolls");
+    down(&mut h, "export");
+    steps(&mut h, 20);
     let buttons = nodes(&h).into_iter().rfind(|(role, name, _)| *role == Role::Button && name == "Create").expect("the button is shown").2;
     let last = row(&h);
     assert!(last.min.y >= first.min.y - SLACK && last.max.y < buttons.min.y, "the row of Export Tagging at {last:?} is in view");

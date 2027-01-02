@@ -968,28 +968,34 @@ mod tests {
         }
     }
 
-    /// A page that is higher than its dialog scrolls with the wheel in a window of its own, and the next page starts at its top.
+    /// A page that is higher than its dialog scrolls with the wheel in a window of its own, and the next page, which is higher
+    /// than the dialog too, starts at its top.
     #[test]
     fn the_wheel_scrolls_a_page_in_a_window_of_its_own() {
         let mut desktop = Desktop::new(false, Os::Linux);
         desktop.open("paragraphStyleOptions", serde_json::json!({"section": "border", "new": true}));
-        let scrolled = || PAGES_SHOWN.get().expect("the dialog has pages").scrolled;
-        assert!(scrolled() == 0.0);
-        let wheel = egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -2000.0),
-            source: egui::MouseWheelSource::Wheel,
-            phase: egui::TouchPhase::Move,
-            modifiers: egui::Modifiers::NONE,
+        let shown = || PAGES_SHOWN.get().expect("the dialog has pages");
+        let wheel = |desktop: &mut Desktop| {
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -2000.0),
+                source: egui::MouseWheelSource::Wheel,
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for event in [egui::Event::PointerMoved(child_rect().center()), wheel] {
+                CHILDREN.with(|c| c.borrow_mut().1.push(event));
+                desktop.frames(1);
+            }
+            desktop.frames(20);
         };
-        for event in [egui::Event::PointerMoved(child_rect().center()), wheel] {
-            CHILDREN.with(|c| c.borrow_mut().1.push(event));
-            desktop.frames(1);
-        }
-        desktop.frames(20);
-        assert!(scrolled() > 0.0, "the page scrolls");
-        desktop.app.ui.dialog.as_mut().expect("the dialog is open").fields.insert("section".into(), serde_json::json!("export"));
+        assert!(shown().scrolled == 0.0);
+        wheel(&mut desktop);
+        assert!(shown().scrolled > 0.0, "the page scrolls");
+        desktop.app.ui.dialog.as_mut().expect("the dialog is open").fields.insert("section".into(), serde_json::json!("shading"));
         desktop.frames(2);
-        assert!(scrolled() == 0.0, "the next page starts at its top");
+        assert!(shown().scrolled == 0.0, "the next page starts at its top");
+        wheel(&mut desktop);
+        assert!(shown().scrolled > 0.0, "the next page is one that scrolls");
     }
 }
