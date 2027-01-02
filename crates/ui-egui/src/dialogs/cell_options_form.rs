@@ -10,7 +10,7 @@ use crate::dialogs::form_look::{FormPage, columns, fields, group, labelled, with
 use crate::panels::cell_stroke::{self, framework as stroke};
 use craft_behavior::Mixed;
 use craft_ui_widgets::choice::Segmented;
-use craft_ui_widgets::contract::{Bind, Entry, Pages, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::primitives::{Glyph, IconSpec};
@@ -45,14 +45,12 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if overset > 0 {
             message(ui, &tr("Some selected cells are overset: their contents do not fit."), true);
         }
-        super::framework::tab_page(ui, "cell_options_page", tab, PAGE_SIZE, |ui| {
-            Pages::new("cell_options_pages", &PAGES, &tab).show(ui, |ui, page| match *page {
-                "text" => text_tab(&lang, ui, d),
-                "graphics" => graphics_tab(&lang, ui, d),
-                "rowsColumns" => rows_columns_tab(&lang, ui, d),
-                "diagonalLines" => diagonal_lines(app, ui, d),
-                _ => strokes_fills(app, ui, d),
-            });
+        super::framework::tab_page(ui, "cell_options_page", tab, PAGE_SIZE, |ui| match tab {
+            "text" => text_tab(&lang, ui, d),
+            "graphics" => graphics_tab(&lang, ui, d),
+            "rowsColumns" => rows_columns_tab(&lang, ui, d),
+            "diagonalLines" => diagonal_lines(app, ui, d),
+            _ => strokes_fills(app, ui, d),
         });
     });
     None

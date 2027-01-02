@@ -322,7 +322,8 @@ fn paged() -> Vec<Paged> {
         ),
         Paged::new("characterStyleOptions", "section", &["general", "chars", "advanced", "color", "openType", "underline", "strikethrough"]),
         Paged::new("paragraphLocal", "section", &["border", "shading"]),
-        Paged::new("footnoteOptions", "tab", &["numbering", "layout"]),
+        // Custom marks make the larger page.
+        Paged { draft: json!({"style": super::CUSTOM_MARKS}), ..Paged::new("footnoteOptions", "tab", &["numbering", "layout"]) },
         Paged::new("findChange", "mode", &["text", "grep", "glyph", "object"]),
         Paged::over_find("text", super::FORMAT_EDIT, &["style", "chars", "advanced", "color", "openType", "underline", "strikethrough"]),
         Paged::over_find(
@@ -406,6 +407,7 @@ fn filled() -> Vec<(&'static str, Value)> {
             }),
         ),
         (super::trap_assign_form::ID, json!({"pages": "range"})),
+        ("footnoteOptions", json!({"tab": "numbering"})),
     ];
     let sizes = json!({"document": {"pageSize": {"on": true, "sizes": [{"width": 595.276, "height": 841.89}]}}});
     let groups = designcraft_engine::preflight_profile::GROUPS.iter();
@@ -583,27 +585,56 @@ fn the_stated_page_height_is_that_of_the_largest_page() {
     assert!(tallest.len() > 12, "the dialogs with pages are found: {tallest:?}");
 }
 
+/// Turns the wheel over the page of the dialog until it is at its end.
+fn scroll_to_the_end(h: &mut Harness<'_, DesignApp>) {
+    let page = nodes(h).into_iter().rfind(|(role, _, _)| matches!(role, Role::Dialog | Role::AlertDialog)).expect("the dialog is open").2;
+    super::table_layout_kit::event(h, egui::Event::PointerMoved(page.center() + vec2(page.width() / 4.0, 0.0)));
+    super::table_layout_kit::event(
+        h,
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -2000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        },
+    );
+    steps(h, 20);
+}
+
+/// A page scrolls as far as its own content goes: at its end the last control or text is at the bottom of the page.
+#[test]
+fn a_page_scrolls_no_further_than_its_content() {
+    let mut scrolled = 0;
+    let faults = each_page("en", (SMALLEST / 1.5).floor(), |_, _, h| {
+        scroll_to_the_end(h);
+        if framework::PAGES_SHOWN.get()?.scrolled == 0.0 {
+            return None;
+        }
+        scrolled += 1;
+        // The page is after the list, where there is one; the container it scrolls in is wider, by the scroll bar.
+        let page = framework::PLACES.with_borrow(|places| places.last().copied())?.1;
+        let place = framework::PAGES_PLACE.get();
+        let (top, bottom) = (place.min.y, place.max.y);
+        let last = nodes(h)
+            .into_iter()
+            .map(|(_, _, rect)| rect)
+            .filter(|rect| page.x_range().contains(rect.center().x) && rect.max.x <= page.max.x + SLACK && rect.max.y <= bottom + SLACK)
+            .map(|rect| rect.max.y)
+            .fold(top, f32::max);
+        (bottom - last > 24.0).then(|| format!("the page ends at {bottom}, the last thing on it at {last}"))
+    });
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+    assert!(scrolled > 40, "pages are scrolled: {scrolled}");
+}
+
 /// Another page starts at its top, however far the one before was scrolled, and so does one the dialog comes back to.
 #[test]
 fn another_page_starts_at_its_top() {
     let mut scrolled = 0;
     let faults = each_page("en", SMALLEST, |_, _, h| {
         let at_top = framework::PAGES_SHOWN.get()?.scrolled == 0.0;
-        let page = nodes(h).into_iter().rfind(|(role, _, _)| matches!(role, Role::Dialog | Role::AlertDialog))?.2;
-        super::table_layout_kit::event(h, egui::Event::PointerMoved(page.center() + vec2(page.width() / 4.0, 0.0)));
-        let wheel = vec2(0.0, -2000.0);
-        let phase = egui::TouchPhase::Move;
-        super::table_layout_kit::event(
-            h,
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: wheel,
-                phase,
-                source: egui::MouseWheelSource::Wheel,
-                modifiers: egui::Modifiers::NONE,
-            },
-        );
-        steps(h, 20);
+        scroll_to_the_end(h);
         scrolled += usize::from(framework::PAGES_SHOWN.get()?.scrolled > 0.0);
         (!at_top).then(|| "the page is scrolled when it opens".to_owned())
     });

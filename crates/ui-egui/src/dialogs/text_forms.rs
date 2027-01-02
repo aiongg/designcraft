@@ -18,7 +18,6 @@ use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, columns, 
 use craft_behavior::{ColumnWidth, DisplayOrder, EditEvent, ItemSource, Mixed, Selection};
 use craft_theme::variant::Tone;
 use craft_ui_widgets::choice::{Checkbox, Segmented};
-use craft_ui_widgets::contract::Pages;
 use craft_ui_widgets::contract::{
     Bind, Entry, LeastHeight, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
@@ -644,15 +643,11 @@ fn footnote_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<
         if let Some(next) = tabs(ui, "footnote", &tr("Footnote Options"), tab, &tab_list) {
             d.fields.insert("tab".into(), json!(next));
         }
-        // The dialog keeps one size whichever page is shown, from when it opens: the pages take turns in one place as
-        // large as the largest (Numbering and Formatting with and without the custom marks, and Layout), so a tab switch
-        // or Custom… moves neither OK nor Cancel. The marks scroll in a place of their own, so adding marks doesn't
-        // either.
-        let current = if tab == "layout" { FootnotePage::Layout } else { FootnotePage::Numbering { custom } };
+        // The custom marks scroll in a place of their own, so adding marks doesn't make the page longer.
         super::framework::tab_page(ui, "footnote_options", tab, FOOTNOTE_PAGE_SIZE, |ui| {
-            Pages::new("footnote_options_pages", &FOOTNOTE_PAGES, &current).show(ui, |ui, page| {
-                FormPage::new().id_salt("footnote_options_page").show(ui, |ui, _| match *page {
-                    FootnotePage::Layout => {
+            FormPage::new().id_salt(("footnote_options_page", tab)).show(ui, |ui, _| {
+                match tab {
+                    "layout" => {
                         group(tr("Spacing Options")).id_salt("footnote_spacing_box").show(ui, |ui, _| {
                             fields(tr("Spacing Options")).id_salt("footnote_spacing").show(ui, |ui, _| {
                                 for (key, caption) in
@@ -680,7 +675,7 @@ fn footnote_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<
                             });
                         });
                     }
-                    FootnotePage::Numbering { custom } => {
+                    _ => {
                         // One group over the three boxes: their labels share one column, so the fields line up from box to box.
                         fields(tr("Numbering and Formatting")).id_salt("footnote_fields").show(ui, |ui, _| {
                             group(tr("Numbering")).id_salt("footnote_numbering_box").show(ui, |ui, _| {
@@ -713,23 +708,14 @@ fn footnote_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<
                             });
                         });
                     }
-                })
+                }
             });
         });
     });
     None
 }
 
-/// Footnote Options' pages: Layout, and Numbering and Formatting with or without the custom marks.
-#[derive(Clone, Copy, Hash, PartialEq)]
-enum FootnotePage {
-    Numbering { custom: bool },
-    Layout,
-}
-
-/// Every page of Footnote Options, so the place they share is as large as the largest from the first frame.
-const FOOTNOTE_PAGES: [FootnotePage; 3] = [FootnotePage::Numbering { custom: false }, FootnotePage::Numbering { custom: true }, FootnotePage::Layout];
-/// The size they have in the dialog.
+/// The size of the pages of Footnote Options.
 const FOOTNOTE_PAGE_SIZE: super::framework::PageSize = super::framework::PageSize { width: 440.0, height: super::framework::MOST_PAGE_HEIGHT };
 /// The height of the custom marks' rows; more rows than fit scroll.
 const MARK_ROWS_ROOM: f32 = 120.0;

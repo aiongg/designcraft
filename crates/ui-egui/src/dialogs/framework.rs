@@ -378,6 +378,7 @@ fn page_frame(ui: &mut Ui, id_salt: &'static str, shown: &str, size: PageSize, b
     if drawn && PAGES_OPEN.get() == id_salt {
         use craft_ui_widgets::contract::{scroll_extent, scroll_position};
         let (page, list) = (scroll_extent(&ctx, id).y, scroll_extent(&ctx, pages_list(id_salt)).y);
+        PAGES_PLACE.set(rect);
         PAGES_SHOWN.set(Some(PagesShown { size, page, list, scrolled: scroll_position(&ctx, id).y }));
     }
 }
@@ -763,6 +764,8 @@ thread_local! {
     pub(crate) static PAGES_SHOWN: std::cell::Cell<Option<PagesShown>> = const { std::cell::Cell::new(None) };
     /// The bodies, the pages and the lists of pages drawn: the id of each and its place. A test empties it.
     pub(crate) static PLACES: std::cell::RefCell<Vec<(egui::Id, egui::Rect)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The place of those pages in the window.
+    pub(crate) static PAGES_PLACE: std::cell::Cell<egui::Rect> = const { std::cell::Cell::new(egui::Rect::NOTHING) };
     /// The pages whose drawing began last.
     static PAGES_OPEN: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
 }
