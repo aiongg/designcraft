@@ -11,7 +11,7 @@ use designcraft_geom::Unit;
 use super::Form;
 use crate::DesignApp;
 use crate::dialogs::Dialog;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, labelled};
 use crate::framework_transform::MeasureCodec;
 use craft_behavior::Mixed;
 use craft_theme::variant::Tone;
@@ -19,7 +19,7 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup, Segmented};
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::{Field, Help};
+use craft_ui_widgets::form::Help;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::style::TypeRole;
@@ -302,7 +302,7 @@ fn new_workspace(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let (panels, menus) = (tr(app, "Panel Locations"), tr(app, "Menu Customization"));
     FormPage::new().id_salt("simple_new_workspace").show(ui, |ui, _| {
         fields(title.clone()).show(ui, |ui, _| {
-            Field::new(name.clone()).id_salt("simple_workspace_name").show(ui, |ui, _| text_field(ui, d, "name", name.clone(), FieldWidth::Text));
+            labelled(ui, name.clone()).id_salt("simple_workspace_name").show(ui, |ui, _| text_field(ui, d, "name", name.clone(), FieldWidth::Text));
         });
         group(capture.clone()).id_salt("simple_workspace_capture").show(ui, |ui, _| {
             check(ui, d, "panelLocations", panels.clone(), true);
@@ -318,8 +318,8 @@ fn frame_size(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     let (horizontal, vertical) = (d.unit, d.vertical_unit.unwrap_or(d.unit));
     FormPage::new().id_salt("simple_frame_size").show(ui, |ui, _| {
         fields(title.clone()).show(ui, |ui, _| {
-            Field::new(width.clone()).id_salt("simple_frame_width").show(ui, |ui, _| measure_field(ui, d, "width", width.clone(), horizontal));
-            Field::new(height.clone()).id_salt("simple_frame_height").show(ui, |ui, _| measure_field(ui, d, "height", height.clone(), vertical));
+            labelled(ui, width.clone()).id_salt("simple_frame_width").show(ui, |ui, _| measure_field(ui, d, "width", width.clone(), horizontal));
+            labelled(ui, height.clone()).id_salt("simple_frame_height").show(ui, |ui, _| measure_field(ui, d, "height", height.clone(), vertical));
         });
         if let Some(message) = status(app, d) {
             Text::new(message).shade(Shade::Muted).show(ui);
@@ -343,11 +343,11 @@ fn go_to_row(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     FormPage::new().id_salt("simple_go_to_row").show(ui, |ui, _| {
         fields(title.clone()).show(ui, |ui, _| {
             if with_sections {
-                Field::new(section.clone())
+                labelled(ui, section.clone())
                     .id_salt("simple_row_section")
                     .show(ui, |ui, _| choice(ui, d, "section", section.clone(), &sections, true));
             }
-            Field::new(row.clone()).id_salt("simple_row_number").show(ui, |ui, _| text_field(ui, d, "row", row.clone(), FieldWidth::Short));
+            labelled(ui, row.clone()).id_salt("simple_row_number").show(ui, |ui, _| text_field(ui, d, "row", row.clone(), FieldWidth::Short));
         });
         if let Some(message) = status(app, d) {
             Text::new(message).shade(Shade::Muted).show(ui);
@@ -365,7 +365,7 @@ fn go_to_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     let typed = d.s("page");
     let mut text = typed.clone();
     fields(title).own_column().show(ui, |ui, _| {
-        Field::new(page.clone()).id_salt("simple_go_to_page").help(help.clone()).show(ui, |ui, _| {
+        labelled(ui, page.clone()).id_salt("simple_go_to_page").help(help.clone()).show(ui, |ui, _| {
             let field = TextField::new(page.clone(), Bind::given(typed.clone()))
                 .fits(FieldWidth::Short)
                 .id_salt(("simple_text", "page"))
@@ -398,7 +398,7 @@ fn insert_pages(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
         (tr(app, "Insert Pages"), tr(app, "Pages:"), tr(app, "Insert:"), tr(app, "Page"), tr(app, "Parent:"));
     let count = d.n("count").unwrap_or(1.0).clamp(1.0, 9999.0) as u32;
     fields(title).own_column().show(ui, |ui, _| {
-        Field::new(count_label.clone()).id_salt("simple_insert_count").show(ui, |ui, _| {
+        labelled(ui, count_label.clone()).id_salt("simple_insert_count").show(ui, |ui, _| {
             let out = NumberField::new(count_label.clone(), Bind::given(Some(f64::from(count))))
                 .id_salt("simple_insert_count_field")
                 .range(1.0..=9999.0)
@@ -415,7 +415,7 @@ fn insert_pages(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
                 }
             }
         });
-        Field::new(insert.clone()).id_salt("simple_insert_where").show(ui, |ui, _| {
+        labelled(ui, insert.clone()).id_salt("simple_insert_where").show(ui, |ui, _| {
             Row::new().id_salt("simple_insert_where_row").fill_width().show(ui, |ui, _| {
                 choice(ui, d, "insert", insert.clone(), &wheres, true);
                 // The page, by name: At Start and At End need none.
@@ -430,7 +430,7 @@ fn insert_pages(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
                 }
             });
         });
-        Field::new(parent.clone()).id_salt("simple_insert_parent").show(ui, |ui, _| choice(ui, d, "parent", parent.clone(), &parents, true));
+        labelled(ui, parent.clone()).id_salt("simple_insert_parent").show(ui, |ui, _| choice(ui, d, "parent", parent.clone(), &parents, true));
     });
     None
 }
@@ -455,14 +455,14 @@ fn pages_panel_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
             }
         });
         group(pages.clone()).id_salt("simple_pages_group").show(ui, |ui, _| {
-            Field::new(size.clone()).id_salt("simple_page_size").show(ui, |ui, _| choice(ui, d, "pageSize", size.clone(), &sizes, true));
+            labelled(ui, size.clone()).id_salt("simple_page_size").show(ui, |ui, _| choice(ui, d, "pageSize", size.clone(), &sizes, true));
             // Extra Small pages have no room for a thumbnail.
             let room = d.s("pageSize") != "extraSmall";
             check_in(ui, d, "pagesVertical", vertically.clone(), Some(&pages), true);
             check_in(ui, d, "pageThumbnails", thumbnails.clone(), Some(&pages), room);
         });
         group(parents.clone()).id_salt("simple_parents_group").show(ui, |ui, _| {
-            Field::new(size.clone()).id_salt("simple_parent_size").show(ui, |ui, _| choice(ui, d, "parentSize", size.clone(), &sizes, true));
+            labelled(ui, size.clone()).id_salt("simple_parent_size").show(ui, |ui, _| choice(ui, d, "parentSize", size.clone(), &sizes, true));
             let room = d.s("parentSize") != "extraSmall";
             check_in(ui, d, "parentsVertical", vertically.clone(), Some(&parents), true);
             check_in(ui, d, "parentThumbnails", thumbnails.clone(), Some(&parents), room);
@@ -483,7 +483,7 @@ fn pages_panel_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
             if next != before {
                 d.fields.insert("layout".into(), json!(next));
             }
-            Field::new(resize.clone()).id_salt("simple_resize").show(ui, |ui, _| choice(ui, d, "resize", resize.clone(), &resizes, true));
+            labelled(ui, resize.clone()).id_salt("simple_resize").show(ui, |ui, _| choice(ui, d, "resize", resize.clone(), &resizes, true));
         });
     });
     None
@@ -526,12 +526,12 @@ fn parent_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
     let before = (d.s("prefix"), d.s("name"), d.s("basedOn"), d.fields.get("pages").cloned(), d.s("width"), d.s("height"));
     FormPage::new().id_salt("simple_parent_options").show(ui, |ui, _| {
         fields(title.clone()).show(ui, |ui, _| {
-            Field::new(prefix.clone())
+            labelled(ui, prefix.clone())
                 .id_salt("simple_parent_prefix")
                 .show(ui, |ui, _| text_field(ui, d, "prefix", prefix.clone(), FieldWidth::Short));
-            Field::new(name.clone()).id_salt("simple_parent_name").show(ui, |ui, _| text_field(ui, d, "name", name.clone(), FieldWidth::Text));
-            Field::new(based.clone()).id_salt("simple_parent_based").show(ui, |ui, _| choice(ui, d, "basedOn", based.clone(), &bases, true));
-            Field::new(pages_label.clone()).id_salt("simple_parent_pages").show(ui, |ui, _| {
+            labelled(ui, name.clone()).id_salt("simple_parent_name").show(ui, |ui, _| text_field(ui, d, "name", name.clone(), FieldWidth::Text));
+            labelled(ui, based.clone()).id_salt("simple_parent_based").show(ui, |ui, _| choice(ui, d, "basedOn", based.clone(), &bases, true));
+            labelled(ui, pages_label.clone()).id_salt("simple_parent_pages").show(ui, |ui, _| {
                 let out = NumberField::new(pages_label.clone(), Bind::given(Some(f64::from(pages_count))))
                     .id_salt("simple_parent_pages_field")
                     .range(1.0..=max_pages)
@@ -551,7 +551,7 @@ fn parent_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
         });
         FormPage::untitled_group().id_salt("simple_parent_size_box").show(ui, |ui, _| {
             fields(page_size.clone()).id_salt("simple_parent_size").show(ui, |ui, _| {
-                Field::new(page_size.clone()).id_salt("simple_parent_preset").show(ui, |ui, _| {
+                labelled(ui, page_size.clone()).id_salt("simple_parent_preset").show(ui, |ui, _| {
                     if let Some(next) = crate::dialogs::find_forms::picker(ui, "parent_preset", &page_size, &current_preset, &presets, false)
                         && let Some(p) = designcraft_doc::build::PRESETS.iter().find(|p| p.name == next)
                     {
@@ -564,13 +564,13 @@ fn parent_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                         crate::dialogs::set_exact_measure(d, "height", ph);
                     }
                 });
-                Field::new(width_label.clone())
+                labelled(ui, width_label.clone())
                     .id_salt("simple_parent_width")
                     .show(ui, |ui, _| text_field(ui, d, "width", width_label.clone(), FieldWidth::Short));
-                Field::new(height_label.clone())
+                labelled(ui, height_label.clone())
                     .id_salt("simple_parent_height")
                     .show(ui, |ui, _| text_field(ui, d, "height", height_label.clone(), FieldWidth::Short));
-                Field::new(orientation_label.clone()).id_salt("simple_parent_orientation").show(ui, |ui, _| {
+                labelled(ui, orientation_label.clone()).id_salt("simple_parent_orientation").show(ui, |ui, _| {
                     let out = Segmented::new(orientation_label.clone(), Bind::given(orientation_value.clone()), &orientations)
                         .id_salt("simple_parent_orientation_seg")
                         .enabled(w_opt.is_some() && h_opt.is_some())
@@ -616,7 +616,7 @@ fn apply_parent(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
     let pages_before = crate::dialogs::apply_parent_pages_text(d);
     FormPage::new().id_salt("simple_apply_parent").show(ui, |ui, _| {
         fields(title.clone()).show(ui, |ui, _| {
-            Field::new(apply_label.clone()).id_salt("simple_apply_parent_pick").show(ui, |ui, _| {
+            labelled(ui, apply_label.clone()).id_salt("simple_apply_parent_pick").show(ui, |ui, _| {
                 let current = crate::dialogs::apply_parent_selected(d);
                 let entries: Vec<Entry<String>> = parents.iter().map(|(value, caption)| Entry::new(value.clone(), caption.clone())).collect();
                 let out = Select::new(apply_label.clone(), Bind::given(current.clone()), &entries)
@@ -627,7 +627,7 @@ fn apply_parent(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
                     d.fields.insert("parent".into(), json!(next));
                 }
             });
-            Field::new(to_pages.clone()).id_salt("simple_apply_parent_pages").help(Help::Text(pages_help.clone().into())).show(ui, |ui, _| {
+            labelled(ui, to_pages.clone()).id_salt("simple_apply_parent_pages").help(Help::Text(pages_help.clone().into())).show(ui, |ui, _| {
                 let current = crate::dialogs::apply_parent_pages_text(d);
                 let mut text = current.clone();
                 let out = TextField::new(to_pages.clone(), Bind::given(text.clone()))

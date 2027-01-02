@@ -6,7 +6,7 @@
 //! the draft): OK then runs `preset.save`, and the dialog goes back to the manager.
 use craft_ui_widgets::contract::{Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Icon, Shade, Text};
-use craft_ui_widgets::form::{Field, Help};
+use craft_ui_widgets::form::Help;
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::style::TypeRole;
@@ -23,7 +23,7 @@ use super::framework::Form;
 use super::text_forms::{Attrs, Spec, captioned, check, choice, field, line, measure_edit_held, number_edit_held, pick, push, text};
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
-use crate::dialogs::form_look::{FormPage, group};
+use crate::dialogs::form_look::{FormPage, group, labelled};
 use crate::i18n::tr;
 
 /// New Trap Preset and Modify Trap Preset Options.
@@ -217,7 +217,7 @@ const COLOR_REDUCTION: Number = Number { key: "colorReduction", label: "Trap Col
 /// a pass (a measuring run); the run that saw an edit counts.
 fn helped<T>(ui: &mut Ui, label: &str, key: &str, help: Option<&str>, mut body: impl FnMut(&mut Ui) -> (Option<T>, bool)) -> (Option<T>, bool) {
     let mut out = (None, false);
-    let mut row = Field::new(label.to_owned()).id_salt(("trap_field", key.to_owned()));
+    let mut row = labelled(ui, label.to_owned()).id_salt(("trap_field", key.to_owned()));
     if let Some(help) = help {
         row = row.help(Help::Text(help.to_owned().into()));
     }

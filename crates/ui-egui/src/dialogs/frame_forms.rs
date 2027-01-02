@@ -9,7 +9,7 @@
 use super::Dialog;
 use super::framework::Form;
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, labelled, with_fields};
 use craft_behavior::{Anchor9, EditEvent, Mixed};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
@@ -45,7 +45,7 @@ const SIDES: [&str; 4] = ["insetTop", "insetLeft", "insetBottom", "insetRight"];
 
 /// `body` under the side label `label`, which names it.
 pub(super) fn field(ui: &mut Ui, label: &str, salt: &str, mut body: impl FnMut(&mut Ui)) {
-    Field::new(label.to_owned()).id_salt(("frame_form_field", salt.to_owned())).show(ui, |ui, _| body(ui));
+    labelled(ui, label.to_owned()).id_salt(("frame_form_field", salt.to_owned())).show(ui, |ui, _| body(ui));
 }
 
 /// A short text field over the draft text of `key`, mostly a number or a measure. Every edit is written to the draft as it is typed, so OK always sees what
@@ -244,11 +244,7 @@ fn text_frame_body(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 ui.data_mut(|data| data.insert_temp(tallest, used));
             }
         },
-    );
-    let wide = body.output.rect.width();
-    if !measuring && wide > held_width && wide.is_finite() {
-        ui.data_mut(|data| data.insert_temp(widest, wide));
-    }
+    });
 }
 
 /// Preview and the status line, in the footer beside the buttons as InDesign has them: the page height rule above can

@@ -11,7 +11,6 @@ use craft_ui::patterns::preferences::{
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup, Swatch};
 use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props as _, Show as _, ShowContainer as _, Sizing, announce};
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::{WordsOverride, with_env};
@@ -23,7 +22,7 @@ use egui::Ui;
 use serde_json::{Map, Value, json};
 
 use super::Dialog;
-use super::form_look::{self, FieldWidth, FitsValue, FormPage, form_look};
+use super::form_look::{self, FieldWidth, FitsValue, FormPage, bare, form_look, labelled};
 use crate::DesignApp;
 
 /// The size the window opens at: as wide as the dialog has always been, and as tall as its scrolling body and chrome.
@@ -770,7 +769,7 @@ fn labelled_text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, after: Opt
 /// [`labelled_text`] with a `name` for screen readers that starts with its caption and says more.
 fn named_text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, name: &str, after: Option<&str>) {
     Row::new().id_salt(("preferences_text_row", key.to_owned())).show(ui, |ui, _| {
-        Field::new(label.to_owned())
+        labelled(ui, label.to_owned())
             .sizing(Sizing::Content)
             .id_salt(("preferences_text_field", key.to_owned()))
             .show(ui, |ui, _| text_field(ui, d, key, name));
@@ -798,7 +797,7 @@ fn multiline(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, lines: usize) 
 fn choose_text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, held: &str, choices: &[(&'static str, &str)], lang: &str) {
     let entries: Vec<Entry<&'static str>> = choices.iter().map(|(v, l)| Entry::new(*v, crate::i18n::tr(lang, l).to_owned())).collect();
     let current = choices.iter().map(|(v, _)| *v).find(|v| *v == held).unwrap_or(choices[0].0);
-    Field::new(label.to_owned()).id_salt(("preferences_choice_field", key.to_owned())).show(ui, |ui, _| {
+    labelled(ui, label.to_owned()).id_salt(("preferences_choice_field", key.to_owned())).show(ui, |ui, _| {
         let out = Select::new(label.to_owned(), Bind::given(current), &entries).id_salt(("preferences_choice", key.to_owned())).show(ui);
         if let Some(next) = edited(out.events, current) {
             d.fields.insert(key.into(), json!(next));
@@ -810,7 +809,7 @@ fn choose_text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, held: &str, 
 fn choose_bool(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, captions: [&str; 2], lang: &str) {
     let entries = [Entry::new(false, crate::i18n::tr(lang, captions[0]).to_owned()), Entry::new(true, crate::i18n::tr(lang, captions[1]).to_owned())];
     let current = d.b(key);
-    Field::new(label.to_owned()).id_salt(("preferences_bool_field", key.to_owned())).show(ui, |ui, _| {
+    labelled(ui, label.to_owned()).id_salt(("preferences_bool_field", key.to_owned())).show(ui, |ui, _| {
         let out = Select::new(label.to_owned(), Bind::given(current), &entries).id_salt(("preferences_bool", key.to_owned())).show(ui);
         if let Some(next) = edited(out.events, current) {
             d.fields.insert(key.into(), json!(next));
@@ -831,7 +830,7 @@ struct Range {
 fn slider(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: Range, suffix: &str) {
     let value = d.n(key).unwrap_or(range.default);
     Row::new().id_salt(("preferences_slider_row", key.to_owned())).show(ui, |ui, _| {
-        Field::new(label.to_owned()).sizing(Sizing::Content).id_salt(("preferences_slider_field", key.to_owned())).show(ui, |ui, _| {
+        labelled(ui, label.to_owned()).sizing(Sizing::Content).id_salt(("preferences_slider_field", key.to_owned())).show(ui, |ui, _| {
             let shown = format!("{value}{suffix}");
             let out = Slider::new(Bind::given(value), range.min..=range.max)
                 .label(label.to_owned())
@@ -851,7 +850,7 @@ fn slider(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: Range, suf
 fn number(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: Range, decimals: usize, suffix: Option<&str>) {
     let value = d.n(key).filter(|v| v.is_finite()).unwrap_or(range.default);
     Row::new().id_salt(("preferences_number_row", key.to_owned())).show(ui, |ui, _| {
-        Field::new(label.to_owned()).sizing(Sizing::Content).id_salt(("preferences_number_field", key.to_owned())).show(ui, |ui, _| {
+        labelled(ui, label.to_owned()).sizing(Sizing::Content).id_salt(("preferences_number_field", key.to_owned())).show(ui, |ui, _| {
             let field = NumberField::new(label.to_owned(), Bind::given(Some(value)))
                 .id_salt(("preferences_number", key.to_owned()))
                 .range(range.min..=range.max)
@@ -875,11 +874,11 @@ fn number(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: Range, dec
 fn color(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
     let rgb: [u8; 3] = d.fields.get(key).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or([128, 128, 128]);
     let current = Rgba::rgb(rgb[0], rgb[1], rgb[2]);
-    Field::new(label.to_owned()).id_salt(("preferences_color_label", key.to_owned())).show(ui, |ui, _| {
+    labelled(ui, label.to_owned()).id_salt(("preferences_color_label", key.to_owned())).show(ui, |ui, _| {
         Row::new().id_salt(("preferences_color_row", key.to_owned())).show(ui, |ui, _| {
             let well = Srgba::rgb(f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0);
             Swatch::new(label.to_owned(), well).id_salt(("preferences_color_well", key.to_owned())).show(ui);
-            Field::new(label.to_owned()).side(HexField::hash_label()).id_salt(("preferences_color_field", key.to_owned())).show(ui, |ui, _| {
+            labelled(ui, label.to_owned()).side(HexField::hash_label()).id_salt(("preferences_color_field", key.to_owned())).show(ui, |ui, _| {
                 let out = HexField::hex(label.to_owned(), Bind::given(current)).id_salt(("preferences_color", key.to_owned())).show(ui);
                 if let Some(next) = edited(out.events, current) {
                     let [r, g, b, _] = next.0;
@@ -1010,7 +1009,7 @@ fn dictionary(ui: &mut Ui, d: &mut Dialog, lang: &str) {
             Text::new(tr("Open a document to edit its user dictionary.")).shade(Shade::Muted).show(ui);
             return;
         }
-        Text::new(tr("Words, one per line:")).show(ui);
+        Text::new(bare(&tr("Words, one per line:")).to_owned()).show(ui);
         multiline(ui, d, "userWords", &tr("Words, one per line:"), 8);
     });
     group(ui, &tr("Hyphenation Exceptions"), |ui| compose_using(ui, d, lang));
@@ -1035,7 +1034,7 @@ fn compose_using(ui: &mut Ui, d: &mut Dialog, lang: &str) {
         return;
     }
     let entries: Vec<Entry<&'static str>> = CHOICES.iter().map(|&(v, l)| Entry::new(v, tr(l))).collect();
-    Field::new(label.clone()).id_salt("preferences_compose_using_field").show(ui, |ui, _| {
+    labelled(ui, label.clone()).id_salt("preferences_compose_using_field").show(ui, |ui, _| {
         Select::new(label.clone(), Bind::given("both"), &entries).id_salt("preferences_compose_using").enabled(false).show(ui);
     });
     Text::new(tr("Open a document to choose its word list")).shade(Shade::Muted).show(ui);
@@ -1046,7 +1045,7 @@ fn autocorrect(ui: &mut Ui, d: &mut Dialog, lang: &str) {
     group(ui, &tr("Options"), |ui| {
         check(ui, d, "autocorrect", &tr("Enable Autocorrect"));
         let label = tr("Misspelled word → Correction (one per line):");
-        Text::new(label.clone()).show(ui);
+        Text::new(bare(&label).to_owned()).show(ui);
         multiline(ui, d, "autocorrectText", &label, 8);
     });
 }
@@ -1109,7 +1108,7 @@ fn clipboard(ui: &mut Ui, d: &mut Dialog, lang: &str) {
         // Anything but Text Only shows as the default, Text and Formatting.
         let current: &'static str = if d.s("clipboardPaste") == "textOnly" { "textOnly" } else { "formatted" };
         Row::new().id_salt("preferences_clipboard_paste_row").show(ui, |ui, _| {
-            Text::new(tr("Paste:")).show(ui);
+            Text::new(bare(&tr("Paste:")).to_owned()).show(ui);
             let shown = RadioGroup::new(tr("Paste"), Bind::given(current)).id_salt("preferences_clipboard_paste").show(ui, |ui, _| {
                 Stack::new().id_salt("preferences_clipboard_paste_choices").show(ui, |ui, _| {
                     Radio::new("formatted").label(tr("Text and Formatting")).show(ui);
@@ -1161,7 +1160,7 @@ fn advanced_type(ui: &mut Ui, d: &mut Dialog, lang: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     group(ui, &tr("Character Settings"), |ui| {
         for (k, l) in [("superscript", "Superscript:"), ("subscript", "Subscript:")] {
-            Field::new(tr(l)).id_salt(("preferences_advanced_field", k)).show(ui, |ui, _| {
+            labelled(ui, tr(l)).id_salt(("preferences_advanced_field", k)).show(ui, |ui, _| {
                 Row::new().id_salt(("preferences_advanced", k)).show(ui, |ui, _| {
                     for f in ["Size", "Position"] {
                         // Each field is named by its caption and then its row: "Size Superscript".
@@ -1244,7 +1243,7 @@ fn units(ui: &mut Ui, d: &mut Dialog, lang: &str) {
         for (key, label) in [("horizontalUnits", "Horizontal:"), ("verticalUnits", "Vertical:")] {
             let current: Unit = d.fields.get(key).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
             let label = tr(label);
-            Field::new(label.clone()).id_salt(("preferences_unit_field", key)).show(ui, |ui, _| {
+            labelled(ui, label.clone()).id_salt(("preferences_unit_field", key)).show(ui, |ui, _| {
                 let out = Select::new(label.clone(), Bind::given(current), &entries).id_salt(("preferences_unit", key)).show(ui);
                 if let Some(next) = edited(out.events, current) {
                     d.fields.insert(key.into(), json!(next));

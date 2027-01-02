@@ -4,8 +4,7 @@
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Validity};
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::Field;
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::Message;
 use craft_ui_widgets::text::{TextField, link_toggle};
@@ -15,7 +14,7 @@ use serde_json::{Value, json};
 use super::framework::Form;
 use super::{Dialog, MARGIN_FIELDS, layout_dialog_preview, link_margins};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, labelled};
 
 /// Layout › Margins and Columns.
 pub(crate) const MARGINS_AND_COLUMNS: Form = Form::new(margins_and_columns);
@@ -72,13 +71,11 @@ fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
                         }
                     });
                 });
-                group(tr("Columns")).id_salt("columns_group").show(ui, |ui, _| {
-                    fields(tr("Columns")).id_salt("columns_fields").show(ui, |ui, _| {
-                        let number = crate::i18n::tr_context(&lang, "Number:", "count").to_owned();
-                        Field::new(number.clone()).id_salt("columns_number_field").show(ui, |ui, _| text_field(ui, d, "columns", &number));
-                        let gutter = tr("Gutter:");
-                        Field::new(gutter.clone()).id_salt("columns_gutter_field").show(ui, |ui, _| measure_field(ui, d, "gutter", &gutter));
-                    });
+                fields(tr("Margins")).id_salt("margins_horizontal").in_row(1).show(ui, |ui, _| {
+                    for (key, facing_label, single_label) in &MARGIN_FIELDS[2..] {
+                        let label = tr(if facing { facing_label } else { single_label });
+                        labelled(ui, label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
+                    }
                 });
                 FormPage::untitled_group().id_salt("margins_target").show(ui, |ui, _| {
                     checkbox(ui, d, "adjustLayout", &tr("Adjust Layout"));
@@ -116,7 +113,7 @@ fn create_guides(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                                 });
                             });
                         });
-                    }
+                    });
                 });
                 group(tr("Options")).id_salt("guides_options_group").show(ui, |ui, _| {
                     fit_to(ui, d, &tr("Fit Guides to:"), &tr("Margins"), &tr("Page"));
@@ -214,7 +211,7 @@ fn checkbox(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
 fn fit_to(ui: &mut Ui, d: &mut Dialog, caption: &str, margins: &str, page: &str) {
     let current = if d.s("fitTo") == "page" { Fit::Page } else { Fit::Margins };
     Row::new().id_salt("guides_fit").show(ui, |ui, _| {
-        Text::new(caption.to_owned()).show(ui);
+        Text::new(bare(caption).to_owned()).show(ui);
         let shown = RadioGroup::new(caption.to_owned(), Bind::given(current)).id_salt("guides_fit_group").show(ui, |ui, _| {
             Row::new().id_salt("guides_fit_choices").show(ui, |ui, _| {
                 Radio::new(Fit::Margins).label(margins.to_owned()).show(ui);
@@ -243,7 +240,7 @@ fn target_row(ui: &mut Ui, d: &mut Dialog, lang: &str, all_pages: bool) {
     }
     let label = tr("Apply to:");
     let current = d.s("target");
-    Field::new(label.clone()).id_salt("layout_target_field").show(ui, |ui, _| {
+    labelled(ui, label.clone()).id_salt("layout_target_field").show(ui, |ui, _| {
         let out = Select::new(label.clone(), Bind::given(current.clone()), &entries).id_salt("layout_target").show(ui);
         let mut next = current.clone();
         for event in out.events {

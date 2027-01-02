@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::{print_choice, seed_field};
 use crate::dialogs::Dialog;
+use crate::dialogs::form_look::bare;
 use crate::i18n::tr;
 
 /// The `file.print` keys these rows write.
@@ -18,7 +19,7 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     let mut rows = vec![
         Param::section(text("Bitmap")),
         Param::new("asBitmap", text("Print as Bitmap"), ParamKind::bool(false)),
-        Param::new("bitmapResolution", text("Resolution (dpi):"), resolution).enabled_when("asBitmap", true),
+        Param::new("bitmapResolution", bare(tr(lang, "Resolution (dpi):")).to_owned(), resolution).enabled_when("asBitmap", true),
     ];
     if d.b("asBitmap") {
         let note = "Pages are sent as pictures. The printer's own resolution should be at least this.";

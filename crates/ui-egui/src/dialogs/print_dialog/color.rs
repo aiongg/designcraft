@@ -18,6 +18,7 @@ use super::host::choice;
 use super::{SectionSpec, print_choice, separations};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
+use crate::dialogs::form_look::bare;
 use crate::i18n::tr;
 
 pub(super) const SECTION: SectionSpec =
@@ -72,7 +73,7 @@ fn ruled_out(d: &Dialog) -> Option<(&'static str, &'static str)> {
 /// The colour rows of the Output section.
 pub(super) fn output_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = &app.ui.language;
-    let mut color = Param::new("colorMode", tr(lang, "Color:").to_owned(), choice(lang, &MODES, ParamKind::choice));
+    let mut color = Param::new("colorMode", bare(tr(lang, "Color:")).to_owned(), choice(lang, &MODES, ParamKind::choice));
     let ruled_out = ruled_out(d);
     if let Some((id, why)) = ruled_out {
         color = color.disabled_option(id, tr(lang, why).to_owned());
@@ -163,7 +164,7 @@ fn printer_note(sent: &PrintSentColors) -> &'static str {
 /// whose profile is `own`, and the CMYK profiles the colour settings know; a chosen one that isn't among them stays listed,
 /// so the row shows what the job is refused for.
 fn profile_row(lang: &str, d: &Dialog, own: Option<&str>) -> Param {
-    let label = tr(lang, "Printer Profile:").to_owned();
+    let label = bare(tr(lang, "Printer Profile:")).to_owned();
     if mode(d) == "rgb" {
         let row = Param::read_only_text("printerProfileRgb", label, cms::SRGB.to_owned());
         return if chosen(d, "colorHandling", "app") == "app" { row } else { row.disabled() };
@@ -193,11 +194,11 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let (mode, by_app) = (mode(d), chosen(d, "colorHandling", "app") == "app");
     let own = super::document(app, d).map(|st| cms::for_document(&st.doc.color_profiles).settings().cmyk.clone());
     let sent = sent(d);
-    let mut handling = Param::new("colorHandling", tr(lang, "Color Handling:").to_owned(), choice(lang, &HANDLING, ParamKind::choice));
+    let mut handling = Param::new("colorHandling", bare(tr(lang, "Color Handling:")).to_owned(), choice(lang, &HANDLING, ParamKind::choice));
     if sent.rules_printer_out() {
         handling = handling.disabled_option("printer", tr(lang, SETTINGS_CONVERT).to_owned());
     }
-    let source = Param::read_only_text("printSource", tr(lang, "Print:").to_owned(), tr(lang, "Document").to_owned());
+    let source = Param::read_only_text("printSource", bare(tr(lang, "Print:")).to_owned(), tr(lang, "Document").to_owned());
     let mut rows = vec![source, handling, profile_row(lang, d, own.as_deref())];
     if let Some(why) = unavailable(&mode, by_app) {
         rows.push(line(lang, "printerProfileNote", why));

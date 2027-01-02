@@ -4060,12 +4060,12 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
         _ => crate::i18n::tr(&app.ui.language, "  OK  ").to_string(),
     };
-    let cancel_label = match d.id.as_str() {
+    let cancel = match d.id.as_str() {
         "newDocument" => "Close",
         "findFont" | trap_assign_form::ID => "Done",
         _ => "Cancel",
     };
-    (ok_label, cancel_label)
+    (ok, cancel)
 }
 
 /// Draw the active localized dialog; open popups own Enter/Escape, and result handling drives confirm or cancel.

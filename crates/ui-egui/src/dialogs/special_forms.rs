@@ -7,7 +7,7 @@ use super::frame_forms::{check, field, message, resolved, text, text_sized};
 use super::framework::Form;
 use super::text_forms::{line, pick, pick_list, push};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, with_fields};
 use crate::theme::Tokens;
 use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::contract::{Bind, Gap, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
@@ -70,6 +70,15 @@ fn step_and_repeat(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
                         }
                         check(ui, d, "grid", &tr("Create as a Grid"), true);
                     });
+                }
+                check(ui, d, "grid", &tr("Create as a Grid"), true);
+            });
+        });
+        group(tr("Offset")).id_salt("step_and_repeat_offset").show(ui, |ui, _| {
+            for (key, caption) in [("vertical", "Vertical:"), ("horizontal", "Horizontal:")] {
+                let label = tr(caption);
+                field(ui, &label, key, |ui| {
+                    text(ui, d, key, &label, true);
                 });
                 group(tr("Offset")).id_salt("step_and_repeat_offset").show(ui, |ui, _| {
                     for (key, caption) in [("vertical", "Vertical:"), ("horizontal", "Horizontal:")] {
@@ -247,7 +256,7 @@ fn toc(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             |ui, _| {
                 Row::new().id_salt("toc_lists").fill_width().show(ui, |ui, _| {
                     Stack::new().id_salt("toc_included").fill_width().show(ui, |ui, _| {
-                        line(ui, &tr("Include Paragraph Styles:"));
+                        line(ui, bare(&tr("Include Paragraph Styles:")));
                         let captions: Vec<String> =
                             rows.iter().map(|r| format!("{}{}", "  ".repeat(usize::from(r.level.saturating_sub(1))), r.style)).collect();
                         if let Some(at) =
@@ -276,7 +285,7 @@ fn toc(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                         }
                     });
                     Stack::new().id_salt("toc_other").fill_width().show(ui, |ui, _| {
-                        line(ui, &tr("Other Styles:"));
+                        line(ui, bare(&tr("Other Styles:")));
                         let others: Vec<String> = styles.iter().filter(|n| !rows.iter().any(|r| &r.style == *n)).cloned().collect();
                         if let Some(at) = pick_list(ui, "toc_other", &tr("Other Styles:"), &others, others.iter().position(|n| *n == other), 8)
                             && let Some(name) = others.get(at)

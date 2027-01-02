@@ -82,12 +82,13 @@ fn fields(h: &Harness<'_, DesignApp>, rtl: bool) -> Vec<Field> {
         }) {
             continue;
         }
-        // What stands between the label and the field is part of the control: a measure's step arrows, a color's well, the
+        // What stands between the label and the field is part of the control: a measure's step arrows, a color's well, an
+        // angle's dial, the
         // menu of a row's two controls.
         let control = nodes
             .iter()
             .filter(|(role, _, at)| {
-                matches!(role, Role::Button | Role::ComboBox | Role::ColorWell)
+                matches!(role, Role::Button | Role::ComboBox | Role::ColorWell | Role::Slider)
                     && at.y_range().intersects(rect.shrink(SLACK).y_range())
                     && if rtl {
                         at.min.x >= rect.max.x - SLACK && at.max.x <= label.rect.min.x
@@ -128,6 +129,13 @@ fn faults(h: &Harness<'_, DesignApp>, rtl: bool) -> Vec<String> {
         let is_label = fields.iter().any(|field| field.label == text.rect);
         // A right-aligned text is moved to the next pixel, past a clip as wide as it is: a point at either end is no cut.
         let shown = text.rect.x_range().intersection(text.clip.x_range()).span();
+        // A sentence that says what follows it keeps its colon; a label has none.
+        let sentence = text.text.contains(". ");
+        // The framework draws the colon of the Color Picker's one-letter channels.
+        let channel = text.text.chars().count() == 2;
+        if !channel && text.text.ends_with([':', '：']) && !sentence {
+            out.push(format!("{:?} ends in a colon", text.text));
+        }
         if is_label && (text.cut || shown < text.rect.width() - 2.0 * SLACK) {
             out.push(format!("the label {:?} is cut off", text.text));
         }
@@ -147,38 +155,6 @@ fn faults(h: &Harness<'_, DesignApp>, rtl: bool) -> Vec<String> {
 
 /// Every dialog with a form, each page of it on its own: the id and the draft it opens with.
 fn dialogs() -> Vec<(&'static str, Value)> {
-    let pages: &[(&str, &str, &[&str])] = &[
-        ("cellOptions", "tab", &["text", "graphics", "strokesFills", "rowsColumns", "diagonalLines"]),
-        ("textFrameOptions", "section", &["general", "rules", "baseline", "autosize"]),
-        ("tableOptions", "section", &["setup", "rowStrokes", "columnStrokes", "fills", "headers", "caption"]),
-        (
-            "paragraphStyleOptions",
-            "section",
-            &[
-                "general",
-                "chars",
-                "advanced",
-                "indents",
-                "tabs",
-                "rules",
-                "border",
-                "shading",
-                "keep",
-                "hyph",
-                "justify",
-                "span",
-                "nested",
-                "grep",
-                "bullets",
-                "color",
-                "openType",
-                "underline",
-                "strikethrough",
-                "export",
-            ],
-        ),
-        ("characterStyleOptions", "section", &["general", "chars", "advanced", "color", "openType", "underline", "strikethrough"]),
-    ];
     let mut out = Vec::new();
     for (id, _) in framework::FORMS {
         match pages.iter().find(|(paged, _, _)| paged == id) {
@@ -220,9 +196,11 @@ fn the_fields_of_every_dialog_start_on_one_line_and_no_label_is_cut() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
-/// German has the long labels and Arabic runs from the right; both in the smallest window.
+/// German has the long labels and Arabic runs from the right; both in the smallest window, and German also in what UI Size
+/// 150% leaves of it.
 #[test]
 fn the_form_look_holds_for_long_labels_and_right_to_left_in_the_smallest_window() {
-    let faults: Vec<String> = ["de", "ar"].into_iter().flat_map(|lang| all_faults(lang, SMALLEST)).collect();
+    let cases = [("de", SMALLEST), ("ar", SMALLEST), ("de", (SMALLEST / 1.5).floor())];
+    let faults: Vec<String> = cases.into_iter().flat_map(|(lang, size)| all_faults(lang, size)).collect();
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }

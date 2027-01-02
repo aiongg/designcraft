@@ -8,7 +8,6 @@ use craft_theme::variant::Tone;
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::Text;
-use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::Stack;
 use designcraft_doc::presets::same_name;
 use designcraft_engine::preflight_profile::PreflightProfile;
@@ -19,7 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
 use crate::dialogs::Dialog;
-use crate::dialogs::form_look::{FormPage, group};
+use crate::dialogs::form_look::{FormPage, group, labelled};
 use crate::dialogs::framework::Form;
 use crate::effects_dialog::form::{check, choose, level};
 
@@ -179,7 +178,7 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         let label = tr("Report Format:");
         let (current, on) = (d.s(FORMAT), d.b(REPORT));
         let mut picked = None;
-        Field::new(label.clone()).id_salt("preflight_book_format_field").show(ui, |ui, _| {
+        labelled(ui, label.clone()).id_salt("preflight_book_format_field").show(ui, |ui, _| {
             picked = level(ui, "preflight_book_format", &label, &formats, &current, on).or(picked.take());
         });
         if let Some(format) = picked {
@@ -197,7 +196,7 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
 fn select(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, entries: &[Entry<String>]) -> bool {
     let current = d.s(key);
     let mut picked = None;
-    Field::new(label.clone()).id_salt(("preflight_book_field", key.to_owned())).show(ui, |ui, _| {
+    labelled(ui, label.clone()).id_salt(("preflight_book_field", key.to_owned())).show(ui, |ui, _| {
         picked = choose(ui, ("preflight_book_select", key.to_owned()), &label, current.clone(), entries).or(picked.take());
     });
     let Some(picked) = picked else { return false };

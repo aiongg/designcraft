@@ -20,6 +20,7 @@ use super::host::{PRINT_NOW, choice};
 use super::{print_choice, seed_field};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
+use crate::dialogs::form_look::bare;
 use crate::i18n::tr;
 
 /// The `file.print` keys these rows write.
@@ -276,15 +277,18 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
 pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     let text = |s: &str| tr(lang, s).to_owned();
     let (least, most) = (*PRINT_PLATE_RESOLUTIONS.start(), *PRINT_PLATE_RESOLUTIONS.end());
-    let resolution =
-        Param::new("plateResolution", text("Resolution (dpi):"), ParamKind::number(Some(least), Some(most), DEFAULT_PRINT_PLATE_RESOLUTION, 1.0, 0));
+    let resolution = Param::new(
+        "plateResolution",
+        bare(tr(lang, "Resolution (dpi):")).to_owned(),
+        ParamKind::number(Some(least), Some(most), DEFAULT_PRINT_PLATE_RESOLUTION, 1.0, 0),
+    );
     // Every control is always listed, dimmed where the color mode has no use for it. Only the ink list isn't: reading it reads
     // the placed PDFs.
     let plates = mode(d) == "separations";
     let mut rows = Vec::new();
     // Only a script or the document's settings ask for a proof: the choice is there to go back to plates.
     if plates && d.b(ASKED_FOR_PROOF) {
-        rows.push(Param::new("separationsOutput", text("Output:"), choice(lang, &OUTPUTS, ParamKind::radio)));
+        rows.push(Param::new("separationsOutput", bare(tr(lang, "Output:")).to_owned(), choice(lang, &OUTPUTS, ParamKind::radio)));
     }
     rows.push(if plates {
         resolution
@@ -301,7 +305,7 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     rows.push(if converts_all(d) { all.disabled() } else { all });
     rows.push(Param::content_line("inkManager", text("The Ink Manager changes the document's inks.")).action(INK_MANAGER, text("Ink Manager…")));
     let film = [
-        Param::new("flip", text("Flip:"), choice(lang, &FLIPS, ParamKind::choice)),
+        Param::new("flip", bare(tr(lang, "Flip:")).to_owned(), choice(lang, &FLIPS, ParamKind::choice)),
         Param::new("negative", text("Negative"), ParamKind::bool(false)),
     ];
     if takes_film(d) {
@@ -347,7 +351,7 @@ fn screening_row(lang: &str, d: &Dialog) -> Param {
     if d.s("screening") == "custom" {
         options.push(("custom".to_owned(), tr(lang, "Custom").to_owned().into()));
     }
-    let row = Param::new("screening", tr(lang, "Screening:").to_owned(), ParamKind::choice(options, Some("default".to_owned())));
+    let row = Param::new("screening", bare(tr(lang, "Screening:")).to_owned(), ParamKind::choice(options, Some("default".to_owned())));
     if mode(d) != "separations" || proof(d) { row.disabled() } else { row }
 }
 

@@ -7,7 +7,7 @@ use super::Dialog;
 use super::frame_forms::{field, message};
 use super::framework::Form;
 use crate::DesignApp;
-use crate::dialogs::form_look::{FormPage, fields};
+use crate::dialogs::form_look::{FormPage, bare, fields};
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::Text;
@@ -184,7 +184,7 @@ fn assign_profiles(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
             let options = [
                 ("discard", tr("Discard (use current working space)")),
                 ("working", tr("Assign current working space: {name}").replace("{name}", designcraft_color::cms::display_name(&working))),
-                ("profile", tr("Assign profile:")),
+                ("profile", bare(&tr("Assign profile:")).to_owned()),
             ];
             let group = tr("{model} Profile").replace("{model}", caption);
             Text::new(group.clone()).show(ui);
@@ -455,7 +455,7 @@ fn profile_alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                     let options = [
                         ("leave", tr("Leave as is (use the working space)")),
                         ("working", tr("Assign the working space")),
-                        ("profile", tr("Assign profile:")),
+                        ("profile", bare(&tr("Assign profile:")).to_owned()),
                     ];
                     radios(ui, d, &choice_key(model), &group, &options);
                     let entries = profiles_of(all_profiles.as_ref(), model);

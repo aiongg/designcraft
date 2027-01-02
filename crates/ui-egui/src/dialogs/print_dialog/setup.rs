@@ -22,6 +22,7 @@ use super::host::choice;
 use super::{SectionSpec, print_choice, print_params, seed_field};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
+use crate::dialogs::form_look::bare;
 use crate::i18n::tr;
 
 pub(super) const SECTION: SectionSpec = SectionSpec {
@@ -222,7 +223,9 @@ fn paper_rows(d: &Dialog, lang: &str) -> Vec<Param> {
     }
     let last = options.len();
     options.push((CUSTOM.to_owned(), text("Custom").into()));
-    let mut rows = vec![Param::new("paperSize", text("Paper Size:"), ParamKind::choice(options, None)).separated_at(own).separated_at(last)];
+    let mut rows = vec![
+        Param::new("paperSize", bare(tr(lang, "Paper Size:")).to_owned(), ParamKind::choice(options, None)).separated_at(own).separated_at(last),
+    ];
     #[cfg(unix)]
     if d.print_queue.papers_failed() {
         rows.push(Param::content_line("papersFailed", text(crate::dialogs::print_controls::PAPERS_FAILED)).action(RETRY, text("Retry")));
@@ -256,7 +259,7 @@ fn paper_rows(d: &Dialog, lang: &str) -> Vec<Param> {
 
 /// The orientation as buttons, one of them picked.
 fn orientation_row(lang: &str) -> Param {
-    let label = tr(lang, "Orientation:").to_owned();
+    let label = bare(tr(lang, "Orientation:")).to_owned();
     let name = label.trim_end_matches(':').to_owned();
     let names = ORIENTATIONS.map(|(id, name, icon)| (id, tr(lang, name).to_owned(), icon));
     Param::custom("orientation", label, move |ui, fields, _| {
@@ -290,13 +293,15 @@ fn fit_label(d: &Dialog, lang: &str) -> String {
 
 fn scale_rows(d: &Dialog, lang: &str) -> Vec<Param> {
     let text = |s: &str| tr(lang, s).to_owned();
-    let scalings: Vec<(String, Label)> = vec![("exact".into(), text("Scale:").into()), ("shrinkToFit".into(), fit_label(d, lang).into())];
+    let scalings: Vec<(String, Label)> =
+        vec![("exact".into(), bare(tr(lang, "Scale:")).to_owned().into()), ("shrinkToFit".into(), fit_label(d, lang).into())];
     let percent = |key: &str, label: &str| {
         let kind = ParamKind::number(Some(*PRINT_SCALE_PERCENT.start()), Some(*PRINT_SCALE_PERCENT.end()), 100.0, 1.0, 2);
         Param::new(key, text(label), kind).unit_label("%").under_option("exact").enabled_when("scaling", "exact")
     };
     vec![
-        Param::new("scaling", text("Scaling:"), ParamKind::radio(scalings, Some("shrinkToFit".to_owned()))).on_change(scaling_changed),
+        Param::new("scaling", bare(tr(lang, "Scaling:")).to_owned(), ParamKind::radio(scalings, Some("shrinkToFit".to_owned())))
+            .on_change(scaling_changed),
         percent("scaleWidth", "Width:").on_change(width_changed),
         percent("scaleHeight", "Height:").on_change(height_changed),
         Param::new("constrain", text("Constrain Proportions"), ParamKind::bool(true))
@@ -321,7 +326,7 @@ fn tile_rows(app: &DesignApp, d: &Dialog, lang: &str) -> Vec<Param> {
     let text = |s: &str| tr(lang, s).to_owned();
     let mut rows = vec![
         Param::new(TILED, text("Tile"), ParamKind::bool(false)).on_change(tile_changed),
-        Param::new(TILE_MODE, text("Tile:"), choice(lang, &TILES, ParamKind::choice))
+        Param::new(TILE_MODE, bare(tr(lang, "Tile:")).to_owned(), choice(lang, &TILES, ParamKind::choice))
             .hide_caption()
             .beside_previous()
             .enabled_when(TILED, true)
@@ -331,12 +336,12 @@ fn tile_rows(app: &DesignApp, d: &Dialog, lang: &str) -> Vec<Param> {
         let zero = zero_point(app, d).map(|points| format_measure(points, d.unit));
         let [x, y] = zero.map(ParamKind::text);
         rows.extend([
-            Param::new("tileX", text("Zero Point X:"), x).field_chars(MEASURE_CHARS),
-            Param::new("tileY", text("Zero Point Y:"), y).field_chars(MEASURE_CHARS),
+            Param::new("tileX", bare(tr(lang, "Zero Point X:")).to_owned(), x).field_chars(MEASURE_CHARS),
+            Param::new("tileY", bare(tr(lang, "Zero Point Y:")).to_owned(), y).field_chars(MEASURE_CHARS),
             Param::content_line("tileNote", text("Move the ruler's zero point on the page, or type the values here.")),
         ]);
     } else {
-        let overlap = Param::new("overlap", text("Overlap:"), ParamKind::text("0 pt")).field_chars(MEASURE_CHARS);
+        let overlap = Param::new("overlap", bare(tr(lang, "Overlap:")).to_owned(), ParamKind::text("0 pt")).field_chars(MEASURE_CHARS);
         rows.push(overlap.enabled_when(TILED, true));
     }
     rows
@@ -360,7 +365,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let text = |s: &str| tr(lang, s).to_owned();
     let mut rows = paper_rows(d, lang);
     rows.extend(scale_rows(d, lang));
-    let position = Param::new("position", text("Page Position:"), choice(lang, &POSITIONS, ParamKind::choice));
+    let position = Param::new("position", bare(tr(lang, "Page Position:")).to_owned(), choice(lang, &POSITIONS, ParamKind::choice));
     match position_note(d) {
         Some(why) => rows.extend([position.disabled(), Param::content_line("positionNote", text(why))]),
         None => rows.push(position),
@@ -377,14 +382,14 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     } else {
         rows.push(thumbnails);
     }
-    rows.extend([Param::new("perSheet", text("Per Page:"), ParamKind::choice(counts.into(), Some("4".to_owned())))
+    rows.extend([Param::new("perSheet", bare(tr(lang, "Per Page:")).to_owned(), ParamKind::choice(counts.into(), Some("4".to_owned())))
         .beside_previous()
         .enabled_when("thumbnails", true)]);
     rows.extend(tile_rows(app, d, lang));
     if let Some(count) = d.fields.get(SHEETS).and_then(Value::as_u64) {
         rows.push(Param::content_line("sheetCount", sheet_count(lang, count)));
     }
-    rows.push(Param::new("duplex", text("Two-sided:"), choice(lang, &SIDES, ParamKind::choice)));
+    rows.push(Param::new("duplex", bare(tr(lang, "Two-sided:")).to_owned(), choice(lang, &SIDES, ParamKind::choice)));
     rows
 }
 

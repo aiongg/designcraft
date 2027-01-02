@@ -9,7 +9,7 @@ use super::text_forms::pick_list;
 use super::{CHANGE_FORMAT, CharFields, Dialog, FIND_FORMAT, FORMAT_EDIT, FORMAT_SECTIONS};
 use super::{char_sections, framework::Form};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, labelled};
 use craft_ui_panels::dialog::Dialog as FrameworkDialog;
 use craft_ui_panels::sections::{DialogRole, FooterButton};
 use craft_ui_widgets::buttons::{Button, IconButton};
@@ -90,7 +90,7 @@ fn find_change(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
             "object" => object_page(app, ui, d, &lang),
             "glyph" => super::find_glyph::glyph_page(app, ui, d, &lang),
             _ => text_page(app, ui, d, &lang),
-        }
+        });
         if d.fields.get(FORMAT_EDIT).is_some_and(Value::is_object) {
             format_settings(app, ui, d);
         }
@@ -268,7 +268,7 @@ fn text_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &str) {
     let mut entered = false;
     fields(tr("Find/Change")).id_salt("find_text").show(ui, |ui, _| {
         for (caption, key, help, find_field) in [("Find What:", "find", &find_help, true), ("Change to:", "change", &change_help, false)] {
-            let mut f = Field::new(tr(caption)).id_salt(("find_field", key));
+            let mut f = labelled(ui, tr(caption)).id_salt(("find_field", key));
             if let Some(help) = help {
                 f = f.help(Help::Text(help.clone().into()));
             }
@@ -445,7 +445,7 @@ fn format_box(ui: &mut Ui, d: &mut Dialog, lang: &str, find: bool) {
     };
     let summary = super::format_summary(lang, d.fields.get(key));
     FormPage::new().id_salt(("find_format_box", key)).show(ui, |ui, _| {
-        Text::new(tr(label)).show(ui);
+        Text::new(bare(&tr(label)).to_owned()).show(ui);
         // A sunken box that lists what is specified, with the specify and clear buttons at its side.
         Row::new().id_salt(("find_format_row", key)).fill_width().least_height(LeastHeight::Points(FORMAT_BOX_HEIGHT)).show(ui, |ui, _| {
             Stack::new().id_salt(("find_format_summary", key)).surface(SurfaceKind::Sunken).pad(Pad::Regular).fill().show(ui, |ui, _| {
@@ -537,7 +537,7 @@ fn format_settings(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                     "underline" => char_sections::line(app, ui, &mut fd, &cf, &doc, "underline"),
                     "strikethrough" => char_sections::line(app, ui, &mut fd, &cf, &doc, "strikethrough"),
                     _ => style_options(lang, ui, &mut fd, &doc.styles),
-                });
+                })),
             });
         })
         .output;

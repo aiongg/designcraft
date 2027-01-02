@@ -372,7 +372,7 @@ fn line_style_row(lang: &str, ui: &mut Ui, line: &mut Value, i: usize, char_styl
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let mut changed = style_picker(lang, ui, ("nls_style", i), &tr("Character Style:"), line, char_styles);
     let first = crate::i18n::category_first(lang);
-    Text::new(if first { format!("{}:", tr("lines")) } else { tr("for") }).show(ui);
+    Text::new(if first { tr("lines") } else { tr("for") }).show(ui);
     let lines = line["lines"].as_u64().unwrap_or(1);
     if let Some(Some(v)) = number_edit(ui, &format!("nls_lines{i}"), &tr("Lines"), Some(lines as f64), &Spec::whole(1.0, 999.0), true) {
         line["lines"] = json!(v as u32);
@@ -398,9 +398,9 @@ pub(super) fn grep_styles(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, ch
         group(tr("GREP Styles")).id_salt("grep_styles_box").show(ui, |ui, _| {
             for (i, grep) in list.iter_mut().enumerate() {
                 Row::new().id_salt(("grep_row", i)).show(ui, |ui, _| {
-                    Text::new(tr("Apply Style:")).show(ui);
+                    Text::new(bare(&tr("Apply Style:")).to_owned()).show(ui);
                     changed |= style_picker(lang, ui, ("gs_style", i), &tr("Apply Style:"), grep, char_styles);
-                    Text::new(tr("To Text:")).show(ui);
+                    Text::new(bare(&tr("To Text:")).to_owned()).show(ui);
                     let pattern = grep["pattern"].as_str().unwrap_or("").to_owned();
                     let out = TextField::new(tr("To Text:"), Bind::given(pattern.clone()))
                         .fits(FieldWidth::Text)
@@ -562,7 +562,7 @@ fn tab_position(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, units: Unit)
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let tab = a.get(d, "listTab").as_f64();
     Row::new().id_salt("list_tab_position").show(ui, |ui, _| {
-        let out = Checkbox::new(Bind::given(tab.is_some())).label(tr("Tab Position:")).id_salt("list_tab_on").show(ui);
+        let out = Checkbox::new(Bind::given(tab.is_some())).label(bare(&tr("Tab Position:")).to_owned()).id_salt("list_tab_on").show(ui);
         if let Some(on) = out.events.committed().copied().filter(|on| *on != tab.is_some()) {
             let left = a.get(d, "leftIndent").as_f64().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(18.0);
             a.set(d, "listTab", if on { json!(left) } else { Value::Null });
@@ -725,6 +725,7 @@ fn sides(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, legend: 
                     changed = true;
                 }
             }
+            out.response.rect
         });
     };
     // With no legend the sides stand in the group the caller has them in (the stroke's weights, over its type and colour).
@@ -770,9 +771,9 @@ fn corners(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, units:
                                     changed = Some(i);
                                 }
                             });
-                        });
-                    }
-                });
+                        }
+                    },
+                );
             }
             let out = link_toggle(tr("Make all settings the same"), Bind::given(linked)).id_salt(("paragraph_corners_link", key.to_owned())).show(ui);
             if let Some(on) = out.events.committed().copied().filter(|on| *on != linked) {
@@ -783,6 +784,7 @@ fn corners(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, units:
                     changed = Some(0);
                 }
             }
+            out.response.rect
         });
     });
     if let Some(i) = changed {
@@ -904,7 +906,7 @@ pub(super) fn border_shading(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs,
                         field(ui, &tr("Top Edge:"), &key("Top"), |ui| choice(ui, d, a, &key("Top"), &tr("Top Edge:"), &tops, true));
                         field(ui, &tr("Bottom Edge:"), &key("Bottom"), |ui| choice(ui, d, a, &key("Bottom"), &tr("Bottom Edge:"), &bottoms, true));
                         field(ui, &tr("Width:"), &key("Width"), |ui| choice(ui, d, a, &key("Width"), &tr("Width:"), &widths, true));
-                    });
+                    })
                 });
             });
             FormPage::untitled_group().id_salt(("paragraph_box_options", border)).show(ui, |ui, _| {
@@ -1039,7 +1041,7 @@ mod tests {
         assert_eq!(kit::draft(&h).s("p.listType"), "bullets");
         kit::click_first(&mut h, "\u{2013}");
         assert_eq!(kit::draft(&h).s("p.bulletChar"), "\u{2013}");
-        kit::click(&mut h, &[Role::CheckBox], "Tab Position:", 0);
+        kit::click(&mut h, &[Role::CheckBox], "Tab Position", 0);
         kit::click(&mut h, &[Role::Button], "OK", 0);
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(last_attrs(&h), json!({"listType": "bullets", "bulletChar": "\u{2013}", "listTab": 18.0}));

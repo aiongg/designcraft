@@ -7,7 +7,6 @@ use craft_ui_widgets::contract::{
     Bind, Politeness, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Validity, announce,
 };
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::list::{List, ListRow};
 use craft_ui_widgets::runtime::env::Message;
@@ -25,7 +24,7 @@ use super::text_forms::{field, line, pick};
 use super::trap_forms::{bound, elsewhere, engine_note, keep_open, kept};
 use super::{Dialog, page_numbering_param, typed_page_numbering};
 use crate::DesignApp;
-use crate::dialogs::form_look::FormPage;
+use crate::dialogs::form_look::{FormPage, labelled};
 use crate::i18n::tr;
 
 /// Assign Trap Preset.
@@ -163,7 +162,7 @@ fn range_field(ui: &mut Ui, d: &mut Dialog, lang: &str, take_focus: bool) {
     let refused = d.fields.get(REFUSED).and_then(Value::as_str).map(str::to_owned);
     let now = d.s(RANGE);
     let mut typed = None;
-    Field::new(label.clone()).id_salt("trap_assign_range_row").show(ui, |ui, _| {
+    labelled(ui, label.clone()).id_salt("trap_assign_range_row").show(ui, |ui, _| {
         let value = Bind::given(now.clone()).check_with(refused.clone(), |refused, _| match refused {
             Some(why) => Validity::Error(Message::new(why.clone())),
             None => Validity::Ok,
@@ -214,7 +213,7 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         let label = tr("Pages:");
         let now = d.s(PAGES);
         let mut next = None;
-        Field::new(label.clone()).id_salt("trap_assign_pages_row").show(ui, |ui, _| {
+        labelled(ui, label.clone()).id_salt("trap_assign_pages_row").show(ui, |ui, _| {
             let shown = RadioGroup::new(label.clone(), Bind::given(now.clone())).id_salt("trap_assign_pages").show(ui, |ui, _| {
                 Row::new().id_salt("trap_assign_pages_choices").show(ui, |ui, _| {
                     for (value, caption) in [("all", "All"), ("range", "Range")] {

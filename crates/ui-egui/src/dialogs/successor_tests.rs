@@ -117,7 +117,7 @@ fn corner_options_form_sets_each_corner_with_preview_and_one_undo_step() {
     kit::open(&mut app, "object.cornerOptions");
     assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(CORNER_OPTIONS), "the command opens the corner dialog, not a form of its params");
     let mut h = kit::harness(app);
-    assert!(kit::shows(&h, "Corner Size and Shape:"));
+    assert!(kit::shows(&h, "Corner Size and Shape"));
     assert!(!kit::shows(&h, "Ids"), "no raw command fields");
     let d = kit::draft(&h);
     assert_eq!((d.s("size1"), d.s("shape1"), d.b("link")), ("0p0".into(), "none".into(), true), "seeded from the frame, linked");
@@ -230,7 +230,7 @@ fn toc_form_adds_a_style_and_ok_makes_the_table_of_contents() {
     kit::open(&mut app, "toc.generate");
     assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(TOC));
     let mut h = kit::harness(app);
-    for shown in ["Title:", "Include Paragraph Styles:", "Other Styles:", "« Add", "Remove »", "Replace Existing Table of Contents"] {
+    for shown in ["Title:", "Include Paragraph Styles", "Other Styles", "« Add", "Remove »", "Replace Existing Table of Contents"] {
         assert!(kit::shows(&h, shown), "{shown} is shown");
     }
     kit::click_first(&mut h, "Headline");

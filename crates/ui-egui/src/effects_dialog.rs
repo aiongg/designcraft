@@ -653,7 +653,6 @@ pub(crate) mod form {
         ActivateOn, Bind, CollectionEvent, ColumnSpec, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
     };
     use craft_ui_widgets::display::{Shade, Text};
-    use craft_ui_widgets::form::Field;
     use craft_ui_widgets::layout_components::{Row, Stack};
     use craft_ui_widgets::list::{List, ListRow};
     use craft_ui_widgets::pickers::Select;
@@ -849,7 +848,7 @@ pub(crate) mod form {
 
     /// A labelled field holding one control.
     fn field(ui: &mut Ui, label: &str, mut control: impl FnMut(&mut Ui)) {
-        Field::new(label.to_owned()).show(ui, |ui, _| control(ui));
+        labelled(ui, label.to_owned()).show(ui, |ui, _| control(ui));
     }
 
     /// The value of `fx` at `path`.
@@ -1204,7 +1203,8 @@ pub(crate) mod form {
                         }
                     }
                     Text::new(summary(&lang, d)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
-                });
+                    return;
+                }
                 // The settings of each level are fields of their own: a value typed and not yet committed is dropped when
                 // another level is shown, never committed into that level.
                 let level = d.fields.get("level").and_then(Value::as_str).unwrap_or("object").to_owned();

@@ -33,6 +33,7 @@ fn st<'a>(h: &'a mut egui_kittest::Harness<'static, DesignApp>) -> &'a mut Desig
     h.state_mut()
 }
 
+/// Presses the accept button: Create for a new style, OK for one that is there.
 fn ok(h: &mut egui_kittest::Harness<'static, DesignApp>) {
     kit::click(h, &[Role::Button], "OK", 0);
 }
@@ -56,7 +57,7 @@ fn object_style_form_makes_a_style_from_the_selection_and_edits_its_options() {
         "Stroke & Corner Options",
         "Effects for:",
         "Drop Shadow",
-        "Style Settings:",
+        "Style Settings",
         "Apply Style to Selection",
     ] {
         assert!(kit::shows(&h, t) || shows_like(&h, t), "{t}");

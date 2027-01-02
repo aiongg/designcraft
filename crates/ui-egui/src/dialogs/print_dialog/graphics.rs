@@ -1,6 +1,7 @@
 //! Print › Graphics: how much of the images and fonts goes to the printer. The dialog's fields have the names of the
 //! `file.print` keys.
 
+use crate::dialogs::form_look::bare;
 use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use designcraft_engine::cmd::check_print_graphics;
 use serde_json::{Value, json};
@@ -21,10 +22,14 @@ fn rows(app: &mut DesignApp, _: &Dialog) -> Vec<Param> {
     let text = |s: &str| crate::i18n::tr(lang, s).to_owned();
     vec![
         Param::section(text("Images")),
-        Param::new("sendData", text("Send Data:"), choice(lang, &SEND_DATA, ParamKind::choice)),
+        Param::new("sendData", bare(crate::i18n::tr(lang, "Send Data:")).to_owned(), choice(lang, &SEND_DATA, ParamKind::choice)),
         Param::new("compressImages", text("Compress Images"), ParamKind::bool(false)),
         Param::section(text("Fonts")),
-        Param::new("fonts", text("Download:"), choice(lang, &FONTS, |options, _| ParamKind::choice(options, Some("subset".to_owned())))),
+        Param::new(
+            "fonts",
+            bare(crate::i18n::tr(lang, "Download:")).to_owned(),
+            choice(lang, &FONTS, |options, _| ParamKind::choice(options, Some("subset".to_owned()))),
+        ),
         Param::content_line("fontsNote", text("Fonts are embedded in the PDF sent to the printer.")),
     ]
 }

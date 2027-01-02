@@ -6,15 +6,16 @@
 use craft_behavior::{Metrics, Proposal, Sense};
 use craft_ui_panels::sections::{HeaderStrength, Section};
 use craft_ui_widgets::contract::{
-    BodyCx, CaptionAlign, CaptionInk, Common, Component, Container, ContainerProps, Cx, FormLabelColumn, Gap, HeaderRegion, Props as _, QuietHeader,
-    Role, SectionRhythm, Show as _, ShowContainer as _, Sizing, UncaptionedRows,
+    BodyCx, CaptionAlign, CaptionColon, CaptionInk, Common, Component, Container, ContainerProps, Cx, FormLabelColumn, Gap, HeaderRegion, LabelKind,
+    Props as _, QuietHeader, Role, SectionRhythm, Show as _, ShowContainer as _, SideLabel, Sizing, UncaptionedRows,
 };
 use craft_ui_widgets::display::Text;
-use craft_ui_widgets::form::FieldGroup;
+use craft_ui_widgets::form::{Field, FieldGroup};
+use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::runtime::env::{Env, with_env, with_values};
 use craft_ui_widgets::style::{ComponentStyle, StyleCx, TokenAdjust};
 use craft_ui_widgets::text::TextField;
-use egui::Ui;
+use egui::{Rect, Ui};
 
 /// The distances and the field widths of a dialog's form, each from the theme's own sizes, so a theme or a density that
 /// changes those changes a dialog with them: rows stand a gap between neighbouring controls apart (8 points in the
@@ -47,6 +48,8 @@ pub(crate) fn form_look<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
             scope.values.set(InForm(true));
             scope.values.set(CaptionAlign::Start);
             scope.values.set(CaptionInk::Normal);
+            // The framework adds no colon of its own; `bare` takes off the one a caption shared with the panels ends in.
+            scope.values.set(CaptionColon::Bare);
             scope.values.set(SectionRhythm::Spaced);
             // A page's first group stands at its top, with no line above it.
             scope.values.set(QuietHeader::Heads);
@@ -60,6 +63,24 @@ pub(crate) fn form_look<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
 /// Whether `ui` shows a dialog's form.
 pub(crate) fn in_form(ui: &Ui) -> bool {
     Env::of(ui).view().get::<InForm>().0
+}
+
+/// `caption` without the colon it ends in, in any language's writing (French puts a space before it).
+pub(crate) fn bare(caption: &str) -> &str {
+    let text = caption.trim_end();
+    text.strip_suffix([':', '\u{ff1a}']).map_or(caption, str::trim_end)
+}
+
+/// A field labelled `label`. A dialog's form shows the label without the colon it ends in, and a panel shows it whole;
+/// assistive technology reads the same name in both.
+pub(crate) fn labelled<'a>(ui: &Ui, label: impl Into<String>) -> Field<'a> {
+    let label = label.into();
+    let shown = bare(&label);
+    if !in_form(ui) || shown.len() == label.len() {
+        return Field::new(label);
+    }
+    let side = SideLabel::new().kind(LabelKind::Short(shown.to_owned().into()));
+    Field::new(label).side(side)
 }
 
 /// The style of a page: no look of its own.
@@ -130,12 +151,12 @@ impl Container for FormPage {}
 /// A group of a dialog's form titled `title`: a bold heading over its rows, with a thin line between it and what stands
 /// above it on the page. A check box that turns the whole group on is its gate (`Section::gate`), in the heading row.
 pub(crate) fn group<'a>(title: impl Into<String>) -> Section<'a> {
-    Section::fixed(title.into())
+    Section::fixed(bare(&title.into()).to_owned())
 }
 
 /// A group inside a [`group`]: a plain heading with no line.
 pub(crate) fn subgroup<'a>(title: impl Into<String>) -> Section<'a> {
-    Section::fixed(title.into()).strength(HeaderStrength::Subheading)
+    Section::fixed(bare(&title.into()).to_owned()).strength(HeaderStrength::Subheading)
 }
 
 /// Labelled fields named `label` for assistive technology. They share the page's label column, and the check boxes among
@@ -174,11 +195,10 @@ impl Fields {
         self.in_row(1)
     }
 
-    pub(crate) fn show(self, ui: &mut Ui, mut body: impl FnMut(&mut Ui, &mut BodyCx<'_>)) {
+    /// Draws the fields and returns where they are.
+    pub(crate) fn show(self, ui: &mut Ui, mut body: impl FnMut(&mut Ui, &mut BodyCx<'_>)) -> Rect {
         let Fields(group, least) = self;
-        let show = |ui: &mut Ui| {
-            group.show(ui, |ui, cx| with_fields(ui, |ui| body(ui, cx)));
-        };
+        let show = |ui: &mut Ui| group.show(ui, |ui, cx| with_fields(ui, |ui| body(ui, cx))).output.rect;
         if least > 0.0 {
             with_values(
                 ui,

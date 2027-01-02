@@ -349,7 +349,6 @@ mod framework {
         ShowContainer as _, Sizing,
     };
     use craft_ui_widgets::display::{Shade, Text};
-    use craft_ui_widgets::form::Field;
     use craft_ui_widgets::layout_components::{Row, Stack};
     use craft_ui_widgets::list::{List, ListRow};
     use craft_ui_widgets::pickers::Select;
@@ -377,7 +376,7 @@ mod framework {
         let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
         let page = d.fields.get("page").and_then(Value::as_str).unwrap_or("general").to_owned();
         FormPage::new().id_salt("object_style_form").show(ui, |ui, _| {
-            Field::new(tr("Style Name:")).id_salt("object_style_name_field").show(ui, |ui, _| {
+            labelled(ui, tr("Style Name:")).id_salt("object_style_name_field").show(ui, |ui, _| {
                 let name = d.s("name");
                 let out = TextField::new(tr("Style Name:"), Bind::given(name.clone()))
                     .id_salt("object_style_name")
@@ -419,7 +418,7 @@ mod framework {
         let basic =
             Pages(ATTRIBUTES.iter().map(|(key, label)| ((*key).to_owned(), tr(label), (*key != "general").then(|| included(d, key)))).collect());
         let basic = page_list(ui, "object_style_pages", tr("Basic Attributes"), &basic, &shown);
-        Field::new(tr("Effects for:")).id_salt("object_style_fx_level").show(ui, |ui, _| {
+        labelled(ui, tr("Effects for:")).id_salt("object_style_fx_level").show(ui, |ui, _| {
             let _ = level(ui, "os_fx_level", &tr("Effects for:"), &[("object".to_owned(), tr("Object"))], "object", false);
         });
         let fx = d.fields.get("fx").cloned().unwrap_or(Value::Null);
@@ -527,7 +526,7 @@ mod framework {
         }
         match page {
             "general" => {
-                Field::new(tr("Based On:")).id_salt("os_based_on_field").show(ui, |ui, _| {
+                labelled(ui, tr("Based On:")).id_salt("os_based_on_field").show(ui, |ui, _| {
                     // Based On isn't editable yet: the style's parent, as it is.
                     let based = d.s("basedOn");
                     let entries = [Entry::new(based.clone(), crate::i18n::style_name(lang, &based).to_owned())];
@@ -537,7 +536,7 @@ mod framework {
                 // Style Settings: the heading over a box that fills the page's width, SETTINGS_ROOM tall, as InDesign's. The
                 // room caps the box (more lines scroll in it); the row's least height is its floor, since a box that fills
                 // the room takes only its content's height there.
-                Text::new(tr("Style Settings:")).role(TypeRole::BodyStrong).show(ui);
+                Text::new(bare(&tr("Style Settings:")).to_owned()).role(TypeRole::BodyStrong).show(ui);
                 Stack::new().id_salt("os_style_settings_room").fill_width().room_height(SETTINGS_ROOM).show(ui, |ui, _| {
                     Row::new().id_salt("os_style_settings_line").fill_width().least_height(LeastHeight::Points(SETTINGS_ROOM)).show(ui, |ui, _| {
                         let settings_box = Stack::new().id_salt("os_style_settings").surface(SurfaceKind::Sunken).pad(Pad::Control);
@@ -558,14 +557,14 @@ mod framework {
                     swatches(app, ui, d, key);
                     Row::new().id_salt(("os_paint", key.to_owned())).show(ui, |ui, _| {
                         if key == "stroke" {
-                            Field::new(tr("Weight:")).id_salt("os_weight_field").show(ui, |ui, _| {
+                            labelled(ui, tr("Weight:")).id_salt("os_weight_field").show(ui, |ui, _| {
                                 let weight = get(d, &["stroke", "weight"]).as_f64().unwrap_or(0.0);
                                 if let Some(v) = number(ui, "os_stroke_weight", &tr("Weight:"), weight, UnitKind::Points, 0.0..=1000.0, 2) {
                                     set(d, &["stroke", "weight"], json!(v));
                                 }
                             });
                         }
-                        Field::new(tr("Tint:")).id_salt(("os_tint_field", key.to_owned())).show(ui, |ui, _| {
+                        labelled(ui, tr("Tint:")).id_salt(("os_tint_field", key.to_owned())).show(ui, |ui, _| {
                             let tint = (get(d, &[key, "tint"]).as_f64().unwrap_or(0.0) * 100.0).round();
                             if let Some(v) = number(ui, ("os_tint", key.to_owned()), &tr("Tint:"), tint, UnitKind::Percent, 0.0..=100.0, 0) {
                                 set(d, &[key, "tint"], json!(v / 100.0));
@@ -578,13 +577,13 @@ mod framework {
                 ui.add_enabled_ui(included(d, "corners"), |ui| {
                     Text::new(tr("Corner Options")).role(TypeRole::BodyStrong).show(ui);
                     Row::new().id_salt("os_corners").show(ui, |ui, _| {
-                        Field::new(tr("Size:")).id_salt("os_corner_size_field").show(ui, |ui, _| {
+                        labelled(ui, tr("Size:")).id_salt("os_corner_size_field").show(ui, |ui, _| {
                             let size = get(d, &["corners", "corners"])[0]["size"].as_f64().unwrap_or(0.0);
                             if let Some(v) = number(ui, "os_corner_size", &tr("Size:"), size, UnitKind::Points, 0.0..=10_000.0, 2) {
                                 every_corner(d, "size", json!(v));
                             }
                         });
-                        Field::new(tr("Shape:")).id_salt("os_corner_shape_field").show(ui, |ui, _| {
+                        labelled(ui, tr("Shape:")).id_salt("os_corner_shape_field").show(ui, |ui, _| {
                             let cur: designcraft_geom::corners::CornerShape =
                                 serde_json::from_value(get(d, &["corners", "corners"])[0]["shape"].clone()).unwrap_or_default();
                             let entries: Vec<Entry<designcraft_geom::corners::CornerShape>> =
@@ -599,7 +598,7 @@ mod framework {
             "paragraph" => {
                 let Some(doc) = app.session.active().map(|st| &st.doc) else { return };
                 ui.add_enabled_ui(included(d, "paragraph"), |ui| {
-                    Field::new(tr("Paragraph Style:")).id_salt("os_paragraph_style_field").show(ui, |ui, _| {
+                    labelled(ui, tr("Paragraph Style:")).id_salt("os_paragraph_style_field").show(ui, |ui, _| {
                         let cur = d.s("paragraphStyle");
                         let entries: Vec<Entry<String>> = doc
                             .styles

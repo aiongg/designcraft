@@ -265,11 +265,10 @@ fn settle_framework(app: &mut DesignApp, draft: Dialog, out: craft_ui_panels::di
 }
 
 fn framework_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
-    use crate::dialogs::form_look::{FormPage, fields, group};
+    use crate::dialogs::form_look::{FormPage, bare, fields, group, labelled};
     use craft_ui_widgets::choice::{Radio, RadioGroup};
     use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _};
     use craft_ui_widgets::display::Text;
-    use craft_ui_widgets::form::Field;
     use craft_ui_widgets::layout_components::{Row, Stack};
 
     let lang = app.ui.language.as_str();
@@ -287,7 +286,7 @@ fn framework_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                     Stack::new().show(ui, |ui, _| {
                         Radio::new(true).label(tr("Automatic Page Numbering")).show(ui);
                         Row::new().fill_width().show(ui, |ui, _| {
-                            Radio::new(false).label(tr("Start Page Numbering at:")).show(ui);
+                            Radio::new(false).label(bare(tr("Start Page Numbering at:")).to_owned()).show(ui);
                             number_text(ui, d, "startNumber", tr("Start Page Numbering at:"));
                         });
                     });
@@ -304,13 +303,13 @@ fn framework_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
         let section = first_page || d.b("startSection");
         group(tr("Page Numbering")).id_salt("section_page").enabled(section).show(ui, |ui, _| {
             fields(tr("Page Numbering")).id_salt("section_page_fields").show(ui, |ui, _| {
-                Field::new(tr("Section Prefix:")).id_salt("section_prefix_field").show(ui, |ui, _| {
+                labelled(ui, tr("Section Prefix:")).id_salt("section_prefix_field").show(ui, |ui, _| {
                     text(ui, d, "prefix", tr("Section Prefix:"), FieldWidth::Short);
                 });
-                Field::new(tr("Style:")).id_salt("section_style_field").show(ui, |ui, _| {
+                labelled(ui, tr("Style:")).id_salt("section_style_field").show(ui, |ui, _| {
                     style_menu(ui, d, "style", tr("Page Numbering"));
                 });
-                Field::new(tr("Section Marker:")).id_salt("section_marker_field").show(ui, |ui, _| {
+                labelled(ui, tr("Section Marker:")).id_salt("section_marker_field").show(ui, |ui, _| {
                     text(ui, d, "marker", tr("Section Marker:"), FieldWidth::Text);
                 });
                 checkbox(ui, d, "includePrefix", tr("Include Prefix when Numbering Pages"));
@@ -318,7 +317,7 @@ fn framework_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
         });
         group(tr("Document Chapter Numbering")).id_salt("section_chapter").show(ui, |ui, _| {
             fields(tr("Document Chapter Numbering")).id_salt("section_chapter_fields").show(ui, |ui, _| {
-                Field::new(tr("Style:")).id_salt("chapter_style_field").show(ui, |ui, _| {
+                labelled(ui, tr("Style:")).id_salt("chapter_style_field").show(ui, |ui, _| {
                     style_menu(ui, d, "chapterStyle", tr("Document Chapter Numbering"));
                 });
                 let before: ChapterSource = d.fields.get("chapterSource").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
@@ -328,7 +327,7 @@ fn framework_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                         Stack::new().show(ui, |ui, _| {
                             Radio::new(ChapterSource::Automatic).label(tr("Automatic Chapter Numbering")).show(ui);
                             Row::new().fill_width().show(ui, |ui, _| {
-                                Radio::new(ChapterSource::UserDefined).label(tr("Start Chapter Numbering at:")).show(ui);
+                                Radio::new(ChapterSource::UserDefined).label(bare(tr("Start Chapter Numbering at:")).to_owned()).show(ui);
                                 number_text(ui, d, "chapterStart", tr("Start Chapter Numbering at:"));
                             });
                             Radio::new(ChapterSource::SameAsPrevious)
@@ -345,7 +344,7 @@ fn framework_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                     d.fields.insert("chapterSource".into(), json!(next));
                 }
                 let name = book.as_deref().map_or_else(|| tr("N/A").to_owned(), crate::rtl::isolate);
-                Field::new(tr("Book Name:")).id_salt("section_book").value(name.clone()).show(ui, |ui, _| {
+                labelled(ui, tr("Book Name:")).id_salt("section_book").value(name.clone()).show(ui, |ui, _| {
                     Text::new(name.clone()).show(ui);
                 });
             });

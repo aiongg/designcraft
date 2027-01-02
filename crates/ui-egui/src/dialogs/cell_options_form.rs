@@ -6,12 +6,11 @@ use super::Dialog;
 use super::framework::Form;
 use super::text_forms::{field, measure_edit, message, select_at, tabs, toggle};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FormPage, fields, group, with_fields};
+use crate::dialogs::form_look::{FormPage, fields, group, labelled, with_fields};
 use crate::panels::cell_stroke::{self, framework as stroke};
 use craft_behavior::Mixed;
 use craft_ui_widgets::choice::Segmented;
 use craft_ui_widgets::contract::{Bind, Entry, Gap, Pages, Props as _, Show as _, ShowContainer as _};
-use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::primitives::{Glyph, IconSpec};
@@ -267,13 +266,13 @@ fn strokes_fills(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         });
         group(tr("Cell Fill")).id_salt("cell_options_fill").show(ui, |ui, _| {
             fields(tr("Cell Fill")).id_salt("cell_fill_fields").show(ui, |ui, _| {
-                Field::new(tr("Color")).id_salt("cell_fill_color_field").show(ui, |ui, _| {
+                labelled(ui, tr("Color")).id_salt("cell_fill_color_field").show(ui, |ui, _| {
                     let current = d.fields.get("fill").and_then(Value::as_str).map(str::to_owned);
                     if let Some(name) = stroke::swatch_select(app, ui, "cell_fill_color", tr("Color"), current.as_deref()) {
                         d.fields.insert("fill".into(), json!(name));
                     }
                 });
-                Field::new(tr("Tint")).id_salt("cell_fill_tint_field").show(ui, |ui, _| {
+                labelled(ui, tr("Tint")).id_salt("cell_fill_tint_field").show(ui, |ui, _| {
                     let tint = d.fields.get("fillTint").and_then(Value::as_f64);
                     if let Some(t) = stroke::percent_field(ui, "cell_fill_tint", tr("Tint"), tint) {
                         d.fields.insert("fillTint".into(), json!(t / 100.0));
@@ -338,7 +337,7 @@ fn diagonal_lines(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         });
         fields(tr("Draw")).id_salt("diagonal_draw_fields").show(ui, |ui, _| {
             // The field names its select with its label and adds the colon itself.
-            Field::new(tr("Draw")).id_salt("diagonal_draw_field").show(ui, |ui, _| {
+            labelled(ui, tr("Draw")).id_salt("diagonal_draw_field").show(ui, |ui, _| {
                 let orders = [Entry::new(true, tr("Diagonal In Front").to_owned()), Entry::new(false, tr("Content In Front").to_owned())];
                 let front = diagonal.get("inFront").and_then(Value::as_bool).map_or(Mixed::Mixed, Mixed::Same);
                 let order = Select::new(tr("Draw"), Bind::given(front), &orders).id_salt("diagonal_draw_order").show(ui);

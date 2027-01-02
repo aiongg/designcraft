@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use super::host::choice;
 use super::{SectionSpec, advanced, claim, print_choice, seed_field};
 use crate::DesignApp;
+use crate::dialogs::form_look::bare;
 use crate::dialogs::{Dialog, typed_page_numbering};
 use crate::i18n::tr;
 
@@ -256,7 +257,7 @@ fn action(app: &mut DesignApp, d: &mut Dialog, id: &str) {
 
 fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let mut rows = vec![
-        Param::new("copies", tr(&app.ui.language, "Copies:").to_owned(), ParamKind::int(Some(1), Some(999), 1)),
+        Param::new("copies", bare(tr(&app.ui.language, "Copies:")).to_owned(), ParamKind::int(Some(1), Some(999), 1)),
         // One copy has nothing to collate.
         Param::new("collate", tr(&app.ui.language, "Collate").to_owned(), ParamKind::bool(true)).enabled_above("copies", 1.0),
         Param::new("reverseOrder", tr(&app.ui.language, "Reverse Order").to_owned(), ParamKind::bool(false)),
@@ -283,13 +284,13 @@ fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     let mut ranges: Vec<(String, Label)> = vec![
         ("all".into(), text("All").into()),
         ("current".into(), current.clone().unwrap_or_else(|| text("Current Page")).into()),
-        ("range".into(), text("Range:").into()),
+        ("range".into(), bare(tr(lang, "Range:")).to_owned().into()),
     ];
     if !layouts.is_empty() {
-        ranges.push(("layouts".into(), text("Layouts:").into()));
+        ranges.push(("layouts".into(), bare(tr(lang, "Layouts:")).to_owned().into()));
     }
     let of_pages = |row: Param| row.enabled_when("parentPages", false);
-    let mut range = of_pages(Param::new("range", text("Pages:"), ParamKind::radio(ranges, None)));
+    let mut range = of_pages(Param::new("range", bare(tr(lang, "Pages:")).to_owned(), ParamKind::radio(ranges, None)));
     if current.is_none() {
         range = range.disabled_option("current", text("No page is current while a parent page is open"));
     }
@@ -301,7 +302,7 @@ fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
         range,
         // Under the option, not beside it: craft-libs can lose the radio of an option with a row beside it, and the click on
         // it. `beside_previous` comes back once the pinned craft-libs builds that radio in every run of its body.
-        of_pages(Param::new("pages", text("Pages:"), ParamKind::text("1")))
+        of_pages(Param::new("pages", bare(tr(lang, "Pages:")).to_owned(), ParamKind::text("1")))
             .under_option("range")
             .hide_caption()
             .tooltip(forms)
@@ -330,7 +331,7 @@ fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
         rows.push(row);
     }
     if !layouts.is_empty() {
-        rows.push(of_pages(layouts_row(text("Layouts:"), layouts)).enabled_when("range", "layouts"));
+        rows.push(of_pages(layouts_row(bare(tr(lang, "Layouts:")).to_owned(), layouts)).enabled_when("range", "layouts"));
         rows.push(
             of_pages(Param::new("separateJobs", text("Print Each Layout Separately"), ParamKind::bool(false))).enabled_when("range", "layouts"),
         );
@@ -353,7 +354,7 @@ fn order_rows(app: &DesignApp, d: &Dialog) -> [Param; 4] {
     [
         Param::section(tr(lang, "Page Order").to_owned()),
         // Odd and even are positions of single pages, which a job of spreads has none of.
-        Param::new("sequence", tr(lang, "Sequence:").to_owned(), choice(lang, &sequences, ParamKind::choice))
+        Param::new("sequence", bare(tr(lang, "Sequence:")).to_owned(), choice(lang, &sequences, ParamKind::choice))
             .enabled_when("spreads", false)
             .enabled_when("parentPages", false),
         Param::new("spreads", tr(lang, "Spreads").to_owned(), ParamKind::bool(false)).on_change(|fields| {
@@ -381,7 +382,7 @@ fn option_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     }
     let mut rows = vec![
         Param::section(text("Options")),
-        Param::new("layers", text("Print Layers:"), choice(lang, &LAYERS, ParamKind::choice)),
+        Param::new("layers", bare(tr(lang, "Print Layers:")).to_owned(), choice(lang, &LAYERS, ParamKind::choice)),
         Param::new("nonPrinting", text("Print Non-printing Objects"), ParamKind::bool(false)),
         blank,
         guides,

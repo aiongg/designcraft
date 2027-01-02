@@ -14,7 +14,7 @@
 use super::Dialog;
 use super::framework::Form;
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, labelled};
 use craft_behavior::{ColumnWidth, DisplayOrder, EditEvent, ItemSource, Mixed, Selection};
 use craft_theme::variant::Tone;
 use craft_ui_widgets::choice::{Checkbox, Segmented};
@@ -23,7 +23,6 @@ use craft_ui_widgets::contract::{
     Bind, Entry, Gap, LeastHeight, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout::empty_cell;
 use craft_ui_widgets::layout_components::{Grid, Row, Stack};
 use craft_ui_widgets::list::{List, ListRow};
@@ -145,7 +144,7 @@ impl Spec {
 
 /// `body` under the side label `label`, which names it.
 pub(super) fn field(ui: &mut Ui, label: &str, salt: &str, mut body: impl FnMut(&mut Ui)) {
-    Field::new(label.to_owned()).id_salt(("text_form_field", salt.to_owned())).show(ui, |ui, _| body(ui));
+    labelled(ui, label.to_owned()).id_salt(("text_form_field", salt.to_owned())).show(ui, |ui, _| body(ui));
 }
 
 /// A number field over `shown` (in stored units): the value stored after an edit that committed, kept inside the range.
@@ -950,7 +949,7 @@ pub(crate) fn justification_form(lang: &str, ui: &mut Ui, d: &mut Dialog, prefix
                 Text::new(tr(caption)).shade(Shade::Muted).show(ui);
             }
             for (label, stem, (least, most)) in super::JUSTIFY_ROWS {
-                Text::new(format!("{}:", tr(label))).show(ui);
+                Text::new(tr(label)).show(ui);
                 for (suffix, caption) in COLUMNS {
                     let key = format!("{stem}{suffix}");
                     let name = format!("{}:", tr(caption));
@@ -995,7 +994,7 @@ pub(crate) fn justification_form(lang: &str, ui: &mut Ui, d: &mut Dialog, prefix
             ("Korean Line Breaks:", "koreanCharBreaks", "Between syllables (not only at spaces)", false),
         ] {
             Row::new().id_salt(("justification_flag", key)).show(ui, |ui, _| {
-                Text::new(tr(caption)).show(ui);
+                Text::new(bare(&tr(caption)).to_owned()).show(ui);
                 check_mixed(ui, d, &a, key, &tr(label), default, true);
             });
         }
@@ -1012,8 +1011,6 @@ fn hyphenation(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
     let current = d.fields.get("current").cloned().unwrap_or_default();
     let units = app.session.active().map_or(Unit::Picas, |st| st.doc.settings.horizontal_units);
     let lang = app.ui.language.clone();
-    let none = Value::Null;
-    let preview = Attrs::new("", &none);
     FormPage::new().id_salt("hyphenation").show(ui, |ui, _| {
         Row::new().id_salt("hyphenation_body").fill_width().show(ui, |ui, _| {
             Stack::new().id_salt("hyphenation_options").show(ui, |ui, _| hyphenation_form(&lang, ui, d, "", &current, units));

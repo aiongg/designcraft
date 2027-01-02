@@ -341,6 +341,7 @@ pub fn panel(app: &mut DesignApp, ui: &mut Ui) {
 pub(crate) mod framework {
     use super::{EDGE_NAMES, Edges, PROXY_HELP, ProxyClick, StrokeOwner, WEIGHTS, lines_in, margin_in, proxy_click, zones};
     use crate::DesignApp;
+    use crate::dialogs::form_look::labelled;
     use crate::i18n::tr;
     use craft_behavior::{HitShape, Metrics, Mixed, NavShape, NumberCodec, PartKey, PartRef, PressPhase, Roving, Sense};
     use craft_ui_widgets::choice::Checkbox;
@@ -348,7 +349,7 @@ pub(crate) mod framework {
         Access, Bind, BindMut, Common, Component, Cx, Edit as _, EditResponse, Entry, Focus as _, Input, MeasureCx, Name, PaintUi, PartsCx,
         Pointer as _, Props as _, Remember as _, Role, SetPosition, Show as _, ShowContainer as _, Styled as _,
     };
-    use craft_ui_widgets::form::{Field, FieldGroup};
+    use craft_ui_widgets::form::FieldGroup;
     use craft_ui_widgets::pickers::Select;
     use craft_ui_widgets::primitives::{ContentPainterCx, DataWidth, PaintShape, StrokeWidth};
     use craft_ui_widgets::runtime::env::{Env, Label, UnitKind};
@@ -675,12 +676,12 @@ pub(crate) mod framework {
             .id_salt((id, "stroke_fields"))
             .enabled(enabled)
             .show(ui, |ui, _| {
-                Field::new(tr(&lang, "Weight").to_owned()).id_salt((id, "weight_field")).show(ui, |ui, _| {
+                labelled(ui, tr(&lang, "Weight").to_owned()).id_salt((id, "weight_field")).show(ui, |ui, _| {
                     if let Some(w) = weight_field(ui, id, tr(&lang, "Weight"), v["weight"].as_f64()) {
                         out = Some(("weight", json!(w)));
                     }
                 });
-                Field::new(crate::i18n::tr_context(&lang, "Type", "kind").to_owned()).id_salt((id, "type_field")).show(ui, |ui, _| {
+                labelled(ui, crate::i18n::tr_context(&lang, "Type", "kind").to_owned()).id_salt((id, "type_field")).show(ui, |ui, _| {
                     if let Some(value) = super::type_select(app, ui, id, v, &lang, None, owner) {
                         out = Some(("type", value));
                     }
@@ -693,12 +694,12 @@ pub(crate) mod framework {
                     ("Color", "color", "Tint", "tint", "Overprint Stroke", "overprint", true),
                     ("Gap Color", "gapColor", "Gap Tint", "gapTint", "Overprint Gap", "gapOverprint", gap),
                 ] {
-                    Field::new(tr(&lang, name).to_owned()).id_salt((id, key)).enabled(on).show(ui, |ui, _| {
+                    labelled(ui, tr(&lang, name).to_owned()).id_salt((id, key)).enabled(on).show(ui, |ui, _| {
                         if let Some(swatch) = swatch_select(app, ui, &format!("{id}_{key}"), tr(&lang, name), v[key].as_str()) {
                             out = Some((key, json!(swatch)));
                         }
                     });
-                    Field::new(tr(&lang, tint_name).to_owned()).id_salt((id, tint_key)).enabled(on).show(ui, |ui, _| {
+                    labelled(ui, tr(&lang, tint_name).to_owned()).id_salt((id, tint_key)).enabled(on).show(ui, |ui, _| {
                         if let Some(t) = percent_field(ui, &format!("{id}_{tint_key}"), tr(&lang, tint_name), v[tint_key].as_f64()) {
                             out = Some((tint_key, json!(t / 100.0)));
                         }

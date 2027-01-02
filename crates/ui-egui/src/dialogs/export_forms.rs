@@ -11,7 +11,7 @@ use super::{
     book_export_range, keep_merge_options_off, pdf_images_error, pdf_preset_sets_standard, set_epub_cover,
 };
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FormPage, fields, group, subgroup, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FormPage, bare, fields, group, subgroup, with_fields};
 use craft_pdf::settings::{Choice, Downsample, ImageCodec, JpegQuality};
 use craft_theme::variant::Tone;
 use craft_ui_panels::sections::{HeaderStrength, Section};
@@ -348,11 +348,11 @@ fn interactive_pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> O
     FormPage::new().id_salt("interactive_pdf").show(ui, |ui, _| {
         let before = d.fields.contains_key("status").then(|| INTERACTIVE_PDF_VALIDATION_FIELDS.map(|key| d.fields.get(key).cloned()));
         let range = if d.s("range") == "range" { "range" } else { "all" };
-        Section::fixed(tr("Pages:")).strength(HeaderStrength::Caption).id_salt("interactive_pdf_pages").show(ui, |ui, _| {
+        Section::fixed(bare(&tr("Pages:")).to_owned()).strength(HeaderStrength::Caption).id_salt("interactive_pdf_pages").show(ui, |ui, _| {
             let shown = RadioGroup::new(tr("Pages:"), Bind::given(range.to_owned())).id_salt("interactive_pdf_range").show(ui, |ui, _| {
                 Row::new().id_salt("interactive_pdf_range_row").show(ui, |ui, _| {
                     Radio::new("all".to_owned()).label(tr("All")).id_salt("interactive_pdf_all").show(ui);
-                    Radio::new("range".to_owned()).label(range_label.clone()).id_salt("interactive_pdf_range_radio").show(ui);
+                    Radio::new("range".to_owned()).label(bare(&range_label).to_owned()).id_salt("interactive_pdf_range_radio").show(ui);
                     text_sized_named(ui, d, "pages", &page_numbers, range == "range", FieldWidth::Short, true);
                 });
             });
@@ -361,17 +361,21 @@ fn interactive_pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> O
             }
         });
         let spreads = if d.b("spreads") { "spreads" } else { "pages" };
-        Section::fixed(tr("Export As:")).strength(HeaderStrength::Caption).id_salt("interactive_pdf_export_as").show(ui, |ui, _| {
-            let shown = RadioGroup::new(tr("Export As:"), Bind::given(spreads.to_owned())).id_salt("interactive_pdf_spreads").show(ui, |ui, _| {
-                Row::new().id_salt("interactive_pdf_spreads_row").show(ui, |ui, _| {
-                    Radio::new("pages".to_owned()).label(tr("Pages")).id_salt("interactive_pdf_pages_radio").show(ui);
-                    Radio::new("spreads".to_owned()).label(tr("Spreads")).id_salt("interactive_pdf_spreads_radio").show(ui);
-                });
-            });
-            if let Some(next) = shown.output.events.landed().filter(|next| *next != spreads).cloned() {
-                d.fields.insert("spreads".into(), json!(next == "spreads"));
-            }
-        });
+        Section::fixed(bare(&tr("Export As:")).to_owned()).strength(HeaderStrength::Caption).id_salt("interactive_pdf_export_as").show(
+            ui,
+            |ui, _| {
+                let shown =
+                    RadioGroup::new(tr("Export As:"), Bind::given(spreads.to_owned())).id_salt("interactive_pdf_spreads").show(ui, |ui, _| {
+                        Row::new().id_salt("interactive_pdf_spreads_row").show(ui, |ui, _| {
+                            Radio::new("pages".to_owned()).label(tr("Pages")).id_salt("interactive_pdf_pages_radio").show(ui);
+                            Radio::new("spreads".to_owned()).label(tr("Spreads")).id_salt("interactive_pdf_spreads_radio").show(ui);
+                        });
+                    });
+                if let Some(next) = shown.output.events.landed().filter(|next| *next != spreads).cloned() {
+                    d.fields.insert("spreads".into(), json!(next == "spreads"));
+                }
+            },
+        );
         fields(tr("Export to Interactive PDF")).id_salt("interactive_pdf_fields").show(ui, |ui, _| {
             field(ui, &tr("View:"), "view", |ui| select(ui, d, "view", &tr("View:"), &views, true));
             field(ui, &tr("Layout:"), "pageLayout", |ui| select(ui, d, "pageLayout", &tr("Layout:"), &layouts, true));
@@ -379,7 +383,7 @@ fn interactive_pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> O
         group(tr("Presentation:")).id_salt("interactive_pdf_presentation").show(ui, |ui, _| {
             check(ui, d, "fullScreen", &tr("Open in Full Screen Mode"), true);
             Row::new().id_salt("interactive_pdf_flip_row").show(ui, |ui, _| {
-                check(ui, d, "flip", &tr("Flip Pages Every:"), true);
+                check(ui, d, "flip", bare(&tr("Flip Pages Every:")), true);
                 let flip = d.b("flip");
                 let seconds = tr("seconds");
                 text_sized_named(ui, d, "seconds", &seconds, flip, FieldWidth::Short, true);

@@ -1,5 +1,6 @@
 //! Print › Output: the colours the pages print in, separations and film, and the PDF standard.
 
+use crate::dialogs::form_look::bare;
 use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use designcraft_engine::cmd::PdfStandard;
 use serde_json::{Value, json};
@@ -37,7 +38,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     rows.extend(separations::rows(lang, d));
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let standards = [("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4")];
-    rows.push(Param::new("standard", tr("Standard:"), choice(lang, &standards, ParamKind::choice)));
+    rows.push(Param::new("standard", bare(&tr("Standard:")).to_owned(), choice(lang, &standards, ParamKind::choice)));
     rows
 }
 

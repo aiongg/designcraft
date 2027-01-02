@@ -11,7 +11,7 @@ pub(crate) mod tab_forms;
 
 use super::Form;
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FormPage, fields, group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FormPage, bare, fields, group, with_fields};
 use crate::dialogs::text_forms::{self, Attrs};
 use crate::dialogs::{CharFields, Dialog, paragraph_forms};
 use crate::panels::styles::StyleRow;
@@ -200,7 +200,7 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> 
                     }
                     s if crate::dialogs::style_cjk::is_section(s) => cjk_forms::page(app, ui, d, s, &cf, Some(&pv), &doc),
                     _ => paragraph_general(app, ui, d, &doc, &style, &names, &based_name),
-                });
+                },
             });
             // Why OK didn't apply (a pattern that can't compile, a taken name).
             status_line(ui, d, lang);
@@ -421,7 +421,7 @@ fn character_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> 
                             d.fields.insert("apply".into(), json!(on));
                         }
                     }
-                });
+                },
             });
             // Why OK didn't apply (a taken name, an action in progress), below every section.
             status_line(ui, d, &app.ui.language);
@@ -900,7 +900,7 @@ fn delete_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, (kind, names): (Sty
     let replace = d.s("replaceWith");
     FormPage::new().id_salt(("delete_style", salt.to_owned())).show(ui, |ui, _| {
         line(ui, &question);
-        message(ui, &prompt, false);
+        message(ui, bare(&prompt), false);
         if let Some(next) = pick(ui, &format!("{salt}_replace"), &prompt, &replace, &entries, true) {
             d.fields.insert("replaceWith".into(), json!(next));
         }

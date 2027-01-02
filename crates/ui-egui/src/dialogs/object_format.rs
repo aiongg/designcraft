@@ -22,7 +22,7 @@ use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::UnitKind;
 use craft_ui_widgets::runtime::overlay::Backdrop;
-use craft_ui_widgets::style::{SurfaceKind, TypeRole};
+use craft_ui_widgets::style::SurfaceKind;
 use craft_ui_widgets::text::{NumberField, StepArrows};
 use designcraft_geom::corners::CornerShape;
 use egui::Ui;
@@ -275,7 +275,7 @@ pub(super) fn format_box(ui: &mut Ui, d: &mut Dialog, lang: &str, find: bool) {
     };
     let summary = summary(lang, d.fields.get(key));
     FormPage::new().id_salt(("obj_format_box", key)).show(ui, |ui, _| {
-        Text::new(tr(lang, label)).show(ui);
+        Text::new(super::form_look::bare(&tr(lang, label)).to_owned()).show(ui);
         Row::new().id_salt(("obj_format_row", key)).fill_width().least_height(LeastHeight::Points(FORMAT_BOX_HEIGHT)).show(ui, |ui, _| {
             Stack::new().id_salt(("obj_format_summary", key)).surface(SurfaceKind::Sunken).pad(Pad::Regular).fill().show(ui, |ui, _| {
                 if !summary.is_empty() {
@@ -399,7 +399,6 @@ pub(super) fn options_dialog(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
 /// The settings of category `section`.
 fn page(lang: &str, ui: &mut Ui, fd: &mut Dialog, section: &str, find: bool, swatches: &[String], styles: &[String]) {
     let caption = tr(lang, section_caption(section));
-    Text::new(caption.clone()).role(TypeRole::BodyStrong).show(ui);
     if EFFECTS.contains(&section) {
         effect_switch(lang, ui, fd, section, &caption, find);
     }

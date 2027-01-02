@@ -7,7 +7,7 @@ use super::frame_forms::{captioned, check, field, message, select, text, text_si
 use super::framework::Form;
 use super::{Bound, Dialog, FILE_INFO_FIELDS, SETUP_EDGES, load_color_profile};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, with_fields};
 use craft_behavior::ColumnWidth;
 use craft_ui_panels::sections::Section;
 use craft_ui_widgets::buttons::Button;
@@ -407,7 +407,7 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                 }
                 empty_cell(ui);
                 for (group, caption) in [("bleed", "Bleed:"), ("slug", "Slug:")] {
-                    Text::new(tr(caption)).show(ui);
+                    Text::new(bare(&tr(caption)).to_owned()).show(ui);
                     for e in SETUP_EDGES {
                         edge(ui, d, group, e, &format!("{} {}", tr(caption), tr(e)));
                     }
@@ -570,7 +570,7 @@ fn adjust_layout(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                     Text::new(tr(h)).shade(Shade::Muted).show(ui);
                 }
                 empty_cell(ui);
-                Text::new(tr("Bleed:")).show(ui);
+                Text::new(bare(&tr("Bleed:")).to_owned()).show(ui);
                 for (e, h) in SETUP_EDGES.iter().zip(bleed_headers) {
                     edge(ui, d, "bleed", e, &format!("{} {}", tr("Bleed:"), tr(h)));
                 }

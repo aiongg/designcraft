@@ -6,7 +6,7 @@
 use crate::DesignApp;
 use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
 use crate::dialogs::style_cjk::{RUBY_SECTIONS, kinsoku_sets, mojikumi_built_in, mojikumi_sets, mojikumi_value, pick_kenten};
-use crate::dialogs::text_forms::{self, Spec, Swatches, field, heading, line, message, number_edit, pick, swatch_value, toggle};
+use crate::dialogs::text_forms::{self, Spec, Swatches, field, line, message, number_edit, pick, swatch_value, toggle};
 use crate::dialogs::{CharFields, Dialog};
 use craft_ui_widgets::contract::{Gap, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::Divider;

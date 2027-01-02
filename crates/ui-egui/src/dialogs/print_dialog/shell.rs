@@ -12,7 +12,7 @@ use craft_ui_panels::sections::{DialogRole, FooterButton};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::RadioGroup;
 use craft_ui_widgets::contract::{Bind, Component, Entry, Gap, Props as _, Show as _, ShowContainer as _, TooltipSpec};
-use craft_ui_widgets::form::{Field, FieldGroup};
+use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::pickers::Select;
@@ -168,7 +168,7 @@ pub(super) fn show(ui: &mut Ui, shown: &Shown<'_>, fields: &mut DialogFields, mu
 /// The menu of printers, which has the keyboard when the dialog opens, and its buttons.
 fn printer_row(ui: &mut Ui, shown: &Shown<'_>, done: &mut Done) {
     let text = |s: &str| tr(shown.lang, s).to_owned();
-    Field::new(text("Printer")).id_salt("printer").show(ui, |ui, _| {
+    labelled(ui, text("Printer")).id_salt("printer").show(ui, |ui, _| {
         Row::new().gap(Gap::Item).show(ui, |ui, _| {
             let menu = Select::new(text("Printer"), Bind::given(shown.printer.clone()), shown.printers).id_salt("queue").default_stop().show(ui);
             done.printer = menu.events.committed().filter(|name| **name != shown.printer).cloned();

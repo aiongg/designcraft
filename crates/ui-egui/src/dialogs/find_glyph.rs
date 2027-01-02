@@ -6,11 +6,11 @@ use super::Dialog;
 use super::find_forms::{find_change_status, picker, scope_field};
 use super::frame_forms::{field, message};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, fields, labelled};
 use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::Text;
-use craft_ui_widgets::form::{Field, Help};
+use craft_ui_widgets::form::Help;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::popover::Popover;
 use craft_ui_widgets::primitives::IconSpec;
@@ -233,7 +233,7 @@ fn glyph_group(
     let mut picked = None;
     let mut entered = false;
     let glyph_label = tr("Glyph:");
-    Field::new(glyph_label.clone())
+    labelled(ui, glyph_label.clone())
         .id_salt(("find_glyph_field", key.to_owned()))
         .help(Help::Text(tr("A character, or its Unicode value as U+20AC").into()))
         .show(ui, |ui, _| {

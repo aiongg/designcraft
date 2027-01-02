@@ -50,13 +50,16 @@ fn print_edits_the_draft_and_shows_a_refusal() {
     let mut h = kit::harness(app);
     let _ = h.get_by_role_and_label(Role::Dialog, "Print");
     kit::type_and_commit_named_like(&mut h, "Copies", 0, "2");
-    kit::click(&mut h, RADIO, "Range:", 0);
+    kit::click(&mut h, RADIO, "Range", 0);
     kit::type_and_commit_named_like(&mut h, "Pages", 0, "1-3");
     kit::pick_named_like(&mut h, "Sequence", 0, "Odd Pages Only");
     kit::click(&mut h, CHECK, "Reverse Order", 0);
     go(&mut h, "Setup");
+    // The last row of the page, which scrolls.
+    h.query_all_by_label_contains("Two-sided").find(|node| node.accesskit_node().role() == Role::ComboBox).unwrap().scroll_to_me();
+    kit::steps(&mut h, 3);
     kit::pick_named_like(&mut h, "Two-sided", 0, "Short Edge");
-    kit::click(&mut h, RADIO, "Scale:", 0);
+    kit::click(&mut h, RADIO, "Scale", 0);
     go(&mut h, "Marks and Bleed");
     kit::click(&mut h, CHECK, "Use Document Bleed Settings", 0);
     kit::click(&mut h, CHECK, "Crop Marks", 0);
@@ -350,7 +353,7 @@ fn save_keeps_the_settings_and_the_dialog_opens_on_them() {
     let before = kit::undo_steps(&h);
     kit::type_and_commit_named_like(&mut h, "Copies", 0, "3");
     kit::click(&mut h, CHECK, "Collate", 0);
-    kit::click(&mut h, RADIO, "Range:", 0);
+    kit::click(&mut h, RADIO, "Range", 0);
     kit::type_and_commit_named_like(&mut h, "Pages", 0, "2-3");
     assert_eq!(print_params(kit::draft(&h))["pages"], "2-3");
     kit::click(&mut h, BUTTON, "Done", 0);
@@ -431,7 +434,7 @@ fn the_summary_lists_the_draft() {
     let mut app = kit::app(6, false);
     crate::dialogs::open_print(&mut app);
     let mut h = kit::harness(app);
-    kit::click(&mut h, RADIO, "Range:", 0);
+    kit::click(&mut h, RADIO, "Range", 0);
     kit::type_and_commit_named_like(&mut h, "Pages", 0, "2-4");
     go(&mut h, "Summary");
     assert!(says(&h, "3 (2-4)"));
@@ -786,7 +789,7 @@ fn every_layout_prints_until_one_is_unticked() {
     app.run("layout.createAlternate", json!({"name": "Wide", "width": 900, "height": 600})).unwrap();
     crate::dialogs::open_print(&mut app);
     let mut h = kit::harness(app);
-    kit::click(&mut h, RADIO, "Layouts:", 0);
+    kit::click(&mut h, RADIO, "Layouts", 0);
     let all = print_params(kit::draft(&h))["layouts"].clone();
     assert!(all.as_array().is_some_and(|names| names.len() == 2 && names.contains(&json!("Wide"))), "{all}");
     kit::click(&mut h, CHECK, "Wide", 0);
@@ -1200,7 +1203,7 @@ fn the_range_takes_every_page_of_one_size() {
         kit::click(&mut h, CHECK, "Print each page size as its own job", 0);
         assert_eq!(kit::draft(&h).b("separateSizes"), on, "the box stays once it is off");
     }
-    kit::click(&mut h, RADIO, "Range:", 0);
+    kit::click(&mut h, RADIO, "Range", 0);
     for (typed, selected) in [("1", "1-2, 5"), ("3", "3-4")] {
         kit::type_and_commit_named_like(&mut h, "Pages", 0, typed);
         kit::click(&mut h, BUTTON, "Select pages of this size", 0);
@@ -1261,7 +1264,7 @@ fn current_page_and_parent_pages_replace_the_range() {
 
     kit::click(&mut h, CHECK, "Print Parent Pages", 0);
     assert!(says(&h, "Range is not used for parent pages"));
-    assert!(kit::disabled(&h, RADIO, "Range:", 0));
+    assert!(kit::disabled(&h, RADIO, "Range", 0));
     let params = print_params(kit::draft(&h));
     assert_eq!((&params["parentPages"], &params["pages"]), (&json!(true), &Value::Null));
 

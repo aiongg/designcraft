@@ -375,7 +375,7 @@ fn show_body(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     let all = presets(app);
     let mut preset = d.s("preset");
     controls.row(ui, "export_preset", false, |ui| {
-        controls.note(ui, &tr("Preset:"), Note::Plain);
+        controls.note(ui, crate::dialogs::form_look::bare(&tr("Preset:")), Note::Plain);
         let current = all.iter().position(|p| p.name == preset).unwrap_or(usize::MAX);
         let names: Vec<String> = all.iter().map(|p| p.name.clone()).collect();
         if let Some(at) = controls.choice(ui, &tr("Preset:"), current, &names, &tr("[Custom]")) {

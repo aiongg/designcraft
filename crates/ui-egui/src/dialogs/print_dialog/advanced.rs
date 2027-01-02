@@ -2,6 +2,7 @@
 //! printer's own driver has. An option's choice other than the queue's default is kept in the draft's `driverOptions`
 //! (keyword to value) and goes with this job only.
 
+use crate::dialogs::form_look::bare;
 use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use serde_json::{Value, json};
 
@@ -130,7 +131,10 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let mut rows = bitmap::rows(lang, d);
     let flatteners = [("", "None"), ("high", "High Resolution"), ("medium", "Medium Resolution"), ("low", "Low Resolution")];
-    rows.extend([Param::section(tr("Transparency Flattener")), Param::new("flatten", tr("Preset:"), choice(lang, &flatteners, ParamKind::choice))]);
+    rows.extend([
+        Param::section(tr("Transparency Flattener")),
+        Param::new("flatten", bare(&tr("Preset:")).to_owned(), choice(lang, &flatteners, ParamKind::choice)),
+    ]);
     rows.extend(split_rows(lang, d));
     rows.extend(printer_rows(app, d));
     rows

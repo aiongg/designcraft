@@ -357,7 +357,7 @@ fn paragraph_style_options_form_justification_fits_without_horizontal_scrolling(
     // The spacing table has its own grid: the two headers are one column apart, not a whole stretched column.
     let gap = desired.min.x - minimum.min.x;
     assert!(gap < 200.0, "Minimum/Desired headers {gap:.1} pt apart: {minimum:?} {desired:?}");
-    for expected in ["Maximum:", "Single Word Justification:", "Composer:", "Insert Kashidas:", "Korean Line Breaks:"] {
+    for expected in ["Maximum:", "Single Word Justification:", "Composer:", "Insert Kashidas", "Korean Line Breaks"] {
         assert!(kit::in_view(&h, expected), "{expected} is in the window");
     }
 }
@@ -522,7 +522,7 @@ fn find_change_form_gives_the_found_text_a_change_format() {
     d.fields.insert("caseSensitive".into(), json!(true));
     let mut h = kit::harness_sized(app, vec2(1200.0, 900.0));
     const TIP: &str = "With a Change Format and nothing in Change to, the found text stays and is only formatted";
-    assert!(kit::shows(&h, "Change Format:"));
+    assert!(kit::shows(&h, "Change Format"));
     assert!(!kit::shows(&h, TIP), "no help without a Change Format");
     kit::click(&mut h, &[Role::Button], "Specify attributes to change", 0);
     for label in ["Change Format Settings", "Style Options", "Basic Character Formats", "Character Color"] {
@@ -568,7 +568,7 @@ fn find_change_form_find_format_finds_only_text_with_it() {
     app.ui.dialog.as_mut().unwrap().fields.insert("find".into(), json!("eggs"));
     let mut h = kit::harness_sized(app, vec2(1200.0, 900.0));
     const TIP: &str = "With a Find Format, only text that has it is found; with nothing in Find what, all text that has it";
-    assert!(kit::shows(&h, "Find Format:") && !kit::shows(&h, TIP));
+    assert!(kit::shows(&h, "Find Format") && !kit::shows(&h, TIP));
     kit::click(&mut h, &[Role::Button], "Specify attributes to find", 0);
     assert!(kit::shows(&h, "Find Format Settings"));
     kit::pick(&mut h, "Character Style:", "eggs");

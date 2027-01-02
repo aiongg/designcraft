@@ -12,7 +12,7 @@ use craft_theme::variant::Tone;
 use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Politeness, Props as _, Scroll, Show as _, ShowContainer as _, Sizing, announce};
 use craft_ui_widgets::display::{Divider, Shade, Text};
-use craft_ui_widgets::form::{Field, Help};
+use craft_ui_widgets::form::Help;
 use craft_ui_widgets::layout::GridFit;
 use craft_ui_widgets::layout_components::{Grid, Row, Stack};
 use craft_ui_widgets::pickers::Select;
@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 
 use crate::DesignApp;
 use crate::dialogs::Dialog;
-use crate::dialogs::form_look::{FormPage, fields};
+use crate::dialogs::form_look::{FormPage, fields, labelled};
 use crate::dialogs::framework::{self, Form};
 use crate::effects_dialog::form::{check, choose, edited};
 
@@ -338,7 +338,7 @@ fn head(lang: &str, ui: &mut Ui, d: &mut Dialog) {
 fn text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, error: Option<String>) -> bool {
     let before = d.s(key);
     let mut now = before.clone();
-    let field = Field::new(label.to_owned()).id_salt(("preflight_profile_field", key.to_owned()));
+    let field = labelled(ui, label.to_owned()).id_salt(("preflight_profile_field", key.to_owned()));
     let field = match error {
         Some(error) => field.help(Help::Status(Tone::Bad, error.into())),
         None => field,
@@ -439,7 +439,7 @@ fn param(lang: &str, ui: &mut Ui, d: &mut Dialog, def: &RuleDef, p: &ParamDef, r
     let name = format!("{caption}: {rule}");
     let at = (def.category.id(), def.id, p.id);
     let mut next = None;
-    Field::new(caption).id_salt(("preflight_param", at)).show(ui, |ui, _| {
+    labelled(ui, caption).id_salt(("preflight_param", at)).show(ui, |ui, _| {
         let held = setting(d, def, p.id);
         let number = held.and_then(Value::as_f64);
         let salt = ("preflight_param_value", at);
@@ -508,7 +508,7 @@ fn sizes(lang: &str, ui: &mut Ui, d: &mut Dialog, def: &RuleDef, p: &ParamDef, c
     let list = setting(d, def, p.id).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut next = list.clone();
     let (mut add, mut added, mut removed) = (None, false, None);
-    Field::new(caption.to_owned()).id_salt(("preflight_sizes", p.id)).show(ui, |ui, _| {
+    labelled(ui, caption.to_owned()).id_salt(("preflight_sizes", p.id)).show(ui, |ui, _| {
         Row::new().id_salt("preflight_sizes_row").show(ui, |ui, _| {
             let button = Button::new(tr("Add Size")).keeps_name(true).id_salt("preflight_sizes_add").show(ui);
             added |= button.clicked();
@@ -522,7 +522,7 @@ fn sizes(lang: &str, ui: &mut Ui, d: &mut Dialog, def: &RuleDef, p: &ParamDef, c
     for (at, size) in list.iter().enumerate() {
         let number = (at + 1).to_string();
         let row = tr("Size {n}").replace("{n}", &number);
-        Field::new(row.clone()).id_salt(("preflight_size", at)).show(ui, |ui, _| {
+        labelled(ui, row.clone()).id_salt(("preflight_size", at)).show(ui, |ui, _| {
             Row::new().id_salt(("preflight_size_row", at)).show(ui, |ui, _| {
                 for (key, side) in [("width", "Width"), ("height", "Height")] {
                     if key == "height" {

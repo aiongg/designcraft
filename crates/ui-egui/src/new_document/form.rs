@@ -8,6 +8,7 @@ use super::{
 };
 use crate::DesignApp;
 use crate::dialogs::Dialog;
+use crate::dialogs::form_look::labelled;
 use crate::dialogs::framework::Form;
 use craft_behavior::ColumnWidth;
 use craft_behavior::{DisplayOrder, ItemSource, Mixed, Selection, SelectionChange, keyed};
@@ -19,7 +20,6 @@ use craft_ui_widgets::contract::{
     Bind, CollectionEvent, Entry, FieldLayout, Gap, Pad, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
 use craft_ui_widgets::display::{Divider, Shade, Text};
-use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout::CellAlign;
 use craft_ui_widgets::layout_components::{Grid, Row, Stack};
 use craft_ui_widgets::list::ThumbAspect;
@@ -124,7 +124,6 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                 details(app, ui, d);
                 tabs(app, ui, d);
                 inset(ui, false, |ui| create = presets(app, ui, d));
-                preview_check(app, ui, d);
             });
         });
         return create.then_some(true);
@@ -167,7 +166,6 @@ fn inset(ui: &mut Ui, scrolls: bool, mut body: impl FnMut(&mut Ui)) {
 
 /// Preview, and the reason Create was refused. Preview makes the document it shows here, after the check box.
 fn footer(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
-    let one_column = one_column(ui.ctx());
     Row::new().id_salt("new_document_footer").show(ui, |ui, _| {
         // In a small window the footer keeps only the buttons, so Close and Create stay inside it: Preview goes to the end
         // of the body ([`show`]).
@@ -396,7 +394,7 @@ fn columns(ui: &mut Ui, salt: &'static str, body: impl FnMut(&mut Ui)) {
 /// A captioned control over its caption, in one of the details' two columns.
 fn cell(ui: &mut Ui, caption: String, add: impl FnOnce(&mut Ui)) {
     let mut add = Some(add);
-    Field::new(caption.clone()).id_salt(("new_document_cell", caption)).layout(FieldLayout::Above).show(ui, |ui, _| {
+    labelled(ui, caption.clone()).id_salt(("new_document_cell", caption)).layout(FieldLayout::Above).show(ui, |ui, _| {
         if let Some(add) = add.take() {
             add(ui);
         }

@@ -4242,7 +4242,7 @@ fn interactive_pdf_export_announces_refusals_and_clears_them_on_form_edits() {
     let pages = "Range: Page Numbers";
     assert!(disabled(&h, pages));
     assert!(disabled(&h, "seconds"));
-    kit::click(&mut h, &[Role::RadioButton], "Range:", 0);
+    kit::click(&mut h, &[Role::RadioButton], "Range", 0);
     assert!(!disabled(&h, pages));
     let status = confirm(h.state_mut()).unwrap_err();
     assert!(status.contains("no pages selected"));
@@ -4257,12 +4257,12 @@ fn interactive_pdf_export_announces_refusals_and_clears_them_on_form_edits() {
     kit::click(&mut h, &[Role::RadioButton], "All", 0);
     assert!(disabled(&h, pages));
     assert!(kit::draft(&h).s("status").is_empty());
-    kit::click(&mut h, &[Role::CheckBox], "Flip Pages Every:", 0);
+    kit::click(&mut h, &[Role::CheckBox], "Flip Pages Every", 0);
     assert!(!disabled(&h, "seconds"));
     kit::type_into(&mut h, "seconds", 0, "0");
     kit::click(&mut h, &[Role::Button], "OK", 0);
     assert!(kit::draft(&h).s("status").contains("Flip Pages Every"));
-    kit::click(&mut h, &[Role::CheckBox], "Flip Pages Every:", 0);
+    kit::click(&mut h, &[Role::CheckBox], "Flip Pages Every", 0);
     assert!(disabled(&h, "seconds"));
     assert!(kit::draft(&h).s("status").is_empty());
 }

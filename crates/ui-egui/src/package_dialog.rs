@@ -326,7 +326,6 @@ mod framework_form {
     use craft_ui_widgets::layout_components::{Row, Stack};
     use craft_ui_widgets::list::{List, ListRow};
     use craft_ui_widgets::pickers::Select;
-    use craft_ui_widgets::style::TypeRole;
     use craft_ui_widgets::table::Table;
     use craft_ui_widgets::text::TextField;
     use egui::Ui;
@@ -441,7 +440,7 @@ mod framework_form {
         // Three blocks with the room of a section between them: the scope, the counts under it, and the choices.
         Stack::new().id_salt("package_summary_blocks").fill_width().gap(Gap::Section).show(ui, |ui, _| {
             Row::new().id_salt("package_scope").show(ui, |ui, _| {
-                Text::new(tr(app, "Scope:")).show(ui);
+                Text::new(bare(&tr(app, "Scope:")).to_owned()).show(ui);
                 Text::new(tr(app, "Entire Publication")).show(ui);
             });
             // Each count is one whole line across the page, as InDesign's: it neither wraps at the dialog's paragraph
@@ -466,7 +465,7 @@ mod framework_form {
                 // The PDF's preset, as InDesign's Select PDF Preset, under the check box of the PDF.
                 Stack::new().id_salt("package_pdf_preset_row").indent(2).fill_width().show(ui, |ui, _| {
                     let name = tr(app, "PDF Preset:");
-                    Field::new(name.clone()).id_salt("package_pdf_preset_field").enabled(d.b("pdf")).show(ui, |ui, _| {
+                    labelled(ui, name.clone()).id_salt("package_pdf_preset_field").enabled(d.b("pdf")).show(ui, |ui, _| {
                         let current = d.s("pdfPreset");
                         let entries: Vec<_> = crate::dialogs::pdf_presets().map(|p| Entry::new(p.to_string(), tr(app, p))).collect();
                         let out =
@@ -491,7 +490,7 @@ mod framework_form {
             fields(tr(app, "Printing Instructions")).show(ui, |ui, _| {
                 for (key, label, lines) in INSTRUCTION_FIELDS {
                     let label = tr(app, label);
-                    Field::new(label.clone()).id_salt(("printing_instructions_field", key)).show(ui, |ui, _| {
+                    labelled(ui, label.clone()).id_salt(("printing_instructions_field", key)).show(ui, |ui, _| {
                         let before = d.s(key);
                         let mut text = before.clone();
                         TextField::new(label.clone(), Bind::bound(&mut text))

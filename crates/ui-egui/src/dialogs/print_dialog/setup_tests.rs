@@ -132,7 +132,7 @@ fn a_named_paper_shows_its_size() {
 #[test]
 fn one_percentage_follows_the_other() {
     let mut h = open(1);
-    kit::click(&mut h, &[Role::RadioButton], "Scale:", 0);
+    kit::click(&mut h, &[Role::RadioButton], "Scale", 0);
     // The first Width and Height are the paper's.
     assert_eq!((&params(&h)["scaling"], &params(&h)["scale"]), (&json!("exact"), &Value::Null));
     kit::type_and_commit_named_like(&mut h, "Width", 1, "80");

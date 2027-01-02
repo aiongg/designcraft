@@ -20,7 +20,7 @@ use super::frame_forms as fields;
 use super::framework::Form;
 use super::{Dialog, SEPARATORS, same_separators, table_style_field};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FormPage, fields, group, with_fields};
+use crate::dialogs::form_look::{FormPage, fields, group, labelled, with_fields};
 use crate::panels::cell_stroke::framework as stroke;
 
 /// Table › Insert Table and Table › Create Table.
@@ -87,23 +87,23 @@ fn insert_table(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
         group(tr("Table Dimensions")).id_salt("insert_table_dimensions").show(ui, |ui, _| {
             fields(tr("Table Dimensions")).id_salt("insert_table_fields").show(ui, |ui, _| {
                 for (key, label, min, max) in &dimensions {
-                    Field::new(label.clone()).id_salt(("insert_table_field", *key)).show(ui, |ui, _| {
+                    labelled(ui, label.clone()).id_salt(("insert_table_field", *key)).show(ui, |ui, _| {
                         count_field(ui, d, key, label, *min, *max as f64);
                     });
                 }
                 // Up to one fewer than the columns: one column always stays a body column. Read after the
                 // Columns field above, so the limit follows an edit made in this pass.
                 let most = (d.n("columns").unwrap_or(1.0) - 1.0).max(0.0);
-                Field::new(header_cols_label.clone()).id_salt(("insert_table_field", "headerColumns")).enabled(most > 0.0).show(ui, |ui, _| {
+                labelled(ui, header_cols_label.clone()).id_salt(("insert_table_field", "headerColumns")).enabled(most > 0.0).show(ui, |ui, _| {
                     count_field(ui, d, "headerColumns", &header_cols_label, 0.0, most);
                 });
                 let any = d.n("headerColumns").is_some_and(|n| n >= 1.0) && most > 0.0;
-                Field::new(side_label.clone()).id_salt(("insert_table_field", "headerColumnsSide")).enabled(any).show(ui, |ui, _| {
+                labelled(ui, side_label.clone()).id_salt(("insert_table_field", "headerColumnsSide")).enabled(any).show(ui, |ui, _| {
                     super::frame_forms::select(ui, d, "headerColumnsSide", &side_label, &sides, any);
                 });
             });
         });
-        Field::new(style_label.clone()).id_salt("insert_table_style_field").show(ui, |ui, _| {
+        labelled(ui, style_label.clone()).id_salt("insert_table_style_field").show(ui, |ui, _| {
             style_select(ui, d, &styles, &style_label);
         });
     });
@@ -285,12 +285,12 @@ fn insert_tracks(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let status = d.fields.get("status").and_then(Value::as_str).map(str::to_owned);
     FormPage::new().id_salt(("insert_tracks_form", rows)).show(ui, |ui, _| {
         fields(title.clone()).id_salt(("insert_tracks_fields", rows)).show(ui, |ui, _| {
-            Field::new(number.clone()).id_salt(("insert_tracks_count", rows)).show(ui, |ui, _| {
+            labelled(ui, number.clone()).id_salt(("insert_tracks_count", rows)).show(ui, |ui, _| {
                 // `table.insertRow` and `table.insertColumn` take a `count` up to the table's limit on that axis.
                 let limit = if rows { designcraft_doc::MAX_TABLE_ROWS } else { designcraft_doc::MAX_TABLE_COLS };
                 count_field(ui, d, "count", &number, 1.0, limit as f64);
             });
-            Field::new(insert.clone()).id_salt(("insert_tracks_where", rows)).show(ui, |ui, _| {
+            labelled(ui, insert.clone()).id_salt(("insert_tracks_where", rows)).show(ui, |ui, _| {
                 let before = d.s("where");
                 let shown = RadioGroup::new(insert.clone(), Bind::given(before.clone())).id_salt(("insert_tracks_side", rows)).show(ui, |ui, _| {
                     Row::new().id_salt(("insert_tracks_sides", rows)).show(ui, |ui, _| {
@@ -329,7 +329,7 @@ fn convert_table(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                 [("columnSeparator", "Column Separator", "convert_column_separator"), ("rowSeparator", "Row Separator", "convert_row_separator")]
             {
                 let label = tr(text);
-                Field::new(label.clone()).id_salt(salt).show(ui, |ui, _| separator_field(ui, d, &lang, key, &label));
+                labelled(ui, label.clone()).id_salt(salt).show(ui, |ui, _| separator_field(ui, d, &lang, key, &label));
             }
             if !to_table {
                 return;
@@ -337,11 +337,11 @@ fn convert_table(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
             // Read after the separators above, so the field follows an edit made in this pass.
             let same = same_separators(d);
             let columns = tr("Number of Columns");
-            Field::new(columns.clone()).id_salt("convert_table_columns_field").enabled(same).show(ui, |ui, _| {
+            labelled(ui, columns.clone()).id_salt("convert_table_columns_field").enabled(same).show(ui, |ui, _| {
                 count_field(ui, d, "columns", &columns, 1.0, MAX_COLUMNS as f64);
             });
             let style = tr("Table Style");
-            Field::new(style.clone()).id_salt("convert_table_style_field").show(ui, |ui, _| style_select(ui, d, &styles, &style));
+            labelled(ui, style.clone()).id_salt("convert_table_style_field").show(ui, |ui, _| style_select(ui, d, &styles, &style));
         });
     });
     None
@@ -851,7 +851,7 @@ fn table_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                 ui.data_mut(|data| data.insert_temp(tallest, used));
             }
         },
-    );
+    });
     None
 }
 
@@ -869,7 +869,7 @@ fn mark_shown(d: &mut Dialog) {
 
 /// A whole-number field of a Table Options page under its label.
 fn count_row(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, (min, max): (f64, f64)) {
-    Field::new(label.to_owned()).id_salt(("table_options_field", key.to_owned())).show(ui, |ui, _| count_field(ui, d, key, label, min, max));
+    labelled(ui, label.to_owned()).id_salt(("table_options_field", key.to_owned())).show(ui, |ui, _| count_field(ui, d, key, label, min, max));
 }
 
 /// Header Rows and Footer Rows, on both Table Setup and Headers and Footers: the same draft keys, so the pages agree.
@@ -1016,7 +1016,7 @@ fn fills_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 let label = tr(axis.switch);
                 let custom = d.b(axis.custom);
                 let (mut next, mut next_custom) = (on, custom);
-                Field::new(label.clone()).id_salt(("alternating_fills_pattern", axis.pattern)).show(ui, |ui, _| {
+                labelled(ui, label.clone()).id_salt(("alternating_fills_pattern", axis.pattern)).show(ui, |ui, _| {
                     (next, next_custom) = preset_select(ui, &label, ("fills", axis.pattern), &entries, (on, custom), &mut pattern);
                 });
                 if next != on {
@@ -1027,18 +1027,18 @@ fn fills_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 }
                 fields(tr(axis.switch)).id_salt(("alternating_fills_fields", axis.pattern)).enabled(next).show(ui, |ui, _| {
                     for (run, label, min) in [("first", axis.first, 1.0), ("next", axis.next, 0.0)] {
-                        Field::new(tr(label)).id_salt(("alternating_fills_count", axis.pattern, run)).show(ui, |ui, _| {
+                        labelled(ui, tr(label)).id_salt(("alternating_fills_count", axis.pattern, run)).show(ui, |ui, _| {
                             pattern_count(ui, &mut pattern, (axis.pattern, run), &tr(label), min);
                         });
                         let (color, tint) = if run == "first" { ("firstColor", "firstTint") } else { ("nextColor", "nextTint") };
-                        Field::new(tr("Color")).id_salt(("alternating_fills_color", axis.pattern, run)).show(ui, |ui, _| {
+                        labelled(ui, tr("Color")).id_salt(("alternating_fills_color", axis.pattern, run)).show(ui, |ui, _| {
                             let current = pattern.get(color).and_then(Value::as_str).map(str::to_owned);
                             let id = format!("alternating_fills_{}_{run}", axis.pattern);
                             if let Some(name) = stroke::swatch_select(app, ui, &id, &tr("Color"), current.as_deref()) {
                                 pattern.insert(color.into(), json!(name));
                             }
                         });
-                        Field::new(tr("Tint")).id_salt(("alternating_fills_tint", axis.pattern, run)).show(ui, |ui, _| {
+                        labelled(ui, tr("Tint")).id_salt(("alternating_fills_tint", axis.pattern, run)).show(ui, |ui, _| {
                             let id = format!("alternating_fills_{}_{run}", axis.pattern);
                             if let Some(t) = stroke::percent_field(ui, &id, &tr("Tint"), pattern.get(tint).and_then(Value::as_f64)) {
                                 pattern.insert(tint.into(), json!(t / 100.0));
@@ -1046,7 +1046,7 @@ fn fills_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
                         });
                     }
                     for (key, label) in [("skipFirst", axis.skip_first), ("skipLast", axis.skip_last)] {
-                        Field::new(tr(label)).id_salt(("alternating_fills_count", axis.pattern, key)).show(ui, |ui, _| {
+                        labelled(ui, tr(label)).id_salt(("alternating_fills_count", axis.pattern, key)).show(ui, |ui, _| {
                             pattern_count(ui, &mut pattern, (axis.pattern, key), &tr(label), 0.0);
                         });
                     }
@@ -1147,13 +1147,13 @@ fn strokes_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, axis: &StrokeA
     let (mut next_on, mut next_custom) = (on, custom);
     FormPage::new().id_salt(("alternating_strokes_form", axis.option)).show(ui, |ui, _| {
         let label = tr("Alternating Pattern");
-        Field::new(label.clone()).id_salt(("alternating_strokes_pattern", axis.option)).show(ui, |ui, _| {
+        labelled(ui, label.clone()).id_salt(("alternating_strokes_pattern", axis.option)).show(ui, |ui, _| {
             (next_on, next_custom) = preset_select(ui, &label, ("strokes", axis.option), &entries, (on, custom), &mut pattern);
         });
         for (run, title, stroke_key, min) in [("first", "First", "firstStroke", 1.0), ("next", "Next", "nextStroke", 0.0)] {
             group(tr(title)).id_salt(("alternating_strokes_run", axis.option, run)).show(ui, |ui, _| {
                 let count = tr(axis.count);
-                Field::new(count.clone()).id_salt(("alternating_strokes_count", axis.option, run)).enabled(next_on).show(ui, |ui, _| {
+                labelled(ui, count.clone()).id_salt(("alternating_strokes_count", axis.option, run)).enabled(next_on).show(ui, |ui, _| {
                     pattern_count(ui, &mut pattern, (salt.as_str(), run), &count, min);
                 });
                 let current = pattern.get(stroke_key).cloned().unwrap_or(Value::Null);
@@ -1167,7 +1167,7 @@ fn strokes_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, axis: &StrokeA
         }
         for (key, label) in [("skipFirst", "Skip First"), ("skipLast", "Skip Last")] {
             let label = tr(label);
-            Field::new(label.clone()).id_salt(("alternating_strokes_count", axis.option, key)).enabled(next_on).show(ui, |ui, _| {
+            labelled(ui, label.clone()).id_salt(("alternating_strokes_count", axis.option, key)).enabled(next_on).show(ui, |ui, _| {
                 pattern_count(ui, &mut pattern, (salt.as_str(), key), &label, 0.0);
             });
         }
