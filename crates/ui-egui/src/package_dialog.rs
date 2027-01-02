@@ -306,7 +306,8 @@ pub fn package_to_folder(app: &mut DesignApp, idml: bool, pdf: Value, instructio
 /// The Package dialog on the framework's dialog host.
 pub(crate) const FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(framework_form::package).width(720.0);
 /// The size of its pages.
-const PAGE_SIZE: crate::dialogs::framework::PageSize = crate::dialogs::framework::PageSize { width: 820.0, height: 284.0 };
+const PAGE_SIZE: crate::dialogs::framework::PageSize =
+    crate::dialogs::framework::PageSize { width: crate::dialogs::framework::MOST_PAGE_WIDTH, height: 284.0 };
 /// The Printing Instructions dialog on the framework's dialog host.
 pub(crate) const INSTRUCTIONS_FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(framework_form::instructions).width(520.0);
 

@@ -636,7 +636,8 @@ fn summary(lang: &str, d: &Dialog) -> String {
 pub(crate) const FORM: crate::dialogs::framework::Form =
     crate::dialogs::framework::Form::new(form::show).width(720.0).footer(crate::dialogs::framework::preview_footer);
 /// The size of its pages.
-const PAGE_SIZE: crate::dialogs::framework::PageSize = crate::dialogs::framework::PageSize { width: 820.0, height: 372.0 };
+const PAGE_SIZE: crate::dialogs::framework::PageSize =
+    crate::dialogs::framework::PageSize { width: crate::dialogs::framework::MOST_PAGE_WIDTH, height: 372.0 };
 
 /// The Effects dialog on the framework's components, and the controls its pages share with Object Style Options,
 /// which shows the same effect pages. Every control edits the dialog's draft only; OK and Cancel stay the host's.

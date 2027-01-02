@@ -30,11 +30,11 @@ use text_forms::{field, heading, line, message, pick, pick_list_described, push,
 /// Paragraph Style Options, with its live preview.
 pub(crate) const PARAGRAPH_STYLE_OPTIONS: Form = Form::new(paragraph_style_options).width(760.0).footer(preview);
 /// The size of its pages.
-const PARAGRAPH_PAGE_SIZE: super::PageSize = super::PageSize { width: 1080.0, height: super::MOST_PAGE_HEIGHT };
+const PARAGRAPH_PAGE_SIZE: super::PageSize = super::PageSize { width: super::MOST_PAGE_WIDTH, height: super::MOST_PAGE_HEIGHT };
 /// Character Style Options, with its live preview.
 pub(crate) const CHARACTER_STYLE_OPTIONS: Form = Form::new(character_style_options).width(760.0).footer(preview);
 /// The size of its pages.
-const CHARACTER_PAGE_SIZE: super::PageSize = super::PageSize { width: 820.0, height: super::MOST_PAGE_HEIGHT };
+const CHARACTER_PAGE_SIZE: super::PageSize = super::PageSize { width: super::MOST_PAGE_WIDTH, height: super::MOST_PAGE_HEIGHT };
 /// Delete Style, for every kind: what the uses of the deleted styles take, and whether they keep their look.
 pub(crate) const DELETE_STYLE: Form = Form::new(delete_style).width(400.0).fixed_size();
 pub(crate) const DELETE_PARAGRAPH_STYLE: Form = DELETE_STYLE;

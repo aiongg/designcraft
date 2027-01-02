@@ -334,7 +334,8 @@ fn settings(app: &DesignApp, d: &Dialog) -> Vec<String> {
 /// The dialog's form under the framework's dialog host.
 pub(crate) const FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(framework::show).width(760.0);
 /// The size of its pages.
-const PAGE_SIZE: crate::dialogs::framework::PageSize = crate::dialogs::framework::PageSize { width: 820.0, height: 460.0 };
+const PAGE_SIZE: crate::dialogs::framework::PageSize =
+    crate::dialogs::framework::PageSize { width: crate::dialogs::framework::MOST_PAGE_WIDTH, height: 460.0 };
 
 /// The dialog on the framework's components: the same draft fields as the native body, with OK, Cancel, Enter and
 /// Escape the host's.

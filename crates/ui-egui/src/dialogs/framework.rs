@@ -181,13 +181,17 @@ pub(crate) enum PagesPart {
 }
 
 /// The size of the pages of a dialog, which it has from its opening on, whatever page it shows: what the largest page
-/// takes in English, so no page moves the buttons or changes the width. A longer page scrolls, a shorter one leaves room.
+/// takes in English, at most [`MOST_PAGE_WIDTH`] by [`MOST_PAGE_HEIGHT`], so no page moves the buttons or changes the
+/// width. A longer page scrolls, a wider one puts its columns one below the other, and a smaller one leaves room.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PageSize {
     /// With the list of the pages, where there is one.
     pub(crate) width: f32,
     pub(crate) height: f32,
 }
+
+/// The most width the pages of a dialog take: the columns of a page that needs more stand one below the other.
+pub(crate) const MOST_PAGE_WIDTH: f32 = 820.0;
 
 /// The most height the pages of a dialog take: a page with more in it scrolls.
 pub(crate) const MOST_PAGE_HEIGHT: f32 = 560.0;

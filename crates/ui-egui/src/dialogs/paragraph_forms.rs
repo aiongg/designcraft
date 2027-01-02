@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 /// Paragraph Borders and Shading, Span Columns, Keep Options, Nested Styles, GREP Styles and Bullets and Numbering.
 pub(crate) const PARAGRAPH_LOCAL: Form = Form::new(paragraph_local);
 /// The size of its pages.
-const PAGE_SIZE: super::framework::PageSize = super::framework::PageSize { width: 892.0, height: super::framework::MOST_PAGE_HEIGHT };
+const PAGE_SIZE: super::framework::PageSize =
+    super::framework::PageSize { width: super::framework::MOST_PAGE_WIDTH, height: super::framework::MOST_PAGE_HEIGHT };
 
 /// How far the Keep Lines Together choices stand in from the check box they follow, in points.
 const KEEP_INDENT: f32 = 22.0;

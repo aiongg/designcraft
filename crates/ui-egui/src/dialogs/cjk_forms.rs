@@ -16,7 +16,7 @@ use egui::Ui;
 use serde_json::{Value, json};
 
 /// The size of the pages of the Ruby dialog.
-const RUBY_PAGE_SIZE: super::super::PageSize = super::super::PageSize { width: 820.0, height: 308.0 };
+const RUBY_PAGE_SIZE: super::super::PageSize = super::super::PageSize { width: super::super::MOST_PAGE_WIDTH, height: 308.0 };
 
 /// The blank entry of a character style's menu: the attribute is not set.
 const UNSET: &str = "\u{1}";
