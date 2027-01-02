@@ -3527,7 +3527,7 @@ pub(super) fn match_attributes(s: &mut Session, p: &Value) -> Result<Value> {
         let (swatch, tint) = if stroke { (&src.stroke.swatch, src.stroke.tint) } else { (&src.fill.swatch, src.fill.tint) };
         // A stroke of no weight shows nothing to pick up.
         if swatch.is_empty() || (if stroke { src.stroke.is_none() } else { src.fill.is_none() }) {
-            return Err(bad(ID, if stroke { "the clicked object has no stroke colour" } else { "the clicked object has no fill colour" }));
+            return Err(bad(ID, if stroke { "the clicked object has no stroke color" } else { "the clicked object has no fill color" }));
         }
         // A shape can still name a deleted swatch; say so here, not as the text command's error.
         if st.doc.swatch(swatch).is_none() {

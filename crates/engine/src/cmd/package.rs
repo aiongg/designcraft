@@ -414,7 +414,7 @@ fn copy_font(root: &OutputRoot, face: &FontFace, dir: &Path, copied: &mut Vec<Pa
         FontSource::DocumentContents(name) => PathBuf::from(name),
     };
     if face.restricted_licence() {
-        return " — not copied: its licence doesn't allow it".into();
+        return " — not copied: its license doesn't allow it".into();
     }
     if copied.contains(&from) {
         return String::new();

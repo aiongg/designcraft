@@ -253,8 +253,8 @@ pub(super) fn print_within(
         warnings.of_settings(send.warning());
     }
     if bitmap.is_some() {
-        let spots = if base_job.grayscale { "grey" } else { "RGB" };
-        warnings.of_setting(format!("Print as Bitmap: pages are printed as pictures; text is not selectable and spot colours are {spots}"));
+        let spots = if base_job.grayscale { "gray" } else { "RGB" };
+        warnings.of_setting(format!("Print as Bitmap: pages are printed as pictures; text is not selectable and spot colors are {spots}"));
     }
     let Pictures { bitmap_pages, plate_pages, .. } = pictures;
     if separation.pages == Pages::Overprint {

@@ -29,7 +29,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             let doc = &s.doc()?.doc;
             if given("parent") {
                 let id = parent_ref(ID, doc, p.get("parent"))?.flatten().ok_or_else(|| bad(ID, "`parent` names a parent"))?;
-                let Some(label) = label else { return Err(bad(ID, "a parent page has no parent colour")) };
+                let Some(label) = label else { return Err(bad(ID, "a parent page has no parent color")) };
                 return s.edit(|d, _| {
                     let at = d.parent_index(id).ok_or_else(|| bad(ID, "no such parent"))?;
                     if let Some(info) = d.parents.get_mut(at).and_then(|sp| Arc::make_mut(sp).parent.as_mut()) {
@@ -57,14 +57,14 @@ pub(super) fn specs() -> Vec<CommandSpec> {
 
 /// The label `color` asks for; `None` is the parent's.
 fn label_param(p: &Value) -> Result<Option<PageLabel>> {
-    let c = p.get("color").and_then(Value::as_str).ok_or_else(|| bad(ID, "`color` is a colour name, \"none\" or \"parent\""))?;
+    let c = p.get("color").and_then(Value::as_str).ok_or_else(|| bad(ID, "`color` is a color name, \"none\" or \"parent\""))?;
     if c.eq_ignore_ascii_case("parent") {
         return Ok(None);
     }
     PageLabel::named(c).map(Some).ok_or_else(|| {
         let shown: String = c.chars().take(40).collect();
         let names: Vec<&str> = LAYER_COLORS.iter().map(|(n, _)| *n).collect();
-        bad(ID, format!("unknown colour \"{shown}\"; use one of: {}, none, parent", names.join(", ")))
+        bad(ID, format!("unknown color \"{shown}\"; use one of: {}, none, parent", names.join(", ")))
     })
 }
 
@@ -146,7 +146,7 @@ mod tests {
         let state = |s: &Session| (s.doc().unwrap().revision, s.doc().unwrap().history.undo.len());
         let before = state(&s);
         for (params, why) in [
-            (json!({"parent": parent, "color": "parent"}), "no parent colour"),
+            (json!({"parent": parent, "color": "parent"}), "no parent color"),
             (json!({"pages": [0], "color": "Mauve"}), "Light Blue"),
             (json!({"pages": [0], "parent": parent, "color": "Red"}), "not both"),
             (json!({"pages": [0, 7], "color": "Red"}), "no page 7"),

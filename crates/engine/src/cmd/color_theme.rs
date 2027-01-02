@@ -131,14 +131,14 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
         .get("colors")
         .and_then(Value::as_array)
         .filter(|a| !a.is_empty() && a.len() <= 5)
-        .ok_or_else(|| bad(ID, "colors must contain one to five RGB hex colours"))?;
+        .ok_or_else(|| bad(ID, "colors must contain one to five RGB hex colors"))?;
     let mut colors = Vec::with_capacity(input.len());
     for value in input {
         let hex = value
             .as_str()
             .filter(|s| s.len() == 7 && s.starts_with('#') && s.get(1..).is_some_and(|v| v.bytes().all(|b| b.is_ascii_hexdigit())))
-            .ok_or_else(|| bad(ID, "each colour must be #rrggbb"))?;
-        colors.push(super::style::parse_color(&json!(hex)).ok_or_else(|| bad(ID, "invalid colour"))?);
+            .ok_or_else(|| bad(ID, "each color must be #rrggbb"))?;
+        colors.push(super::style::parse_color(&json!(hex)).ok_or_else(|| bad(ID, "invalid color"))?);
     }
     let base = str_param(p, "name").unwrap_or("Color Theme").trim();
     if base.is_empty() || base.len() > 256 {

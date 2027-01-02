@@ -41,7 +41,7 @@ fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value
         // The stop keeps the swatch, so print export writes it in that swatch's inks.
         let (color, swatch) = match (st.get("swatch").and_then(Value::as_str), st.get("color")) {
             (Some(n), _) => match doc.swatch(n).map(|w| &w.value) {
-                Some(SwatchValue::Gradient { .. }) => return Err(bad(ID, format!("`{n}` is a gradient; a stop takes a colour"))),
+                Some(SwatchValue::Gradient { .. }) => return Err(bad(ID, format!("`{n}` is a gradient; a stop takes a color"))),
                 Some(_) => (doc.resolve_color(n, 1.0).ok_or_else(|| bad(ID, format!("`{n}` has no color")))?, Some(n.to_string())),
                 None => return Err(bad(ID, format!("no swatch named `{n}`"))),
             },
@@ -319,7 +319,7 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
                 }
                 SwatchValue::Tint { base: b, tint: t } => {
                     if color.is_some() || spot.is_some() {
-                        return Err(bad(ID, "a tint swatch takes its colour from its base"));
+                        return Err(bad(ID, "a tint swatch takes its color from its base"));
                     }
                     if let Some(v) = tint {
                         *t = v;

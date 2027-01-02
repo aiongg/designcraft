@@ -300,7 +300,7 @@ impl<'a> PageSink<'a> {
                 report["angle"] = json!(plate.ink.angle);
                 // Slack for a resolution that isn't a whole number in `f32`.
                 if page.dpi / lpi < PIXELS_PER_CELL - 0.001 {
-                    warnings.push(format!("has fewer than 17 grey levels at {lpi} lpi and {:.0} dpi", page.dpi));
+                    warnings.push(format!("has fewer than 17 gray levels at {lpi} lpi and {:.0} dpi", page.dpi));
                 }
             }
             plates.push(report);

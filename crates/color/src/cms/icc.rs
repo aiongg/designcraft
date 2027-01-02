@@ -70,7 +70,7 @@ impl IccProfile {
             ColorSpace::Rgb => ProfileKind::Rgb,
             ColorSpace::Cmyk => ProfileKind::Cmyk,
             ColorSpace::Gray => ProfileKind::Gray,
-            other => return Err(CmsError::Unsupported(format!("profile colour space {other:?} is not RGB, CMYK or Gray"))),
+            other => return Err(CmsError::Unsupported(format!("profile color space {other:?} is not RGB, CMYK or Gray"))),
         };
         let desc = profile.description.trim_matches(char::from(0)).trim();
         let name = name.or_else(|| (!desc.is_empty()).then(|| desc.to_string())).unwrap_or_else(|| format!("Untitled {kind:?} profile"));

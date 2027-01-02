@@ -233,7 +233,7 @@ impl Separation {
                 return Err(bad(id, "Simulate Overprint is for composite output; separations keep overprint on the plates"));
             }
             (ColorMode::Unchanged, true) => {
-                return Err(bad(id, "`simulateOverprint` needs a composite colour mode other than Leave Unchanged"));
+                return Err(bad(id, "`simulateOverprint` needs a composite color mode other than Leave Unchanged"));
             }
             (_, true) => Pages::Overprint,
             (ColorMode::Separations, false) if proof => Pages::Proof,

@@ -819,7 +819,7 @@ fn an_ink_with_a_frequency_prints_as_dots_of_its_tint() {
     let screened = |lpi: f64| json!({"colorMode": "separations", "dryRun": true, "inks": [{"ink": "Cyan", "frequency": lpi}]});
     assert!(refusal(&mut s, screened(400.0)).contains("`inks.frequency` of Cyan: 400 lpi is too high for 600 dpi"));
     assert!(refusal(&mut s, screened(5.0)).contains("from 10 to 400"));
-    assert!(mentions(&s.execute("file.print", &screened(200.0)).unwrap(), "fewer than 17 grey levels"));
+    assert!(mentions(&s.execute("file.print", &screened(200.0)).unwrap(), "fewer than 17 gray levels"));
     // Twelve inches across is more than the renderer draws at 2400 dpi.
     s.execute("file.new", &json!({"width": 864, "height": 36, "pages": 1, "facingPages": false})).unwrap();
     swatch(&mut s, "K", [0, 0, 0, 100], false);
@@ -827,7 +827,7 @@ fn an_ink_with_a_frequency_prints_as_dots_of_its_tint() {
     let wide = json!({"colorMode": "separations", "plateResolution": 2400, "dryRun": true, "inks": [{"ink": "Black", "frequency": 200}]});
     let result = s.execute("file.print", &wide).unwrap();
     assert!(result["separations"]["pages"][0]["dpi"].as_f64().unwrap() < 700.0, "{result}");
-    assert!(mentions(&result, "not the 2400 dpi asked for") && mentions(&result, "fewer than 17 grey levels"), "{result}");
+    assert!(mentions(&result, "not the 2400 dpi asked for") && mentions(&result, "fewer than 17 gray levels"), "{result}");
 }
 
 /// S11: a cyan square under a black one that overprints it.

@@ -294,7 +294,7 @@ fn embedded_fonts(d: &designcraft_doc::Document, warnings: &mut Vec<String>) -> 
         if !face.family.eq_ignore_ascii_case(&family) {
             warnings.push(format!("font `{family} {style}` is not available; not embedded"));
         } else if face.restricted_licence() || face.bitmap_only() {
-            warnings.push(format!("font `{family} {style}`: its licence doesn't allow embedding; not embedded"));
+            warnings.push(format!("font `{family} {style}`: its license doesn't allow embedding; not embedded"));
         } else if face.data().starts_with(b"ttcf") {
             warnings.push(format!("font `{family} {style}` is part of a font collection; not embedded"));
         } else {

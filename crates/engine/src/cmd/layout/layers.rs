@@ -38,9 +38,9 @@ pub(super) fn set_layer(s: &mut Session, p: &Value) -> Result<Value> {
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case(n))
                 .map(|(_, c)| *c)
-                .ok_or_else(|| bad(ID, format!("unknown layer colour `{n}`")))?,
+                .ok_or_else(|| bad(ID, format!("unknown layer color `{n}`")))?,
         ),
-        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| bad(ID, "color is [r,g,b] (0–255) or a layer colour name"))?),
+        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| bad(ID, "color is [r,g,b] (0–255) or a layer color name"))?),
     };
     let flag = |k: &str| match p.get(k) {
         None => Ok(None),

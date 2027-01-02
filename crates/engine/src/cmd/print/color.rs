@@ -197,7 +197,7 @@ impl ColorPlan {
                 Some(_) => return Err(bad(id, format!("`colorManagement.{key}` must be a boolean"))),
             };
             if *on && handling == Handling::Printer {
-                return Err(bad(id, format!("`colorManagement.{key}` needs colour handling by DesignCraft (`handling` app)")));
+                return Err(bad(id, format!("`colorManagement.{key}` needs color handling by DesignCraft (`handling` app)")));
             }
         }
         if let Some(name) = profile {
@@ -219,9 +219,9 @@ impl ColorPlan {
         let sent = SentColors::of(standard, &settings, mode, pictures(id, p, mode)?);
         if handling == Handling::Printer && sent.rules_printer_out() {
             let by = match standard {
-                _ if sent.by_output => "`output.conversion`, which converts the colours before the printer gets them",
-                Standard::PdfA2b => "`standard` `a2b`, which writes every colour as RGB",
-                _ => "`standard` `x1a`, which writes every colour as CMYK",
+                _ if sent.by_output => "`output.conversion`, which converts the colors before the printer gets them",
+                Standard::PdfA2b => "`standard` `a2b`, which writes every color as RGB",
+                _ => "`standard` `x1a`, which writes every color as CMYK",
             };
             return Err(bad(id, format!("`colorManagement.handling` `printer` can't be used with {by}")));
         }
@@ -399,7 +399,7 @@ pub(super) fn with_all_spots(doc: &Arc<Document>, on: bool) -> Arc<Document> {
 /// Refuses printer profile `name` where `mode` can't print into it.
 fn check_profile(id: &str, name: &str, mode: ColorMode, handling: Handling) -> Result<()> {
     if handling == Handling::Printer {
-        return Err(bad(id, "`colorManagement.profile` needs colour handling by DesignCraft (`handling` app)"));
+        return Err(bad(id, "`colorManagement.profile` needs color handling by DesignCraft (`handling` app)"));
     }
     if !matches!(mode, ColorMode::Rgb | ColorMode::Cmyk) {
         return Err(bad(id, "`colorManagement.profile` needs `colorMode` rgb or cmyk"));
@@ -408,7 +408,7 @@ fn check_profile(id: &str, name: &str, mode: ColorMode, handling: Handling) -> R
     let kind = if name == DOCUMENT_CMYK { Some(ProfileKind::Cmyk) } else { cms::profiles().into_iter().find(|i| i.name == name).map(|i| i.kind) };
     let refuse = |why: &str| Err(bad(id, format!("`colorManagement.profile` `{name}` {why}")));
     match (mode, kind) {
-        (_, None) => refuse("isn't a profile the colour settings know (load it with color.loadProfile first)"),
+        (_, None) => refuse("isn't a profile the color settings know (load it with color.loadProfile first)"),
         (ColorMode::Cmyk, Some(ProfileKind::Cmyk)) => Ok(()),
         (ColorMode::Cmyk, Some(_)) => refuse("isn't a CMYK profile; Composite CMYK needs one"),
         (_, Some(ProfileKind::Cmyk)) => refuse("is a CMYK profile; Composite RGB needs sRGB"),

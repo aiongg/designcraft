@@ -621,8 +621,8 @@ mod tests {
         assert_eq!(
             r["warnings"],
             json!([
-                "1 gradient(s) with a reflect or repeat spread pasted padded (the end colours continue)",
-                "1 radial gradient(s) with a focal point pasted centred",
+                "1 gradient(s) with a reflect or repeat spread pasted padded (the end colors continue)",
+                "1 radial gradient(s) with a focal point pasted centered",
                 "1 radial gradient(s) pasted without their rotated or extreme ellipse"
             ]),
             "{r}"

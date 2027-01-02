@@ -508,7 +508,7 @@ fn refused_colors_send_nothing() {
         (json!({"colorMode": "gray", "colorManagement": {"profile": "X"}}), "needs `colorMode` rgb or cmyk"),
         (json!({"colorMode": "rgb", "colorManagement": {"profile": designcraft_color::cms::GENERIC_CMYK}}), "is a CMYK profile"),
         (json!({"colorMode": "cmyk", "colorManagement": {"profile": designcraft_color::cms::SRGB}}), "isn't a CMYK profile"),
-        (json!({"colorMode": "cmyk", "colorManagement": {"profile": "Nope"}}), "isn't a profile the colour settings know"),
+        (json!({"colorMode": "cmyk", "colorManagement": {"profile": "Nope"}}), "isn't a profile the color settings know"),
         (json!({"colorMode": "cmyk", "standard": "a2b"}), "PDF/A"),
         (json!({"colorMode": "rgb", "standard": "x4"}), "PDF/X"),
         (json!({"colorMode": "cmyk", "colorManagement": {"intent": "perceptual"}}), "unknown `colorManagement.intent`"),

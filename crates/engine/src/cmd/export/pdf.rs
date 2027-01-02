@@ -134,7 +134,7 @@ pub(crate) fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
             return Err(bad(
                 id,
                 format!(
-                    "`output.destination` `{destination}` is not sRGB or a CMYK profile the colour settings know (load it with color.loadProfile first)"
+                    "`output.destination` `{destination}` is not sRGB or a CMYK profile the color settings know (load it with color.loadProfile first)"
                 ),
             ));
         }
@@ -445,7 +445,7 @@ pub(crate) fn print_pdf(
         r.of_settings.push(images.clone());
         r.warnings.push(images);
         if opts.ink_shadows {
-            let spots = "Spot inks in the images of soft effects print as process colours, and nothing in them overprints";
+            let spots = "Spot inks in the images of soft effects print as process colors, and nothing in them overprints";
             r.of_settings.push(spots.into());
             r.warnings.push(spots.into());
         }

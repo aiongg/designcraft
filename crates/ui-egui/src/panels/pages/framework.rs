@@ -1108,7 +1108,7 @@ impl Told<'_> {
     fn words(&self, lang: &str) -> String {
         let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
         let label = self.label.filter(|(label, _)| **label != PageLabel::None).map(|(label, from)| {
-            let pattern = if from == LabelSource::Parent { "colour label {name} from parent" } else { "colour label {name}" };
+            let pattern = if from == LabelSource::Parent { "color label {name} from parent" } else { "color label {name}" };
             tr(pattern).replace("{name}", &tr(label.name()))
         });
         let icons = StateIcon::ALL.into_iter().zip(self.icons).filter(|(_, on)| *on).map(|(icon, _)| tr(icon.words()));

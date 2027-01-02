@@ -161,7 +161,7 @@ fn epub_embedding_follows_bitmap_only_licences_and_weights() {
     assert!(!css.contains(&format!("@font-face {{ font-family: \"{BITMAP}")), "{css}");
     let warnings = r["warnings"].to_string();
     for fs_type in [0x0200, 0x0208] {
-        assert!(warnings.contains(&format!("{BITMAP} {fs_type:04x} Regular`: its licence doesn't allow embedding")), "{warnings}");
+        assert!(warnings.contains(&format!("{BITMAP} {fs_type:04x} Regular`: its license doesn't allow embedding")), "{warnings}");
     }
     let semi = css.lines().find(|l| l.contains(".semi {")).unwrap_or_default();
     assert!(semi.contains("font-weight: 600;"), "{css}");

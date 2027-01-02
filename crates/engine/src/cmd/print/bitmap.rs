@@ -29,7 +29,7 @@ pub(crate) fn check_mode(id: &str, mode: ColorMode) -> Result<()> {
     match mode {
         ColorMode::Unchanged | ColorMode::Rgb | ColorMode::Gray => Ok(()),
         ColorMode::Separations => Err(bad(id, "`asBitmap` can't be used with separations: the plates are already bitmaps")),
-        ColorMode::Cmyk => Err(bad(id, "Print as Bitmap writes RGB or grey pages: choose Composite RGB, Composite Gray or Leave Unchanged")),
+        ColorMode::Cmyk => Err(bad(id, "Print as Bitmap writes RGB or gray pages: choose Composite RGB, Composite Gray or Leave Unchanged")),
     }
 }
 

@@ -1213,7 +1213,7 @@ pub(crate) fn profile_choices(p: &Value, command: &str, discard: bool) -> Result
         let i = match key.as_str() {
             "rgb" => 0,
             "cmyk" => 1,
-            _ => return Err(super::bad(command, format!("unknown colour model `{key}` in `profiles` (rgb or cmyk)"))),
+            _ => return Err(super::bad(command, format!("unknown color model `{key}` in `profiles` (rgb or cmyk)"))),
         };
         out[i] = match v.as_str() {
             Some("keep") => Some(ProfileChoice::Keep),

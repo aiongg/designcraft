@@ -120,7 +120,7 @@ pub fn bytes_for_path(d: &Document, path: &str, cache: &crate::Cache, allow_loss
                 ];
                 let mut kinds: Vec<String> = counted.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
                 if lost.color_profiles {
-                    kinds.push("the colour profiles and intents (the document's, and images set to Use Document Default)".into());
+                    kinds.push("the color profiles and intents (the document's, and images set to Use Document Default)".into());
                 }
                 if lost.compose_using {
                     kinds.push("the Compose Using setting".into());

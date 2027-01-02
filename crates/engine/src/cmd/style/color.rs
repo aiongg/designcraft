@@ -233,7 +233,7 @@ pub(super) fn apply_color(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let (ids, texts) = if text { (vec![], crate::cmd::text::format_targets_pub(s)) } else { (crate::cmd::targets(s, p)?, vec![]) };
     if text && texts.is_empty() {
-        return Err(bad("object.color", "select the text to colour"));
+        return Err(bad("object.color", "select the text to color"));
     }
     // A caret: the colour is for the next typing (once the swatch exists).
     let caret = matches!(texts.as_slice(), [t] if t.range.is_empty());
