@@ -485,7 +485,7 @@ fn keys_out_of_range_or_in_conflict_are_refused_before_spooling() {
         (json!({"bitmapResolution": 50}), "from 72 to 1200"),
         (json!({"asBitmap": true, "bitmapResolution": "x"}), "from 72 to 1200"),
         (json!({"asBitmap": 1}), "`asBitmap`"),
-        (json!({"asBitmap": true, "colorMode": "cmyk"}), "RGB or grey"),
+        (json!({"asBitmap": true, "colorMode": "cmyk"}), "RGB or gray"),
         (json!({"pagesPerJob": 0}), "from 1 to 999"),
         (json!({"pagesPerJob": 1.5}), "from 1 to 999"),
         (json!({"pagesPerJob": 1000}), "from 1 to 999"),

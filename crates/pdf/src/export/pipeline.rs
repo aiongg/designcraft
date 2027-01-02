@@ -217,7 +217,7 @@ pub fn print_color(doc: &Document, opts: &PdfOptions) -> bool {
 pub(super) fn destination_warning(warning: Option<String>, to_cmyk: Option<&crate::color_out::CmykConverter>) -> Option<String> {
     match (warning, to_cmyk) {
         (Some(_), Some(conv)) => Some(format!(
-            "Output: the profile of the destination `{}` couldn't be written to the PDF, so the file names Coated FOGRA39 while its colours are for the destination",
+            "Output: the profile of the destination `{}` couldn't be written to the PDF, so the file names Coated FOGRA39 while its colors are for the destination",
             conv.destination().settings().cmyk
         )),
         (warning, _) => warning,
@@ -454,7 +454,7 @@ pub(super) fn color_output(opts: &ColorRequest, cms: &designcraft_color::cms::Cm
     let srgb = crate::srgb_destination(&opts.output);
     let to_cmyk = match opts.standard {
         Standard::PdfA2b if opts.output.conversion != crate::ColorConversion::None && !srgb => {
-            warnings.push("PDF/A: Output colour conversion was left out (PDF/A exports are RGB)".to_string());
+            warnings.push("PDF/A: Output color conversion was left out (PDF/A exports are RGB)".to_string());
             None
         }
         Standard::PdfA2b => None,
@@ -570,7 +570,7 @@ fn export_with_form_fields(
     let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.shown())).collect();
     ex.placed_widths = ex.placed_widths_on(&views);
     if archival.is_some() {
-        ex.warn("PDF/A: CMYK colours were converted to RGB (no CMYK output intent profile is available yet)");
+        ex.warn("PDF/A: CMYK colors were converted to RGB (no CMYK output intent profile is available yet)");
     }
     if let Some(o) = crate::links::outline(doc, &sheets) {
         pdf.set_outline(o);

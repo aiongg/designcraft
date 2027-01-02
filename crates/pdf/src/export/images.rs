@@ -60,11 +60,11 @@ pub(super) const CMYK_FALLBACK_CONVERTED_WARNING: &str =
 /// An image Output colour conversion couldn't decode (or one past the decoding budget) goes in
 /// as it is.
 pub(super) const DOWNSAMPLE_SKIPPED_WARNING: &str = "not downsampled: resampling an image this large needs more memory than an export may use";
-pub(super) const UNCONVERTED_WARNING: &str = "not converted to the Output destination (it couldn't be decoded for it), so it keeps its own colours";
+pub(super) const UNCONVERTED_WARNING: &str = "not converted to the Output destination (it couldn't be decoded for it), so it keeps its own colors";
 
 /// A placed PDF or SVG in an export with an Output conversion: drawn as it is.
 pub(super) const UNCONVERTED_VECTORS_WARNING: &str =
-    "placed PDF and SVG content isn't converted to the Output destination, so it keeps its own colours";
+    "placed PDF and SVG content isn't converted to the Output destination, so it keeps its own colors";
 
 /// A conversion's identity: the bytes converted, the placed width (as `f64` bits) Compression
 /// sized it for, so an image downsampled for a small placement is never reused for a larger one,
@@ -918,9 +918,9 @@ pub(super) struct ImageColour {
 /// writes no `/Intent` on image XObjects.
 pub(super) fn own_intent_warning(n: usize) -> String {
     if n == 1 {
-        "1 image has its own rendering intent; it is used when colours are converted, and isn't recorded in the PDF".into()
+        "1 image has its own rendering intent; it is used when colors are converted, and isn't recorded in the PDF".into()
     } else {
-        format!("{n} images have their own rendering intent; it is used when colours are converted, and isn't recorded in the PDF")
+        format!("{n} images have their own rendering intent; it is used when colors are converted, and isn't recorded in the PDF")
     }
 }
 

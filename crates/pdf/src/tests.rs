@@ -3196,7 +3196,7 @@ fn color_conversion_to_destination_makes_cmyk() {
     let a2b = PdfOptions { output: to_dest.clone(), standard: Standard::PdfA2b, ..Default::default() };
     let r = export_pdf_with_report(&d, &Cache::new(), &a2b).unwrap();
     assert_ne!(image_xobjects(&r.bytes)[0].0, "DeviceCMYK", "PDF/A stays RGB");
-    assert!(r.warnings.iter().any(|w| w.contains("PDF/A: Output colour conversion was left out")), "{:?}", r.warnings);
+    assert!(r.warnings.iter().any(|w| w.contains("PDF/A: Output color conversion was left out")), "{:?}", r.warnings);
     // A placed RGB JPEG is converted too, not passed through.
     let mut j = doc_with_text("x");
     place(&mut j, raster(image::ImageFormat::Jpeg, false), (8, 8));

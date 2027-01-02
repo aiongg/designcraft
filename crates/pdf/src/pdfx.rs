@@ -337,7 +337,7 @@ pub(crate) fn info_text(pdf: &[u8], file: &craft_pdf::syntax::Pdf, key: &[u8]) -
 /// on. Nothing is reported when the file has no CMYK PDF/X output intent.
 fn device_rgb(file: Option<&craft_pdf::syntax::Pdf>) -> Vec<String> {
     let Some(file) = file else {
-        return vec!["the file couldn't be read to check its colour spaces".into()];
+        return vec!["the file couldn't be read to check its color spaces".into()];
     };
     if !cmyk_output_intent(file) {
         return Vec::new();

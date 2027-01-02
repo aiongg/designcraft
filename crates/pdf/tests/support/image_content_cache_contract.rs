@@ -274,7 +274,7 @@ fn pdfa_rgb_conversion_does_not_poison_later_cmyk_exports() {
         let images = image_objects(&report.bytes);
         assert_eq!(images.len(), 1);
         if standard == Standard::PdfA2b {
-            assert_eq!(report.warnings, ["PDF/A: CMYK colours were converted to RGB (no CMYK output intent profile is available yet)"]);
+            assert_eq!(report.warnings, ["PDF/A: CMYK colors were converted to RGB (no CMYK output intent profile is available yet)"]);
             assert_eq!(images[0].space, "ICC");
             assert_eq!(images[0].samples, rgb);
         } else {

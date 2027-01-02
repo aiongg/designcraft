@@ -397,13 +397,13 @@ fn paste_svg(s: &mut Session, p: &Value) -> Result<Value> {
     let shift = Affine::translate(at - b.center());
     let mut warnings = Vec::new();
     if notes.patterns > 0 {
-        warnings.push(format!("{} pattern paint(s) pasted as their first colour", notes.patterns));
+        warnings.push(format!("{} pattern paint(s) pasted as their first color", notes.patterns));
     }
     if notes.spread > 0 {
-        warnings.push(format!("{} gradient(s) with a reflect or repeat spread pasted padded (the end colours continue)", notes.spread));
+        warnings.push(format!("{} gradient(s) with a reflect or repeat spread pasted padded (the end colors continue)", notes.spread));
     }
     if notes.focus > 0 {
-        warnings.push(format!("{} radial gradient(s) with a focal point pasted centred", notes.focus));
+        warnings.push(format!("{} radial gradient(s) with a focal point pasted centered", notes.focus));
     }
     if notes.ellipses > 0 {
         warnings.push(format!("{} radial gradient(s) pasted without their rotated or extreme ellipse", notes.ellipses));
