@@ -865,3 +865,76 @@ fn typed_text_is_taken_when_the_page_changes() {
     assert!(lost.is_empty(), "the typed text is lost in {lost:?}");
     assert!(tried.len() > 20, "the fields are found: {tried:?}");
 }
+
+/// A field keeps the text typed in it, the cursor and the keyboard when the window is made smaller or larger under it, so that
+/// the columns of its page go one below the other or stand beside each other again: what is typed after that goes on where
+/// the cursor was, and Tab enters it, as with no change of the window.
+#[test]
+fn typed_text_cursor_and_focus_outlast_columns_that_change_places() {
+    use super::table_layout_kit as kit;
+    let (wide, narrow) = (vec2(1400.0, 1000.0), (SMALLEST / 1.5).floor());
+    let style = |section: &str, on: &str| ("paragraphStyleOptions", json!({"section": section, "new": true, "name": "Body", on: true}));
+    // The dialog and its page, two fields beside each other in the wide window, and whether the first takes typed text.
+    let cases = [
+        (("cellOptions", json!({"tab": "text"})), ["Top", "Left"], true),
+        (style("rules", "p.ruleAbove.on"), ["Left Indent:", "Right Indent:"], true),
+        (style("border", "p.borderOn"), ["Top:", "Left:"], true),
+        (("effects", json!({"page": "transparency"})), ["Mode:", "Opacity:"], false),
+    ];
+    let bare = |text: &str| text.trim().trim_end_matches(':').trim().to_owned();
+    let field = |h: &Harness<'_, DesignApp>, key: &str| {
+        let name = bare(crate::i18n::tr("fr", key));
+        let root = h.root();
+        let node = root.children_recursive().find(|node| {
+            let node = node.accesskit_node();
+            matches!(node.role(), Role::SpinButton | Role::TextInput | Role::ComboBox) && bare(&node.label().unwrap_or_default()) == name
+        });
+        let node = node.unwrap_or_else(|| panic!("no field {name:?}"));
+        node.scroll_to_me();
+        node.accesskit_node().locate().0.0
+    };
+    // The widget of a node: a field scrolled out of view has no place in the tree, and one in egui's list.
+    let rect = |h: &Harness<'_, DesignApp>, id: u64| {
+        h.ctx.viewport(|view| {
+            view.prev_pass.widgets.layers().flat_map(|(_, widgets)| widgets).find(|widget| widget.id.value() == id).map(|widget| widget.rect)
+        })
+    };
+    let mut lost = Vec::new();
+    for ((id, draft), pair, first_too) in &cases {
+        for name in pair.iter().skip(usize::from(!first_too)) {
+            for (from, to) in [(wide, narrow), (narrow, wide)] {
+                let entered = |to: egui::Vec2| {
+                    let mut start = app(3, true);
+                    start.ui.language = "fr".to_owned();
+                    let mut h = harness_sized(start, from);
+                    h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+                    h.state_mut().ui.dialog = Some(Dialog::new(id, draft.clone()));
+                    steps(&mut h, 4);
+                    let typed_in = field(&h, name);
+                    steps(&mut h, 4);
+                    let at = rect(&h, typed_in).expect("the field is shown").center();
+                    kit::click_at(&mut h, at);
+                    kit::key(&mut h, egui::Key::A, egui::Modifiers::COMMAND);
+                    kit::type_text(&mut h, "7");
+                    kit::key(&mut h, egui::Key::Home, egui::Modifiers::NONE);
+                    h.set_size(to);
+                    steps(&mut h, 6);
+                    kit::type_text(&mut h, "1");
+                    let [a, b] = pair.map(|name| rect(&h, field(&h, name)).expect("the field is laid out"));
+                    let beside = a.y_range().intersects(b.y_range());
+                    kit::key(&mut h, egui::Key::Tab, egui::Modifiers::NONE);
+                    let mut fields = kit::draft(&h).fields.clone();
+                    // The identity of the document, which each run makes anew.
+                    fields.remove("_docChecked");
+                    (fields, beside)
+                };
+                let (still, resized) = (entered(from), entered(to));
+                assert_ne!(still.1, resized.1, "{id} {pair:?}: the two fields stand beside each other in the wide window only");
+                if still.0 != resized.0 {
+                    lost.push(format!("{id} {name:?} from {from:?} to {to:?}"));
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "the text typed is not entered as without the resize in {lost:?}");
+}

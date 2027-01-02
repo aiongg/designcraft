@@ -243,14 +243,19 @@ impl Fields {
 
 /// Columns of [`fields`] side by side, or one below the other where the page is too narrow for them. `body` draws them,
 /// each with [`Fields::column`], and is told whether they stand side by side. It runs once more than it shows, to measure
-/// the columns beside each other.
+/// the columns beside each other. What it draws has the same ids in both forms, so a field keeps the keyboard, the cursor
+/// and a text not entered yet when the page gets wider or narrower.
 pub(crate) fn columns(ui: &mut Ui, id_salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut Ui, bool)) {
     let id = ui.make_persistent_id(("dialog_columns", id_salt));
-    let row = |salt: &str| Row::new().id_salt((id, salt.to_owned())).gap(Gap::Section);
+    let row = |salt: &'static str| Row::new().id_salt((id, salt)).gap(Gap::Section);
     if own_width(ui, row, |ui| body(ui, true)) <= ui.available_width() + 0.5 {
-        row("row").show(ui, |ui, _| body(ui, true));
+        row(PLACE).show(ui, |ui, _| body(ui, true));
     } else {
-        below(ui, id, |ui| body(ui, false));
+        // The framework draws the children of a row in a child `Ui` of the container's body, and those of a stack in the body
+        // itself. An id counts every `Ui` above it, so here the children get that child `Ui` too.
+        below(ui, id, |ui| {
+            ui.scope(|ui| body(ui, false));
+        });
     }
 }
 
@@ -258,19 +263,29 @@ pub(crate) fn columns(ui: &mut Ui, id_salt: impl egui::AsIdSalt, mut body: impl 
 /// [`columns`]. `body` draws the first for 0 and the second for 1.
 pub(crate) fn pair(ui: &mut Ui, id_salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut Ui, usize)) {
     let id = ui.make_persistent_id(("dialog_pair", id_salt));
-    let row = |salt: &str| Row::new().id_salt((id, salt.to_owned()));
+    let row = |salt: &'static str| Row::new().id_salt((id, salt));
     // In the page each of them fills its half; as wide as they need, they tell what the halves must hold.
     let wide = own_width(ui, row, |ui| {
         for at in 0..2 {
             fields("").id_salt(at).in_row(at).show(ui, |ui, _| body(ui, at));
         }
     });
+    // Children that fill a row are drawn deeper in it than others, so each half has an id of its own in both forms.
+    let halves = |ui: &mut Ui| {
+        for at in 0..2 {
+            Stack::new().id(id.with(("half", at))).fill_width().show(ui, |ui, _| body(ui, at));
+        }
+    };
     if wide <= ui.available_width() + 0.5 {
-        row("row").show(ui, |ui, _| (0..2).for_each(|at| body(ui, at)));
+        let mut halves = halves;
+        row(PLACE).show(ui, |ui, _| halves(ui));
     } else {
-        below(ui, id, |ui| (0..2).for_each(|at| body(ui, at)));
+        below(ui, id, halves);
     }
 }
+
+/// The salt of the container that [`columns`] and [`pair`] draw in, the same in both of their forms.
+const PLACE: &str = "place";
 
 #[cfg(test)]
 thread_local! {
@@ -282,11 +297,11 @@ thread_local! {
 fn below(ui: &mut Ui, id: egui::Id, mut body: impl FnMut(&mut Ui)) {
     #[cfg(test)]
     STACKED.set(STACKED.get() + 1);
-    Stack::new().id_salt((id, "stack")).fill_width().show(ui, |ui, _| body(ui));
+    Stack::new().id_salt((id, PLACE)).fill_width().show(ui, |ui, _| body(ui));
 }
 
 /// How wide `row` with `body` is where nothing limits it.
-fn own_width(ui: &Ui, row: impl Fn(&str) -> Row, mut body: impl FnMut(&mut Ui)) -> f32 {
+fn own_width(ui: &Ui, row: impl Fn(&'static str) -> Row, mut body: impl FnMut(&mut Ui)) -> f32 {
     // More room than any row of controls needs, and finite: a child that fills can't divide an endless one.
     const AMPLE: f32 = 10_000.0;
     // The page's label column can have another width in a measuring run of the page than where the page is drawn. Under one
