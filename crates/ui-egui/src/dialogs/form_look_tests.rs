@@ -328,18 +328,24 @@ fn dialogs() -> Vec<(&'static str, Value)> {
     out
 }
 
-/// The faults of every dialog in the interface language `lang`, in a window of `size`.
-fn all_faults(lang: &str, size: egui::Vec2) -> Vec<String> {
+/// The faults of every dialog in the interface language `lang`, in a window of `size`, and the dialogs and pages that stack
+/// columns.
+fn all_faults(lang: &str, size: egui::Vec2) -> (Vec<String>, Vec<String>) {
     let mut start = app(3, true);
     start.ui.language = lang.to_owned();
     let mut h = harness_sized(start, size);
     // The rules are about places, not glyphs: a machine without a font for a script measures its boxes.
     h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
-    let mut out = Vec::new();
+    let (mut out, mut stacked) = (Vec::new(), Vec::new());
     let (mut with_fields, mut with_preview) = (0, 0);
     for (id, draft) in dialogs() {
+        super::form_look::STACKED.set(0);
         h.state_mut().ui.dialog = Some(Dialog::new(id, draft.clone()));
         steps(&mut h, 4);
+        if super::form_look::STACKED.get() > 0 {
+            let page = ["section", "page", "tab"].iter().find_map(|key| draft[*key].as_str()).unwrap_or_default();
+            stacked.push(format!("{id} {page}"));
+        }
         with_fields += usize::from(fields(&h, crate::i18n::is_rtl(lang)).len() > 1);
         let mut found = faults(&h, crate::i18n::is_rtl(lang));
         // Preferences have buttons of their own, and Find/Change is under the dialog over it.
@@ -355,15 +361,16 @@ fn all_faults(lang: &str, size: egui::Vec2) -> Vec<String> {
     }
     assert!(with_fields > 20, "the fields of the dialogs are found: {with_fields} dialogs have a column");
     assert!(with_preview > 8, "the dialogs with Preview are found: {with_preview}");
-    out
+    (out, stacked)
 }
 
 #[test]
 fn the_fields_of_every_dialog_start_on_one_line_and_no_label_is_cut() {
-    super::form_look::STACKED.set(0);
-    let faults = all_faults("en", vec2(1400.0, 1000.0));
+    let (faults, stacked) = all_faults("en", vec2(1400.0, 1000.0));
     assert!(faults.is_empty(), "{}", faults.join("\n"));
-    assert_eq!(super::form_look::STACKED.get(), 0, "what belongs beside each other stands so where there is room");
+    // Two columns of a corner's size and shape are wider than a page gets.
+    let wide = ["paragraphStyleOptions border", "paragraphStyleOptions shading", "paragraphLocal border", "paragraphLocal shading"];
+    assert_eq!(stacked, wide, "what belongs beside each other stands so where the page has room");
 }
 
 /// The languages with the longest labels, and Arabic, which runs from the right, in what UI Size 150% leaves of the
@@ -372,7 +379,7 @@ fn the_fields_of_every_dialog_start_on_one_line_and_no_label_is_cut() {
 fn the_form_look_holds_for_long_labels_and_right_to_left_in_the_smallest_window() {
     let least = (SMALLEST / 1.5).floor();
     let cases = [("de", SMALLEST), ("ka", least), ("ru", least), ("fr", least), ("ar", least), ("de", least)];
-    let faults: Vec<String> = cases.into_iter().flat_map(|(lang, size)| all_faults(lang, size)).collect();
+    let faults: Vec<String> = cases.into_iter().flat_map(|(lang, size)| all_faults(lang, size).0).collect();
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 

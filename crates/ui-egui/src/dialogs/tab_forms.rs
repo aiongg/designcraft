@@ -7,7 +7,7 @@
 
 use crate::DesignApp;
 use crate::dialogs::Dialog;
-use crate::dialogs::form_look::FormPage;
+use crate::dialogs::form_look::{FieldWidth, FormPage, columns, fields, labelled};
 use crate::panels::tabs::{RulerEdit, tab_icon};
 use craft_behavior::{Metrics, PressPhase, Sense};
 use craft_ui_widgets::buttons::ToggleButton;
@@ -371,7 +371,7 @@ fn paint_ruler(content: &craft_ui_widgets::primitives::ContentPainterCx<'_>, r: 
 /// Tabs: the style's stops on a ruler as wide as the first page's column, edited in `p.tabs` (and the indents in
 /// `p.leftIndent` and the others) until OK.
 pub(crate) fn tabs(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, pv: &Value, doc: &designcraft_doc::Document) {
-    use crate::dialogs::text_forms::{committed_text, measure_edit, push};
+    use crate::dialogs::text_forms::{committed_text_of, measure_edit, push};
     use designcraft_engine::cmd::tabs as engine;
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
@@ -404,27 +404,48 @@ pub(crate) fn tabs(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, pv: &Value, doc
                     }
                 }
             }
-            if let Some(x) = measure_edit(ui, "tabs_x", &tr("X:"), stop.as_ref().map(|s| s.position), unit, (0.0, MAX_POSITION), true) {
-                result = Some(match sel {
-                    Some(i) => engine::move_to(&mut list, i, x),
-                    None => engine::add(&mut list, TabStop { position: x, align, leader: String::new(), align_on: String::new() }),
-                });
-            }
-            let leader = committed_text(ui, "tabs_leader", &tr("Leader:"), stop.as_ref().map_or("", |s| s.leader.as_str()), stop.is_some());
-            if let (Some(l), Some(i)) = (leader, sel) {
-                result =
-                    Some(engine::leader_value(&l, "tabs").map_err(|e| e.to_string()).and_then(|l| engine::change(&mut list, i, None, Some(l), None)));
-            }
-            let on_char = stop.as_ref().is_some_and(|s| s.align == TabAlign::Char);
-            let align_on = committed_text(ui, "tabs_align_on", &tr("Align On:"), stop.as_ref().map_or("", |s| s.align_on.as_str()), on_char);
-            if let (Some(c), Some(i)) = (align_on, sel) {
-                result = Some(
-                    engine::align_on_value(&c, "tabs").map_err(|e| e.to_string()).and_then(|c| engine::change(&mut list, i, None, None, Some(c))),
-                );
-            }
             if push(ui, "tabs_clear_all", &tr("Clear All"), true) {
                 list.clear();
                 result = Some(Ok(None));
+            }
+        });
+        let on_char = stop.as_ref().is_some_and(|s| s.align == TabAlign::Char);
+        columns(ui, "style_tabs_stop", |ui, beside| {
+            for (column, label) in [tr("X:"), tr("Leader:"), tr("Align On:")].into_iter().enumerate() {
+                fields(label.clone()).id_salt(("style_tabs_stop", column)).column(beside, column).show(ui, |ui, _| {
+                    labelled(ui, label.clone()).id_salt(("style_tabs_field", column)).sizing(Sizing::Content).show(ui, |ui, _| match column {
+                        0 => {
+                            if let Some(x) = measure_edit(ui, "tabs_x", &label, stop.as_ref().map(|s| s.position), unit, (0.0, MAX_POSITION), true) {
+                                result = Some(match sel {
+                                    Some(i) => engine::move_to(&mut list, i, x),
+                                    None => engine::add(&mut list, TabStop { position: x, align, leader: String::new(), align_on: String::new() }),
+                                });
+                            }
+                        }
+                        1 => {
+                            let current = stop.as_ref().map_or("", |s| s.leader.as_str());
+                            let leader = committed_text_of(ui, "tabs_leader", &label, current, FieldWidth::Short, stop.is_some());
+                            if let (Some(l), Some(i)) = (leader, sel) {
+                                result = Some(
+                                    engine::leader_value(&l, "tabs")
+                                        .map_err(|e| e.to_string())
+                                        .and_then(|l| engine::change(&mut list, i, None, Some(l), None)),
+                                );
+                            }
+                        }
+                        _ => {
+                            let current = stop.as_ref().map_or("", |s| s.align_on.as_str());
+                            let align_on = committed_text_of(ui, "tabs_align_on", &label, current, FieldWidth::Short, on_char);
+                            if let (Some(c), Some(i)) = (align_on, sel) {
+                                result = Some(
+                                    engine::align_on_value(&c, "tabs")
+                                        .map_err(|e| e.to_string())
+                                        .and_then(|c| engine::change(&mut list, i, None, None, Some(c))),
+                                );
+                            }
+                        }
+                    });
+                });
             }
         });
         let ruler = TabRuler::new(tr("Tabs"), list.clone(), (left, first, right), width, unit, sel)

@@ -1464,13 +1464,11 @@ fn paragraph_style_options_tabs_section_adds_a_stop_on_its_ruler() {
     let mut h = crate::test_window::open(app, egui::vec2(1400.0, 900.0));
     h.state_mut().app.ui.dialog = Some(Dialog::new("paragraphStyleOptions", json!({"name": "Ruled Child", "section": "tabs"})));
     h.run_steps(4);
-    h.get_by_label("Clear All");
-    // The ruler sits below the row of alignment buttons; its strip takes the click.
-    let b = h.get_by_label("Right-aligned tab").rect();
     h.get_by_label("Right-aligned tab").click();
     h.run_steps(2);
-    let left = h.get_by_label("Left-aligned tab").rect();
-    let at = egui::pos2(left.min.x + crate::panels::tabs::PAD + 100.0, b.max.y + 14.0);
+    // The strip at the ruler's top takes the click.
+    let ruler = h.get_by_role_and_label(egui::accesskit::Role::Group, "Tabs").rect();
+    let at = egui::pos2(ruler.min.x + crate::panels::tabs::PAD + 100.0, ruler.min.y + 8.0);
     crate::test_window::click_at(&mut h, at);
     let d = h.state().app.ui.dialog.clone().unwrap();
     let tabs = d.fields.get("p.tabs").cloned().unwrap_or_default();
@@ -3483,15 +3481,22 @@ fn paragraph_border_sides_and_corners_link_as_indesigns() {
     // The link of the weights (0), corners (1) or offsets (2), in reading order.
     let link = |h: &mut egui_kittest::Harness<'static, DesignApp>, n: usize| {
         use egui_kittest::kittest::{NodeT, Queryable};
-        let mut links: Vec<egui::Rect> = h
-            .query_all_by_label("Make all settings the same")
-            .filter(|node| kit::TOGGLE.contains(&node.accesskit_node().role()))
-            .map(|node| node.rect())
-            .collect();
-        assert_eq!(links.len(), 3, "weights, corners and offsets each have a link");
-        // Top to bottom on the page: the weights', the corners', the offsets'.
-        links.sort_by(|a, b| a.center().y.total_cmp(&b.center().y));
-        kit::click_at(h, links[n].center());
+        let links = |h: &egui_kittest::Harness<'static, DesignApp>, scroll: bool| -> Vec<egui::Rect> {
+            let mut links: Vec<_> =
+                h.query_all_by_label("Make all settings the same").filter(|node| kit::TOGGLE.contains(&node.accesskit_node().role())).collect();
+            assert_eq!(links.len(), 3, "weights, corners and offsets each have a link");
+            // Top to bottom on the page: the weights', the corners', the offsets'.
+            links.sort_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y));
+            if scroll {
+                links[n].scroll_to_me();
+            }
+            links.iter().map(|node| node.rect()).collect()
+        };
+        // The page is higher than its place: what it doesn't show is scrolled into view first.
+        links(h, true);
+        kit::steps(h, 2);
+        let at = links(h, false)[n].center();
+        kit::click_at(h, at);
     };
     // Unlinked, Left alone takes 10 pt.
     link(&mut h, 0);

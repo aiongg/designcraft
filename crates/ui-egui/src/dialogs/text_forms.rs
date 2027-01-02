@@ -459,8 +459,14 @@ pub(super) fn toggle(ui: &mut Ui, salt: &str, label: &str, value: Option<bool>, 
 
 /// A short text that is committed, not typed through: its value when committed.
 pub(crate) fn committed_text(ui: &mut Ui, salt: &str, label: &str, current: &str, enabled: bool) -> Option<String> {
+    committed_text_of(ui, salt, label, current, FieldWidth::Text, enabled)
+}
+
+/// [`committed_text`] in a field of `width`.
+pub(super) fn committed_text_of(ui: &mut Ui, salt: &str, label: &str, current: &str, width: FieldWidth, enabled: bool) -> Option<String> {
     let out = TextField::new(label.to_owned(), Bind::given(current.to_owned()))
         .id_salt(("text_form_commit", salt.to_owned()))
+        .fits(width)
         .limit(None::<usize>)
         .enabled(enabled)
         .show(ui);
