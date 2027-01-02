@@ -177,16 +177,24 @@ fn all_faults(lang: &str, size: egui::Vec2) -> Vec<String> {
     // The rules are about places, not glyphs: a machine without a font for a script measures its boxes.
     h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     let mut out = Vec::new();
-    let mut with_fields = 0;
+    let (mut with_fields, mut with_preview) = (0, 0);
     for (id, draft) in dialogs() {
         h.state_mut().ui.dialog = Some(Dialog::new(id, draft.clone()));
         steps(&mut h, 4);
         with_fields += usize::from(fields(&h, crate::i18n::is_rtl(lang)).len() > 1);
-        out.extend(faults(&h, crate::i18n::is_rtl(lang)).into_iter().map(|fault| format!("{lang} {id} {draft}: {fault}")));
+        let mut found = faults(&h, crate::i18n::is_rtl(lang));
+        // Preferences and Numbering & Section Options have buttons of their own.
+        if framework::form(id).is_some() {
+            let (buttons, preview) = button_row_faults(&h, lang);
+            found.extend(buttons);
+            with_preview += usize::from(preview);
+        }
+        out.extend(found.into_iter().map(|fault| format!("{lang} {id} {draft}: {fault}")));
         h.state_mut().ui.dialog = None;
         steps(&mut h, 2);
     }
     assert!(with_fields > 20, "the fields of the dialogs are found: {with_fields} dialogs have a column");
+    assert!(with_preview > 8, "the dialogs with Preview are found: {with_preview}");
     out
 }
 

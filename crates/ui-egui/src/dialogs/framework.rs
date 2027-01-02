@@ -105,6 +105,26 @@ impl Form {
     }
 }
 
+/// The Preview check box over the draft's `preview`, for the start of a dialog's button row (a [`Form::footer`]). Every
+/// dialog that shows its changes on the page has it there; the dialog's own preview follows the draft.
+pub(crate) fn preview_box(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
+    use craft_ui_widgets::choice::Checkbox;
+    use craft_ui_widgets::contract::{Bind, Props as _, Show as _};
+
+    let on = d.b("preview");
+    let out = Checkbox::new(Bind::given(on)).id_salt("dialog_preview").label(crate::i18n::tr(&app.ui.language, "Preview").to_owned()).show(ui);
+    if let Some(next) = out.events.committed().copied().filter(|next| *next != on) {
+        d.fields.insert("preview".into(), serde_json::json!(next));
+        // The form shows or takes back its preview in the next pass.
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The footer of a dialog that has nothing but Preview before its buttons.
+pub(crate) fn preview_footer(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
+    preview_box(app, ui, d);
+}
+
 /// The captions of a section list, one row each, keyed by position.
 struct SectionCaptions(Vec<String>);
 

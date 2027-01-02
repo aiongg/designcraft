@@ -56,10 +56,7 @@ fn preview(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     if d.b("new") {
         return;
     }
-    let label = tr(app, "Preview");
-    if let Some(on) = toggle(ui, "style_preview", &label, Some(d.b("preview")), true) {
-        d.fields.insert("preview".into(), json!(on));
-    }
+    super::preview_box(app, ui, d);
     app.ui.style_preview = d.b("preview");
     crate::dialogs::style_options_preview(app, d);
 }

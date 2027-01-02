@@ -167,25 +167,13 @@ fn inset(ui: &mut Ui, scrolls: bool, mut body: impl FnMut(&mut Ui)) {
 /// Preview, and the reason Create was refused. Preview makes the document it shows here, after the check box.
 fn footer(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     Row::new().id_salt("new_document_footer").show(ui, |ui, _| {
-        // In a small window the footer keeps only the buttons, so Close and Create stay inside it: Preview goes to the end
-        // of the body ([`show`]).
-        if !one_column {
-            preview_check(app, ui, d);
-        }
+        crate::dialogs::framework::preview_box(app, ui, d);
         if let Some(status) = d.fields.get("status").and_then(Value::as_str) {
             Text::new(status.to_owned()).shade(Shade::Muted).show(ui);
         }
     });
     let ctx = ui.ctx().clone();
     super::preview(app, d, &ctx);
-}
-
-/// The Preview check box.
-fn preview_check(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
-    let out = Checkbox::new(Bind::given(d.b("preview"))).id_salt("new_document_preview").label(tr(app, "Preview")).show(ui);
-    if let Some(on) = out.events.committed() {
-        d.fields.insert("preview".into(), json!(on));
-    }
 }
 
 /// Whether the window is too small for the presets beside the details: too narrow for the two panes, or too short for

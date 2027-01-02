@@ -11,15 +11,15 @@ use craft_ui_widgets::text::{TextField, link_toggle};
 use egui::Ui;
 use serde_json::{Value, json};
 
-use super::framework::Form;
+use super::framework::{Form, preview_footer};
 use super::{Dialog, MARGIN_FIELDS, layout_dialog_preview, link_margins};
 use crate::DesignApp;
 use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, labelled};
 
 /// Layout › Margins and Columns.
-pub(crate) const MARGINS_AND_COLUMNS: Form = Form::new(margins_and_columns);
+pub(crate) const MARGINS_AND_COLUMNS: Form = Form::new(margins_and_columns).footer(preview_footer);
 /// Layout › Create Guides.
-pub(crate) const CREATE_GUIDES: Form = Form::new(create_guides);
+pub(crate) const CREATE_GUIDES: Form = Form::new(create_guides).footer(preview_footer);
 
 /// What Create Guides fits the guides to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,7 +29,7 @@ enum Fit {
 }
 
 /// Margins (Top and Bottom, Inside and Outside, with the link after them), Columns (Number, Gutter), Adjust Layout,
-/// what the change applies to, and Preview beside the options. Measures are in the ruler unit and take arithmetic
+/// and what the change applies to. Measures are in the ruler unit and take arithmetic
 /// ("0.4375 in*2").
 fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
@@ -44,32 +44,13 @@ fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
     }
     link_margins(d);
     FormPage::new().id_salt("margins_form").show(ui, |ui, _| {
-        Row::new().id_salt("margins_body").fill_width().show(ui, |ui, _| {
-            Stack::new().id_salt("margins_options").show(ui, |ui, _| {
-                group(tr("Margins")).id_salt("margins_group").show(ui, |ui, _| {
-                    Row::new().id_salt("margins_sides").gap(Gap::Section).fill_width().show(ui, |ui, _| {
-                        fields(tr("Margins")).id_salt("margins_vertical").in_row(0).show(ui, |ui, _| {
-                            for (key, facing_label, single_label) in &MARGIN_FIELDS[..2] {
-                                let label = tr(if facing { facing_label } else { single_label });
-                                Field::new(label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
-                            }
-                        });
-                        fields(tr("Margins")).id_salt("margins_horizontal").in_row(1).show(ui, |ui, _| {
-                            for (key, facing_label, single_label) in &MARGIN_FIELDS[2..] {
-                                let label = tr(if facing { facing_label } else { single_label });
-                                Field::new(label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
-                            }
-                        });
-                        let linked = d.b("link");
-                        let out = link_toggle(tr("Make all settings the same"), Bind::given(linked)).id_salt("margins_link").show(ui);
-                        let mut next = linked;
-                        for event in &out.events {
-                            event.apply(&mut next);
-                        }
-                        if next != linked {
-                            d.fields.insert("link".into(), json!(next));
-                        }
-                    });
+        group(tr("Margins")).id_salt("margins_group").show(ui, |ui, _| {
+            Row::new().id_salt("margins_sides").gap(Gap::Section).fill_width().show(ui, |ui, _| {
+                fields(tr("Margins")).id_salt("margins_vertical").in_row(0).show(ui, |ui, _| {
+                    for (key, facing_label, single_label) in &MARGIN_FIELDS[..2] {
+                        let label = tr(if facing { facing_label } else { single_label });
+                        labelled(ui, label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
+                    }
                 });
                 fields(tr("Margins")).id_salt("margins_horizontal").in_row(1).show(ui, |ui, _| {
                     for (key, facing_label, single_label) in &MARGIN_FIELDS[2..] {
@@ -90,28 +71,22 @@ fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
 }
 
 /// Rows and Columns side by side (Number, Gutter), Options (Fit Guides to: Margins or Page, Remove Existing Ruler
-/// Guides), what the guides apply to, and Preview.
+/// Guides), and what the guides apply to.
 fn create_guides(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let tr = |s: &'static str| crate::i18n::tr(&lang, s).to_owned();
     FormPage::new().id_salt("guides_form").show(ui, |ui, _| {
-        Row::new().id_salt("guides_body").fill_width().show(ui, |ui, _| {
-            Stack::new().id_salt("guides_options").show(ui, |ui, _| {
-                Row::new().id_salt("guides_grid").gap(Gap::Section).show(ui, |ui, _| {
-                    for (at, (title, number, gutter, salt)) in
-                        [("Rows", "rows", "rowGutter", "guides_rows"), ("Columns", "columns", "columnGutter", "guides_columns")]
-                            .into_iter()
-                            .enumerate()
-                    {
-                        FormPage::in_row(at).id_salt((salt, "column")).show(ui, |ui, _| {
-                            group(tr(title)).id_salt(salt).show(ui, |ui, _| {
-                                fields(tr(title)).id_salt((salt, "fields")).show(ui, |ui, _| {
-                                    let count = crate::i18n::tr_context(&lang, "Number:", "count").to_owned();
-                                    Field::new(count.clone()).id_salt((salt, "number")).show(ui, |ui, _| text_field(ui, d, number, &count));
-                                    let gap = tr("Gutter:");
-                                    Field::new(gap.clone()).id_salt((salt, "gutter")).show(ui, |ui, _| measure_field(ui, d, gutter, &gap));
-                                });
-                            });
+        Row::new().id_salt("guides_grid").gap(Gap::Section).show(ui, |ui, _| {
+            for (at, (title, number, gutter, salt)) in
+                [("Rows", "rows", "rowGutter", "guides_rows"), ("Columns", "columns", "columnGutter", "guides_columns")].into_iter().enumerate()
+            {
+                FormPage::in_row(at).id_salt((salt, "column")).show(ui, |ui, _| {
+                    group(tr(title)).id_salt(salt).show(ui, |ui, _| {
+                        fields(tr(title)).id_salt((salt, "fields")).show(ui, |ui, _| {
+                            let count = crate::i18n::tr_context(&lang, "Number:", "count").to_owned();
+                            labelled(ui, count.clone()).id_salt((salt, "number")).show(ui, |ui, _| text_field(ui, d, number, &count));
+                            let gap = tr("Gutter:");
+                            labelled(ui, gap.clone()).id_salt((salt, "gutter")).show(ui, |ui, _| measure_field(ui, d, gutter, &gap));
                         });
                     });
                 });

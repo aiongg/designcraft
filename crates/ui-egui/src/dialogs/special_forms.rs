@@ -4,7 +4,7 @@
 
 use super::Dialog;
 use super::frame_forms::{check, field, message, resolved, text, text_sized};
-use super::framework::Form;
+use super::framework::{Form, preview_footer};
 use super::text_forms::{line, pick, pick_list, push};
 use crate::DesignApp;
 use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, with_fields};
@@ -22,9 +22,9 @@ use egui::Ui;
 use serde_json::{Value, json};
 
 /// Edit › Step and Repeat, with its live preview.
-pub(crate) const STEP_AND_REPEAT: Form = Form::new(step_and_repeat).width(520.0);
+pub(crate) const STEP_AND_REPEAT: Form = Form::new(step_and_repeat).width(520.0).footer(preview_footer);
 /// Object › Corner Options, with its live preview.
-pub(crate) const CORNER_OPTIONS: Form = Form::new(corner_options).width(440.0);
+pub(crate) const CORNER_OPTIONS: Form = Form::new(corner_options).width(440.0).footer(preview_footer);
 /// Layout › Table of Contents.
 pub(crate) const TOC: Form = Form::new(toc).width(700.0);
 
@@ -38,7 +38,7 @@ fn status(ui: &mut Ui, d: &Dialog, lang: &str) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Step and Repeat
 
-/// Repeat (Count, or Rows and Columns with Create as a grid), Offset (Vertical and Horizontal, in the ruler units) and Preview.
+/// Repeat (Count, or Rows and Columns with Create as a grid) and Offset (Vertical and Horizontal, in the ruler units).
 fn step_and_repeat(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let (hu, vu) = app
         .session
@@ -80,16 +80,7 @@ fn step_and_repeat(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
                 field(ui, &label, key, |ui| {
                     text(ui, d, key, &label, true);
                 });
-                group(tr("Offset")).id_salt("step_and_repeat_offset").show(ui, |ui, _| {
-                    for (key, caption) in [("vertical", "Vertical:"), ("horizontal", "Horizontal:")] {
-                        let label = tr(caption);
-                        field(ui, &label, key, |ui| {
-                            text(ui, d, key, &label, true);
-                        });
-                    }
-                });
-            });
-            check(ui, d, "preview", &tr("Preview"), true);
+            }
         });
         status(ui, d, &lang);
     });
@@ -131,7 +122,7 @@ fn corner(ui: &mut Ui, d: &mut Dialog, lang: &str, i: usize) {
 }
 
 /// Under "Corner Size and Shape:", each corner's size and shape (top corners above, bottom ones below, as on the frame), the
-/// link button that makes all four the same, and Preview.
+/// link button that makes all four the same.
 fn corner_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     super::seed_corner_options(app, d);
     super::link_corners(d);
@@ -161,7 +152,6 @@ fn corner_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                 }
             })
         });
-        check(ui, d, "preview", &tr("Preview"), true);
         status(ui, d, &lang);
     });
     super::link_corners(d);

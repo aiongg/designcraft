@@ -250,9 +250,8 @@ fn text_frame_body(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
 /// Preview and the status line, in the footer beside the buttons as InDesign has them: the page height rule above can
 /// never push them out of the window.
 fn text_frame_footer(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
-    let label = crate::i18n::tr(&app.ui.language, "Preview").to_string();
     Row::new().id_salt("frame_options_footer").show(ui, |ui, _| {
-        check(ui, d, "preview", &label, true);
+        super::framework::preview_box(app, ui, d);
         if let Some(status) = d.fields.get("status").and_then(Value::as_str).map(str::to_owned) {
             message(ui, crate::i18n::tr(&app.ui.language, &status));
         }

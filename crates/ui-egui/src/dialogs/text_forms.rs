@@ -12,7 +12,7 @@
 //! every unit the document offers), as the native spinner fields did.
 
 use super::Dialog;
-use super::framework::Form;
+use super::framework::{Form, preview_footer};
 use crate::DesignApp;
 use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, labelled};
 use craft_behavior::{ColumnWidth, DisplayOrder, EditEvent, ItemSource, Mixed, Selection};
@@ -42,7 +42,7 @@ pub(crate) const PARAGRAPH_RULES: Form = Form::new(paragraph_rules);
 /// Type › Justification.
 pub(crate) const JUSTIFICATION: Form = Form::new(justification);
 /// Type › Hyphenation Settings, with its live preview.
-pub(crate) const HYPHENATION: Form = Form::new(hyphenation);
+pub(crate) const HYPHENATION: Form = Form::new(hyphenation).footer(preview_footer);
 /// Type › Insert Cross-Reference.
 pub(crate) const INSERT_XREF: Form = Form::new(insert_xref);
 
@@ -1012,10 +1012,7 @@ fn hyphenation(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
     let units = app.session.active().map_or(Unit::Picas, |st| st.doc.settings.horizontal_units);
     let lang = app.ui.language.clone();
     FormPage::new().id_salt("hyphenation").show(ui, |ui, _| {
-        Row::new().id_salt("hyphenation_body").fill_width().show(ui, |ui, _| {
-            Stack::new().id_salt("hyphenation_options").show(ui, |ui, _| hyphenation_form(&lang, ui, d, "", &current, units));
-            check(ui, d, &preview, "preview", crate::i18n::tr(&lang, "Preview"), true);
-        });
+        hyphenation_form(&lang, ui, d, "", &current, units);
         super::hyphenation_preview(app, d);
         if let Some(status) = d.fields.get("status").and_then(Value::as_str).map(str::to_owned) {
             message(ui, crate::i18n::tr(&lang, &status), true);

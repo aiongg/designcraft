@@ -633,7 +633,8 @@ fn summary(lang: &str, d: &Dialog) -> String {
 }
 
 /// The Effects dialog's form under the framework's dialog host.
-pub(crate) const FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(form::show).width(720.0);
+pub(crate) const FORM: crate::dialogs::framework::Form =
+    crate::dialogs::framework::Form::new(form::show).width(720.0).footer(crate::dialogs::framework::preview_footer);
 
 /// The Effects dialog on the framework's components, and the controls its pages share with Object Style Options,
 /// which shows the same effect pages. Every control edits the dialog's draft only; OK and Cancel stay the host's.
@@ -1216,9 +1217,6 @@ pub(crate) mod form {
                     }
                 });
             });
-            if let Some(on) = check(ui, "fx_preview", &tr("Preview"), d.fields.get("preview").and_then(Value::as_bool).unwrap_or(false)) {
-                d.fields.insert("preview".into(), json!(on));
-            }
             if let Some(status) = d.fields.get("status").and_then(Value::as_str) {
                 Text::new(tr(status)).shade(Shade::Muted).show(ui);
             }
