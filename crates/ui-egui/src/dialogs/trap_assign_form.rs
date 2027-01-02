@@ -8,7 +8,7 @@ use craft_ui_widgets::contract::{
 };
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::Field;
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::list::{List, ListRow};
 use craft_ui_widgets::runtime::env::Message;
 use craft_ui_widgets::runtime::focus::{FocusRequest, Initial};
@@ -25,6 +25,7 @@ use super::text_forms::{field, line, pick};
 use super::trap_forms::{bound, elsewhere, engine_note, keep_open, kept};
 use super::{Dialog, page_numbering_param, typed_page_numbering};
 use crate::DesignApp;
+use crate::dialogs::form_look::FormPage;
 use crate::i18n::tr;
 
 /// Assign Trap Preset.
@@ -201,7 +202,7 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         app.session.active().map(|st| trapping::rows(&st.doc).into_iter().map(|r| (r.name.clone(), r.name)).collect()).unwrap_or_default();
     let shown = runs_of_active(app, ui.ctx());
     let (runs, default_unreadable) = &*shown;
-    Stack::new().id_salt("trap_assign").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("trap_assign").show(ui, |ui, _| {
         let label = tr("Trap Preset:");
         let now = d.s(PRESET);
         let mut chosen = None;

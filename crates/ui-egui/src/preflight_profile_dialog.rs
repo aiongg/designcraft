@@ -12,7 +12,7 @@ use craft_theme::variant::Tone;
 use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Politeness, Props as _, Scroll, Show as _, ShowContainer as _, Sizing, announce};
 use craft_ui_widgets::display::{Divider, Shade, Text};
-use craft_ui_widgets::form::{Field, FieldGroup, Help};
+use craft_ui_widgets::form::{Field, Help};
 use craft_ui_widgets::layout::GridFit;
 use craft_ui_widgets::layout_components::{Grid, Row, Stack};
 use craft_ui_widgets::pickers::Select;
@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 
 use crate::DesignApp;
 use crate::dialogs::Dialog;
+use crate::dialogs::form_look::{FormPage, fields};
 use crate::dialogs::framework::{self, Form};
 use crate::effects_dialog::form::{check, choose, edited};
 
@@ -323,7 +324,7 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
 /// The name, with the reason of a failed save under it, and the description.
 fn head(lang: &str, ui: &mut Ui, d: &mut Dialog) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
-    FieldGroup::new(tr("Preflight Profile Editor")).id_salt("preflight_profile_head").show(ui, |ui, _| {
+    fields(tr("Preflight Profile Editor")).id_salt("preflight_profile_head").own_column().show(ui, |ui, _| {
         let status = Some(d.s(STATUS)).filter(|status| !status.is_empty());
         if text(ui, d, NAME, &tr("Name:"), status) {
             d.fields.remove(STATUS);
@@ -386,9 +387,11 @@ fn body(lang: &str, ui: &mut Ui, d: &mut Dialog) {
         Divider::vertical().show(ui);
         let rules = Stack::new().id_salt(("preflight_profile_rules", *current)).fill_width().scroll(Scroll::vertical()).room_height(room);
         rules.show(ui, |ui, _| {
-            for def in RULES.iter().filter(|def| categories.contains(&def.category)) {
-                rule(lang, ui, d, def);
-            }
+            FormPage::new().id_salt("preflight_profile_rule_list").show(ui, |ui, _| {
+                for def in RULES.iter().filter(|def| categories.contains(&def.category)) {
+                    rule(lang, ui, d, def);
+                }
+            });
         });
     });
 }
@@ -417,7 +420,7 @@ fn rule(lang: &str, ui: &mut Ui, d: &mut Dialog, def: &RuleDef) {
             if !def.live {
                 Text::new(tr("Not checked live")).shade(Shade::Muted).show(ui);
             }
-            FieldGroup::new(label.clone()).id_salt(("preflight_rule_params", at)).show(ui, |ui, _| {
+            fields(label.clone()).id_salt(("preflight_rule_params", at)).show(ui, |ui, _| {
                 for p in def.params {
                     param(lang, ui, d, def, p, &label);
                 }

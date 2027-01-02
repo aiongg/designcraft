@@ -9,14 +9,13 @@ use craft_ui::patterns::preferences::{
     PageSpec, PrefValue, PreferencesDraft, PreferencesMode, PreferencesModel, PreferencesState, PreferencesWindow,
 };
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup, Swatch};
-use craft_ui_widgets::contract::{Bind, Entry, Gap, Politeness, Props as _, Show as _, ShowContainer as _, announce};
+use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props as _, Show as _, ShowContainer as _, Sizing, announce};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::{WordsOverride, with_env};
 use craft_ui_widgets::runtime::overlay::Backdrop;
-use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::text::{HexField, NumberField, StepArrows, TextField};
 use craft_ui_widgets::value_drag::Slider;
 use designcraft_geom::Unit;
@@ -24,6 +23,7 @@ use egui::Ui;
 use serde_json::{Map, Value, json};
 
 use super::Dialog;
+use super::form_look::{self, FieldWidth, FitsValue, FormPage, form_look};
 use crate::DesignApp;
 
 /// The size the window opens at: as wide as the dialog has always been, and as tall as its scrolling body and chrome.
@@ -485,15 +485,16 @@ impl PreferencesModel for Host<'_> {
     fn custom_page(&mut self, ui: &mut Ui, page: &str) -> bool {
         let Some(section) = SECTIONS.iter().find(|section| section.id == page) else { return false };
         let before = self.d.fields.clone();
-        // The groups are spaced apart as the page has always had them.
-        Stack::new().id_salt(("preferences_options", section.id)).fill_width().gap(Gap::Section).show(ui, |ui, _| {
-            (section.show)(self.app, ui, &mut self.d);
-            if let Some(status) = self.d.fields.get("status").and_then(Value::as_str) {
-                let status = crate::i18n::tr(&self.app.ui.language, status);
-                if self.footer.as_deref() != Some(status) {
-                    Text::new(status.to_owned()).shade(Shade::Muted).show(ui);
+        form_look(ui, |ui| {
+            FormPage::new().id_salt(("preferences_options", section.id)).show(ui, |ui, _| {
+                (section.show)(self.app, ui, &mut self.d);
+                if let Some(status) = self.d.fields.get("status").and_then(Value::as_str) {
+                    let status = crate::i18n::tr(&self.app.ui.language, status);
+                    if self.footer.as_deref() != Some(status) {
+                        Text::new(status.to_owned()).shade(Shade::Muted).show(ui);
+                    }
                 }
-            }
+            })
         });
         self.d.fields != before
     }
@@ -733,18 +734,9 @@ fn agents_page(app: &mut DesignApp, ui: &mut Ui, _: &mut Dialog) {
     agents_section(app, ui, &lang);
 }
 
-/// A heading over a group of options, in the strong body weight the native window's semibold headings had.
-fn heading(ui: &mut Ui, text: &str) {
-    Text::new(text.to_owned()).role(TypeRole::BodyStrong).show(ui);
-}
-
-/// A group of options under its heading: the heading and its options keep the row gap, and the pane's section gap
-/// sets the groups apart.
+/// A group of options under its heading. Its fields share the page's label column.
 fn group(ui: &mut Ui, title: &str, mut body: impl FnMut(&mut Ui)) {
-    Stack::new().id_salt(("preferences_group", title.to_owned())).show(ui, |ui, _| {
-        heading(ui, title);
-        body(ui);
-    });
+    form_look::group(title).id_salt(("preferences_group", title.to_owned())).show(ui, |ui, _| body(ui));
 }
 
 /// A check box over the boolean `key`.
@@ -760,6 +752,7 @@ fn check(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
 fn text_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
     let current = d.s(key);
     let out = TextField::new(label.to_owned(), Bind::given(current.clone()))
+        .fits(FieldWidth::Short)
         .keeps_name(true)
         .id_salt(("preferences_text", key.to_owned()))
         .limit(None::<usize>)
@@ -777,7 +770,10 @@ fn labelled_text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, after: Opt
 /// [`labelled_text`] with a `name` for screen readers that starts with its caption and says more.
 fn named_text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, name: &str, after: Option<&str>) {
     Row::new().id_salt(("preferences_text_row", key.to_owned())).show(ui, |ui, _| {
-        Field::new(label.to_owned()).id_salt(("preferences_text_field", key.to_owned())).show(ui, |ui, _| text_field(ui, d, key, name));
+        Field::new(label.to_owned())
+            .sizing(Sizing::Content)
+            .id_salt(("preferences_text_field", key.to_owned()))
+            .show(ui, |ui, _| text_field(ui, d, key, name));
         if let Some(after) = after {
             Text::new(after.to_owned()).show(ui);
         }
@@ -835,7 +831,7 @@ struct Range {
 fn slider(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: Range, suffix: &str) {
     let value = d.n(key).unwrap_or(range.default);
     Row::new().id_salt(("preferences_slider_row", key.to_owned())).show(ui, |ui, _| {
-        Field::new(label.to_owned()).id_salt(("preferences_slider_field", key.to_owned())).show(ui, |ui, _| {
+        Field::new(label.to_owned()).sizing(Sizing::Content).id_salt(("preferences_slider_field", key.to_owned())).show(ui, |ui, _| {
             let shown = format!("{value}{suffix}");
             let out = Slider::new(Bind::given(value), range.min..=range.max)
                 .label(label.to_owned())
@@ -855,7 +851,7 @@ fn slider(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: Range, suf
 fn number(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: Range, decimals: usize, suffix: Option<&str>) {
     let value = d.n(key).filter(|v| v.is_finite()).unwrap_or(range.default);
     Row::new().id_salt(("preferences_number_row", key.to_owned())).show(ui, |ui, _| {
-        Field::new(label.to_owned()).id_salt(("preferences_number_field", key.to_owned())).show(ui, |ui, _| {
+        Field::new(label.to_owned()).sizing(Sizing::Content).id_salt(("preferences_number_field", key.to_owned())).show(ui, |ui, _| {
             let field = NumberField::new(label.to_owned(), Bind::given(Some(value)))
                 .id_salt(("preferences_number", key.to_owned()))
                 .range(range.min..=range.max)
@@ -879,17 +875,18 @@ fn number(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: Range, dec
 fn color(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
     let rgb: [u8; 3] = d.fields.get(key).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or([128, 128, 128]);
     let current = Rgba::rgb(rgb[0], rgb[1], rgb[2]);
-    Row::new().id_salt(("preferences_color_row", key.to_owned())).show(ui, |ui, _| {
-        let well = Srgba::rgb(f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0);
-        Text::new(label.to_owned()).shade(Shade::Muted).show(ui);
-        Swatch::new(label.to_owned(), well).id_salt(("preferences_color_well", key.to_owned())).show(ui);
-        Field::new(label.to_owned()).side(HexField::hash_label()).id_salt(("preferences_color_field", key.to_owned())).show(ui, |ui, _| {
-            let out = HexField::hex(label.to_owned(), Bind::given(current)).id_salt(("preferences_color", key.to_owned())).show(ui);
-            if let Some(next) = edited(out.events, current) {
-                let [r, g, b, _] = next.0;
-                d.fields.insert(key.into(), json!([r, g, b]));
-            }
-        });
+    Field::new(label.to_owned()).id_salt(("preferences_color_label", key.to_owned())).show(ui, |ui, _| {
+        Row::new().id_salt(("preferences_color_row", key.to_owned())).show(ui, |ui, _| {
+            let well = Srgba::rgb(f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0);
+            Swatch::new(label.to_owned(), well).id_salt(("preferences_color_well", key.to_owned())).show(ui);
+            Field::new(label.to_owned()).side(HexField::hash_label()).id_salt(("preferences_color_field", key.to_owned())).show(ui, |ui, _| {
+                let out = HexField::hex(label.to_owned(), Bind::given(current)).id_salt(("preferences_color", key.to_owned())).show(ui);
+                if let Some(next) = edited(out.events, current) {
+                    let [r, g, b, _] = next.0;
+                    d.fields.insert(key.into(), json!([r, g, b]));
+                }
+            });
+        })
     });
 }
 
@@ -1164,13 +1161,14 @@ fn advanced_type(ui: &mut Ui, d: &mut Dialog, lang: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     group(ui, &tr("Character Settings"), |ui| {
         for (k, l) in [("superscript", "Superscript:"), ("subscript", "Subscript:")] {
-            Row::new().id_salt(("preferences_advanced", k)).show(ui, |ui, _| {
-                Text::new(tr(l)).show(ui);
-                for f in ["Size", "Position"] {
-                    // Each field is named by its caption and then its row: "Size Superscript".
-                    let name = format!("{} {}", tr(f), tr(l).trim_end_matches([':', '：']).trim_end());
-                    named_text(ui, d, &format!("adv.{k}{f}"), &tr(f), &name, Some("%"));
-                }
+            Field::new(tr(l)).id_salt(("preferences_advanced_field", k)).show(ui, |ui, _| {
+                Row::new().id_salt(("preferences_advanced", k)).show(ui, |ui, _| {
+                    for f in ["Size", "Position"] {
+                        // Each field is named by its caption and then its row: "Size Superscript".
+                        let name = format!("{} {}", tr(f), tr(l).trim_end_matches([':', '：']).trim_end());
+                        named_text(ui, d, &format!("adv.{k}{f}"), &tr(f), &name, Some("%"));
+                    }
+                })
             });
         }
     });

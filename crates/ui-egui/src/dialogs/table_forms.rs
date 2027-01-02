@@ -4,12 +4,10 @@
 //! Options, whose pages (Table Setup, Row Strokes, Column Strokes, Fills, Headers and Footers, Caption) set the table's
 //! options through `table.options`, and Table › Insert › Rows… and Columns…, which run `table.insertRow` and
 //! `table.insertColumn` with a number and a side.
-
-use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup, Segmented};
 use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::{Divider, Shade, Text};
-use craft_ui_widgets::form::{Field, FieldGroup};
+use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::{ComboBox, Select};
 use craft_ui_widgets::text::{NumberField, StepArrows};
@@ -22,6 +20,7 @@ use super::frame_forms as fields;
 use super::framework::Form;
 use super::{Dialog, SEPARATORS, same_separators, table_style_field};
 use crate::DesignApp;
+use crate::dialogs::form_look::{FormPage, fields, group, with_fields};
 use crate::panels::cell_stroke::framework as stroke;
 
 /// Table › Insert Table and Table › Create Table.
@@ -84,9 +83,9 @@ fn insert_table(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
     let header_cols_label = format!("{}:", tr("Header Columns"));
     let side_label = format!("{}:", tr("Position"));
     let sides = super::frame_forms::captioned(&lang, &[("left", "Left"), ("right", "Right")]);
-    Stack::new().id_salt("insert_table_form").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("Table Dimensions"), None).id_salt("insert_table_dimensions").show(ui, |ui, _| {
-            FieldGroup::new(tr("Table Dimensions")).id_salt("insert_table_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("insert_table_form").show(ui, |ui, _| {
+        group(tr("Table Dimensions")).id_salt("insert_table_dimensions").show(ui, |ui, _| {
+            fields(tr("Table Dimensions")).id_salt("insert_table_fields").show(ui, |ui, _| {
                 for (key, label, min, max) in &dimensions {
                     Field::new(label.clone()).id_salt(("insert_table_field", *key)).show(ui, |ui, _| {
                         count_field(ui, d, key, label, *min, *max as f64);
@@ -284,8 +283,8 @@ fn insert_tracks(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let sides = if rows { [("above", tr("Above")), ("below", tr("Below"))] } else { [("left", tr("Left")), ("right", tr("Right"))] };
     let (title, number, insert) = (super::dialog_title(app, d), crate::i18n::tr_context(&lang, "Number:", "count").to_owned(), tr("Insert:"));
     let status = d.fields.get("status").and_then(Value::as_str).map(str::to_owned);
-    Stack::new().id_salt(("insert_tracks_form", rows)).fill_width().show(ui, |ui, _| {
-        FieldGroup::new(title.clone()).id_salt(("insert_tracks_fields", rows)).show(ui, |ui, _| {
+    FormPage::new().id_salt(("insert_tracks_form", rows)).show(ui, |ui, _| {
+        fields(title.clone()).id_salt(("insert_tracks_fields", rows)).show(ui, |ui, _| {
             Field::new(number.clone()).id_salt(("insert_tracks_count", rows)).show(ui, |ui, _| {
                 // `table.insertRow` and `table.insertColumn` take a `count` up to the table's limit on that axis.
                 let limit = if rows { designcraft_doc::MAX_TABLE_ROWS } else { designcraft_doc::MAX_TABLE_COLS };
@@ -324,8 +323,8 @@ fn convert_table(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let to_table = d.id == "convertTextToTable";
     let styles = table_styles(app);
     let title = super::dialog_title(app, d);
-    Stack::new().id_salt(("convert_table_form", to_table)).fill_width().show(ui, |ui, _| {
-        FieldGroup::new(title.clone()).id_salt(("convert_table_fields", to_table)).show(ui, |ui, _| {
+    FormPage::new().id_salt(("convert_table_form", to_table)).show(ui, |ui, _| {
+        fields(title.clone()).id_salt(("convert_table_fields", to_table)).show(ui, |ui, _| {
             for (key, text, salt) in
                 [("columnSeparator", "Column Separator", "convert_column_separator"), ("rowSeparator", "Row Separator", "convert_row_separator")]
             {
@@ -888,9 +887,9 @@ fn setup_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     // A right-to-left table shows its direction even with Show Right-to-Left Features off, so it can be set back.
     let was_rtl = d.fields.get("seed").is_some_and(|seed| seed["direction"] == "rightToLeft");
     let show_direction = crate::show_rtl_control(app, was_rtl);
-    Stack::new().id_salt("table_options_setup").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("Table Dimensions"), None).id_salt("table_options_dimensions").show(ui, |ui, _| {
-            FieldGroup::new(tr("Table Dimensions")).id_salt("table_options_dimension_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("table_options_setup").show(ui, |ui, _| {
+        group(tr("Table Dimensions")).id_salt("table_options_dimensions").show(ui, |ui, _| {
+            fields(tr("Table Dimensions")).id_salt("table_options_dimension_fields").show(ui, |ui, _| {
                 count_row(ui, d, "bodyRows", &tr("Body Rows"), (1.0, MAX_BODY_ROWS as f64));
                 let columns = crate::i18n::tr_context(&lang, "Columns", "table").to_string();
                 count_row(ui, d, "columns", &columns, (1.0, MAX_COLUMNS as f64));
@@ -908,19 +907,19 @@ fn setup_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 }
             });
         });
-        GroupBox::new(tr("Table Border"), None).id_salt("table_options_border").show(ui, |ui, _| {
+        group(tr("Table Border")).id_salt("table_options_border").show(ui, |ui, _| {
             let current = d.fields.get("border").cloned().unwrap_or(Value::Null);
             // The dialog's table, for a Type pick with no cell selected (the caret at the table's marker).
             let id = |key: &str| d.fields.get(key).and_then(Value::as_u64);
             let whole = id("story").zip(id("table")).map(|(story, table)| (designcraft_doc::StoryId(story), table));
-            if let Some((key, value)) = stroke::stroke_fields(app, ui, "table_options_border", &current, true, whole) {
+            if let Some((key, value)) = with_fields(ui, |ui| stroke::stroke_fields(app, ui, "table_options_border", &current, true, whole)) {
                 let mut border = current.as_object().cloned().unwrap_or_default();
                 border.insert(key.into(), value);
                 d.fields.insert("border".into(), Value::Object(border));
             }
         });
-        GroupBox::new(tr("Table Spacing"), None).id_salt("table_options_spacing").show(ui, |ui, _| {
-            FieldGroup::new(tr("Table Spacing")).id_salt("table_options_spacing_fields").show(ui, |ui, _| {
+        group(tr("Table Spacing")).id_salt("table_options_spacing").show(ui, |ui, _| {
+            fields(tr("Table Spacing")).id_salt("table_options_spacing_fields").show(ui, |ui, _| {
                 for (key, label) in [("spaceBefore", tr("Space Before")), ("spaceAfter", tr("Space After"))] {
                     fields::field(ui, &label, key, |ui| {
                         fields::resolved(ui, d, key, &label, true, Some(SPACE_RANGE));
@@ -928,8 +927,8 @@ fn setup_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 }
             });
         });
-        GroupBox::new(tr("Stroke Drawing Order"), None).id_salt("table_options_stroke_order").show(ui, |ui, _| {
-            FieldGroup::new(tr("Stroke Drawing Order")).id_salt("table_options_stroke_order_fields").show(ui, |ui, _| {
+        group(tr("Stroke Drawing Order")).id_salt("table_options_stroke_order").show(ui, |ui, _| {
+            fields(tr("Stroke Drawing Order")).id_salt("table_options_stroke_order_fields").show(ui, |ui, _| {
                 let draw = tr("Draw");
                 fields::field(ui, &draw, "strokeOrder", |ui| fields::select(ui, d, "strokeOrder", &draw, &orders, true));
             });
@@ -944,9 +943,9 @@ fn headers_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
     let repeats = fields::captioned(&lang, &REPEATS);
     let sides = fields::captioned(&lang, &[("left", "Left"), ("right", "Right")]);
-    Stack::new().id_salt("table_options_headers").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("Table Dimensions"), None).id_salt("table_options_header_counts").show(ui, |ui, _| {
-            FieldGroup::new(tr("Table Dimensions")).id_salt("table_options_header_count_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("table_options_headers").show(ui, |ui, _| {
+        group(tr("Table Dimensions")).id_salt("table_options_header_counts").show(ui, |ui, _| {
+            fields(tr("Table Dimensions")).id_salt("table_options_header_count_fields").show(ui, |ui, _| {
                 header_footer_counts(ui, d, &tr);
             });
         });
@@ -956,16 +955,16 @@ fn headers_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         ] {
             // Read after the counts above, so the controls follow a count edited in this pass.
             let on = d.n(count).is_some_and(|n| n >= 1.0);
-            GroupBox::new(tr(title), None).id_salt(("table_options_repeat", title)).show(ui, |ui, _| {
-                FieldGroup::new(tr(title)).id_salt(("table_options_repeat_fields", title)).enabled(on).show(ui, |ui, _| {
+            group(tr(title)).id_salt(("table_options_repeat", title)).show(ui, |ui, _| {
+                fields(tr(title)).id_salt(("table_options_repeat_fields", title)).enabled(on).show(ui, |ui, _| {
                     let label = tr(repeat);
                     fields::field(ui, &label, choice, |ui| fields::select(ui, d, choice, &label, &repeats, on));
                     fields::check(ui, d, skip, &tr(skip_label), on);
                 });
             });
         }
-        GroupBox::new(tr("Header Columns"), None).id_salt("table_options_header_columns").show(ui, |ui, _| {
-            FieldGroup::new(tr("Header Columns")).id_salt("table_options_header_column_fields").show(ui, |ui, _| {
+        group(tr("Header Columns")).id_salt("table_options_header_columns").show(ui, |ui, _| {
+            fields(tr("Header Columns")).id_salt("table_options_header_column_fields").show(ui, |ui, _| {
                 // At least one column stays a body column.
                 let most = (d.n("columns").unwrap_or(1.0).round() - 1.0).max(0.0);
                 count_row(ui, d, "headerColumns", &tr("Header Columns"), (0.0, most));
@@ -986,9 +985,9 @@ fn caption_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let styles: Vec<(String, String)> = std::iter::once((String::new(), tr("Same as the Table's Paragraph")))
         .chain(app.session.active().into_iter().flat_map(|st| st.doc.styles.paragraph.iter().map(|s| (s.name.clone(), s.name.clone()))))
         .collect();
-    Stack::new().id_salt("table_options_caption").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("Caption"), None).id_salt("table_options_caption_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Caption")).id_salt("table_options_caption_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("table_options_caption").show(ui, |ui, _| {
+        group(tr("Caption")).id_salt("table_options_caption_box").show(ui, |ui, _| {
+            fields(tr("Caption")).id_salt("table_options_caption_fields").show(ui, |ui, _| {
                 count_row(ui, d, "captionParagraphs", &tr("Caption Paragraphs"), (0.0, MAX_CAPTION_PARAGRAPHS));
                 let position = tr("Position");
                 fields::field(ui, &position, "captionPosition", |ui| fields::select(ui, d, "captionPosition", &position, &positions, true));
@@ -1007,9 +1006,9 @@ fn caption_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
 fn fills_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let lang = app.ui.language.clone();
     let tr = |s: &'static str| crate::i18n::tr(&lang, s).to_owned();
-    Stack::new().id_salt("alternating_fills_form").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("alternating_fills_form").show(ui, |ui, _| {
         for axis in &FILL_AXES {
-            GroupBox::new(tr(axis.title), None).id_salt(("alternating_fills", axis.pattern)).show(ui, |ui, _| {
+            group(tr(axis.title)).id_salt(("alternating_fills", axis.pattern)).show(ui, |ui, _| {
                 let on = d.b(axis.on);
                 let mut pattern = d.fields.get(axis.pattern).and_then(Value::as_object).cloned().unwrap_or_default();
                 let before = pattern.clone();
@@ -1026,7 +1025,7 @@ fn fills_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 if next_custom != custom {
                     d.fields.insert(axis.custom.into(), json!(next_custom));
                 }
-                FieldGroup::new(tr(axis.switch)).id_salt(("alternating_fills_fields", axis.pattern)).enabled(next).show(ui, |ui, _| {
+                fields(tr(axis.switch)).id_salt(("alternating_fills_fields", axis.pattern)).enabled(next).show(ui, |ui, _| {
                     for (run, label, min) in [("first", axis.first, 1.0), ("next", axis.next, 0.0)] {
                         Field::new(tr(label)).id_salt(("alternating_fills_count", axis.pattern, run)).show(ui, |ui, _| {
                             pattern_count(ui, &mut pattern, (axis.pattern, run), &tr(label), min);
@@ -1146,20 +1145,20 @@ fn strokes_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, axis: &StrokeA
     let salt = format!("strokes_{}", axis.option);
     let custom = d.b(axis.custom);
     let (mut next_on, mut next_custom) = (on, custom);
-    Stack::new().id_salt(("alternating_strokes_form", axis.option)).fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt(("alternating_strokes_form", axis.option)).show(ui, |ui, _| {
         let label = tr("Alternating Pattern");
         Field::new(label.clone()).id_salt(("alternating_strokes_pattern", axis.option)).show(ui, |ui, _| {
             (next_on, next_custom) = preset_select(ui, &label, ("strokes", axis.option), &entries, (on, custom), &mut pattern);
         });
         for (run, title, stroke_key, min) in [("first", "First", "firstStroke", 1.0), ("next", "Next", "nextStroke", 0.0)] {
-            GroupBox::new(tr(title), None).id_salt(("alternating_strokes_run", axis.option, run)).show(ui, |ui, _| {
+            group(tr(title)).id_salt(("alternating_strokes_run", axis.option, run)).show(ui, |ui, _| {
                 let count = tr(axis.count);
                 Field::new(count.clone()).id_salt(("alternating_strokes_count", axis.option, run)).enabled(next_on).show(ui, |ui, _| {
                     pattern_count(ui, &mut pattern, (salt.as_str(), run), &count, min);
                 });
                 let current = pattern.get(stroke_key).cloned().unwrap_or(Value::Null);
                 let id = format!("alternating_strokes_{}_{run}", axis.option);
-                if let Some((key, value)) = stroke::table_stroke_fields(app, ui, &id, &current, next_on) {
+                if let Some((key, value)) = with_fields(ui, |ui| stroke::table_stroke_fields(app, ui, &id, &current, next_on)) {
                     let mut edited = current.as_object().cloned().unwrap_or_default();
                     edited.insert(key.into(), if key == "type" { stroke_type_param(value) } else { value });
                     pattern.insert(stroke_key.into(), Value::Object(edited));

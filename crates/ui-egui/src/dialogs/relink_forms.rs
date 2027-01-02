@@ -10,11 +10,11 @@
 use super::Dialog;
 use super::framework::Form;
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage};
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::Field;
-use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::text::TextField;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -89,10 +89,10 @@ fn status(app: &DesignApp, d: &Dialog) -> Option<String> {
 fn relink_extension(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let (label, all) = (tr(app, "New Extension"), tr(app, "All Graphics with the Same Extension"));
     let message = status(app, d);
-    Stack::new().id_salt("relink_extension").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("relink_extension").show(ui, |ui, _| {
         Field::new(label.clone()).id_salt("relink_extension_field").show(ui, |ui, _| {
             let mut text = d.s("extension");
-            let out = TextField::new(label.clone(), Bind::given(text.clone())).id_salt("relink_extension_text").show(ui);
+            let out = TextField::new(label.clone(), Bind::given(text.clone())).fits(FieldWidth::Short).id_salt("relink_extension_text").show(ui);
             for event in out.events {
                 event.apply(&mut text);
             }

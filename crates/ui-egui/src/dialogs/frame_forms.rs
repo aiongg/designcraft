@@ -9,13 +9,13 @@
 use super::Dialog;
 use super::framework::Form;
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
 use craft_behavior::{Anchor9, EditEvent, Mixed};
-use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::{Divider, Shade, Text};
-use craft_ui_widgets::form::{Field, FieldGroup};
+use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::{ReferencePoint, Select};
 use craft_ui_widgets::text::{NumberField, StepArrows, TextField, link_toggle};
@@ -48,32 +48,31 @@ pub(super) fn field(ui: &mut Ui, label: &str, salt: &str, mut body: impl FnMut(&
     Field::new(label.to_owned()).id_salt(("frame_form_field", salt.to_owned())).show(ui, |ui, _| body(ui));
 }
 
-/// A text field over the draft text of `key`. Every edit is written to the draft as it is typed, so OK always sees what
+/// A short text field over the draft text of `key`, mostly a number or a measure. Every edit is written to the draft as it is typed, so OK always sees what
 /// is on screen. Returns the text before and after an edit that ended in this pass.
 pub(super) fn text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, enabled: bool) -> Option<(Option<String>, String)> {
-    text_chars(ui, d, key, label, enabled, 0)
+    text_sized(ui, d, key, label, enabled, FieldWidth::Short)
 }
 
-/// [`text`] asking for the width of `chars` characters instead of the field length (`0` keeps the field length): a
-/// short number takes little, a title or a URL takes a line.
-pub(super) fn text_chars(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, enabled: bool, chars: u16) -> Option<(Option<String>, String)> {
-    text_chars_named(ui, d, key, label, enabled, chars, false)
+/// [`text`] as wide as `width`: a title or a URL takes more than a number.
+pub(super) fn text_sized(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, enabled: bool, width: FieldWidth) -> Option<(Option<String>, String)> {
+    text_sized_named(ui, d, key, label, enabled, width, false)
 }
 
-/// [`text_chars`] whose `label` is the field's own name when `keeps_name`, instead of the label of the [`field`] around
+/// [`text_sized`] whose `label` is the field's own name when `keeps_name`, instead of the label of the [`field`] around
 /// it: a name that says more than the visible label (which class a field belongs to).
-pub(super) fn text_chars_named(
+pub(super) fn text_sized_named(
     ui: &mut Ui,
     d: &mut Dialog,
     key: &str,
     label: &str,
     enabled: bool,
-    chars: u16,
+    width: FieldWidth,
     keeps_name: bool,
 ) -> Option<(Option<String>, String)> {
     let out = TextField::new(label.to_owned(), Bind::given(d.s(key)))
         .keeps_name(keeps_name)
-        .width_chars(chars)
+        .fits(width)
         .id_salt(("frame_form_text", key))
         .limit(None::<usize>)
         .enabled(enabled)
@@ -265,7 +264,7 @@ fn text_frame_footer(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
 }
 
 /// Text Frame Options › General, as InDesign's: Columns (kind, number and width, gutter and maximum, Balance Columns),
-/// Inset Spacing (the four sides and the link between them; one Inset for a non-rectangular frame), Vertical
+/// Inset Spacing (the four sides and the link after them; one Inset for a non-rectangular frame), Vertical
 /// Justification (align, paragraph spacing limit) and Ignore Text Wrap. Also the General page of Object Style Options.
 pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let lang = app.ui.language.as_str();
@@ -273,14 +272,16 @@ pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let number_caption = crate::i18n::tr_context(lang, "Number:", "count").to_string();
     let kinds = captioned(lang, &[("fixedNumber", "Fixed Number"), ("fixedWidth", "Fixed Width")]);
     let justifications = captioned(lang, &[("top", "Top"), ("center", "Center"), ("bottom", "Bottom"), ("justify", "Justify")]);
-    Stack::new().id_salt("frame_general").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("Columns"), None).id_salt("frame_general_columns_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Columns")).id_salt("frame_general_columns_kind").show(ui, |ui, _| {
+    // Width and Maximum, Left and Right: one line for the second column of both groups.
+    let second = ["Width:", "Maximum:", "Left:", "Right:"].map(&tr);
+    FormPage::new().id_salt("frame_general").show(ui, |ui, _| {
+        group(tr("Columns")).id_salt("frame_general_columns_box").show(ui, |ui, _| {
+            fields(tr("Columns")).id_salt("frame_general_columns_kind").show(ui, |ui, _| {
                 field(ui, &tr("Columns:"), "columns_kind", |ui| select(ui, d, "columnsKind", &tr("Columns:"), &kinds, true));
             });
             // Number and Gutter on the left, Width and Maximum on the right, as InDesign lays them out.
-            Row::new().id_salt("frame_general_columns_grid").fill_width().show(ui, |ui, _| {
-                FieldGroup::new(tr("Columns")).id_salt("frame_general_columns_count").show(ui, |ui, _| {
+            Row::new().id_salt("frame_general_columns_grid").gap(Gap::Section).fill_width().show(ui, |ui, _| {
+                fields(tr("Columns")).id_salt("frame_general_columns_count").in_row(0).show(ui, |ui, _| {
                     field(ui, &number_caption, "columns", |ui| {
                         if let Some(columns) = number(ui, d, "columns", &number_caption, (1.0, 40.0), true, None) {
                             d.fields.insert("columns".into(), json!(columns.round().to_string()));
@@ -290,7 +291,7 @@ pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                         measure(ui, d, "gutter", &tr("Gutter:"), true);
                     });
                 });
-                FieldGroup::new(tr("Columns")).id_salt("frame_general_columns_size").show(ui, |ui, _| {
+                fields(tr("Columns")).id_salt("frame_general_columns_size").second_column(ui, &second).show(ui, |ui, _| {
                     field(ui, &tr("Width:"), "column_width", |ui| {
                         if d.s("columnsKind") == "fixedWidth" {
                             measure(ui, d, "columnWidth", &tr("Width:"), true);
@@ -306,24 +307,39 @@ pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                                 ((inner - d.m("gutter").unwrap_or(0.0) * (n - 1.0)) / n).max(0.0)
                             });
                             let shown = width.map(|w| format_measure(w, d.unit)).unwrap_or_default();
-                            TextField::new(tr("Width:"), Bind::given(shown)).id_salt("frame_form_auto_width").enabled(false).show(ui);
+                            TextField::new(tr("Width:"), Bind::given(shown))
+                                .fits(FieldWidth::Short)
+                                .id_salt("frame_form_auto_width")
+                                .enabled(false)
+                                .show(ui);
                         }
                     });
                     // Maximum is for Flexible Width columns, which aren't in the document model yet.
                     field(ui, &tr("Maximum:"), "maximum", |ui| {
-                        TextField::new(tr("Maximum:"), Bind::given(String::new())).id_salt("frame_form_maximum").enabled(false).show(ui);
+                        TextField::new(tr("Maximum:"), Bind::given(String::new()))
+                            .fits(FieldWidth::Short)
+                            .id_salt("frame_form_maximum")
+                            .enabled(false)
+                            .show(ui);
                     });
                 });
             });
-            check(ui, d, "balanceColumns", &tr("Balance Columns"), true);
+            with_fields(ui, |ui| {
+                check(ui, d, "balanceColumns", &tr("Balance Columns"), true);
+            });
         });
-        GroupBox::new(tr("Inset Spacing"), None).id_salt("frame_general_inset_box").show(ui, |ui, _| {
+        group(tr("Inset Spacing")).id_salt("frame_general_inset_box").show(ui, |ui, _| {
             // A non-rectangular frame: the four sides are dimmed and one Inset sets the distance kept from the outline.
             let shaped = d.b("_shaped");
-            // Top and Bottom on the left, Left and Right on the right, with the link between them.
-            Row::new().id_salt("frame_general_inset_grid").fill_width().show(ui, |ui, _| {
-                FieldGroup::new(tr("Inset Spacing")).id_salt("frame_general_inset_vertical").show(ui, |ui, _| {
+            // Top and Bottom on the left, Left and Right on the right, then the link.
+            Row::new().id_salt("frame_general_inset_grid").gap(Gap::Section).fill_width().show(ui, |ui, _| {
+                fields(tr("Inset Spacing")).id_salt("frame_general_inset_vertical").in_row(0).show(ui, |ui, _| {
                     for (caption, key) in [("Top:", SIDES[0]), ("Bottom:", SIDES[2])] {
+                        field(ui, &tr(caption), key, |ui| inset_side(ui, d, &tr(caption), key, shaped));
+                    }
+                });
+                fields(tr("Inset Spacing")).id_salt("frame_general_inset_horizontal").second_column(ui, &second).show(ui, |ui, _| {
+                    for (caption, key) in [("Left:", SIDES[1]), ("Right:", SIDES[3])] {
                         field(ui, &tr(caption), key, |ui| inset_side(ui, d, &tr(caption), key, shaped));
                     }
                 });
@@ -334,22 +350,17 @@ pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 if let Some(linked) = out.events.committed().copied() {
                     d.fields.insert("insetLinked".into(), json!(linked));
                 }
-                FieldGroup::new(tr("Inset Spacing")).id_salt("frame_general_inset_horizontal").show(ui, |ui, _| {
-                    for (caption, key) in [("Left:", SIDES[1]), ("Right:", SIDES[3])] {
-                        field(ui, &tr(caption), key, |ui| inset_side(ui, d, &tr(caption), key, shaped));
-                    }
-                });
             });
             if shaped {
-                FieldGroup::new(tr("Inset Spacing")).id_salt("frame_general_inset").show(ui, |ui, _| {
+                fields(tr("Inset Spacing")).id_salt("frame_general_inset").show(ui, |ui, _| {
                     field(ui, &tr("Inset:"), "inset", |ui| {
                         measure(ui, d, "inset", &tr("Inset:"), true);
                     });
                 });
             }
         });
-        GroupBox::new(tr("Vertical Justification"), None).id_salt("frame_general_vertical_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Vertical Justification")).id_salt("frame_general_vertical").show(ui, |ui, _| {
+        group(tr("Vertical Justification")).id_salt("frame_general_vertical_box").show(ui, |ui, _| {
+            fields(tr("Vertical Justification")).id_salt("frame_general_vertical").show(ui, |ui, _| {
                 field(ui, &tr("Align:"), "vertical_justification", |ui| select(ui, d, "verticalJustification", &tr("Align:"), &justifications, true));
                 let justify = d.s("verticalJustification") == "justify";
                 field(ui, &tr("Paragraph Spacing Limit:"), "paragraph_spacing_limit", |ui| {
@@ -357,7 +368,9 @@ pub(crate) fn general(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 });
             });
         });
-        check(ui, d, "ignoreWrap", &tr("Ignore Text Wrap"), true);
+        FormPage::untitled_group().id_salt("after_groups").show(ui, |ui, _| {
+            check(ui, d, "ignoreWrap", &tr("Ignore Text Wrap"), true);
+        });
     });
 }
 
@@ -389,9 +402,9 @@ fn column_rules_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 .collect()
         })
         .unwrap_or_default();
-    Stack::new().id_salt("frame_rules").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("frame_rules").show(ui, |ui, _| {
         check(ui, d, "columnRule", &tr("Insert Column Rule"), true);
-        FieldGroup::new(tr("Column Rules")).id_salt("frame_rules_fields").show(ui, |ui, _| {
+        fields(tr("Column Rules")).id_salt("frame_rules_fields").show(ui, |ui, _| {
             field(ui, &tr("Weight"), "rule_weight", |ui| {
                 text(ui, d, "columnRuleWeight", &tr("Weight"), true);
             });
@@ -417,19 +430,19 @@ fn baseline_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let offsets =
         captioned(lang, &[("ascent", "Ascent"), ("capHeight", "Cap Height"), ("leading", "Leading"), ("xHeight", "x Height"), ("fixed", "Fixed")]);
     let relative = captioned(lang, &[("page", "Top of Page"), ("margin", "Top Margin"), ("frame", "Top of Frame"), ("inset", "Top Inset")]);
-    Stack::new().id_salt("frame_baseline").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("First Baseline"), None).id_salt("frame_baseline_first_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("First Baseline")).id_salt("frame_baseline_first").show(ui, |ui, _| {
+    FormPage::new().id_salt("frame_baseline").show(ui, |ui, _| {
+        group(tr("First Baseline")).id_salt("frame_baseline_first_box").show(ui, |ui, _| {
+            fields(tr("First Baseline")).id_salt("frame_baseline_first").show(ui, |ui, _| {
                 field(ui, &tr("Offset:"), "offset", |ui| select(ui, d, "firstBaseline", &tr("Offset:"), &offsets, true));
                 field(ui, &tr("Min:"), "minimum", |ui| {
                     text(ui, d, "firstBaselineMin", &tr("Min:"), true);
                 });
             });
         });
-        GroupBox::new(tr("Baseline Grid"), None).id_salt("frame_baseline_grid_box").show(ui, |ui, _| {
+        group(tr("Baseline Grid")).id_salt("frame_baseline_grid_box").show(ui, |ui, _| {
             check(ui, d, "customGrid", &tr("Use Custom Baseline Grid"), true);
             let custom = d.b("customGrid");
-            FieldGroup::new(tr("Baseline Grid")).id_salt("frame_baseline_grid").show(ui, |ui, _| {
+            fields(tr("Baseline Grid")).id_salt("frame_baseline_grid").show(ui, |ui, _| {
                 field(ui, &tr("Start:"), "grid_start", |ui| {
                     text(ui, d, "gridStart", &tr("Start:"), custom);
                 });
@@ -456,9 +469,9 @@ fn auto_size_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
             ("heightAndWidthProportionally", "Height and Width (Keep Proportions)"),
         ],
     );
-    Stack::new().id_salt("frame_auto_size").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("Auto-Size"), None).id_salt("frame_auto_size_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Auto-Size")).id_salt("frame_auto_size_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("frame_auto_size").show(ui, |ui, _| {
+        group(tr("Auto-Size")).id_salt("frame_auto_size_box").show(ui, |ui, _| {
+            fields(tr("Auto-Size")).id_salt("frame_auto_size_fields").show(ui, |ui, _| {
                 field(ui, &tr("Auto-Sizing"), "mode", |ui| select(ui, d, "autoSize", &tr("Auto-Sizing"), &modes, true));
                 field(ui, &tr("Reference Point"), "reference", |ui| {
                     let references = designcraft_engine::autosize::REFERENCES;
@@ -478,7 +491,9 @@ fn auto_size_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                     });
                 }
             });
-            check(ui, d, "noLineBreaks", &tr("No Line Breaks"), true);
+            with_fields(ui, |ui| {
+                check(ui, d, "noLineBreaks", &tr("No Line Breaks"), true);
+            });
         });
     });
 }
@@ -499,10 +514,10 @@ fn fitting_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
             ("centerContent", "Center Content"),
         ],
     );
-    Stack::new().id_salt("frame_fitting").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("frame_fitting").show(ui, |ui, _| {
         check(ui, d, "autoFit", &tr("Auto-Fit"), true);
-        GroupBox::new(tr("Content Fitting"), None).id_salt("frame_fitting_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Content Fitting")).id_salt("frame_fitting_fields").show(ui, |ui, _| {
+        group(tr("Content Fitting")).id_salt("frame_fitting_box").show(ui, |ui, _| {
+            fields(tr("Content Fitting")).id_salt("frame_fitting_fields").show(ui, |ui, _| {
                 field(ui, &tr("Fitting:"), "fitting", |ui| select(ui, d, "fitting", &tr("Fitting:"), &fittings, true));
                 field(ui, &tr("Align From:"), "align", |ui| {
                     let current = Anchor9::ALL.get(d.n("align").unwrap_or(4.0).max(0.0) as usize).copied();
@@ -514,8 +529,8 @@ fn fitting_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
                 });
             });
         });
-        GroupBox::new(tr("Crop Amount"), None).id_salt("frame_fitting_crop_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Crop Amount")).id_salt("frame_fitting_crop").show(ui, |ui, _| {
+        group(tr("Crop Amount")).id_salt("frame_fitting_crop_box").show(ui, |ui, _| {
+            fields(tr("Crop Amount")).id_salt("frame_fitting_crop").show(ui, |ui, _| {
                 for (caption, key) in [("Top:", "cropTop"), ("Left:", "cropLeft"), ("Bottom:", "cropBottom"), ("Right:", "cropRight")] {
                     field(ui, &tr(caption), key, |ui| {
                         // Typed arithmetic ("0.4375 in*2") is worked out when the field is left.
@@ -534,7 +549,7 @@ fn fitting_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
 fn polygon_settings(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    FieldGroup::new(tr("Polygon Settings")).id_salt("frame_polygon").show(ui, |ui, _| {
+    fields(tr("Polygon Settings")).id_salt("frame_polygon").own_column().show(ui, |ui, _| {
         field(ui, &tr("Number of Sides:"), "sides", |ui| {
             if let Some(sides) = number(ui, d, "sides", &tr("Number of Sides:"), (3.0, 100.0), true, None) {
                 d.fields.insert("sides".into(), json!(sides as u64));
@@ -558,23 +573,23 @@ fn qr_code(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let types =
         captioned(lang, &[("url", "Web Hyperlink"), ("text", "Plain Text"), ("sms", "Text Message"), ("email", "Email"), ("vcard", "Business Card")]);
     let kind = d.s("type");
-    let fields: &[(&str, &str)] = match kind.as_str() {
+    let parts: &[(&str, &str)] = match kind.as_str() {
         "sms" => &[("number", "Cell Number:"), ("message", "Message:")],
         "email" => &[("to", "Email Address:"), ("subject", "Subject:"), ("body", "Message:")],
         "vcard" => &[("name", "Name:"), ("org", "Organization:"), ("phone", "Phone:"), ("email", "Email:"), ("url", "URL:")],
         "text" => &[("content", "Text:")],
         _ => &[("content", "URL:")],
     };
-    FieldGroup::new(tr("Generate QR Code")).id_salt("frame_qr").show(ui, |ui, _| {
+    fields(tr("Generate QR Code")).id_salt("frame_qr").own_column().show(ui, |ui, _| {
         field(ui, &tr("Type:"), "type", |ui| select(ui, d, "type", &tr("Type:"), &types, true));
-        for (key, caption) in fields.iter().copied() {
+        for (key, caption) in parts.iter().copied() {
             field(ui, &tr(caption), key, |ui| {
                 // The content is a link or a message: it asks for a line, the type and colour for a field's length.
-                text_chars(ui, d, key, &tr(caption), true, 40);
+                text_sized(ui, d, key, &tr(caption), true, FieldWidth::Long);
             });
         }
         field(ui, &tr("Color:"), "color", |ui| {
-            text(ui, d, "color", &tr("Color:"), true);
+            text_sized(ui, d, "color", &tr("Color:"), true, FieldWidth::Text);
         });
     });
     None
@@ -587,7 +602,7 @@ fn layer_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let layers = d.fields.get("layers").and_then(Value::as_array).cloned().unwrap_or_default();
-    Stack::new().id_salt("frame_layers").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("frame_layers").show(ui, |ui, _| {
         if layers.is_empty() {
             message(ui, &tr("This PDF has no layers."));
         }

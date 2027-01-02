@@ -10,11 +10,11 @@ use super::Dialog;
 use super::framework::Form;
 use crate::DesignApp;
 use crate::app::link_open::{HeldOutput, LinkProblems};
+use crate::dialogs::form_look::FormPage;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::contract::{Bind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::Text;
-use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::list::{List, ListRow};
 use egui::Ui;
 use serde_json::{Value, json};
@@ -202,7 +202,7 @@ fn link_warning(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
     let mut chosen = None;
     let (missing, modified) = (!names(d, "missing").is_empty(), !names(d, "modified").is_empty());
     let check_label = tr(app, "Check Links When Opening Documents");
-    Stack::new().id_salt("link_warning").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("link_warning").show(ui, |ui, _| {
         problems_text(app, ui, d, "link_warning");
         if modified {
             action(app, ui, "Update Modified Links", "update", &mut chosen);
@@ -240,7 +240,7 @@ fn link_warning(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
 fn link_check_output(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let mut chosen = None;
     let modified = !names(d, "modified").is_empty();
-    Stack::new().id_salt("link_check_output").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("link_check_output").show(ui, |ui, _| {
         problems_text(app, ui, d, "link_check_output");
         if modified {
             action(app, ui, "Update and Continue", "update", &mut chosen);

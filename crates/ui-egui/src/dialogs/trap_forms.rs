@@ -4,12 +4,10 @@
 //!
 //! The options form also edits the presets of the preset manager, which are the user's and not a document's (`user` in
 //! the draft): OK then runs `preset.save`, and the dialog goes back to the manager.
-
-use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::contract::{Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Icon, Shade, Text};
 use craft_ui_widgets::form::{Field, Help};
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::style::TypeRole;
 use designcraft_doc::presets::same_name;
@@ -25,6 +23,7 @@ use super::framework::Form;
 use super::text_forms::{Attrs, Spec, captioned, check, choice, field, line, measure_edit_held, number_edit_held, pick, push, text};
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
+use crate::dialogs::form_look::{FormPage, group};
 use crate::i18n::tr;
 
 /// New Trap Preset and Modify Trap Preset Options.
@@ -341,22 +340,22 @@ fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let base = json!(base);
     let a = Attrs::new(EDIT, &base);
     let mut reset = false;
-    Stack::new().id_salt("trap_preset_options").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("trap_preset_options").show(ui, |ui, _| {
         note_line(ui, &lang, if user { NO_ENGINE_USER } else { NO_ENGINE });
         let name = tr("Name:");
         field(ui, &name, "trap_name", |ui| text(ui, d, &Attrs::new("", &Value::Null), "rename", &name, renames));
-        GroupBox::new(tr("Trap Width"), None).id_salt("trap_width").show(ui, |ui, _| {
+        group(tr("Trap Width")).id_salt("trap_width").show(ui, |ui, _| {
             width(ui, &lang, d, &a, ("widthDefault", "Default:"), hint(hints.width_default).as_deref());
             width(ui, &lang, d, &a, ("widthBlack", "Black:"), hint(hints.width_black).as_deref());
             help_line(ui, &tr("Along a thin element, such as a black keyline, a trap is at most half as wide as the element."));
         });
-        GroupBox::new(tr("Trap Appearance"), None).id_salt("trap_appearance").show(ui, |ui, _| {
+        group(tr("Trap Appearance")).id_salt("trap_appearance").show(ui, |ui, _| {
             let (join, end) = (tr("Join Style:"), tr("End Style:"));
             field(ui, &join, "trap_join", |ui| choice(ui, d, &a, "joinStyle", &join, &entries(&lang, &JoinStyle::ALL, JoinStyle::label), true));
             field(ui, &end, "trap_end", |ui| choice(ui, d, &a, "endStyle", &end, &entries(&lang, &EndStyle::ALL, EndStyle::label), true));
             help_line(ui, &tr("Join Style shapes the corners of a trap, End Style the point where three traps meet."));
         });
-        GroupBox::new(tr("Image"), None).id_salt("trap_image").show(ui, |ui, _| {
+        group(tr("Image")).id_salt("trap_image").show(ui, |ui, _| {
             let placement = tr("Trap Placement:");
             field(ui, &placement, "trap_placement", |ui| {
                 choice(ui, d, &a, "placement", &placement, &entries(&lang, &Placement::ALL, Placement::label), true);
@@ -371,7 +370,7 @@ fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             }
             help_line(ui, &tr("Trap Placement is for the edge between an object and an image. 1-bit images don't use it."));
         });
-        GroupBox::new(tr("Trap Thresholds"), None).id_salt("trap_thresholds").show(ui, |ui, _| {
+        group(tr("Trap Thresholds")).id_salt("trap_thresholds").show(ui, |ui, _| {
             let black = now.width_black > 0.0;
             number(ui, &lang, d, &a, &STEP, hint(hints.step).as_deref(), true);
             number(ui, &lang, d, &a, &BLACK_COLOR, hint(hints.black_color).as_deref(), black);
@@ -540,7 +539,7 @@ fn delete(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         .active()
         .map(|st| trapping::rows(&st.doc).into_iter().filter(|r| !names.contains(&r.name)).map(|r| (r.name.clone(), r.name)).collect())
         .unwrap_or_default();
-    Stack::new().id_salt("trap_preset_delete").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("trap_preset_delete").show(ui, |ui, _| {
         line(ui, &question);
         if !used.is_empty() {
             for (name, pages) in &used {
@@ -686,7 +685,7 @@ fn load(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         listed.push('…');
     }
     let options: Vec<(Value, String)> = captioned(&lang, &[("rename", "Keep Both"), ("replace", "Replace"), ("skip", "Skip")]);
-    Stack::new().id_salt("trap_preset_load").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("trap_preset_load").show(ui, |ui, _| {
         line(ui, &tr(&lang, "The document already has presets with these names: {names}").replace("{names}", &listed));
         let label = tr(&lang, "For These Names:").to_owned();
         field(ui, &label, "trap_conflict", |ui| choice(ui, d, &Attrs::new("", &Value::Null), "onConflict", &label, &options, true));

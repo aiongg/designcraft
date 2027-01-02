@@ -3,13 +3,14 @@
 //! dialog confirms are what they were.
 
 use super::Dialog;
-use super::frame_forms::{check, field, message, resolved, text};
+use super::frame_forms::{check, field, message, resolved, text, text_sized};
 use super::framework::Form;
-use super::text_forms::{heading, pick, pick_list, push};
+use super::text_forms::{line, pick, pick_list, push};
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
 use crate::theme::Tokens;
 use craft_ui_widgets::buttons::IconButton;
-use craft_ui_widgets::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui_widgets::contract::{Bind, Gap, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui_widgets::display::Picture;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::ThumbAspect;
@@ -54,26 +55,30 @@ fn step_and_repeat(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
     }
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
-    Stack::new().id_salt("step_and_repeat").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("step_and_repeat").show(ui, |ui, _| {
         Row::new().id_salt("step_and_repeat_columns").fill_width().show(ui, |ui, _| {
             Stack::new().id_salt("step_and_repeat_fields").fill_width().show(ui, |ui, _| {
-                heading(ui, &tr("Repeat"));
-                let fields: &[(&str, &str)] = if d.b("grid") { &[("rows", "Rows:"), ("columns", "Columns:")] } else { &[("count", "Count:")] };
-                for (key, caption) in fields {
-                    // A grid's columns, not a text frame's.
-                    let label = crate::i18n::tr_context(&lang, caption, "grid").to_string();
-                    field(ui, &label, key, |ui| {
-                        text(ui, d, key, &label, true);
+                group(tr("Repeat")).id_salt("step_and_repeat_count").show(ui, |ui, _| {
+                    let counts: &[(&str, &str)] = if d.b("grid") { &[("rows", "Rows:"), ("columns", "Columns:")] } else { &[("count", "Count:")] };
+                    with_fields(ui, |ui| {
+                        for (key, caption) in counts {
+                            // A grid's columns, not a text frame's.
+                            let label = crate::i18n::tr_context(&lang, caption, "grid").to_string();
+                            field(ui, &label, key, |ui| {
+                                text(ui, d, key, &label, true);
+                            });
+                        }
+                        check(ui, d, "grid", &tr("Create as a Grid"), true);
                     });
-                }
-                check(ui, d, "grid", &tr("Create as a Grid"), true);
-                heading(ui, &tr("Offset"));
-                for (key, caption) in [("vertical", "Vertical:"), ("horizontal", "Horizontal:")] {
-                    let label = tr(caption);
-                    field(ui, &label, key, |ui| {
-                        text(ui, d, key, &label, true);
-                    });
-                }
+                });
+                group(tr("Offset")).id_salt("step_and_repeat_offset").show(ui, |ui, _| {
+                    for (key, caption) in [("vertical", "Vertical:"), ("horizontal", "Horizontal:")] {
+                        let label = tr(caption);
+                        field(ui, &label, key, |ui| {
+                            text(ui, d, key, &label, true);
+                        });
+                    }
+                });
             });
             check(ui, d, "preview", &tr("Preview"), true);
         });
@@ -123,28 +128,29 @@ fn corner_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
     super::link_corners(d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
-    Stack::new().id_salt("corner_options").fill_width().show(ui, |ui, _| {
-        heading(ui, &tr("Corner Size and Shape:"));
-        Row::new().id_salt("corner_options_corners").show(ui, |ui, _| {
-            Stack::new().id_salt("corner_options_left").show(ui, |ui, _| {
-                corner(ui, d, &lang, 0);
-                corner(ui, d, &lang, 3);
-            });
-            let linked = d.b("link");
-            let tip = tr("Make all settings the same");
-            let link = IconButton::new(IconSpec::svg(crate::icons::id(if linked { "link" } else { "link-broken" })))
-                .id_salt("corner_options_link")
-                .label(tip.clone())
-                .tooltip(tip)
-                .selected(linked)
-                .show(ui);
-            if link.clicked() {
-                d.fields.insert("link".into(), json!(!linked));
-            }
-            Stack::new().id_salt("corner_options_right").show(ui, |ui, _| {
-                corner(ui, d, &lang, 1);
-                corner(ui, d, &lang, 2);
-            });
+    FormPage::new().id_salt("corner_options").show(ui, |ui, _| {
+        group(tr("Corner Size and Shape:")).id_salt("corner_options_group").show(ui, |ui, _| {
+            Row::new().id_salt("corner_options_corners").show(ui, |ui, _| {
+                Stack::new().id_salt("corner_options_left").show(ui, |ui, _| {
+                    corner(ui, d, &lang, 0);
+                    corner(ui, d, &lang, 3);
+                });
+                Stack::new().id_salt("corner_options_right").show(ui, |ui, _| {
+                    corner(ui, d, &lang, 1);
+                    corner(ui, d, &lang, 2);
+                });
+                let linked = d.b("link");
+                let tip = tr("Make all settings the same");
+                let link = IconButton::new(IconSpec::svg(crate::icons::id(if linked { "link" } else { "link-broken" })))
+                    .id_salt("corner_options_link")
+                    .label(tip.clone())
+                    .tooltip(tip)
+                    .selected(linked)
+                    .show(ui);
+                if link.clicked() {
+                    d.fields.insert("link".into(), json!(!linked));
+                }
+            })
         });
         check(ui, d, "preview", &tr("Preview"), true);
         status(ui, d, &lang);
@@ -201,14 +207,20 @@ fn toc(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     // Applied after the form's fields are written back, so they see and replace what is on screen.
     let (mut picked, mut save, mut delete, mut new_scope) = (None, false, false, None);
     let mut numbers_edited = false;
-    Stack::new().id_salt("toc").fill_width().show(ui, |ui, _| {
-        Row::new().id_salt("toc_saved_style").fill_width().show(ui, |ui, _| {
-            field(ui, &tr("TOC Style:"), "toc_saved_style", |ui| {
-                picked = pick(ui, "toc_saved_style", &tr("TOC Style:"), &toc_style, &saved_styles, true).filter(|n| *n != toc_style);
+    FormPage::new().id_salt("toc").show(ui, |ui, _| {
+        Row::new().id_salt("toc_saved_style").show(ui, |ui, _| {
+            fields(tr("TOC Style:")).id_salt("toc_saved_style_fields").in_row(0).show(ui, |ui, _| {
+                field(ui, &tr("TOC Style:"), "toc_saved_style", |ui| {
+                    picked = pick(ui, "toc_saved_style", &tr("TOC Style:"), &toc_style, &saved_styles, true).filter(|n| *n != toc_style);
+                });
             });
             delete = push(ui, "toc_delete_style", &tr("Delete Style"), !toc_style.is_empty());
-            field(ui, &tr("Style Name:"), "toc_style_name", |ui| {
-                text(ui, d, "styleName", &tr("Style Name:"), true);
+        });
+        Row::new().id_salt("toc_new_style").show(ui, |ui, _| {
+            fields(tr("Style Name:")).id_salt("toc_new_style_fields").in_row(0).show(ui, |ui, _| {
+                field(ui, &tr("Style Name:"), "toc_style_name", |ui| {
+                    text_sized(ui, d, "styleName", &tr("Style Name:"), true, FieldWidth::Text);
+                });
             });
             save = push(ui, "toc_save_style", &tr("Save Style"), !d.s("styleName").trim().is_empty());
         });
@@ -218,117 +230,130 @@ fn toc(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if entire_book {
             message(ui, &tr("Entire Book updates numbering and TOC layout automatically. Close other Book documents before updating."));
         }
-        Row::new().id_salt("toc_title").fill_width().show(ui, |ui, _| {
-            field(ui, &tr("Title:"), "title", |ui| {
-                text(ui, d, "title", &tr("Title:"), true);
+        Row::new().id_salt("toc_title").gap(Gap::Section).show(ui, |ui, _| {
+            fields(tr("Title:")).id_salt("toc_title_fields").in_row(0).show(ui, |ui, _| {
+                field(ui, &tr("Title:"), "title", |ui| {
+                    text_sized(ui, d, "title", &tr("Title:"), true, FieldWidth::Text);
+                });
             });
-            field(ui, &tr("Style:"), "title_style", |ui| style_pick(ui, "title", &tr("Style:"), &output_styles, "TOC Title", &mut title_style));
-        });
-        Row::new().id_salt("toc_more").show(ui, |ui, _| {
-            heading(ui, &tr("Styles in Table of Contents"));
-            if push(ui, "toc_more_options", &tr(if expanded { "Fewer Options" } else { "More Options" }), true) {
-                expanded = !expanded;
-            }
-        });
-        Row::new().id_salt("toc_lists").fill_width().show(ui, |ui, _| {
-            Stack::new().id_salt("toc_included").fill_width().show(ui, |ui, _| {
-                heading(ui, &tr("Include Paragraph Styles:"));
-                let captions: Vec<String> =
-                    rows.iter().map(|r| format!("{}{}", "  ".repeat(usize::from(r.level.saturating_sub(1))), r.style)).collect();
-                if let Some(at) = pick_list(ui, "toc_included", &tr("Include Paragraph Styles:"), &captions, (sel < rows.len()).then_some(sel), 8) {
-                    sel = at;
-                }
+            fields(tr("Title:")).id_salt("toc_title_style").in_row(1).show(ui, |ui, _| {
+                field(ui, &tr("Style:"), "title_style", |ui| style_pick(ui, "title", &tr("Style:"), &output_styles, "TOC Title", &mut title_style));
             });
-            Stack::new().id_salt("toc_buttons").show(ui, |ui, _| {
-                let others: Vec<String> = styles.iter().filter(|n| !rows.iter().any(|r| &r.style == *n)).cloned().collect();
-                if push(ui, "toc_add", &tr("« Add"), true) && others.contains(&other) {
-                    let level = u8::try_from(rows.len() + 1).unwrap_or(9).min(9);
-                    rows.push(super::TocRow {
-                        style: other.clone(),
-                        level,
-                        page_number: "after".into(),
-                        separator: "^t".into(),
-                        ..Default::default()
+        });
+        let more = tr(if expanded { "Fewer Options" } else { "More Options" });
+        let mut toggled = false;
+        group(tr("Styles in Table of Contents")).id_salt("toc_styles").controls(|ui, _| toggled |= push(ui, "toc_more_options", &more, true)).show(
+            ui,
+            |ui, _| {
+                Row::new().id_salt("toc_lists").fill_width().show(ui, |ui, _| {
+                    Stack::new().id_salt("toc_included").fill_width().show(ui, |ui, _| {
+                        line(ui, &tr("Include Paragraph Styles:"));
+                        let captions: Vec<String> =
+                            rows.iter().map(|r| format!("{}{}", "  ".repeat(usize::from(r.level.saturating_sub(1))), r.style)).collect();
+                        if let Some(at) =
+                            pick_list(ui, "toc_included", &tr("Include Paragraph Styles:"), &captions, (sel < rows.len()).then_some(sel), 8)
+                        {
+                            sel = at;
+                        }
                     });
-                    sel = rows.len() - 1;
-                    other.clear();
-                }
-                if push(ui, "toc_remove", &tr("Remove »"), true) && sel < rows.len() {
-                    other = rows.remove(sel).style;
-                    sel = sel.min(rows.len().saturating_sub(1));
-                }
-            });
-            Stack::new().id_salt("toc_other").fill_width().show(ui, |ui, _| {
-                heading(ui, &tr("Other Styles:"));
-                let others: Vec<String> = styles.iter().filter(|n| !rows.iter().any(|r| &r.style == *n)).cloned().collect();
-                if let Some(at) = pick_list(ui, "toc_other", &tr("Other Styles:"), &others, others.iter().position(|n| *n == other), 8)
-                    && let Some(name) = others.get(at)
-                {
-                    other = name.clone();
-                }
-            });
-        });
+                    Stack::new().id_salt("toc_buttons").show(ui, |ui, _| {
+                        let others: Vec<String> = styles.iter().filter(|n| !rows.iter().any(|r| &r.style == *n)).cloned().collect();
+                        if push(ui, "toc_add", &tr("« Add"), true) && others.contains(&other) {
+                            let level = u8::try_from(rows.len() + 1).unwrap_or(9).min(9);
+                            rows.push(super::TocRow {
+                                style: other.clone(),
+                                level,
+                                page_number: "after".into(),
+                                separator: "^t".into(),
+                                ..Default::default()
+                            });
+                            sel = rows.len() - 1;
+                            other.clear();
+                        }
+                        if push(ui, "toc_remove", &tr("Remove »"), true) && sel < rows.len() {
+                            other = rows.remove(sel).style;
+                            sel = sel.min(rows.len().saturating_sub(1));
+                        }
+                    });
+                    Stack::new().id_salt("toc_other").fill_width().show(ui, |ui, _| {
+                        line(ui, &tr("Other Styles:"));
+                        let others: Vec<String> = styles.iter().filter(|n| !rows.iter().any(|r| &r.style == *n)).cloned().collect();
+                        if let Some(at) = pick_list(ui, "toc_other", &tr("Other Styles:"), &others, others.iter().position(|n| *n == other), 8)
+                            && let Some(name) = others.get(at)
+                        {
+                            other = name.clone();
+                        }
+                    });
+                });
+            },
+        );
+        expanded ^= toggled;
         if let Some(r) = rows.get_mut(sel) {
-            heading(ui, &format!("{} {}", tr("Style:"), r.style));
-            let auto = format!("TOC Level {}", r.level.clamp(1, 9));
-            field(ui, &tr("Entry Style:"), "toc_entry_style", |ui| {
-                style_pick(ui, "entry", &tr("Entry Style:"), &output_styles, &auto, &mut r.entry_style)
-            });
-            if expanded {
-                field(ui, &tr("Page Number:"), "toc_page_number", |ui| {
-                    if let Some(next) = pick(ui, "toc_page_number", &tr("Page Number:"), &r.page_number, &page_numbers, true) {
-                        r.page_number = next;
-                        numbers_edited = true;
-                    }
-                });
-                field(ui, &tr("Style:"), "toc_page_number_style", |ui| {
-                    style_pick(ui, "page_number", &tr("Style:"), &char_styles, none, &mut r.page_number_style)
-                });
-                field(ui, &tr("Between Entry and Number:"), "toc_separator", |ui| {
-                    Row::new().id_salt("toc_separator_row").show(ui, |ui, _| {
-                        TextField::new(tr("Between Entry and Number:"), Bind::bound(&mut r.separator))
-                            .id_salt("toc_separator_text")
-                            .limit(None)
-                            .show(ui);
-                        let label = tr("Insert Special Character");
-                        let opener = IconButton::new(IconSpec::svg(crate::icons::id("chevron-right")))
-                            .id_salt("toc_special")
-                            .label(label.clone())
-                            .tooltip(label.clone())
-                            .popup(PopupKind::Menu)
-                            .show(ui);
-                        let _ = Menu::new(label).id_salt("toc_special_menu").opened_by(&opener.response, Trigger::Click).show(ui, |ui, _| {
-                            for (caption, code) in specials {
-                                if MenuItem::new(tr(caption)).id_salt(code).show(ui).ran {
-                                    super::toc_separator_append(&mut r.separator, code);
-                                }
+            group(format!("{} {}", tr("Style:"), r.style)).id_salt("toc_entry").show(ui, |ui, _| {
+                with_fields(ui, |ui| {
+                    let auto = format!("TOC Level {}", r.level.clamp(1, 9));
+                    field(ui, &tr("Entry Style:"), "toc_entry_style", |ui| {
+                        style_pick(ui, "entry", &tr("Entry Style:"), &output_styles, &auto, &mut r.entry_style)
+                    });
+                    if expanded {
+                        field(ui, &tr("Page Number:"), "toc_page_number", |ui| {
+                            if let Some(next) = pick(ui, "toc_page_number", &tr("Page Number:"), &r.page_number, &page_numbers, true) {
+                                r.page_number = next;
+                                numbers_edited = true;
                             }
                         });
-                    });
-                });
-                field(ui, &tr("Style:"), "toc_separator_style", |ui| {
-                    style_pick(ui, "separator", &tr("Style:"), &char_styles, none, &mut r.separator_style)
-                });
-                // Entire Book keeps the Book's document order.
-                check_sort(ui, &tr("Sort Entries in Alphabetical Order"), &mut r.sort, !entire_book);
-                if entire_book {
-                    message(ui, &tr("Entire Book preserves Book document order."));
-                }
-                field(ui, &tr("Level:"), "toc_level", |ui| {
-                    if let Some(l) = pick(ui, "toc_level", &tr("Level:"), &r.level.to_string(), &levels, true).and_then(|l| l.parse().ok()) {
-                        r.level = l;
+                        field(ui, &tr("Style:"), "toc_page_number_style", |ui| {
+                            style_pick(ui, "page_number", &tr("Style:"), &char_styles, none, &mut r.page_number_style)
+                        });
+                        field(ui, &tr("Between Entry and Number:"), "toc_separator", |ui| {
+                            Row::new().id_salt("toc_separator_row").show(ui, |ui, _| {
+                                TextField::new(tr("Between Entry and Number:"), Bind::bound(&mut r.separator))
+                                    .fits(FieldWidth::Short)
+                                    .id_salt("toc_separator_text")
+                                    .limit(None)
+                                    .show(ui);
+                                let label = tr("Insert Special Character");
+                                let opener = IconButton::new(IconSpec::svg(crate::icons::id("chevron-right")))
+                                    .id_salt("toc_special")
+                                    .label(label.clone())
+                                    .tooltip(label.clone())
+                                    .popup(PopupKind::Menu)
+                                    .show(ui);
+                                let _ = Menu::new(label).id_salt("toc_special_menu").opened_by(&opener.response, Trigger::Click).show(ui, |ui, _| {
+                                    for (caption, code) in specials {
+                                        if MenuItem::new(tr(caption)).id_salt(code).show(ui).ran {
+                                            super::toc_separator_append(&mut r.separator, code);
+                                        }
+                                    }
+                                });
+                            });
+                        });
+                        field(ui, &tr("Style:"), "toc_separator_style", |ui| {
+                            style_pick(ui, "separator", &tr("Style:"), &char_styles, none, &mut r.separator_style)
+                        });
+                        // Entire Book keeps the Book's document order.
+                        check_sort(ui, &tr("Sort Entries in Alphabetical Order"), &mut r.sort, !entire_book);
+                        if entire_book {
+                            message(ui, &tr("Entire Book preserves Book document order."));
+                        }
+                        field(ui, &tr("Level:"), "toc_level", |ui| {
+                            if let Some(l) = pick(ui, "toc_level", &tr("Level:"), &r.level.to_string(), &levels, true).and_then(|l| l.parse().ok()) {
+                                r.level = l;
+                            }
+                        });
                     }
-                });
+                })
+            });
+        }
+        group(tr("Options")).id_salt("toc_options").show(ui, |ui, _| {
+            // An Entire Book table's entries lie in other documents, which bookmarks can't point into.
+            check_bookmarks(ui, d, &tr("Create PDF Bookmarks"), !entire_book);
+            if entire_book {
+                message(ui, &tr("Entire Book entries lie in other documents, so PDF bookmarks are available only for Current Document."));
             }
-        }
-        heading(ui, &tr("Options"));
-        // An Entire Book table's entries lie in other documents, which bookmarks can't point into.
-        check_bookmarks(ui, d, &tr("Create PDF Bookmarks"), !entire_book);
-        if entire_book {
-            message(ui, &tr("Entire Book entries lie in other documents, so PDF bookmarks are available only for Current Document."));
-        }
-        let has_toc = d.b("hasToc");
-        check(ui, d, "replace", &tr("Replace Existing Table of Contents"), has_toc);
+            let has_toc = d.b("hasToc");
+            check(ui, d, "replace", &tr("Replace Existing Table of Contents"), has_toc);
+        });
         status(ui, d, &lang);
     });
     d.fields.insert("moreOptions".into(), json!(expanded));

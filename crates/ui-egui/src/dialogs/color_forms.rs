@@ -11,6 +11,7 @@ use super::options::{dialog_color, set_color};
 use super::{PickComp, Picked, nums, picked_of, store_picked};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
+use crate::dialogs::form_look::{FormPage, fields};
 use crate::effects_dialog::form::{check, choose, edited};
 use craft_behavior::{ColumnWidth, Mixed};
 use craft_color_ui::AreaMode;
@@ -20,7 +21,7 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Swatch;
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::{Field, FieldGroup, SliderField, SliderFieldLayout};
+use craft_ui_widgets::form::{Field, SliderField, SliderFieldLayout};
 use craft_ui_widgets::layout_components::{Grid, Row, Stack};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::UnitKind;
@@ -295,8 +296,8 @@ fn swatch_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
     if auto && let Some(c) = dialog_color(&d.fields) {
         d.fields.insert("swatchName".into(), json!(designcraft_color::swatch::value_name(c)));
     }
-    Stack::new().id_salt("swatch_options").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr(app, "Swatch Options")).id_salt("swatch_options_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("swatch_options").show(ui, |ui, _| {
+        fields(tr(app, "Swatch Options")).id_salt("swatch_options_fields").show(ui, |ui, _| {
             let editable = !d.b("locked") && !auto;
             Field::new(tr(app, "Swatch Name:")).id_salt("swatch_name_field").show(ui, |ui, _| {
                 text_field(ui, d, "swatchName", tr(app, "Swatch Name"), editable);
@@ -368,7 +369,7 @@ fn swatch_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
 
 /// Color Group Options: the group's new name.
 fn color_group_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    Stack::new().id_salt("color_group_options").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("color_group_options").show(ui, |ui, _| {
         Field::new(tr(app, "Name:")).id_salt("color_group_name_field").show(ui, |ui, _| text_field(ui, d, "groupName", tr(app, "Name"), true));
         status(app, ui, d);
     });
@@ -383,7 +384,7 @@ fn layer_settings(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
     let rgb: [u8; 3] = d.fields.get("rgb").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or([0, 0, 0]);
     let named = designcraft_doc::LAYER_COLORS.iter().find(|(_, c)| *c == rgb).map(|(n, _)| (*n).to_owned());
     let well = srgb(rgb.map(|v| f32::from(v) / 255.0));
-    Stack::new().id_salt("layer_options").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("layer_options").show(ui, |ui, _| {
         Field::new(tr(app, "Name:")).id_salt("layer_name_field").show(ui, |ui, _| text_field(ui, d, "name", tr(app, "Name"), true));
         Field::new(tr(app, "Color:")).id_salt("layer_color_field").show(ui, |ui, _| {
             Row::new().id_salt("layer_color_row").show(ui, |ui, _| {
@@ -425,7 +426,7 @@ fn layer_settings(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
 fn color_theme(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let colors: Vec<String> =
         d.fields.get("colors").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(5).map(str::to_owned).collect();
-    Stack::new().id_salt("color_theme").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("color_theme").show(ui, |ui, _| {
         Field::new(tr(app, "Name:")).id_salt("color_theme_name_field").show(ui, |ui, _| text_field(ui, d, "name", tr(app, "Name"), true));
         Row::new().id_salt("color_theme_colors").show(ui, |ui, _| {
             for (at, hex) in colors.iter().enumerate() {

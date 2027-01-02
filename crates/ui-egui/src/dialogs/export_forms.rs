@@ -3,7 +3,7 @@
 //! settings kept are what the native windows produced.
 
 use super::find_forms::picker;
-use super::frame_forms::{captioned, check, field, select, text, text_chars, text_chars_named};
+use super::frame_forms::{captioned, check, field, select, text_sized, text_sized_named};
 use super::framework::Form;
 use super::marks_bleed;
 use super::{
@@ -11,14 +11,14 @@ use super::{
     book_export_range, keep_merge_options_off, pdf_images_error, pdf_preset_sets_standard, set_epub_cover,
 };
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FormPage, fields, group, subgroup, with_fields};
 use craft_pdf::settings::{Choice, Downsample, ImageCodec, JpegQuality};
 use craft_theme::variant::Tone;
-use craft_ui_panels::sections::{GroupBox, HeaderStrength, Section};
+use craft_ui_panels::sections::{HeaderStrength, Section};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Scroll, Show as _, ShowContainer as _, Sizing, announce};
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use egui::Ui;
 use serde_json::{Value, json};
@@ -48,12 +48,6 @@ const INTERACTIVE_PDF_LAYOUTS: [(&str, &str); 6] = [
 /// Print Booklet.
 pub(crate) const PRINT_BOOKLET: Form = Form::new(print_booklet);
 
-/// How many characters wide a printer's mark measure (weight, offset) asks to be.
-const MARK_CHARS: u16 = 8;
-
-/// How many characters wide a Compression resolution (ppi) asks to be.
-const PPI_CHARS: u16 = 5;
-
 /// The choices of `C` with these ids, as (id, caption in the interface language), in the order given.
 fn choices<C: Choice>(lang: &str, ids: &[&str]) -> Vec<(String, String)> {
     ids.iter()
@@ -69,7 +63,7 @@ fn note(ui: &mut Ui, text: &str) {
 /// The Marks and Bleeds group of Export PDF: the rows Print's Marks and Bleed section has.
 pub(super) fn marks_and_bleeds_group(ui: &mut Ui, d: &mut Dialog, lang: &str, id_prefix: &str) {
     let title = crate::i18n::tr(lang, "Marks and Bleeds").to_owned();
-    GroupBox::new(title, None).id_salt(format!("{id_prefix}_marks")).show(ui, |ui, _| marks_bleed::show(ui, d, lang));
+    group(title).id_salt(format!("{id_prefix}_marks")).show(ui, |ui, _| marks_bleed::show(ui, d, lang));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -114,124 +108,130 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     let before = d.fields.clone();
     let mut preset_clicked = false;
     Stack::new().id_salt("pdf_export").fill_width().scroll(Scroll::vertical()).room_height(super::framework::body_room(ui)).show(ui, |ui, _| {
-        GroupBox::new(tr("General"), None).id_salt("pdf_export_general").show(ui, |ui, _| {
-            if merges {
-                note(ui, &tr(MERGE_NOTE));
-            }
-            FieldGroup::new(tr("General")).id_salt("pdf_export_general_fields").show(ui, |ui, _| {
-                field(ui, &tr("Preset:"), "preset", |ui| {
-                    let was = d.s("preset");
-                    select(ui, d, "preset", &tr("Preset:"), &presets, !rejected);
-                    if d.s("preset") != was {
-                        apply_pdf_preset(d, &d.s("preset"));
-                        preset_clicked = true;
-                    }
-                });
-                field(ui, &tr("Page Range:"), "pages", |ui| {
-                    Row::new().id_salt("pdf_export_pages_row").fill_width().show(ui, |ui, _| {
-                        text(ui, d, "pages", &tr("Page Range:"), true);
-                        // Alternate layouts: one pick puts a layout's pages in the range. A book's range counts
-                        // through its documents, not the open document's layouts, so a book export has no picker.
-                        if layouts.len() > 1
-                            && !d.b("book")
-                            && let Some(next) = picker(ui, "layout", &tr("Layout\u{2026}"), &tr("Layout\u{2026}"), &layout_options, false)
-                        {
-                            let pages = match layouts.iter().find(|(name, _)| *name == next) {
-                                Some((_, pages)) => pages.clone(),
-                                None => "all".to_owned(),
-                            };
-                            d.fields.insert("pages".into(), json!(pages));
+        FormPage::new().id_salt("pdf_export_page").show(ui, |ui, _| {
+            group(tr("General")).id_salt("pdf_export_general").show(ui, |ui, _| {
+                if merges {
+                    note(ui, &tr(MERGE_NOTE));
+                }
+                fields(tr("General")).id_salt("pdf_export_general_fields").show(ui, |ui, _| {
+                    field(ui, &tr("Preset:"), "preset", |ui| {
+                        let was = d.s("preset");
+                        select(ui, d, "preset", &tr("Preset:"), &presets, !rejected);
+                        if d.s("preset") != was {
+                            apply_pdf_preset(d, &d.s("preset"));
+                            preset_clicked = true;
                         }
                     });
-                });
-            });
-            check(ui, d, "spreads", &tr("Spreads"), true);
-        });
-        GroupBox::new(tr("Compression"), None).id_salt("pdf_export_compression").show(ui, |ui, _| {
-            for (class, caption) in PDF_IMAGE_CLASSES {
-                GroupBox::new(tr(caption), None).id_salt(format!("pdf_export_{class}_images")).show(ui, |ui, _| {
-                    // Each control's name starts with its visible label and ends with the class, so the three
-                    // classes' controls tell apart.
-                    let named = |label: &str| format!("{} {}", tr(label), tr(caption));
-                    let downsample = format!("{class}Downsample");
-                    let on = d.s(&downsample) != "none";
-                    FieldGroup::new(tr(caption)).id_salt(format!("pdf_export_{class}_fields")).show(ui, |ui, _| {
-                        field(ui, &tr("Downsampling:"), &format!("{class}_downsample"), |ui| {
-                            select(ui, d, &downsample, &named("Downsampling:"), &choices::<Downsample>(&lang, Downsample::IDS), true);
+                    field(ui, &tr("Page Range:"), "pages", |ui| {
+                        Row::new().id_salt("pdf_export_pages_row").fill_width().show(ui, |ui, _| {
+                            text_sized(ui, d, "pages", &tr("Page Range:"), true, FieldWidth::Text);
+                            // Alternate layouts: one pick puts a layout's pages in the range. A book's range counts
+                            // through its documents, not the open document's layouts, so a book export has no picker.
+                            if layouts.len() > 1
+                                && !d.b("book")
+                                && let Some(next) = picker(ui, "layout", &tr("Layout\u{2026}"), &tr("Layout\u{2026}"), &layout_options, false)
+                            {
+                                let pages = match layouts.iter().find(|(name, _)| *name == next) {
+                                    Some((_, pages)) => pages.clone(),
+                                    None => "all".to_owned(),
+                                };
+                                d.fields.insert("pages".into(), json!(pages));
+                            }
                         });
-                        field(ui, &tr("Resolution (ppi):"), &format!("{class}_ppi"), |ui| {
-                            text_chars_named(ui, d, &format!("{class}Ppi"), &named("Resolution (ppi):"), on, PPI_CHARS, true);
-                        });
-                        field(ui, &tr("For Images Above (ppi):"), &format!("{class}_above"), |ui| {
-                            text_chars_named(ui, d, &format!("{class}Above"), &named("For Images Above (ppi):"), on, PPI_CHARS, true);
-                        });
-                        if class != "mono" {
-                            let compression = format!("{class}Compression");
-                            field(ui, &tr("Compression:"), &format!("{class}_compression"), |ui| {
-                                let codecs = choices::<ImageCodec>(&lang, &["auto", "jpeg", "zip"]);
-                                select(ui, d, &compression, &named("Compression:"), &codecs, true);
-                            });
-                            let jpeg = d.s(&compression) != "zip";
-                            field(ui, &tr("Image Quality:"), &format!("{class}_quality"), |ui| {
-                                let qualities = choices::<JpegQuality>(&lang, &["maximum", "high", "medium", "low", "minimum"]);
-                                select(ui, d, &format!("{class}Quality"), &named("Image Quality:"), &qualities, jpeg);
-                            });
-                        }
                     });
                 });
-            }
-        });
-        marks_and_bleeds_group(ui, d, &lang, "pdf_export");
-        GroupBox::new(tr("Output"), None).id_salt("pdf_export_output").show(ui, |ui, _| {
-            FieldGroup::new(tr("Output")).id_salt("pdf_export_output_fields").show(ui, |ui, _| {
-                field(ui, &tr("Color Conversion:"), "color_conversion", |ui| {
-                    select(ui, d, "colorConversion", &tr("Color Conversion:"), &captioned(&lang, &PDF_COLOR_CONVERSIONS), true);
-                });
-                // The destination is greyed out without a conversion.
-                let converting = d.s("colorConversion") != "none" && !d.s("colorConversion").is_empty();
-                field(ui, &tr("Destination:"), "destination", |ui| {
-                    // The working CMYK once, first; then the other CMYK profiles the colour settings know, and
-                    // sRGB for files read on screen.
-                    let working_cmyk = designcraft_color::cms::active_settings().cmyk;
-                    let working = format!("{} ({})", tr("Working CMYK"), designcraft_color::cms::display_name(&working_cmyk));
-                    let destinations: Vec<(String, String)> = std::iter::once((String::new(), working))
-                        .chain(
-                            designcraft_color::cms::profiles()
-                                .into_iter()
-                                .filter(|p| p.kind == designcraft_color::cms::ProfileKind::Cmyk && p.name != working_cmyk)
-                                .map(|p| {
-                                    let shown = designcraft_color::cms::display_name(&p.name).to_owned();
-                                    (p.name, shown)
-                                }),
-                        )
-                        .chain(std::iter::once((designcraft_color::cms::SRGB.to_owned(), designcraft_color::cms::SRGB.to_owned())))
-                        .collect();
-                    select(ui, d, "destination", &tr("Destination:"), &destinations, converting);
+                with_fields(ui, |ui| {
+                    check(ui, d, "spreads", &tr("Spreads"), true);
                 });
             });
-            // A remembered destination that isn't loaded: said here, apart from refusals of other fields.
-            if let Some(n) = d.fields.get("destinationNote").and_then(Value::as_str) {
-                Text::new(n.to_owned()).sizing(Sizing::FillWidth).show(ui);
+            group(tr("Compression")).id_salt("pdf_export_compression").show(ui, |ui, _| {
+                for (class, caption) in PDF_IMAGE_CLASSES {
+                    subgroup(tr(caption)).id_salt(format!("pdf_export_{class}_images")).show(ui, |ui, _| {
+                        // Each control's name starts with its visible label and ends with the class, so the three
+                        // classes' controls tell apart.
+                        let named = |label: &str| format!("{} {}", tr(label), tr(caption));
+                        let downsample = format!("{class}Downsample");
+                        let on = d.s(&downsample) != "none";
+                        fields(tr(caption)).id_salt(format!("pdf_export_{class}_fields")).show(ui, |ui, _| {
+                            field(ui, &tr("Downsampling:"), &format!("{class}_downsample"), |ui| {
+                                select(ui, d, &downsample, &named("Downsampling:"), &choices::<Downsample>(&lang, Downsample::IDS), true);
+                            });
+                            field(ui, &tr("Resolution (ppi):"), &format!("{class}_ppi"), |ui| {
+                                text_sized_named(ui, d, &format!("{class}Ppi"), &named("Resolution (ppi):"), on, FieldWidth::Short, true);
+                            });
+                            field(ui, &tr("For Images Above (ppi):"), &format!("{class}_above"), |ui| {
+                                text_sized_named(ui, d, &format!("{class}Above"), &named("For Images Above (ppi):"), on, FieldWidth::Short, true);
+                            });
+                            if class != "mono" {
+                                let compression = format!("{class}Compression");
+                                field(ui, &tr("Compression:"), &format!("{class}_compression"), |ui| {
+                                    let codecs = choices::<ImageCodec>(&lang, &["auto", "jpeg", "zip"]);
+                                    select(ui, d, &compression, &named("Compression:"), &codecs, true);
+                                });
+                                let jpeg = d.s(&compression) != "zip";
+                                field(ui, &tr("Image Quality:"), &format!("{class}_quality"), |ui| {
+                                    let qualities = choices::<JpegQuality>(&lang, &["maximum", "high", "medium", "low", "minimum"]);
+                                    select(ui, d, &format!("{class}Quality"), &named("Image Quality:"), &qualities, jpeg);
+                                });
+                            }
+                        });
+                    });
+                }
+            });
+            marks_and_bleeds_group(ui, d, &lang, "pdf_export");
+            group(tr("Output")).id_salt("pdf_export_output").show(ui, |ui, _| {
+                fields(tr("Output")).id_salt("pdf_export_output_fields").show(ui, |ui, _| {
+                    field(ui, &tr("Color Conversion:"), "color_conversion", |ui| {
+                        select(ui, d, "colorConversion", &tr("Color Conversion:"), &captioned(&lang, &PDF_COLOR_CONVERSIONS), true);
+                    });
+                    // The destination is greyed out without a conversion.
+                    let converting = d.s("colorConversion") != "none" && !d.s("colorConversion").is_empty();
+                    field(ui, &tr("Destination:"), "destination", |ui| {
+                        // The working CMYK once, first; then the other CMYK profiles the colour settings know, and
+                        // sRGB for files read on screen.
+                        let working_cmyk = designcraft_color::cms::active_settings().cmyk;
+                        let working = format!("{} ({})", tr("Working CMYK"), designcraft_color::cms::display_name(&working_cmyk));
+                        let destinations: Vec<(String, String)> = std::iter::once((String::new(), working))
+                            .chain(
+                                designcraft_color::cms::profiles()
+                                    .into_iter()
+                                    .filter(|p| p.kind == designcraft_color::cms::ProfileKind::Cmyk && p.name != working_cmyk)
+                                    .map(|p| {
+                                        let shown = designcraft_color::cms::display_name(&p.name).to_owned();
+                                        (p.name, shown)
+                                    }),
+                            )
+                            .chain(std::iter::once((designcraft_color::cms::SRGB.to_owned(), designcraft_color::cms::SRGB.to_owned())))
+                            .collect();
+                        select(ui, d, "destination", &tr("Destination:"), &destinations, converting);
+                    });
+                });
+                // A remembered destination that isn't loaded: said here, apart from refusals of other fields.
+                if let Some(n) = d.fields.get("destinationNote").and_then(Value::as_str) {
+                    Text::new(n.to_owned()).sizing(Sizing::FillWidth).show(ui);
+                }
+            });
+            group(tr("Advanced")).id_salt("pdf_export_advanced").show(ui, |ui, _| {
+                fields(tr("Advanced")).id_salt("pdf_export_advanced_fields").show(ui, |ui, _| {
+                    field(ui, &tr("Standard:"), "standard", |ui| select(ui, d, "standard", &tr("Standard:"), &standards, !locked));
+                });
+            });
+            // Spreads with transparency are rasterized at the preset's resolution.
+            group(tr("Transparency Flattener")).id_salt("pdf_export_flattener").show(ui, |ui, _| {
+                fields(tr("Transparency Flattener")).id_salt("pdf_export_flattener_fields").show(ui, |ui, _| {
+                    field(ui, &tr("Preset:"), "flatten", |ui| select(ui, d, "flatten", &tr("Preset:"), &flatteners, true));
+                });
+                with_fields(ui, |ui| {
+                    check(ui, d, "tagged", &tr("Tagged PDF"), !locked);
+                });
+            });
+            // Why OK did not go on to ask where to save (a book export the engine would refuse). The merge note above
+            // already says it when that is the reason.
+            let status = d.s("status");
+            if !status.is_empty() && !(merges && status == tr(MERGE_NOTE)) && Some(&json!(status)) != d.fields.get("destinationNote") {
+                Text::new(tr(&status)).tone(Tone::Bad).sizing(Sizing::FillWidth).show(ui);
             }
         });
-        GroupBox::new(tr("Advanced"), None).id_salt("pdf_export_advanced").show(ui, |ui, _| {
-            FieldGroup::new(tr("Advanced")).id_salt("pdf_export_advanced_fields").show(ui, |ui, _| {
-                field(ui, &tr("Standard:"), "standard", |ui| select(ui, d, "standard", &tr("Standard:"), &standards, !locked));
-            });
-        });
-        // Spreads with transparency are rasterized at the preset's resolution.
-        GroupBox::new(tr("Transparency Flattener"), None).id_salt("pdf_export_flattener").show(ui, |ui, _| {
-            FieldGroup::new(tr("Transparency Flattener")).id_salt("pdf_export_flattener_fields").show(ui, |ui, _| {
-                field(ui, &tr("Preset:"), "flatten", |ui| select(ui, d, "flatten", &tr("Preset:"), &flatteners, true));
-            });
-            check(ui, d, "tagged", &tr("Tagged PDF"), !locked);
-        });
-        // Why OK did not go on to ask where to save (a book export the engine would refuse). The merge note above
-        // already says it when that is the reason.
-        let status = d.s("status");
-        if !status.is_empty() && !(merges && status == tr(MERGE_NOTE)) && Some(&json!(status)) != d.fields.get("destinationNote") {
-            Text::new(tr(&status)).tone(Tone::Bad).sizing(Sizing::FillWidth).show(ui);
-        }
     });
     // Any edit other than picking a preset means the settings are no longer that preset.
     if !preset_clicked && d.fields != before {
@@ -293,7 +293,7 @@ fn epub_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
         })
         .unwrap_or_default();
     let mut choose = false;
-    Stack::new().id_salt("epub_export").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("epub_export").show(ui, |ui, _| {
         check(ui, d, "split", &tr("Split Document"), true);
         let split = d.b("split");
         let mode = if d.s("mode") == "exportTags" { "exportTags" } else { "style" };
@@ -322,7 +322,7 @@ fn epub_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
         // The cover: the first page rendered, or an image file (PNG or JPEG) named here.
         field(ui, &tr("Cover Image:"), "cover", |ui| {
             Row::new().id_salt("epub_cover_row").fill_width().show(ui, |ui, _| {
-                text(ui, d, "coverImage", &tr("Cover Image:"), true);
+                text_sized(ui, d, "coverImage", &tr("Cover Image:"), true, FieldWidth::Long);
                 choose |= Button::new(tr("Choose\u{2026}")).id_salt("epub_cover_choose").show(ui).clicked();
             });
         });
@@ -345,7 +345,7 @@ fn interactive_pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> O
     let layouts = captioned(&lang, &INTERACTIVE_PDF_LAYOUTS);
     let range_label = tr("Range:");
     let page_numbers = format!("{range_label} {}", tr("Page Numbers"));
-    Stack::new().id_salt("interactive_pdf").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("interactive_pdf").show(ui, |ui, _| {
         let before = d.fields.contains_key("status").then(|| INTERACTIVE_PDF_VALIDATION_FIELDS.map(|key| d.fields.get(key).cloned()));
         let range = if d.s("range") == "range" { "range" } else { "all" };
         Section::fixed(tr("Pages:")).strength(HeaderStrength::Caption).id_salt("interactive_pdf_pages").show(ui, |ui, _| {
@@ -353,7 +353,7 @@ fn interactive_pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> O
                 Row::new().id_salt("interactive_pdf_range_row").show(ui, |ui, _| {
                     Radio::new("all".to_owned()).label(tr("All")).id_salt("interactive_pdf_all").show(ui);
                     Radio::new("range".to_owned()).label(range_label.clone()).id_salt("interactive_pdf_range_radio").show(ui);
-                    text_chars_named(ui, d, "pages", &page_numbers, range == "range", 12, true);
+                    text_sized_named(ui, d, "pages", &page_numbers, range == "range", FieldWidth::Short, true);
                 });
             });
             if let Some(next) = shown.output.events.landed().filter(|next| *next != range).cloned() {
@@ -372,17 +372,17 @@ fn interactive_pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> O
                 d.fields.insert("spreads".into(), json!(next == "spreads"));
             }
         });
-        FieldGroup::new(tr("Export to Interactive PDF")).id_salt("interactive_pdf_fields").show(ui, |ui, _| {
+        fields(tr("Export to Interactive PDF")).id_salt("interactive_pdf_fields").show(ui, |ui, _| {
             field(ui, &tr("View:"), "view", |ui| select(ui, d, "view", &tr("View:"), &views, true));
             field(ui, &tr("Layout:"), "pageLayout", |ui| select(ui, d, "pageLayout", &tr("Layout:"), &layouts, true));
         });
-        GroupBox::new(tr("Presentation:"), None).id_salt("interactive_pdf_presentation").show(ui, |ui, _| {
+        group(tr("Presentation:")).id_salt("interactive_pdf_presentation").show(ui, |ui, _| {
             check(ui, d, "fullScreen", &tr("Open in Full Screen Mode"), true);
             Row::new().id_salt("interactive_pdf_flip_row").show(ui, |ui, _| {
                 check(ui, d, "flip", &tr("Flip Pages Every:"), true);
                 let flip = d.b("flip");
                 let seconds = tr("seconds");
-                text_chars_named(ui, d, "seconds", &seconds, flip, 5, true);
+                text_sized_named(ui, d, "seconds", &seconds, flip, FieldWidth::Short, true);
                 Text::new(seconds).show(ui);
             });
         });
@@ -417,28 +417,32 @@ fn image_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
         captioned(&lang, &[("rgb", "RGB"), ("cmyk", "CMYK"), ("gray", "Gray")])
     };
     let before = d.fields.clone();
-    Stack::new().id_salt("image_export").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("General"), None).id_salt("image_export_general").show(ui, |ui, _| {
-            FieldGroup::new(tr("General")).id_salt("image_export_general_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("image_export").show(ui, |ui, _| {
+        group(tr("General")).id_salt("image_export_general").show(ui, |ui, _| {
+            fields(tr("General")).id_salt("image_export_general_fields").show(ui, |ui, _| {
                 field(ui, &tr("Format:"), "format", |ui| select(ui, d, "format", &tr("Format:"), &formats, true));
                 field(ui, &tr("Page Range:"), "pages", |ui| {
-                    text(ui, d, "pages", &tr("Page Range:"), true);
+                    text_sized(ui, d, "pages", &tr("Page Range:"), true, FieldWidth::Text);
                 });
             });
-            check(ui, d, "spreads", &tr("Spreads"), true);
-            check(ui, d, "bleed", &tr("Include Document Bleed"), true);
+            with_fields(ui, |ui| {
+                check(ui, d, "spreads", &tr("Spreads"), true);
+                check(ui, d, "bleed", &tr("Include Document Bleed"), true);
+            });
         });
-        GroupBox::new(tr("Image"), None).id_salt("image_export_image").show(ui, |ui, _| {
-            FieldGroup::new(tr("Image")).id_salt("image_export_image_fields").show(ui, |ui, _| {
+        group(tr("Image")).id_salt("image_export_image").show(ui, |ui, _| {
+            fields(tr("Image")).id_salt("image_export_image_fields").show(ui, |ui, _| {
                 field(ui, &tr("Resolution (ppi):"), "ppi", |ui| {
-                    text_chars(ui, d, "ppi", &tr("Resolution (ppi):"), true, MARK_CHARS);
+                    text_sized(ui, d, "ppi", &tr("Resolution (ppi):"), true, FieldWidth::Short);
                 });
                 field(ui, &tr("Color Space:"), "colorSpace", |ui| select(ui, d, "colorSpace", &tr("Color Space:"), &spaces, true));
                 field(ui, &tr("Quality (1-100):"), "quality", |ui| {
-                    text_chars(ui, d, "quality", &tr("Quality (1-100):"), !png, MARK_CHARS);
+                    text_sized(ui, d, "quality", &tr("Quality (1-100):"), !png, FieldWidth::Short);
                 });
             });
-            check(ui, d, "transparent", &tr("Transparent Background"), png);
+            with_fields(ui, |ui| {
+                check(ui, d, "transparent", &tr("Transparent Background"), png);
+            });
         });
         note(ui, &tr("Several images are saved as numbered files beside the name you choose."));
         if let Some(st) = d.fields.get("status").and_then(Value::as_str) {
@@ -478,31 +482,31 @@ fn print_booklet(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
             d.fields.get("printers").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(|p| (p.to_owned(), p.to_owned()))),
         )
         .collect();
-    Stack::new().id_salt("print_booklet").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr("Destination")).id_salt("print_booklet_destination").show(ui, |ui, _| {
+    FormPage::new().id_salt("print_booklet").show(ui, |ui, _| {
+        fields(tr("Destination")).id_salt("print_booklet_destination").show(ui, |ui, _| {
             field(ui, &tr("Print To:"), "booklet_destination", |ui| select(ui, d, "destination", &tr("Print To:"), &destinations, true));
             let printing = !d.s("destination").is_empty();
             field(ui, &tr("Copies:"), "booklet_copies", |ui| {
-                text_chars(ui, d, "copies", &tr("Copies:"), printing, 6);
+                text_sized(ui, d, "copies", &tr("Copies:"), printing, FieldWidth::Short);
             });
             field(ui, &tr("Two-sided:"), "booklet_duplex", |ui| select(ui, d, "duplex", &tr("Two-sided:"), &duplexes, printing));
         });
-        FieldGroup::new(tr("Print Booklet")).id_salt("print_booklet_fields").show(ui, |ui, _| {
+        fields(tr("Print Booklet")).id_salt("print_booklet_fields").show(ui, |ui, _| {
             field(ui, &tr("Booklet Type:"), "booklet_type", |ui| select(ui, d, "type", &tr("Booklet Type:"), &kinds, true));
             field(ui, &tr("Space Between Pages:"), "booklet_gap", |ui| {
                 let gap = super::booklet_has_gap(d);
-                text_chars(ui, d, "spaceBetween", &tr("Space Between Pages:"), gap, MARK_CHARS);
+                text_sized(ui, d, "spaceBetween", &tr("Space Between Pages:"), gap, FieldWidth::Short);
             });
         });
-        GroupBox::new(tr("Paper"), None).id_salt("print_booklet_paper").show(ui, |ui, _| {
-            FieldGroup::new(tr("Paper")).id_salt("print_booklet_paper_fields").show(ui, |ui, _| {
+        group(tr("Paper")).id_salt("print_booklet_paper").show(ui, |ui, _| {
+            fields(tr("Paper")).id_salt("print_booklet_paper_fields").show(ui, |ui, _| {
                 field(ui, &tr("Paper Size:"), "booklet_paper", |ui| select(ui, d, "paper", &tr("Paper Size:"), &papers, true));
                 let custom = d.s("paper") == "custom";
                 field(ui, &tr("Width:"), "booklet_paper_width", |ui| {
-                    text_chars(ui, d, "paperWidth", &tr("Width:"), custom, MARK_CHARS);
+                    text_sized(ui, d, "paperWidth", &tr("Width:"), custom, FieldWidth::Short);
                 });
                 field(ui, &tr("Height:"), "booklet_paper_height", |ui| {
-                    text_chars(ui, d, "paperHeight", &tr("Height:"), custom, MARK_CHARS);
+                    text_sized(ui, d, "paperHeight", &tr("Height:"), custom, FieldWidth::Short);
                 });
                 let chosen = !d.s("paper").is_empty();
                 field(ui, &tr("Orientation:"), "booklet_orientation", |ui| {

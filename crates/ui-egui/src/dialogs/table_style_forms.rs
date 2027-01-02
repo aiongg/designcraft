@@ -9,9 +9,8 @@
 //! value and says where it comes from. Delete Cell Style and Delete Table Style are the Delete Style form every style kind
 //! shares (`style_forms`).
 
-use craft_ui_panels::sections::{GroupBox, Section};
+use craft_ui_panels::sections::Section;
 use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
-use craft_ui_widgets::layout_components::Stack;
 use designcraft_doc::{AltFillsAttrs, AltStrokesAttrs, CellStroke, CellStrokeAttrs, CellStyle, TableStyle};
 use egui::Ui;
 use serde_json::{Map, Value, json};
@@ -21,6 +20,7 @@ use super::framework::Form;
 use super::framework::style_forms::{self, ShortcutKind, shortcut_field};
 use super::text_forms::{Attrs, Spec, field, line, message, number_edit, pick, text, toggle};
 use crate::DesignApp;
+use crate::dialogs::form_look::{FormPage, subgroup, with_fields};
 use crate::panels::cell_stroke::framework as stroke;
 
 /// Cell Style Options, and New Cell Style.
@@ -367,7 +367,7 @@ fn edges_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cell: bool, (key, sa
     if shown.is_empty() {
         return;
     }
-    if let Some((attribute, value)) = stroke::table_stroke_fields(app, ui, &edge_salt, &Value::Object(shown), true) {
+    if let Some((attribute, value)) = with_fields(ui, |ui| stroke::table_stroke_fields(app, ui, &edge_salt, &Value::Object(shown), true)) {
         let mut edits = d.fields.get(key).and_then(|e| e.get(EDGES[i].0)).and_then(Value::as_object).cloned().unwrap_or_default();
         edits.insert(attribute.into(), value);
         put_edge(d, key, i, Value::Object(edits));
@@ -527,7 +527,7 @@ fn cell_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Optio
         (tr(app, "Color"), tr(app, "Tint"), tr(app, "Vertical Justification:"), tr(app, "Paragraph Style:"), tr(app, "Offset:"), tr(app, "Min:"));
     let inset_labels = ["Top", "Left", "Bottom", "Right"].map(|l| tr(app, l));
     let inh = Inherit { own: &own, inherited: &inherited, base: &base_label };
-    Stack::new().id_salt("cell_style_options").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("cell_style_options").show(ui, |ui, _| {
         Section::new(tr(app, "General")).id_salt("cell_style_general").show(ui, |ui, _| {
             general_fields(app, ui, d, &own, &styles, (ShortcutKind::Cell, name.as_str()));
             field(ui, &para_label, "cell_style_paragraph", |ui| {
@@ -537,7 +537,7 @@ fn cell_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Optio
         Section::new(tr(app, "Text")).id_salt("cell_style_text").show(ui, |ui, _| {
             // Each side shows the edit over the style's value, inherited ones included, and an edit sends that side
             // alone: the other sides keep their value and what they inherit.
-            GroupBox::new(tr(app, "Cell Insets"), None).id_salt("cell_style_insets").show(ui, |ui, _| {
+            subgroup(tr(app, "Cell Insets")).id_salt("cell_style_insets").show(ui, |ui, _| {
                 for (i, (label, side)) in inset_labels.iter().zip(INSET_SIDES).enumerate() {
                     let (value, from_base) = inset_shown(d, &style, &inherited_insets, i);
                     field(ui, label, &format!("cell_style_inset{i}"), |ui| {
@@ -556,7 +556,7 @@ fn cell_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Optio
             field(ui, &vj_label, "cell_style_vj", |ui| {
                 one(app, ui, d, &inh, CELL_ATTRS[2], |ui, v| pick_or_ignore(app, ui, "cell_style_vj_pick", &vj_label, v, &vj_options));
             });
-            GroupBox::new(tr(app, "First Baseline"), None).id_salt("cell_style_first_baseline").show(ui, |ui, _| {
+            subgroup(tr(app, "First Baseline")).id_salt("cell_style_first_baseline").show(ui, |ui, _| {
                 field(ui, &offset_label, "cell_style_baseline", |ui| {
                     one(app, ui, d, &inh, CELL_ATTRS[3], |ui, v| {
                         pick_or_ignore(app, ui, "cell_style_baseline_pick", &offset_label, v, &baseline_options)
@@ -570,10 +570,10 @@ fn cell_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Optio
             });
         });
         Section::new(tr(app, "Strokes and Fills")).id_salt("cell_style_strokes_fills").show(ui, |ui, _| {
-            GroupBox::new(tr(app, "Cell Stroke"), None).id_salt("cell_style_stroke").show(ui, |ui, _| {
+            subgroup(tr(app, "Cell Stroke")).id_salt("cell_style_stroke").show(ui, |ui, _| {
                 edges_form(app, ui, d, true, ("strokes", "cell_style_stroke"), &base_label);
             });
-            GroupBox::new(tr(app, "Cell Fill"), None).id_salt("cell_style_fill").show(ui, |ui, _| {
+            subgroup(tr(app, "Cell Fill")).id_salt("cell_style_fill").show(ui, |ui, _| {
                 field(ui, &fill_label, "cell_style_fill_color", |ui| {
                     one(app, ui, d, &inh, CELL_ATTRS[0], |ui, v| pick_or_ignore(app, ui, "cell_style_fill", &fill_label, v, &swatches));
                 });
@@ -727,7 +727,7 @@ fn pattern_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, p: &Pattern, own: 
                 o.remove("overprint");
                 o.remove("gapOverprint");
             }
-            if let Some((attribute, value)) = stroke::table_stroke_fields(app, ui, &salt, &fields, true) {
+            if let Some((attribute, value)) = with_fields(ui, |ui| stroke::table_stroke_fields(app, ui, &salt, &fields, true)) {
                 let mut sub = sub.as_object().cloned().unwrap_or_default();
                 sub.insert(attribute.into(), value);
                 pattern.insert(key, Value::Object(sub));
@@ -788,10 +788,10 @@ fn table_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
     with_same.extend(cell_styles.iter().cloned());
     let region_labels = REGIONS.map(|(_, label)| format!("{}:", tr(app, label)));
     let (before_label, after_label) = (tr(app, "Space Before:"), tr(app, "Space After:"));
-    Stack::new().id_salt("table_style_options").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("table_style_options").show(ui, |ui, _| {
         Section::new(tr(app, "General")).id_salt("table_style_general").show(ui, |ui, _| {
             general_fields(app, ui, d, &own, &styles, (ShortcutKind::Table, name.as_str()));
-            GroupBox::new(tr(app, "Cell Styles"), None).id_salt("table_style_regions").show(ui, |ui, _| {
+            subgroup(tr(app, "Cell Styles")).id_salt("table_style_regions").show(ui, |ui, _| {
                 for ((key, _), label) in REGIONS.iter().zip(&region_labels) {
                     // The body is the style the other regions can take.
                     let same_key = (*key != "body").then(|| format!("{key}SameAsBody"));
@@ -840,7 +840,7 @@ fn table_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
             });
         });
         Section::new(tr(app, "Table Setup")).id_salt("table_style_setup").show(ui, |ui, _| {
-            GroupBox::new(tr(app, "Table Border"), None).id_salt("table_style_border").show(ui, |ui, _| {
+            subgroup(tr(app, "Table Border")).id_salt("table_style_border").show(ui, |ui, _| {
                 edges_form(app, ui, d, false, ("borders", "table_style_border"), &base_label);
             });
             for (key, label) in [("spaceBefore", &before_label), ("spaceAfter", &after_label)] {
@@ -858,7 +858,7 @@ fn table_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
         }
         Section::new(tr(app, "Fills")).id_salt("table_style_fills").show(ui, |ui, _| {
             for i in [2, 3] {
-                GroupBox::new(tr(app, PATTERNS[i].switch), None).id_salt(("table_style_fills", i)).show(ui, |ui, _| {
+                subgroup(tr(app, PATTERNS[i].switch)).id_salt(("table_style_fills", i)).show(ui, |ui, _| {
                     pattern_form(app, ui, d, &PATTERNS[i], &own_patterns[i], &inherited_patterns[i], &base_label);
                 });
             }

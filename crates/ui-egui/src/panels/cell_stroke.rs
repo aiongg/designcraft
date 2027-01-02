@@ -670,41 +670,45 @@ pub(crate) mod framework {
     fn stroke_fields_for(app: &DesignApp, ui: &mut Ui, id: &str, v: &Value, enabled: bool, owner: StrokeOwner) -> Option<(&'static str, Value)> {
         let lang = app.ui.language.clone();
         let mut out = None;
-        FieldGroup::new(tr(&lang, "Stroke").to_owned()).id_salt((id, "stroke_fields")).enabled(enabled).show(ui, |ui, _| {
-            Field::new(tr(&lang, "Weight").to_owned()).id_salt((id, "weight_field")).show(ui, |ui, _| {
-                if let Some(w) = weight_field(ui, id, tr(&lang, "Weight"), v["weight"].as_f64()) {
-                    out = Some(("weight", json!(w)));
-                }
-            });
-            Field::new(crate::i18n::tr_context(&lang, "Type", "kind").to_owned()).id_salt((id, "type_field")).show(ui, |ui, _| {
-                if let Some(value) = super::type_select(app, ui, id, v, &lang, None, owner) {
-                    out = Some(("type", value));
-                }
-            });
-            let overprints = v.as_object().is_some_and(|o| o.contains_key("overprint"));
-            // A mixed type (null) may include gapped strokes, so the gap stays editable.
-            let gap = !is_solid(&v["type"]);
-            // A field names its control with its label and adds the colon itself: the labels are the controls' names.
-            for (name, key, tint_name, tint_key, overprint_name, overprint_key, on) in [
-                ("Color", "color", "Tint", "tint", "Overprint Stroke", "overprint", true),
-                ("Gap Color", "gapColor", "Gap Tint", "gapTint", "Overprint Gap", "gapOverprint", gap),
-            ] {
-                Field::new(tr(&lang, name).to_owned()).id_salt((id, key)).enabled(on).show(ui, |ui, _| {
-                    if let Some(swatch) = swatch_select(app, ui, &format!("{id}_{key}"), tr(&lang, name), v[key].as_str()) {
-                        out = Some((key, json!(swatch)));
+        FieldGroup::new(tr(&lang, "Stroke").to_owned())
+            .joined(crate::dialogs::form_look::in_form(ui))
+            .id_salt((id, "stroke_fields"))
+            .enabled(enabled)
+            .show(ui, |ui, _| {
+                Field::new(tr(&lang, "Weight").to_owned()).id_salt((id, "weight_field")).show(ui, |ui, _| {
+                    if let Some(w) = weight_field(ui, id, tr(&lang, "Weight"), v["weight"].as_f64()) {
+                        out = Some(("weight", json!(w)));
                     }
                 });
-                Field::new(tr(&lang, tint_name).to_owned()).id_salt((id, tint_key)).enabled(on).show(ui, |ui, _| {
-                    if let Some(t) = percent_field(ui, &format!("{id}_{tint_key}"), tr(&lang, tint_name), v[tint_key].as_f64()) {
-                        out = Some((tint_key, json!(t / 100.0)));
+                Field::new(crate::i18n::tr_context(&lang, "Type", "kind").to_owned()).id_salt((id, "type_field")).show(ui, |ui, _| {
+                    if let Some(value) = super::type_select(app, ui, id, v, &lang, None, owner) {
+                        out = Some(("type", value));
                     }
                 });
-                let salt = format!("{id}_{overprint_key}");
-                if overprints && let Some(next) = overprint_check(ui, &salt, tr(&lang, overprint_name), v[overprint_key].as_bool(), on) {
-                    out = Some((overprint_key, json!(next)));
+                let overprints = v.as_object().is_some_and(|o| o.contains_key("overprint"));
+                // A mixed type (null) may include gapped strokes, so the gap stays editable.
+                let gap = !is_solid(&v["type"]);
+                // A field names its control with its label and adds the colon itself: the labels are the controls' names.
+                for (name, key, tint_name, tint_key, overprint_name, overprint_key, on) in [
+                    ("Color", "color", "Tint", "tint", "Overprint Stroke", "overprint", true),
+                    ("Gap Color", "gapColor", "Gap Tint", "gapTint", "Overprint Gap", "gapOverprint", gap),
+                ] {
+                    Field::new(tr(&lang, name).to_owned()).id_salt((id, key)).enabled(on).show(ui, |ui, _| {
+                        if let Some(swatch) = swatch_select(app, ui, &format!("{id}_{key}"), tr(&lang, name), v[key].as_str()) {
+                            out = Some((key, json!(swatch)));
+                        }
+                    });
+                    Field::new(tr(&lang, tint_name).to_owned()).id_salt((id, tint_key)).enabled(on).show(ui, |ui, _| {
+                        if let Some(t) = percent_field(ui, &format!("{id}_{tint_key}"), tr(&lang, tint_name), v[tint_key].as_f64()) {
+                            out = Some((tint_key, json!(t / 100.0)));
+                        }
+                    });
+                    let salt = format!("{id}_{overprint_key}");
+                    if overprints && let Some(next) = overprint_check(ui, &salt, tr(&lang, overprint_name), v[overprint_key].as_bool(), on) {
+                        out = Some((overprint_key, json!(next)));
+                    }
                 }
-            }
-        });
+            });
         out
     }
 

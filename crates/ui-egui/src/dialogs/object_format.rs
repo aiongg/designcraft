@@ -10,6 +10,7 @@
 use super::Dialog;
 use super::frame_forms::field;
 use crate::DesignApp;
+use crate::dialogs::form_look::{FormPage, fields};
 use craft_behavior::Mixed;
 use craft_ui_panels::dialog::Dialog as FrameworkDialog;
 use craft_ui_panels::sections::{DialogRole, FooterButton};
@@ -17,7 +18,6 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Segmented};
 use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Pad, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Divider, Text};
-use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::UnitKind;
@@ -274,7 +274,7 @@ pub(super) fn format_box(ui: &mut Ui, d: &mut Dialog, lang: &str, find: bool) {
         (CHANGE, "Change Object Format:", "Specify Attributes to Change…", "Clear the Change Object Format")
     };
     let summary = summary(lang, d.fields.get(key));
-    Stack::new().id_salt(("obj_format_box", key)).fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt(("obj_format_box", key)).show(ui, |ui, _| {
         Text::new(tr(lang, label)).show(ui);
         Row::new().id_salt(("obj_format_row", key)).fill_width().least_height(LeastHeight::Points(FORMAT_BOX_HEIGHT)).show(ui, |ui, _| {
             Stack::new().id_salt(("obj_format_summary", key)).surface(SurfaceKind::Sunken).pad(Pad::Regular).fill().show(ui, |ui, _| {
@@ -376,7 +376,7 @@ pub(super) fn options_dialog(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                     ui.ctx().request_repaint();
                 }
                 Divider::vertical().show(ui);
-                Stack::new().id_salt("obj_format_page").fill_width().show(ui, |ui, _| page(lang, ui, &mut fd, section, find, &swatches, &styles));
+                FormPage::new().id_salt("obj_format_page").show(ui, |ui, _| page(lang, ui, &mut fd, section, find, &swatches, &styles));
             });
         })
         .output;
@@ -403,7 +403,7 @@ fn page(lang: &str, ui: &mut Ui, fd: &mut Dialog, section: &str, find: bool, swa
     if EFFECTS.contains(&section) {
         effect_switch(lang, ui, fd, section, &caption, find);
     }
-    FieldGroup::new(caption).id_salt(("obj_format_fields", section.to_owned())).show(ui, |ui, _| {
+    fields(caption).id_salt(("obj_format_fields", section.to_owned())).show(ui, |ui, _| {
         if section == "general" {
             let any = tr(lang, "[Any Style]");
             let mut entries = vec![Entry::new(String::new(), any)];

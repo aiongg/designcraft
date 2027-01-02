@@ -340,6 +340,7 @@ mod framework {
     use super::{ATTRIBUTES, get, included, set, settings};
     use crate::DesignApp;
     use crate::dialogs::Dialog;
+    use crate::dialogs::form_look::{FieldWidth, FitsValue as _, FormPage};
     use crate::effects_dialog::form::{check, choose, edited, level, number};
     use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection, SelectionChange};
     use craft_ui_widgets::choice::Checkbox;
@@ -361,9 +362,6 @@ mod framework {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// The Style Name field's width, in characters: InDesign's field, not the dialog's whole width.
-    const NAME_CHARS: u16 = 40;
-
     /// The height of the Style Settings box under its heading: room for several settings, as InDesign's. The box is
     /// this tall with a line or two, and scrolls past it.
     const SETTINGS_ROOM: f32 = 170.0;
@@ -378,12 +376,12 @@ mod framework {
         let app: &DesignApp = app;
         let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
         let page = d.fields.get("page").and_then(Value::as_str).unwrap_or("general").to_owned();
-        Stack::new().id_salt("object_style_form").fill_width().show(ui, |ui, _| {
+        FormPage::new().id_salt("object_style_form").show(ui, |ui, _| {
             Field::new(tr("Style Name:")).id_salt("object_style_name_field").show(ui, |ui, _| {
                 let name = d.s("name");
                 let out = TextField::new(tr("Style Name:"), Bind::given(name.clone()))
                     .id_salt("object_style_name")
-                    .width_chars(NAME_CHARS)
+                    .fits(FieldWidth::Text)
                     .limit(None::<usize>)
                     .show(ui);
                 if let Some(name) = edited(out.events, name) {
@@ -401,7 +399,7 @@ mod framework {
             // width or its content's.
             Row::new().id_salt("object_style_columns").fill_width().gap(Gap::Section).show(ui, |ui, _| {
                 Stack::new().id_salt("object_style_list").show(ui, |ui, _| navigation(app, ui, d));
-                Stack::new().id_salt("object_style_page").fill_width().show(ui, |ui, _| page_form(app, ui, d, &page));
+                FormPage::new().id_salt("object_style_page").show(ui, |ui, _| page_form(app, ui, d, &page));
             });
             if d.b("new")
                 && let Some(on) = check(ui, "object_style_apply", &tr("Apply Style to Selection"), d.b("apply"))

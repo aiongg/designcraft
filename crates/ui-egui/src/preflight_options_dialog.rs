@@ -5,7 +5,6 @@
 //! The draft's fields are `preflight.options`' parameters, and `opened` holds the options as the dialog opened.
 
 use craft_theme::variant::Tone;
-use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::Text;
@@ -18,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::DesignApp;
 use crate::dialogs::Dialog;
+use crate::dialogs::form_look::{FormPage, group};
 use crate::dialogs::framework::Form;
 use crate::effects_dialog::form::{check, choose};
 
@@ -80,14 +80,14 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         listed.into_iter().filter(|l| l.source != Source::Document).map(|l| Entry::new(l.name.clone(), l.name)).collect();
     let layers = [("all", "All Layers"), ("visible", "Visible Layers"), ("visibleAndPrintable", "Visible & Printable Layers")]
         .map(|(id, label)| Entry::new(id.to_owned(), tr(label)));
-    Stack::new().id_salt("preflight_options").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("preflight_options").show(ui, |ui, _| {
         select(ui, d, WORKING_PROFILE, tr("Working Profile:"), &profiles);
         flag(ui, d, EMBED_WORKING, &tr("Embed Working Profile Into New Documents"));
         let opening = tr("When Opening Documents");
-        GroupBox::new(opening.clone(), None).id_salt("preflight_options_opening").show(ui, |ui, _| {
+        group(opening.clone()).id_salt("preflight_options_opening").show(ui, |ui, _| {
             radios(ui, d, ON_OPEN, &opening, &[("useEmbedded", tr("Use Embedded Profile")), ("useWorking", tr("Use Working Profile"))]);
         });
-        GroupBox::new(tr("Include"), None).id_salt("preflight_options_include").show(ui, |ui, _| {
+        group(tr("Include")).id_salt("preflight_options_include").show(ui, |ui, _| {
             select(ui, d, LAYERS, tr("Layers:"), &layers);
             flag(ui, d, NON_PRINTING, &tr("Non-Printing Objects"));
             flag(ui, d, PASTEBOARD, &tr("Objects On Pasteboard"));

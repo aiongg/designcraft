@@ -5,7 +5,6 @@
 //! Preflight Options.
 
 use craft_theme::variant::Tone;
-use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::Text;
@@ -20,6 +19,7 @@ use serde_json::{Map, Value, json};
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
 use crate::dialogs::Dialog;
+use crate::dialogs::form_look::{FormPage, group};
 use crate::dialogs::framework::Form;
 use crate::effects_dialog::form::{check, choose, level};
 
@@ -155,14 +155,14 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         .map(|(id, label)| Entry::new(id.to_owned(), tr(label)));
     let formats = [("txt".to_owned(), tr("Text")), ("pdf".to_owned(), "PDF".to_owned())];
     let any_selected = d.fields.get(DOCUMENTS).and_then(Value::as_array).is_some_and(|list| !list.is_empty());
-    Stack::new().id_salt("preflight_book").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("preflight_book").show(ui, |ui, _| {
         let documents = tr("Documents");
-        GroupBox::new(documents.clone(), None).id_salt("preflight_book_documents").show(ui, |ui, _| {
+        group(documents.clone()).id_salt("preflight_book_documents").show(ui, |ui, _| {
             let options = [("book", tr("Entire Book"), true), ("selected", tr("Selected Documents Only"), any_selected)];
             radios(ui, d, SCOPE, &documents, &options);
         });
         let profile = tr("Profile");
-        GroupBox::new(profile.clone(), None).id_salt("preflight_book_profile").show(ui, |ui, _| {
+        group(profile.clone()).id_salt("preflight_book_profile").show(ui, |ui, _| {
             let options = [("one", tr("Use Profile"), true), ("own", tr("Use Document's Embedded Profile"), true)];
             radios(ui, d, PROFILES, &profile, &options);
             // Picking a profile is choosing to use it.
@@ -170,7 +170,7 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                 d.fields.insert(PROFILES.into(), json!("one"));
             }
         });
-        GroupBox::new(tr("Include"), None).id_salt("preflight_book_include").show(ui, |ui, _| {
+        group(tr("Include")).id_salt("preflight_book_include").show(ui, |ui, _| {
             select(ui, d, LAYERS, tr("Layers:"), &layers);
             flag(ui, d, NON_PRINTING, &tr("Non-Printing Objects"));
             flag(ui, d, PASTEBOARD, &tr("Objects On Pasteboard"));

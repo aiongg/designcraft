@@ -6,10 +6,11 @@ use super::Dialog;
 use super::find_forms::{find_change_status, picker, scope_field};
 use super::frame_forms::{field, message};
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FitsValue, fields};
 use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::Text;
-use craft_ui_widgets::form::{Field, FieldGroup, Help};
+use craft_ui_widgets::form::{Field, Help};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::popover::Popover;
 use craft_ui_widgets::primitives::IconSpec;
@@ -132,11 +133,11 @@ pub(super) fn glyph_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang:
     let change_choices = FontChoices { families: pairs(installed), used, find: false };
     let mut entered = false;
     for (key, title, choices) in [(FIND, "Find Glyph", &find_choices), (CHANGE, "Change Glyph", &change_choices)] {
-        FieldGroup::new(tr(title)).id_salt(("find_glyph_group", key)).show(ui, |ui, _| {
+        fields(tr(title)).id_salt(("find_glyph_group", key)).show(ui, |ui, _| {
             entered |= glyph_group(ui, d, key, choices, &db, scope, lang);
         });
     }
-    FieldGroup::new(tr("Search")).id_salt("find_glyph_search").show(ui, |ui, _| {
+    fields(tr("Search")).id_salt("find_glyph_search").show(ui, |ui, _| {
         scope_field(app, ui, d, lang);
     });
     let params = super::find_change_params(d);
@@ -238,6 +239,7 @@ fn glyph_group(
         .show(ui, |ui, _| {
             Row::new().id_salt(("find_glyph_row", key.to_owned())).show(ui, |ui, _| {
                 let out = TextField::new(glyph_label.clone(), Bind::given(glyph.clone()))
+                    .fits(FieldWidth::Short)
                     .id_salt(("find_glyph_char", key.to_owned()))
                     .limit(None::<usize>)
                     .submits()
@@ -291,7 +293,11 @@ fn glyph_group(
         let gid = d.fields.get(key).and_then(|g| g.get("gid")).and_then(Value::as_u64).map(|g| g.to_string()).unwrap_or_default();
         let gid_label = tr("Glyph ID:");
         field(ui, &gid_label, &format!("{key}.gid"), |ui| {
-            let out = TextField::new(gid_label.clone(), Bind::given(gid.clone())).id_salt(("find_glyph_gid", key.to_owned())).submits().show(ui);
+            let out = TextField::new(gid_label.clone(), Bind::given(gid.clone()))
+                .fits(FieldWidth::Short)
+                .id_salt(("find_glyph_gid", key.to_owned()))
+                .submits()
+                .show(ui);
             entered |= out.submitted;
             if let Some(next) = out.events.landed().filter(|next| **next != gid).cloned() {
                 match next.trim().parse::<u32>() {

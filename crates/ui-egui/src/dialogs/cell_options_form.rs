@@ -6,13 +6,13 @@ use super::Dialog;
 use super::framework::Form;
 use super::text_forms::{field, measure_edit, message, select_at, tabs, toggle};
 use crate::DesignApp;
+use crate::dialogs::form_look::{FormPage, fields, group, with_fields};
 use crate::panels::cell_stroke::{self, framework as stroke};
 use craft_behavior::Mixed;
-use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::choice::Segmented;
-use craft_ui_widgets::contract::{Bind, Entry, Pages, Props as _, Show as _, ShowContainer as _};
-use craft_ui_widgets::form::{Field, FieldGroup};
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::contract::{Bind, Entry, Gap, Pages, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::form::Field;
+use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::primitives::{Glyph, IconSpec};
 use craft_ui_widgets::style::UiTokens;
@@ -36,7 +36,7 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let tab = PAGES.iter().copied().find(|id| *id == d.s("tab")).unwrap_or("text");
     let tab_list: Vec<(&str, String)> = super::CELL_OPTIONS_TABS.iter().map(|(id, caption)| (*id, tr(caption))).collect();
     let overset = d.fields.get("_overset").and_then(Value::as_u64).unwrap_or(0);
-    Stack::new().id_salt("cell_options").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("cell_options").show(ui, |ui, _| {
         if let Some(next) = tabs(ui, "cell_options", &tr("Cell Options"), tab, &tab_list) {
             d.fields.insert("tab".into(), json!(next));
         }
@@ -100,13 +100,18 @@ fn sides(graphic: bool) -> [&'static str; 4] {
 }
 
 /// The four inset fields of `sides`: Top and Bottom, then Left and Right. With `link` (the draft key of "Make all
-/// settings the same"), the link stands between them, and a side typed while it is on sets all four.
+/// settings the same"), the link stands after them, and a side typed while it is on sets all four.
 fn inset_fields(lang: &str, ui: &mut Ui, d: &mut Dialog, salt: &str, sides: [&str; 4], link: Option<&str>) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let mut typed = None;
-    Row::new().id_salt((salt, "grid")).fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr("Cell Insets")).id_salt((salt, "vertical")).show(ui, |ui, _| {
+    Row::new().id_salt((salt, "grid")).gap(Gap::Section).fill_width().show(ui, |ui, _| {
+        fields(tr("Cell Insets")).id_salt((salt, "vertical")).in_row(0).show(ui, |ui, _| {
             for (caption, key) in [("Top", sides[0]), ("Bottom", sides[2])] {
+                field(ui, &tr(caption), key, |ui| typed = measure(ui, d, key, &tr(caption), (0.0, MAX_INSET), true).or(typed));
+            }
+        });
+        fields(tr("Cell Insets")).id_salt((salt, "horizontal")).in_row(1).show(ui, |ui, _| {
+            for (caption, key) in [("Left", sides[1]), ("Right", sides[3])] {
                 field(ui, &tr(caption), key, |ui| typed = measure(ui, d, key, &tr(caption), (0.0, MAX_INSET), true).or(typed));
             }
         });
@@ -116,11 +121,6 @@ fn inset_fields(lang: &str, ui: &mut Ui, d: &mut Dialog, salt: &str, sides: [&st
                 d.fields.insert(link.into(), json!(linked));
             }
         }
-        FieldGroup::new(tr("Cell Insets")).id_salt((salt, "horizontal")).show(ui, |ui, _| {
-            for (caption, key) in [("Left", sides[1]), ("Right", sides[3])] {
-                field(ui, &tr(caption), key, |ui| typed = measure(ui, d, key, &tr(caption), (0.0, MAX_INSET), true).or(typed));
-            }
-        });
     });
     if let (Some(points), Some(link)) = (typed, link)
         && d.b(link)
@@ -150,12 +150,12 @@ fn text_tab(lang: &str, ui: &mut Ui, d: &mut Dialog) {
         ],
     );
     let rotations = captioned(lang, &[(json!(0.0), "0°"), (json!(90.0), "90°"), (json!(180.0), "180°"), (json!(270.0), "270°")]);
-    Stack::new().id_salt("cell_options_text").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("Cell Insets"), None).id_salt("cell_options_text_insets").show(ui, |ui, _| {
+    FormPage::new().id_salt("cell_options_text").show(ui, |ui, _| {
+        group(tr("Cell Insets")).id_salt("cell_options_text_insets").show(ui, |ui, _| {
             inset_fields(lang, ui, d, "cell_options_text_insets", sides(false), Some("insetLinked"));
         });
-        GroupBox::new(tr("Vertical Justification"), None).id_salt("cell_options_vj_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Vertical Justification")).id_salt("cell_options_vj").show(ui, |ui, _| {
+        group(tr("Vertical Justification")).id_salt("cell_options_vj_box").show(ui, |ui, _| {
+            fields(tr("Vertical Justification")).id_salt("cell_options_vj").show(ui, |ui, _| {
                 field(ui, &tr("Align"), "vj", |ui| select(ui, d, "vj", &tr("Align"), &aligns, true));
                 // The limit is what Justify adds between paragraphs; the other alignments add nothing.
                 let justify = d.s("vj") == "justify";
@@ -164,19 +164,19 @@ fn text_tab(lang: &str, ui: &mut Ui, d: &mut Dialog) {
                 });
             });
         });
-        GroupBox::new(tr("First Baseline"), None).id_salt("cell_options_baseline_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("First Baseline")).id_salt("cell_options_baseline").show(ui, |ui, _| {
+        group(tr("First Baseline")).id_salt("cell_options_baseline_box").show(ui, |ui, _| {
+            fields(tr("First Baseline")).id_salt("cell_options_baseline").show(ui, |ui, _| {
                 field(ui, &tr("Offset"), "firstBaseline", |ui| select(ui, d, "firstBaseline", &tr("Offset"), &baselines, true));
                 field(ui, &tr("Min"), "firstBaselineMin", |ui| {
                     measure(ui, d, "firstBaselineMin", &tr("Min"), (0.0, MAX_INSET), true);
                 });
             });
         });
-        GroupBox::new(tr("Clipping"), None).id_salt("cell_options_text_clip").show(ui, |ui, _| {
+        group(tr("Clipping")).id_salt("cell_options_text_clip").show(ui, |ui, _| {
             check(ui, d, "clipText", &tr("Clip Contents to Cell"));
         });
-        GroupBox::new(tr("Text Rotation"), None).id_salt("cell_options_rotation_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Text Rotation")).id_salt("cell_options_rotation").show(ui, |ui, _| {
+        group(tr("Text Rotation")).id_salt("cell_options_rotation_box").show(ui, |ui, _| {
+            fields(tr("Text Rotation")).id_salt("cell_options_rotation").show(ui, |ui, _| {
                 field(ui, &tr("Rotation"), "rotation", |ui| select(ui, d, "rotation", &tr("Rotation"), &rotations, true));
             });
         });
@@ -188,14 +188,14 @@ fn text_tab(lang: &str, ui: &mut Ui, d: &mut Dialog) {
 fn graphics_tab(lang: &str, ui: &mut Ui, d: &mut Dialog) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let none = d.fields.get("_graphicCells").and_then(Value::as_u64) == Some(0);
-    Stack::new().id_salt("cell_options_graphics").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("cell_options_graphics").show(ui, |ui, _| {
         if none {
             message(ui, &tr("No graphic cells are selected; these settings apply when a cell is converted to a graphic cell."), false);
         }
-        GroupBox::new(tr("Cell Insets"), None).id_salt("cell_options_graphic_insets").show(ui, |ui, _| {
+        group(tr("Cell Insets")).id_salt("cell_options_graphic_insets").show(ui, |ui, _| {
             inset_fields(lang, ui, d, "cell_options_graphic_insets", sides(true), None);
         });
-        GroupBox::new(tr("Clipping"), None).id_salt("cell_options_graphic_clip").show(ui, |ui, _| {
+        group(tr("Clipping")).id_salt("cell_options_graphic_clip").show(ui, |ui, _| {
             check(ui, d, "clipGraphic", &tr("Clip Contents to Cell"));
         });
     });
@@ -216,9 +216,9 @@ fn rows_columns_tab(lang: &str, ui: &mut Ui, d: &mut Dialog) {
             (json!("nextEvenPage"), "On Next Even Page"),
         ],
     );
-    Stack::new().id_salt("cell_options_rows").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("Rows and Columns"), None).id_salt("cell_options_rows_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Rows and Columns")).id_salt("cell_options_rows_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("cell_options_rows").show(ui, |ui, _| {
+        group(tr("Rows and Columns")).id_salt("cell_options_rows_box").show(ui, |ui, _| {
+            fields(tr("Rows and Columns")).id_salt("cell_options_rows_fields").show(ui, |ui, _| {
                 field(ui, &tr("Row Height"), "rowHeight", |ui| {
                     Row::new().id_salt("cell_options_row_height").show(ui, |ui, _| {
                         select(ui, d, "rowMode", &tr("Row Height Mode"), &modes, true);
@@ -235,13 +235,15 @@ fn rows_columns_tab(lang: &str, ui: &mut Ui, d: &mut Dialog) {
                 });
             });
         });
-        GroupBox::new(tr("Keep Options"), None).id_salt("cell_options_keep_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Keep Options")).id_salt("cell_options_keep").show(ui, |ui, _| {
+        group(tr("Keep Options")).id_salt("cell_options_keep_box").show(ui, |ui, _| {
+            fields(tr("Keep Options")).id_salt("cell_options_keep").show(ui, |ui, _| {
                 // A table nested in a cell takes no Start Row (`_startRow`).
                 let start_row = d.fields.get("_startRow").and_then(Value::as_bool).unwrap_or(true);
                 field(ui, &tr("Start Row"), "start", |ui| select(ui, d, "start", &tr("Start Row"), &starts, start_row));
             });
-            check(ui, d, "keepWithNext", &tr("Keep with Next Row"));
+            with_fields(ui, |ui| {
+                check(ui, d, "keepWithNext", &tr("Keep with Next Row"));
+            });
         });
     });
 }
@@ -251,20 +253,20 @@ fn rows_columns_tab(lang: &str, ui: &mut Ui, d: &mut Dialog) {
 fn strokes_fills(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let lang = app.ui.language.clone();
     let tr = |s: &'static str| crate::i18n::tr(&lang, s);
-    Stack::new().id_salt("cell_options_form").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("Cell Stroke"), None).id_salt("cell_options_stroke").show(ui, |ui, _| {
+    FormPage::new().id_salt("cell_options_form").show(ui, |ui, _| {
+        group(tr("Cell Stroke")).id_salt("cell_options_stroke").show(ui, |ui, _| {
             let mut edges = cell_stroke::edges_from(d.fields.get("edges").unwrap_or(&Value::Null));
             if stroke::edge_proxy(ui, "cell_options", &mut edges, &lang) {
                 super::cell_options_edges_changed(app, d, &edges);
             }
             // The draft holds `overprint`, so the stroke fields show Overprint Stroke and Overprint Gap.
             let values = Value::Object(d.fields.clone());
-            if let Some((k, v)) = stroke::stroke_fields(app, ui, "cell_options", &values, edges.iter().any(|on| *on), None) {
+            if let Some((k, v)) = with_fields(ui, |ui| stroke::stroke_fields(app, ui, "cell_options", &values, edges.iter().any(|on| *on), None)) {
                 d.fields.insert(k.into(), v);
             }
         });
-        GroupBox::new(tr("Cell Fill"), None).id_salt("cell_options_fill").show(ui, |ui, _| {
-            FieldGroup::new(tr("Cell Fill")).id_salt("cell_fill_fields").show(ui, |ui, _| {
+        group(tr("Cell Fill")).id_salt("cell_options_fill").show(ui, |ui, _| {
+            fields(tr("Cell Fill")).id_salt("cell_fill_fields").show(ui, |ui, _| {
                 Field::new(tr("Color")).id_salt("cell_fill_color_field").show(ui, |ui, _| {
                     let current = d.fields.get("fill").and_then(Value::as_str).map(str::to_owned);
                     if let Some(name) = stroke::swatch_select(app, ui, "cell_fill_color", tr("Color"), current.as_deref()) {
@@ -278,7 +280,9 @@ fn strokes_fills(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
                     }
                 });
             });
-            check(ui, d, "fillOverprint", tr("Overprint Fill"));
+            with_fields(ui, |ui| {
+                check(ui, d, "fillOverprint", tr("Overprint Fill"));
+            });
         });
     });
 }
@@ -310,7 +314,7 @@ fn diagonal_lines(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let tr = |s: &'static str| crate::i18n::tr(&lang, s);
     let mut diagonal: Map<String, Value> = d.fields.get("diagonal").and_then(Value::as_object).cloned().unwrap_or_default();
     let before = diagonal.clone();
-    Stack::new().id_salt("diagonal_lines_form").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("diagonal_lines_form").show(ui, |ui, _| {
         let entries: Vec<Entry<&'static str>> = super::DIAGONAL_LINES
             .iter()
             .zip(&DIAGONALS)
@@ -326,13 +330,13 @@ fn diagonal_lines(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         if let Some(name) = lines.events.committed() {
             diagonal.insert("lines".into(), json!(name));
         }
-        GroupBox::new(tr("Line Stroke"), None).id_salt("diagonal_line_stroke").show(ui, |ui, _| {
+        group(tr("Line Stroke")).id_salt("diagonal_line_stroke").show(ui, |ui, _| {
             let values = Value::Object(diagonal.clone());
-            if let Some((k, v)) = stroke::stroke_fields(app, ui, "diagonal_lines", &values, true, None) {
+            if let Some((k, v)) = with_fields(ui, |ui| stroke::stroke_fields(app, ui, "diagonal_lines", &values, true, None)) {
                 diagonal.insert(k.into(), v);
             }
         });
-        FieldGroup::new(tr("Draw")).id_salt("diagonal_draw_fields").show(ui, |ui, _| {
+        fields(tr("Draw")).id_salt("diagonal_draw_fields").show(ui, |ui, _| {
             // The field names its select with its label and adds the colon itself.
             Field::new(tr("Draw")).id_salt("diagonal_draw_field").show(ui, |ui, _| {
                 let orders = [Entry::new(true, tr("Diagonal In Front").to_owned()), Entry::new(false, tr("Content In Front").to_owned())];

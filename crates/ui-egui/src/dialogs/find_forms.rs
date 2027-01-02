@@ -3,19 +3,20 @@
 //! (Find Next, Change, Change All, Count, Add, Remove) call the same engine commands, and OK, Cancel and Done go through
 //! the host's `confirm` and `cancel`.
 
-use super::frame_forms::{field, message, text};
+use super::frame_forms::{field, message, text_sized};
 use super::special_codes::{SpecialPickerMode, insert_special_token, special_menu_body};
 use super::text_forms::pick_list;
 use super::{CHANGE_FORMAT, CharFields, Dialog, FIND_FORMAT, FORMAT_EDIT, FORMAT_SECTIONS};
 use super::{char_sections, framework::Form};
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group};
 use craft_ui_panels::dialog::Dialog as FrameworkDialog;
-use craft_ui_panels::sections::{DialogRole, FooterButton, GroupBox};
+use craft_ui_panels::sections::{DialogRole, FooterButton};
 use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::choice::Segmented;
 use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Pad, PopupKind, Props as _, Scroll, Show as _, ShowContainer as _, Sizing, Trigger};
 use craft_ui_widgets::display::{Divider, Text};
-use craft_ui_widgets::form::{Field, FieldGroup, Help};
+use craft_ui_widgets::form::{Field, Help};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::menu::Menu;
 use craft_ui_widgets::pickers::Select;
@@ -77,7 +78,7 @@ fn find_change(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
         Entry::new("glyph".to_owned(), tr("Glyph")),
         Entry::new("object".to_owned(), tr("Object")),
     ];
-    Stack::new().id_salt("find_change").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("find_change").show(ui, |ui, _| {
         let mode = super::find_mode(d);
         let out = Segmented::new(tr("Find/Change"), Bind::given(mode.to_owned()), &modes).id_salt("find_change_mode").show(ui);
         if let Some(next) = out.events.committed().cloned().filter(|next| next != mode)
@@ -110,7 +111,7 @@ fn object_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &str) {
         .collect();
     object_format::format_box(ui, d, lang, true);
     let mut entered = false;
-    FieldGroup::new(tr("Find")).id_salt("find_objects").show(ui, |ui, _| {
+    fields(tr("Find")).id_salt("find_objects").show(ui, |ui, _| {
         for (key, label, options) in [("objKind", "Kind:", &kinds), ("objLayer", "Layer:", &layers)] {
             field(ui, &tr(label), key, |ui| {
                 if let Some(next) = picker(ui, key, &tr(label), &d.s(key), options, false) {
@@ -120,7 +121,12 @@ fn object_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &str) {
         }
         field(ui, &tr("Label:"), "objLabel", |ui| {
             let now = d.s("objLabel");
-            let out = TextField::new(tr("Label:"), Bind::given(now.clone())).id_salt("find_object_label").limit(None::<usize>).submits().show(ui);
+            let out = TextField::new(tr("Label:"), Bind::given(now.clone()))
+                .fits(FieldWidth::Text)
+                .id_salt("find_object_label")
+                .limit(None::<usize>)
+                .submits()
+                .show(ui);
             entered |= out.submitted;
             if let Some(next) = out.events.landed().filter(|next| **next != now) {
                 d.fields.insert("objLabel".into(), json!(next));
@@ -260,7 +266,7 @@ fn text_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &str) {
     let change_help = change_formatted.then(|| tr("With a Change Format and nothing in Change to, the found text stays and is only formatted"));
     let grep = super::find_mode(d) == "grep";
     let mut entered = false;
-    FieldGroup::new(tr("Find/Change")).id_salt("find_text").show(ui, |ui, _| {
+    fields(tr("Find/Change")).id_salt("find_text").show(ui, |ui, _| {
         for (caption, key, help, find_field) in [("Find What:", "find", &find_help, true), ("Change to:", "change", &change_help, false)] {
             let mut f = Field::new(tr(caption)).id_salt(("find_field", key));
             if let Some(help) = help {
@@ -438,7 +444,7 @@ fn format_box(ui: &mut Ui, d: &mut Dialog, lang: &str, find: bool) {
         (CHANGE_FORMAT, "Change Format:", "Specify attributes to change")
     };
     let summary = super::format_summary(lang, d.fields.get(key));
-    Stack::new().id_salt(("find_format_box", key)).fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt(("find_format_box", key)).show(ui, |ui, _| {
         Text::new(tr(label)).show(ui);
         // A sunken box that lists what is specified, with the specify and clear buttons at its side.
         Row::new().id_salt(("find_format_row", key)).fill_width().least_height(LeastHeight::Points(FORMAT_BOX_HEIGHT)).show(ui, |ui, _| {
@@ -523,7 +529,7 @@ fn format_settings(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                     ui.ctx().request_repaint();
                 }
                 Divider::vertical().show(ui);
-                Stack::new().id_salt("find_format_page").fill_width().show(ui, |ui, _| match section.as_str() {
+                FormPage::new().id_salt("find_format_page").show(ui, |ui, _| match section.as_str() {
                     "chars" => char_sections::basic(app, ui, &mut fd, &cf),
                     "advanced" => char_sections::advanced(app, ui, &mut fd, &cf),
                     "color" => char_sections::color(app, ui, &mut fd, &cf, &doc),
@@ -573,7 +579,7 @@ fn style_options(lang: &str, ui: &mut Ui, fd: &mut Dialog, styles: &designcraft_
     let chars = named(styles.character.iter().map(|s| s.name.as_str()).collect());
     let paras = named(styles.paragraph.iter().map(|s| s.name.as_str()).collect());
     heading(ui, &tr("Style Options"));
-    FieldGroup::new(tr("Style Options")).id_salt("find_format_styles").show(ui, |ui, _| {
+    fields(tr("Style Options")).id_salt("find_format_styles").show(ui, |ui, _| {
         for (key, label, options) in [("charStyle", "Character Style:", &chars), ("paraStyle", "Paragraph Style:", &paras)] {
             field(ui, &tr(label), key, |ui| {
                 let current = fd.fields.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
@@ -649,7 +655,7 @@ fn find_font(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             font["resolvedStyle"].as_str().unwrap_or("")
         )
     });
-    Stack::new().id_salt("find_font").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("find_font").show(ui, |ui, _| {
         if d.b("onOpen") && fonts.iter().any(missing) {
             line(ui, &tr("This document uses unavailable fonts. Choose replacements, or select Done to continue with fallback fonts."));
         }
@@ -686,8 +692,8 @@ fn find_font(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if let Some(rendered) = &rendered {
             line(ui, rendered);
         }
-        GroupBox::new(tr("Replace With"), None).id_salt("find_font_replace_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Replace With")).id_salt("find_font_replace").show(ui, |ui, _| {
+        group(tr("Replace With")).id_salt("find_font_replace_box").show(ui, |ui, _| {
+            fields(tr("Replace With")).id_salt("find_font_replace").show(ui, |ui, _| {
                 field(ui, &tr("Font Family:"), "to_family", |ui| {
                     if let Some(family) = picker(ui, "toFamily", &tr("Font Family:"), &d.s("toFamily"), &families, true) {
                         let styles = crate::panels::fonts(app).styles(&family);
@@ -716,7 +722,7 @@ fn user_dictionary(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
     let words = app.session.execute("hyphenation.list", &json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let (mut add, mut hyphenate, mut remove) = (false, false, None);
-    Stack::new().id_salt("user_dictionary").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("user_dictionary").show(ui, |ui, _| {
         heading(ui, &tr("Hyphenation Exceptions"));
         line(ui, &tr("Type a word with ~ at each allowed break (ex~am~ple); without ~ the word is never hyphenated."));
         line(
@@ -724,7 +730,7 @@ fn user_dictionary(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
             &tr("~~ marks a second-choice break and ~~~ a poor but acceptable one. A ~ before the word means never hyphenate it. Type \\~ for a tilde that is part of the word."),
         );
         Row::new().id_salt("user_dictionary_add").fill_width().show(ui, |ui, _| {
-            text(ui, d, "word", &tr("Word"), true);
+            text_sized(ui, d, "word", &tr("Word"), true, FieldWidth::Text);
             hyphenate |= Button::new(tr("Hyphenate")).id_salt("user_dictionary_hyphenate_button").show(ui).clicked();
             add |=
                 Button::new(crate::i18n::tr_context(&lang, "Add", "dictionary").to_owned()).id_salt("user_dictionary_add_button").show(ui).clicked();

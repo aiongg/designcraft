@@ -644,6 +644,7 @@ pub(crate) mod form {
     };
     use crate::DesignApp;
     use crate::dialogs::Dialog;
+    use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group};
     use craft_behavior::{
         Codec, ColumnKey, ColumnWidth, DisplayOrder, EditEvents, ItemSource, NotAValue, Selection, SelectionChange, Value as Bindable,
     };
@@ -652,7 +653,7 @@ pub(crate) mod form {
         ActivateOn, Bind, CollectionEvent, ColumnSpec, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
     };
     use craft_ui_widgets::display::{Shade, Text};
-    use craft_ui_widgets::form::{Field, FieldGroup};
+    use craft_ui_widgets::form::Field;
     use craft_ui_widgets::layout_components::{Row, Stack};
     use craft_ui_widgets::list::{List, ListRow};
     use craft_ui_widgets::pickers::Select;
@@ -700,11 +701,6 @@ pub(crate) mod form {
         }
     }
 
-    /// The width a measure field asks for, in characters: a compact field that holds "0.0972 in" or "0p6.062", beside
-    /// the number fields (percentages, the angle) rather than the full field length. The field's shortest length still
-    /// applies, so it stays a little wider than a number cell, as the native dialog's measures were.
-    const MEASURE_CHARS: u16 = 9;
-
     /// A measure field named `label` over `points`, in the document's `unit`; the new value once it is edited.
     pub(crate) fn measure(ui: &mut Ui, salt: impl AsIdSalt, label: &str, points: f64, unit: Unit, range: Option<(f64, f64)>) -> Option<f64> {
         // The step halves before the field, as the dialog's number fields have.
@@ -714,7 +710,7 @@ pub(crate) mod form {
             stepped = crate::framework_transform::measure_steps(ui, id, label, unit, true);
             let shown = TextField::with_codec(label.to_owned(), Bind::given(points), Measure { unit, range })
                 .id_salt("effects_measure_field")
-                .width_chars(MEASURE_CHARS)
+                .fits(FieldWidth::Short)
                 .show(ui);
             out = Some(shown.events);
         });
@@ -847,9 +843,8 @@ pub(crate) mod form {
     }
 
     /// A heading over a group of fields and the group, named by it.
-    fn section(ui: &mut Ui, title: String, mut fields: impl FnMut(&mut Ui)) {
-        Text::new(title.clone()).role(TypeRole::BodyStrong).show(ui);
-        FieldGroup::new(title).show(ui, |ui, _| fields(ui));
+    fn section(ui: &mut Ui, title: String, mut body: impl FnMut(&mut Ui)) {
+        group(title.clone()).show(ui, |ui, _| fields(title.clone()).show(ui, |ui, _| body(ui)));
     }
 
     /// A labelled field holding one control.
@@ -986,7 +981,7 @@ pub(crate) mod form {
         let global =
             d.fields.get(GLOBAL_LIGHT).and_then(Value::as_f64).unwrap_or_else(|| dialog_doc(app, d).map_or(120.0, |st| st.doc.settings.global_light));
         let title = PAGES.iter().find(|p| p.0 == page).map_or("Transparency", |p| p.1);
-        Stack::new().id_salt(("fx_page", page.to_owned())).fill_width().show(ui, |ui, _| {
+        FormPage::new().id_salt(("fx_page", page.to_owned())).show(ui, |ui, _| {
             Text::new(tr(title)).role(TypeRole::Heading).show(ui);
             match page {
                 "transparency" => section(ui, tr("Basic Blending"), |ui| {

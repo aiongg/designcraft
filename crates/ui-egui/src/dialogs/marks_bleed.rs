@@ -521,7 +521,7 @@ pub(super) fn show(ui: &mut Ui, d: &mut Dialog, lang: &str) {
     shown(d, &mut fields);
     // A default the draft lacks is no edit.
     open_fields(&rows, &mut fields);
-    let out = ParamRows::new(tr(lang, "Marks and Bleeds").to_owned(), &rows, Bind::given(fields.clone())).show(ui);
+    let out = ParamRows::new(tr(lang, "Marks and Bleeds").to_owned(), &rows, Bind::given(fields.clone())).joined(true).show(ui);
     let Some(now) = out.values else { return };
     let before = d.clone();
     for (key, value) in now.iter().filter(|(key, value)| *key != ALL_MARKS && fields.get(key) != Some(*value)) {

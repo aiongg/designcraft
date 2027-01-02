@@ -4,17 +4,16 @@
 
 use super::Dialog;
 use super::find_forms::picker;
-use super::frame_forms::{captioned, check, field, message, select, text, text_chars};
+use super::frame_forms::{captioned, check, field, message, select, text, text_sized};
 use super::framework::Form;
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FormPage, fields, group, with_fields};
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui_widgets::contract::{Bind, Entry, Gap, Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
+use craft_ui_widgets::contract::{Bind, Entry, Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::Text;
-use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::focus::Initial;
-use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::text::NumberField;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -36,18 +35,14 @@ fn line(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).sizing(Sizing::FillWidth).show(ui);
 }
 
-fn heading(ui: &mut Ui, text: &str) {
-    Text::new(text.to_owned()).role(TypeRole::BodyStrong).show(ui);
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Menu Customization
 
 fn menus(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let mut toggled: Vec<(String, bool)> = Vec::new();
-    Stack::new().id_salt("menus").fill_width().show(ui, |ui, _| {
-        text(ui, d, "query", crate::i18n::tr(&lang, "Search"), true);
+    FormPage::new().id_salt("menus").show(ui, |ui, _| {
+        text_sized(ui, d, "query", crate::i18n::tr(&lang, "Search"), true, FieldWidth::Text);
         let query = d.s("query").to_lowercase();
         Stack::new().id_salt("menus_items").fill_width().scroll(Scroll::vertical()).room_height(320.0).show(ui, |ui, _| {
             for (menu, label) in crate::menus::all_menu_items()
@@ -92,8 +87,7 @@ fn import_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
     let options: Vec<(String, String)> =
         std::iter::once((String::new(), tr("(import)"))).chain(names.iter().map(|n| (n.clone(), n.clone()))).collect();
     let resolutions = [("useExisting", "Use Document Style Definition"), ("redefine", "Redefine Document Style"), ("autoRename", "Auto Rename")];
-    // The sections stand apart: a bold heading over each, with the room of a section above it.
-    Stack::new().id_salt("import_options").fill_width().gap(Gap::Section).show(ui, |ui, _| {
+    FormPage::new().id_salt("import_options").show(ui, |ui, _| {
         Stack::new().id_salt("import_options_file").fill_width().show(ui, |ui, _| {
             line(ui, &d.s("path"));
             check(ui, d, "removeStyles", &tr("Remove Styles and Formatting from Text and Tables"), true);
@@ -101,8 +95,7 @@ fn import_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
         if d.b("removeStyles") {
             return;
         }
-        Stack::new().id_salt("import_options_conflicts").fill_width().show(ui, |ui, _| {
-            heading(ui, &tr("Style Name Conflicts"));
+        group(tr("Style Name Conflicts")).id_salt("import_options_conflicts").show(ui, |ui, _| {
             line(
                 ui,
                 &if conflicts.is_empty() {
@@ -123,10 +116,9 @@ fn import_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                 d.fields.insert("styleConflicts".into(), json!(next));
             }
         });
-        Stack::new().id_salt("import_options_mapping").fill_width().show(ui, |ui, _| {
-            heading(ui, &tr("Style Mapping"));
+        group(tr("Style Mapping")).id_salt("import_options_mapping").show(ui, |ui, _| {
             Stack::new().id_salt("import_mapping").fill_width().scroll(Scroll::vertical()).room_height(180.0).show(ui, |ui, _| {
-                FieldGroup::new(tr("Style Mapping")).id_salt("import_mapping_fields").show(ui, |ui, _| {
+                fields(tr("Style Mapping")).id_salt("import_mapping_fields").show(ui, |ui, _| {
                     for style in &imported {
                         field(ui, style, &format!("map:{style}"), |ui| {
                             let mapped = d.fields.get("map").and_then(|m| m.get(style)).and_then(Value::as_str).unwrap_or("").to_owned();
@@ -269,11 +261,10 @@ fn spreadsheet_import_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) 
     let aligns = captioned(lang, &[("current", "Current Spreadsheet"), ("left", "Left"), ("center", "Center"), ("right", "Right")]);
     let (can_format, can_pictures, can_hidden) = (d.b("canFormat"), d.b("canPictures"), d.b("canHidden"));
     let table = d.s("table");
-    Stack::new().id_salt("sheet_import").fill_width().gap(Gap::Section).show(ui, |ui, _| {
+    FormPage::new().id_salt("sheet_import").show(ui, |ui, _| {
         line(ui, &d.s("path"));
-        Stack::new().id_salt("sheet_import_options").fill_width().show(ui, |ui, _| {
-            heading(ui, &tr("Options"));
-            FieldGroup::new(tr("Options")).id_salt("sheet_import_options_fields").show(ui, |ui, _| {
+        group(tr("Options")).id_salt("sheet_import_options").show(ui, |ui, _| {
+            fields(tr("Options")).id_salt("sheet_import_options_fields").show(ui, |ui, _| {
                 field(ui, &tr("Sheet"), "sheet", |ui| {
                     let before = d.s("sheet");
                     select(ui, d, "sheet", &tr("Sheet"), &sheets, true);
@@ -287,7 +278,7 @@ fn spreadsheet_import_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) 
                 field(ui, &tr("Cell Range"), "range", |ui| {
                     Row::new().id_salt("sheet_import_range_row").show(ui, |ui, _| {
                         let typed = d.s("range");
-                        text_chars(ui, d, "range", &tr("Cell Range"), true, 16);
+                        text_sized(ui, d, "range", &tr("Cell Range"), true, FieldWidth::Short);
                         if d.s("range") != typed {
                             d.fields.insert("rangeChosen".into(), json!(true));
                         }
@@ -308,14 +299,13 @@ fn spreadsheet_import_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) 
                     });
                 });
             });
-            check(ui, d, "hidden", &tr("Include Hidden Rows and Columns"), can_hidden);
+            with_fields(ui, |ui| check(ui, d, "hidden", &tr("Include Hidden Rows and Columns"), can_hidden));
             if !can_hidden {
                 message(ui, &tr("Not available for .ods files"));
             }
         });
-        Stack::new().id_salt("sheet_import_formatting").fill_width().show(ui, |ui, _| {
-            heading(ui, &tr("Formatting"));
-            FieldGroup::new(tr("Formatting")).id_salt("sheet_import_formatting_fields").show(ui, |ui, _| {
+        group(tr("Formatting")).id_salt("sheet_import_formatting").show(ui, |ui, _| {
+            fields(tr("Formatting")).id_salt("sheet_import_formatting_fields").show(ui, |ui, _| {
                 field(ui, &tr("Table"), "table", |ui| select(ui, d, "table", &tr("Table"), &tables, true));
                 if !can_format {
                     message(ui, &tr("Cell formatting is not read from .ods files; the table is placed unformatted."));
@@ -328,11 +318,11 @@ fn spreadsheet_import_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) 
                 });
                 field(ui, &tr("Decimal Places"), "decimals", |ui| decimals(ui, d, &tr("Decimal Places")));
             });
-            check(ui, d, "pictures", &tr("Include Pictures in Cells"), can_pictures);
+            with_fields(ui, |ui| check(ui, d, "pictures", &tr("Include Pictures in Cells"), can_pictures));
             if !can_pictures {
                 message(ui, &tr("Not available for .ods files"));
             }
-            check(ui, d, "quotes", &tr("Use Typographer's Quotes"), true);
+            with_fields(ui, |ui| check(ui, d, "quotes", &tr("Use Typographer's Quotes"), true));
         });
         // The reason OK refused the choices, or the error placing them gave.
         let status = d.s("status");
@@ -372,17 +362,17 @@ fn decimals(ui: &mut Ui, d: &mut Dialog, label: &str) {
 fn contact_sheet(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    Stack::new().id_salt("contact_sheet").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("contact_sheet").show(ui, |ui, _| {
         let status = d.s("status");
         if !status.is_empty() {
             line(ui, &tr(&status));
         }
         line(ui, &tr("Place loaded images on new pages, in file order."));
-        FieldGroup::new(tr("Place Contact Sheet")).id_salt("contact_sheet_fields").show(ui, |ui, _| {
+        fields(tr("Place Contact Sheet")).id_salt("contact_sheet_fields").show(ui, |ui, _| {
             for (caption, key) in [("Columns", "columns"), ("Rows", "rows"), ("Gutter", "gutter"), ("Page Margin", "margin")] {
                 field(ui, &tr(caption), key, |ui| {
                     // A count or a short measure: it asks for a few characters, not a field's length.
-                    text_chars(ui, d, key, &tr(caption), true, 8);
+                    text_sized(ui, d, key, &tr(caption), true, FieldWidth::Short);
                 });
             }
         });
@@ -416,7 +406,7 @@ fn pdf_import(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     let replace = d.b("replace");
     let page_label = tr(if artboards { "Artboard (1\u{2013}{count}):" } else { "Page (1\u{2013}{count}):" })
         .replace("{count}", &d.n("pages").unwrap_or(1.0).to_string());
-    Stack::new().id_salt("pdf_import").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("pdf_import").show(ui, |ui, _| {
         if !replace {
             line(ui, &if d.b("async") { d.s("name") } else { d.s("path") });
         }
@@ -425,7 +415,7 @@ fn pdf_import(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
         if !status.is_empty() {
             line(ui, &tr(&status));
         }
-        FieldGroup::new(tr(match (replace, artboards) {
+        fields(tr(match (replace, artboards) {
             (true, true) => "Placed Artboard",
             (true, false) => "Placed PDF Page",
             (false, true) => "Place Artboard",

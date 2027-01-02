@@ -3,23 +3,22 @@
 //! the document and its undo steps are what the native windows made.
 
 use super::find_forms::picker;
-use super::frame_forms::{captioned, check, field, message, select, text, text_chars};
+use super::frame_forms::{captioned, check, field, message, select, text, text_sized};
 use super::framework::Form;
 use super::{Bound, Dialog, FILE_INFO_FIELDS, SETUP_EDGES, load_color_profile};
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
 use craft_behavior::ColumnWidth;
-use craft_ui_panels::sections::{GroupBox, Section};
+use craft_ui_panels::sections::Section;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Segmented;
-use craft_ui_widgets::contract::{Bind, Entry, Pad, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui_widgets::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Icon, Shade, Text};
-use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout::{GridFit, empty_cell};
-use craft_ui_widgets::layout_components::{Grid, Row, Stack};
+use craft_ui_widgets::layout_components::{Grid, Row};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::popover::Popover;
 use craft_ui_widgets::primitives::IconSpec;
-use craft_ui_widgets::style::SurfaceKind;
 use craft_ui_widgets::text::{TextField, link_toggle};
 use designcraft_color::cms::{ColorSettings, Intent, Policy};
 use designcraft_engine::presets;
@@ -205,7 +204,7 @@ fn color_settings(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
     let off_line = tr("Colors use uncalibrated formulas; profiles are ignored.");
     let mut load = false;
     let mut save = None;
-    Stack::new().id_salt("color_settings").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("color_settings").show(ui, |ui, _| {
         save = preset_row(app, ui, d, &tr);
         let was_on = d.b("enabled");
         check(ui, d, "enabled", &tr("Enable Color Management"), true);
@@ -217,28 +216,30 @@ fn color_settings(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
             }
         }
         // With the switch off the rest stays editable: it applies when colour management is on again.
-        FieldGroup::new(tr("Working Spaces")).id_salt("color_settings_fields").show(ui, |ui, _| {
+        fields(tr("Working Spaces")).id_salt("color_settings_fields").show(ui, |ui, _| {
             field(ui, &tr("RGB:"), "rgb", |ui| in_column(ui, "rgb", |ui| cell_select(ui, d, "rgb", &tr("RGB:"), &rgb, None)));
             field(ui, &tr("CMYK:"), "cmyk", |ui| in_column(ui, "cmyk", |ui| cell_select(ui, d, "cmyk", &tr("CMYK:"), &cmyk, fitted.clone())));
         });
-        FieldGroup::new(tr("Color Management Policies")).id_salt("color_settings_policies").show(ui, |ui, _| {
+        fields(tr("Color Management Policies")).id_salt("color_settings_policies").show(ui, |ui, _| {
             let label = tr("RGB Policy:");
             field(ui, &label, "rgbPolicy", |ui| in_column(ui, "rgbPolicy", |ui| cell_select(ui, d, "rgbPolicy", &label, &rgb_policies, None)));
             let label = tr("CMYK Policy:");
             field(ui, &label, "cmykPolicy", |ui| in_column(ui, "cmykPolicy", |ui| cell_select(ui, d, "cmykPolicy", &label, &cmyk_policies, None)));
         });
-        GroupBox::new(tr("Profile Mismatches"), None).id_salt("color_settings_mismatches").show(ui, |ui, _| {
+        group(tr("Profile Mismatches")).id_salt("color_settings_mismatches").show(ui, |ui, _| {
             check(ui, d, "askOpenMismatch", &tr("Ask When Opening"), true);
             check(ui, d, "askPasteMismatch", &tr("Ask When Pasting"), true);
         });
-        GroupBox::new(tr("Missing Profiles"), None).id_salt("color_settings_missing").show(ui, |ui, _| {
+        group(tr("Missing Profiles")).id_salt("color_settings_missing").show(ui, |ui, _| {
             check(ui, d, "askOpenMissing", &tr("Ask When Opening"), true);
         });
-        GroupBox::new(tr("Conversion Options"), None).id_salt("color_settings_conversion").show(ui, |ui, _| {
-            FieldGroup::new(tr("Intent")).id_salt("color_settings_intent").show(ui, |ui, _| {
+        group(tr("Conversion Options")).id_salt("color_settings_conversion").show(ui, |ui, _| {
+            fields(tr("Intent")).id_salt("color_settings_intent").show(ui, |ui, _| {
                 field(ui, &tr("Intent:"), "intent", |ui| in_column(ui, "intent", |ui| cell_select(ui, d, "intent", &tr("Intent:"), &intents, None)));
             });
-            check(ui, d, "bpc", &tr("Use Black Point Compensation"), true);
+            with_fields(ui, |ui| {
+                check(ui, d, "bpc", &tr("Use Black Point Compensation"), true);
+            });
         });
         load |= Button::new(tr("Load Profile\u{2026}")).id_salt("color_settings_load").show(ui).clicked();
     });
@@ -327,8 +328,8 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
     let facing = d.b("facingPages");
     let (inside, outside) = if facing { ("Inside:", "Outside:") } else { ("Left:", "Right:") };
     let mut adjust = false;
-    Stack::new().id_salt("document_setup").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr("Document Setup")).id_salt("document_setup_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("document_setup").show(ui, |ui, _| {
+        fields(tr("Document Setup")).id_salt("document_setup_fields").show(ui, |ui, _| {
             field(ui, &tr("Intent:"), "intent", |ui| select(ui, d, "intent", &tr("Intent:"), &intents, true));
             field(ui, &tr("Number of Pages:"), "pages", |ui| {
                 text(ui, d, "pages", &tr("Number of Pages:"), true);
@@ -352,8 +353,8 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
             // Set when the document is made (New Document); shown here, as InDesign does.
             check(ui, d, "primaryTextFrame", &tr("Primary Text Frame"), false);
         });
-        Stack::new().id_salt("document_setup_size_box").fill_width().surface(SurfaceKind::Frame).pad(Pad::Regular).show(ui, |ui, _| {
-            FieldGroup::new(tr("Page Size:")).id_salt("document_setup_size").show(ui, |ui, _| {
+        FormPage::untitled_group().id_salt("document_setup_size_box").show(ui, |ui, _| {
+            fields(tr("Page Size:")).id_salt("document_setup_size").show(ui, |ui, _| {
                 field(ui, &tr("Page Size:"), "preset", |ui| {
                     if let Some(next) = picker(ui, "preset", &tr("Page Size:"), &current_preset, &presets, false)
                         && let Some(p) = designcraft_doc::build::PRESETS.iter().find(|p| p.name == next)
@@ -382,20 +383,20 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                 });
             });
         });
-        GroupBox::new(tr("Margins"), None).id_salt("document_setup_margins_box").show(ui, |ui, _| {
-            // Two columns with the link between them: Top and Bottom, then Inside and Outside (Left and Right).
-            Row::new().id_salt("document_setup_margins").fill_width().show(ui, |ui, _| {
-                FieldGroup::new(tr("Margins")).id_salt("document_setup_margins_vertical").show(ui, |ui, _| {
+        group(tr("Margins")).id_salt("document_setup_margins_box").show(ui, |ui, _| {
+            // Two columns: Top and Bottom, then Inside and Outside (Left and Right); the link after them.
+            Row::new().id_salt("document_setup_margins").gap(Gap::Section).fill_width().show(ui, |ui, _| {
+                fields(tr("Margins")).id_salt("document_setup_margins_vertical").in_row(0).show(ui, |ui, _| {
                     for (caption, e) in [("Top:", "Top"), ("Bottom:", "Bottom")] {
                         field(ui, &tr(caption), &format!("margin{e}"), |ui| edge(ui, d, "margin", e, &tr(caption)));
                     }
                 });
-                link(ui, d, &lang, "margin");
-                FieldGroup::new(tr("Margins")).id_salt("document_setup_margins_horizontal").show(ui, |ui, _| {
+                fields(tr("Margins")).id_salt("document_setup_margins_horizontal").in_row(1).show(ui, |ui, _| {
                     for (caption, e) in [(inside, "Inside"), (outside, "Outside")] {
                         field(ui, &tr(caption), &format!("margin{e}"), |ui| edge(ui, d, "margin", e, &tr(caption)));
                     }
                 });
+                link(ui, d, &lang, "margin");
             });
         });
         Section::new(tr("Bleed and Slug")).id_salt("document_setup_bleed").show(ui, |ui, _| {
@@ -438,7 +439,7 @@ fn font_limit_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, enabled
     let out = TextField::new(label.to_owned(), Bind::given(shown.clone()))
         .keeps_name(true)
         .enabled(enabled)
-        .width_chars(8)
+        .fits(FieldWidth::Short)
         .id_salt(("adjust_layout_font_limit", key))
         .show(ui);
     if let Some(next) = out.events.landed().filter(|next| **next != shown) {
@@ -470,9 +471,9 @@ fn adjust_layout(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let bleed_headers = if facing { ["Top", "Bottom", "Inside", "Outside"] } else { ["Top", "Bottom", "Left", "Right"] };
     let mut size_changed = false;
     let before = d.fields.clone();
-    Stack::new().id_salt("adjust_layout").fill_width().show(ui, |ui, _| {
-        Stack::new().id_salt("adjust_layout_size_box").fill_width().surface(SurfaceKind::Frame).pad(Pad::Regular).show(ui, |ui, _| {
-            FieldGroup::new(tr("Page Size:")).id_salt("adjust_layout_size").show(ui, |ui, _| {
+    FormPage::new().id_salt("adjust_layout").show(ui, |ui, _| {
+        FormPage::untitled_group().id_salt("adjust_layout_size_box").show(ui, |ui, _| {
+            fields(tr("Page Size:")).id_salt("adjust_layout_size").show(ui, |ui, _| {
                 field(ui, &tr("Page Size:"), "preset", |ui| {
                     if let Some(next) = picker(ui, "al_preset", &tr("Page Size:"), &current_preset, &presets, false)
                         && let Some(p) = designcraft_doc::build::PRESETS.iter().find(|p| p.name == next)
@@ -514,7 +515,7 @@ fn adjust_layout(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
         if size_changed && d.b("autoAdjustMargins") {
             super::sync_adjust_margins(d);
         }
-        GroupBox::new(tr("Margins"), None).id_salt("adjust_layout_margins_box").show(ui, |ui, _| {
+        group(tr("Margins")).id_salt("adjust_layout_margins_box").show(ui, |ui, _| {
             let was_auto = d.b("autoAdjustMargins");
             check(ui, d, "autoAdjustMargins", &tr("Scale Margins with the Page Size"), true);
             let now_auto = d.b("autoAdjustMargins");
@@ -542,18 +543,18 @@ fn adjust_layout(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                 }
             }
             let before_margins: [String; 4] = SETUP_EDGES.map(|e| d.s(&format!("margin{e}")));
-            Row::new().id_salt("adjust_layout_margins").fill_width().show(ui, |ui, _| {
-                FieldGroup::new(tr("Margins")).id_salt("adjust_layout_margins_vertical").show(ui, |ui, _| {
+            Row::new().id_salt("adjust_layout_margins").gap(Gap::Section).fill_width().show(ui, |ui, _| {
+                fields(tr("Margins")).id_salt("adjust_layout_margins_vertical").in_row(0).show(ui, |ui, _| {
                     for (caption, e) in [("Top:", "Top"), ("Bottom:", "Bottom")] {
                         field(ui, &tr(caption), &format!("margin{e}"), |ui| edge(ui, d, "margin", e, &tr(caption)));
                     }
                 });
-                link(ui, d, &lang, "margin");
-                FieldGroup::new(tr("Margins")).id_salt("adjust_layout_margins_horizontal").show(ui, |ui, _| {
+                fields(tr("Margins")).id_salt("adjust_layout_margins_horizontal").in_row(1).show(ui, |ui, _| {
                     for (caption, e) in [(inside, "Inside"), (outside, "Outside")] {
                         field(ui, &tr(caption), &format!("margin{e}"), |ui| edge(ui, d, "margin", e, &tr(caption)));
                     }
                 });
+                link(ui, d, &lang, "margin");
             });
             let after_margins: [String; 4] = SETUP_EDGES.map(|e| d.s(&format!("margin{e}")));
             if after_margins != before_margins {
@@ -576,12 +577,12 @@ fn adjust_layout(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                 link(ui, d, &lang, "bleed");
             });
         });
-        GroupBox::new(tr("Options"), None).id_salt("adjust_layout_options").show(ui, |ui, _| {
+        group(tr("Options")).id_salt("adjust_layout_options").show(ui, |ui, _| {
             check(ui, d, "adjustFontSize", &tr("Adjust Font Size"), true);
             let adj_font = d.b("adjustFontSize");
             check(ui, d, "fontSizeLimits", &tr("Set Font Size Limits"), adj_font);
             let limits_on = adj_font && d.b("fontSizeLimits");
-            FieldGroup::new(tr("Set Font Size Limits")).id_salt("adjust_layout_font_limits").show(ui, |ui, _| {
+            fields(tr("Set Font Size Limits")).id_salt("adjust_layout_font_limits").show(ui, |ui, _| {
                 field(ui, &tr("Min:"), "minFontSize", |ui| font_limit_field(ui, d, "minFontSize", &tr("Min:"), limits_on));
                 field(ui, &tr("Max:"), "maxFontSize", |ui| font_limit_field(ui, d, "maxFontSize", &tr("Max:"), limits_on));
             });
@@ -602,19 +603,16 @@ fn adjust_layout(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
 // ---------------------------------------------------------------------------------------------------------------------
 // File Info
 
-/// How many characters wide File Info's fields ask to be: a title, a URL or a notice fits without scrolling.
-const FILE_INFO_CHARS: u16 = 40;
-
 fn file_info(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
-    FieldGroup::new(crate::i18n::tr(&lang, "File Info").to_string()).id_salt("file_info").show(ui, |ui, _| {
+    fields(crate::i18n::tr(&lang, "File Info").to_string()).id_salt("file_info").own_column().show(ui, |ui, _| {
         for (key, caption) in FILE_INFO_FIELDS {
             let label = crate::i18n::tr(&lang, caption).to_string();
             field(ui, &label, key, |ui| {
                 if key == "description" {
                     let out = TextField::new(label.clone(), Bind::given(d.s(key)))
                         .lines(3)
-                        .width_chars(FILE_INFO_CHARS)
+                        .fits(FieldWidth::Long)
                         .limit(None::<usize>)
                         .id_salt(("file_info_text", key))
                         .show(ui);
@@ -622,7 +620,7 @@ fn file_info(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                         d.fields.insert(key.into(), Value::String(next));
                     }
                 } else {
-                    text_chars(ui, d, key, &label, true, FILE_INFO_CHARS);
+                    text_sized(ui, d, key, &label, true, FieldWidth::Long);
                 }
             });
         }

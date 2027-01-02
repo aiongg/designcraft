@@ -9,12 +9,11 @@ use super::text_forms::{
     Attrs, Spec, Swatches, captioned, check, choice, field, measure, measure_edit, message, number, number_edit, select_at, swatch_choice, tabs, text,
 };
 use crate::DesignApp;
-use craft_ui_panels::sections::GroupBox;
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Show as _, ShowContainer as _, Sizing, announce};
+use craft_ui_widgets::contract::{Bind, Gap, Politeness, Props as _, Show as _, ShowContainer as _, announce};
 use craft_ui_widgets::display::Text;
-use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::text::{TextField, link_toggle};
 use designcraft_geom::Unit;
@@ -43,7 +42,7 @@ fn paragraph_local(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
         if section == "bullets" { super::list_parts(app) } else { (Vec::new(), Vec::new(), crate::panels::fonts(app), 0) };
     let (family, style) = (d.s("family"), d.s("style"));
     let bullets = Bullets { char_styles: &list_styles, families: &families, fonts: &fonts, family: &family, style: &style };
-    Stack::new().id_salt("paragraph_local").fill_width().show(ui, |ui, _| match section.as_str() {
+    FormPage::new().id_salt("paragraph_local").show(ui, |ui, _| match section.as_str() {
         "span" => span_columns(lang, ui, d, &a, &doc),
         "keep" => keep_options(lang, ui, d, &a),
         "nested" => nested_styles(lang, ui, d, &a, &char_styles, &|| crate::panels::properties::no_drop_cap_chars(app)),
@@ -79,14 +78,16 @@ pub(super) fn keep_options(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs) {
             ("nextEvenPage", "On Next Even Page"),
         ],
     );
-    Stack::new().id_salt("keep_options").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr("Keep Options")).id_salt("keep_options_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("keep_options").show(ui, |ui, _| {
+        fields(tr("Keep Options")).id_salt("keep_options_fields").show(ui, |ui, _| {
             field(ui, &tr("Keep with Next:"), "keepWithNext", |ui| {
                 number(ui, d, a, "keepWithNext", &tr("Keep with Next:"), &Spec::whole(0.0, 5.0).unit(tr("lines")), true);
             });
         });
-        check(ui, d, a, "keepWithPrevious", &tr("Keep with Previous"), true);
-        check(ui, d, a, "keepLinesTogether", &tr("Keep Lines Together"), true);
+        with_fields(ui, |ui| {
+            check(ui, d, a, "keepWithPrevious", &tr("Keep with Previous"), true);
+            check(ui, d, a, "keepLinesTogether", &tr("Keep Lines Together"), true);
+        });
         let together = a.get(d, "keepLinesTogether").as_bool().unwrap_or(false);
         let all = a.get(d, "keepAllLines").as_bool().unwrap_or(true);
         let shown = RadioGroup::new(tr("Keep Lines Together"), Bind::given(all)).id_salt("keep_all_lines").enabled(together).show(ui, |ui, _| {
@@ -106,7 +107,7 @@ pub(super) fn keep_options(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs) {
         if next != all {
             a.set(d, "keepAllLines", json!(next));
         }
-        FieldGroup::new(tr("Keep Lines Together")).id_salt("keep_ends_fields").show(ui, |ui, _| {
+        fields(tr("Keep Lines Together")).id_salt("keep_ends_fields").show(ui, |ui, _| {
             for (caption, key) in [("Start:", "keepFirst"), ("End:", "keepLast")] {
                 field(ui, &tr(caption), key, |ui| number(ui, d, a, key, &tr(caption), &Spec::whole(1.0, 50.0).unit(tr("lines")), together && !all));
             }
@@ -131,8 +132,8 @@ pub(super) fn span_columns(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, d
     let kind_captions: Vec<String> = kinds.iter().map(|(caption, _)| crate::i18n::tr_context(lang, caption, "paragraphLayout").to_owned()).collect();
     let kind_at = kinds.iter().position(|(_, kind)| same(kind, &current));
     let mut next: Option<SpanColumns> = None;
-    Stack::new().id_salt("span_columns").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr("Paragraph Layout")).id_salt("span_columns_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("span_columns").show(ui, |ui, _| {
+        fields(tr("Paragraph Layout")).id_salt("span_columns_fields").show(ui, |ui, _| {
             field(ui, &tr("Paragraph Layout:"), "spanColumns", |ui| {
                 if let Some(picked) = select_at(ui, "span_kind", &tr("Paragraph Layout:"), &kind_captions, kind_at, None, true)
                     && !same(&kinds[picked].1, &current)
@@ -188,9 +189,9 @@ pub(super) fn nested_styles(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, 
     let style = a.get(d, "dropCapStyle").as_str().filter(|s| !s.is_empty()).unwrap_or(designcraft_doc::NO_CHAR_STYLE).to_owned();
     let captions: Vec<String> = char_styles.iter().map(|c| crate::i18n::style_name(lang, c).to_string()).collect();
     let at = char_styles.iter().position(|c| *c == style);
-    Stack::new().id_salt("nested_styles").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("Drop Caps"), None).id_salt("drop_caps_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Drop Caps")).id_salt("drop_caps_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("nested_styles").show(ui, |ui, _| {
+        group(tr("Drop Caps")).id_salt("drop_caps_box").show(ui, |ui, _| {
+            fields(tr("Drop Caps")).id_salt("drop_caps_fields").show(ui, |ui, _| {
                 let lines = a.get(d, "dropCapLines");
                 let chars_before = a.get(d, "dropCapChars");
                 for (caption, key, most) in [
@@ -242,8 +243,10 @@ pub(super) fn nested_styles(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, 
                     }
                 });
             });
-            check(ui, d, a, "dropCapAlignLeft", &tr("Align Left Edge"), true);
-            check(ui, d, a, "dropCapScaleDescenders", &tr("Scale for Descenders"), true);
+            with_fields(ui, |ui| {
+                check(ui, d, a, "dropCapAlignLeft", &tr("Align Left Edge"), true);
+                check(ui, d, a, "dropCapScaleDescenders", &tr("Scale for Descenders"), true);
+            });
         });
         style_rows(lang, ui, d, a, char_styles, Rows::Nested);
         style_rows(lang, ui, d, a, char_styles, Rows::Lines);
@@ -267,7 +270,7 @@ fn style_rows(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, char_styles: &
     let mut list: Vec<Value> = a.get(d, key).as_array().cloned().unwrap_or_default();
     let mut changed = false;
     let mut remove = None;
-    GroupBox::new(tr(title), None).id_salt((salt, "box")).show(ui, |ui, _| {
+    group(tr(title)).id_salt((salt, "box")).show(ui, |ui, _| {
         for (i, row) in list.iter_mut().enumerate() {
             Row::new().id_salt((salt, "row", i)).show(ui, |ui, _| {
                 let (row_changed, delete) = match kind {
@@ -349,7 +352,11 @@ fn nested_style_row(lang: &str, ui: &mut Ui, ns: &mut Value, i: usize, char_styl
     }
     if kind == "chars" {
         let chars = ns["until"]["chars"].as_str().unwrap_or("").to_owned();
-        let out = TextField::new(tr("Characters"), Bind::given(chars.clone())).id_salt(("ns_chars", i)).limit(None::<usize>).show(ui);
+        let out = TextField::new(tr("Characters"), Bind::given(chars.clone()))
+            .fits(FieldWidth::Short)
+            .id_salt(("ns_chars", i))
+            .limit(None::<usize>)
+            .show(ui);
         if let Some(next) = out.events.landed().filter(|next| **next != chars).cloned() {
             ns["until"]["chars"] = json!(next);
             changed = true;
@@ -387,15 +394,19 @@ pub(super) fn grep_styles(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, ch
     let mut list: Vec<Value> = a.get(d, "grepStyles").as_array().cloned().unwrap_or_default();
     let mut changed = false;
     let mut remove = None;
-    Stack::new().id_salt("grep_styles").fill_width().show(ui, |ui, _| {
-        GroupBox::new(tr("GREP Styles"), None).id_salt("grep_styles_box").show(ui, |ui, _| {
+    FormPage::new().id_salt("grep_styles").show(ui, |ui, _| {
+        group(tr("GREP Styles")).id_salt("grep_styles_box").show(ui, |ui, _| {
             for (i, grep) in list.iter_mut().enumerate() {
                 Row::new().id_salt(("grep_row", i)).show(ui, |ui, _| {
                     Text::new(tr("Apply Style:")).show(ui);
                     changed |= style_picker(lang, ui, ("gs_style", i), &tr("Apply Style:"), grep, char_styles);
                     Text::new(tr("To Text:")).show(ui);
                     let pattern = grep["pattern"].as_str().unwrap_or("").to_owned();
-                    let out = TextField::new(tr("To Text:"), Bind::given(pattern.clone())).id_salt(("gs_pattern", i)).limit(None::<usize>).show(ui);
+                    let out = TextField::new(tr("To Text:"), Bind::given(pattern.clone()))
+                        .fits(FieldWidth::Text)
+                        .id_salt(("gs_pattern", i))
+                        .limit(None::<usize>)
+                        .show(ui);
                     if let Some(next) = out.events.landed().filter(|next| **next != pattern).cloned() {
                         grep["pattern"] = json!(next);
                         changed = true;
@@ -456,8 +467,8 @@ pub(super) fn bullets_and_numbering(lang: &str, ui: &mut Ui, d: &mut Dialog, a: 
         .chain(bullets.char_styles.iter().map(String::as_str).filter(|n| *n != designcraft_doc::NO_CHAR_STYLE))
         .map(|name| (json!(name), crate::i18n::style_name(lang, name).to_string()))
         .collect();
-    Stack::new().id_salt("bullets_numbering").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr("Bullets and Numbering")).id_salt("bullets_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("bullets_numbering").show(ui, |ui, _| {
+        fields(tr("Bullets and Numbering")).id_salt("bullets_fields").show(ui, |ui, _| {
             field(ui, &tr("List Type:"), "listType", |ui| choice(ui, d, a, "listType", &tr("List Type:"), &types, true));
             if kind != "none" {
                 field(ui, &tr("Level:"), "listLevel", |ui| {
@@ -594,7 +605,7 @@ fn bullet_font(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, bullets: &Bul
 /// first few of them.
 fn bullet_chooser(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, bullets: &Bullets) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    GroupBox::new(tr("Common Bullets"), None).id_salt("bullet_chooser_box").show(ui, |ui, _| {
+    group(tr("Common Bullets")).id_salt("bullet_chooser_box").show(ui, |ui, _| {
         Row::new().id_salt("bullet_common").show(ui, |ui, _| {
             for bullet in ["\u{2022}", "\u{2013}", "\u{2014}", "\u{00BB}", "*"] {
                 if Button::new(bullet).id_salt(("bullet_common", bullet)).show(ui).clicked() {
@@ -662,9 +673,9 @@ enum Side {
     Offset(Unit),
 }
 
-/// Four per-side values in the order the attribute holds them: top, left, bottom, right. Top and Bottom, the link
-/// ("Make all settings the same"), then Left and Right. An edited side stores the whole array. With an empty `legend`
-/// they have no box of their own.
+/// Four per-side values in the order the attribute holds them: top, left, bottom, right. Top and Bottom, then Left
+/// and Right, then the link ("Make all settings the same"). An edited side stores the whole array. With an empty `legend`
+/// they have no heading of their own.
 fn sides(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, legend: &str, kind: Side) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let mut values: [f64; 4] = serde_json::from_value(a.get(d, key)).unwrap_or_default();
@@ -687,21 +698,9 @@ fn sides(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, legend: 
         true
     };
     let mut body = |ui: &mut Ui| {
-        Row::new().id_salt(("paragraph_sides", key.to_owned())).show(ui, |ui, _| {
+        Row::new().id_salt(("paragraph_sides", key.to_owned())).gap(Gap::Section).show(ui, |ui, _| {
             for (column, indices) in [[0, 2], [1, 3]].into_iter().enumerate() {
-                if column == 1 {
-                    let out =
-                        link_toggle(tr("Make all settings the same"), Bind::given(linked)).id_salt(("paragraph_sides_link", key.to_owned())).show(ui);
-                    if let Some(on) = out.events.committed().copied().filter(|on| *on != linked) {
-                        d.fields.insert(format!("_linked.{key}"), json!(on));
-                        // Linked again, the four take Top's value.
-                        if on {
-                            values = [values[0]; 4];
-                            changed = true;
-                        }
-                    }
-                }
-                FieldGroup::new(if !legend.is_empty() {
+                fields(if !legend.is_empty() {
                     legend.to_owned()
                 } else if matches!(kind, Side::Weight) {
                     tr("Stroke")
@@ -709,8 +708,7 @@ fn sides(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, legend: 
                     tr("Offsets")
                 })
                 .id_salt(("paragraph_sides_fields", key.to_owned(), column))
-                // As wide as its fields, so the link button and the second column stand beside the first, not at the far end.
-                .sizing(Sizing::Content)
+                .in_row(column)
                 .show(ui, |ui, _| {
                     for i in indices {
                         let caption = tr(["Top:", "Left:", "Bottom:", "Right:"][i]);
@@ -718,13 +716,22 @@ fn sides(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, legend: 
                     }
                 });
             }
+            let out = link_toggle(tr("Make all settings the same"), Bind::given(linked)).id_salt(("paragraph_sides_link", key.to_owned())).show(ui);
+            if let Some(on) = out.events.committed().copied().filter(|on| *on != linked) {
+                d.fields.insert(format!("_linked.{key}"), json!(on));
+                // Linked again, the four take Top's value.
+                if on {
+                    values = [values[0]; 4];
+                    changed = true;
+                }
+            }
         });
     };
-    // With no legend the sides stand in the box the caller has them in (the stroke's weights, over its type and colour).
+    // With no legend the sides stand in the group the caller has them in (the stroke's weights, over its type and colour).
     if legend.is_empty() {
         body(ui);
     } else {
-        GroupBox::new(legend.to_owned(), None).id_salt(("paragraph_sides_box", key.to_owned())).show(ui, |ui, _| body(ui));
+        group(legend.to_owned()).id_salt(("paragraph_sides_box", key.to_owned())).show(ui, |ui, _| body(ui));
     }
     if changed {
         a.set(d, key, json!(values));
@@ -732,7 +739,7 @@ fn sides(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, legend: 
 }
 
 /// Corner size and shape of a border or shading (`key` holds top left, top right, bottom right, bottom left): Top Left and
-/// Top Right over Bottom Left and Bottom Right, each a size and a shape, with the link between the columns. An edited corner
+/// Top Right over Bottom Left and Bottom Right, each a size and a shape, with the link after the columns. An edited corner
 /// stores all four.
 fn corners(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, units: Unit) {
     use designcraft_geom::corners::{Corner, CornerShape};
@@ -741,25 +748,12 @@ fn corners(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, units:
     let linked = super::linked(d, key, values.iter().all(|c| *c == values[0]));
     let mut changed = None;
     let shapes: Vec<String> = CornerShape::ALL.iter().map(|shape| tr(shape.label())).collect();
-    GroupBox::new(tr("Corner Size and Shape"), None).id_salt(("paragraph_corners_box", key.to_owned())).show(ui, |ui, _| {
-        Row::new().id_salt(("paragraph_corners", key.to_owned())).fill_width().show(ui, |ui, _| {
+    group(tr("Corner Size and Shape")).id_salt(("paragraph_corners_box", key.to_owned())).show(ui, |ui, _| {
+        Row::new().id_salt(("paragraph_corners", key.to_owned())).gap(Gap::Section).fill_width().show(ui, |ui, _| {
             for (column, corner_rows) in
                 [[(0, "Top Left Corner"), (3, "Bottom Left Corner")], [(1, "Top Right Corner"), (2, "Bottom Right Corner")]].into_iter().enumerate()
             {
-                if column == 1 {
-                    let out = link_toggle(tr("Make all settings the same"), Bind::given(linked))
-                        .id_salt(("paragraph_corners_link", key.to_owned()))
-                        .show(ui);
-                    if let Some(on) = out.events.committed().copied().filter(|on| *on != linked) {
-                        d.fields.insert(format!("_linked.{key}"), json!(on));
-                        // Linked again, the four take Top Left's size and shape.
-                        if on {
-                            values = [values[0]; 4];
-                            changed = Some(0);
-                        }
-                    }
-                }
-                FieldGroup::new(tr("Corner Size and Shape")).id_salt(("paragraph_corner_fields", key.to_owned(), column)).show(ui, |ui, _| {
+                fields(tr("Corner Size and Shape")).id_salt(("paragraph_corner_fields", key.to_owned(), column)).in_row(column).show(ui, |ui, _| {
                     for (i, caption) in corner_rows {
                         let caption = tr(caption);
                         field(ui, &caption, &format!("{key}{i}"), |ui| {
@@ -779,6 +773,15 @@ fn corners(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, units:
                         });
                     }
                 });
+            }
+            let out = link_toggle(tr("Make all settings the same"), Bind::given(linked)).id_salt(("paragraph_corners_link", key.to_owned())).show(ui);
+            if let Some(on) = out.events.committed().copied().filter(|on| *on != linked) {
+                d.fields.insert(format!("_linked.{key}"), json!(on));
+                // Linked again, the four take Top Left's size and shape.
+                if on {
+                    values = [values[0]; 4];
+                    changed = Some(0);
+                }
             }
         });
     });
@@ -855,62 +858,66 @@ pub(super) fn border_shading(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs,
     let tops = captioned(lang, &[("ascent", "Ascent"), ("baseline", "Baseline"), ("emBox", "Em Box Top"), ("leading", "Leading")]);
     let bottoms = captioned(lang, &[("descent", "Descent"), ("baseline", "Baseline"), ("emBox", "Em Box Bottom")]);
     let widths = captioned(lang, &[("column", "Column"), ("text", "Text")]);
-    check(ui, d, a, &on_key, &tr(if border { "Border" } else { "Shading" }), true);
-    Stack::new().id_salt(("paragraph_border_shading", border)).fill_width().enabled(on).show(ui, |ui, _| {
-        GroupBox::new(tr(if border { "Stroke" } else { "Color" }), None).id_salt(("paragraph_color_box", border)).show(ui, |ui, _| {
-            // One Stroke box holds the four weights and the type and colour under them, as InDesign's.
-            if border {
-                sides(lang, ui, d, a, &key("Weights"), "", Side::Weight);
-            }
-            FieldGroup::new(tr("Color")).id_salt(("paragraph_color_fields", border)).show(ui, |ui, _| {
+    FormPage::new().id_salt(("paragraph_box", border)).show(ui, |ui, _| {
+        check(ui, d, a, &on_key, &tr(if border { "Border" } else { "Shading" }), true);
+        Stack::new().id_salt(("paragraph_border_shading", border)).fill_width().enabled(on).show(ui, |ui, _| {
+            group(tr(if border { "Stroke" } else { "Color" })).id_salt(("paragraph_color_box", border)).show(ui, |ui, _| {
+                // One Stroke box holds the four weights and the type and colour under them, as InDesign's.
                 if border {
-                    border_type(lang, ui, d, a, doc, &tr("Type:"));
+                    sides(lang, ui, d, a, &key("Weights"), "", Side::Weight);
                 }
-                color_tint(
-                    ui,
-                    d,
-                    a,
-                    &swatches,
-                    (&key("Color"), &key("Tint"), &key("Overprint")),
-                    (&tr("Color:"), &tr("Tint:"), &tr("Overprint")),
-                    true,
-                );
-                if border {
-                    // The gap colour shows between the dashes, dots or stripes.
+                fields(tr("Color")).id_salt(("paragraph_color_fields", border)).show(ui, |ui, _| {
+                    if border {
+                        border_type(lang, ui, d, a, doc, &tr("Type:"));
+                    }
                     color_tint(
                         ui,
                         d,
                         a,
                         &swatches,
-                        ("borderGapColor", "borderGapTint", "borderGapOverprint"),
-                        (&tr("Gap Color:"), &tr("Gap Tint:"), &tr("Overprint Gap")),
-                        !solid,
+                        (&key("Color"), &key("Tint"), &key("Overprint")),
+                        (&tr("Color:"), &tr("Tint:"), &tr("Overprint")),
+                        true,
                     );
-                    field(ui, &tr("Cap:"), "borderCap", |ui| choice(ui, d, a, "borderCap", &tr("Cap:"), &caps, true));
-                    field(ui, &tr("Join:"), "borderJoin", |ui| choice(ui, d, a, "borderJoin", &tr("Join:"), &joins, true));
+                    if border {
+                        // The gap colour shows between the dashes, dots or stripes.
+                        color_tint(
+                            ui,
+                            d,
+                            a,
+                            &swatches,
+                            ("borderGapColor", "borderGapTint", "borderGapOverprint"),
+                            (&tr("Gap Color:"), &tr("Gap Tint:"), &tr("Overprint Gap")),
+                            !solid,
+                        );
+                        field(ui, &tr("Cap:"), "borderCap", |ui| choice(ui, d, a, "borderCap", &tr("Cap:"), &caps, true));
+                        field(ui, &tr("Join:"), "borderJoin", |ui| choice(ui, d, a, "borderJoin", &tr("Join:"), &joins, true));
+                    }
+                });
+            });
+            corners(lang, ui, d, a, &key("Corners"), units);
+            // The offsets, and beside them the edges and width the box follows, as InDesign's.
+            // One Offsets box holds the four distances and, beside them, the edges and width the box follows.
+            group(tr("Offsets")).id_salt(("paragraph_offsets_box", border)).show(ui, |ui, _| {
+                Row::new().id_salt(("paragraph_offsets_row", border)).gap(Gap::Section).show(ui, |ui, _| {
+                    sides(lang, ui, d, a, &key("Offsets"), "", Side::Offset(units));
+                    fields(tr("Offsets")).id_salt(("paragraph_edges", border)).in_row(2).show(ui, |ui, _| {
+                        field(ui, &tr("Top Edge:"), &key("Top"), |ui| choice(ui, d, a, &key("Top"), &tr("Top Edge:"), &tops, true));
+                        field(ui, &tr("Bottom Edge:"), &key("Bottom"), |ui| choice(ui, d, a, &key("Bottom"), &tr("Bottom Edge:"), &bottoms, true));
+                        field(ui, &tr("Width:"), &key("Width"), |ui| choice(ui, d, a, &key("Width"), &tr("Width:"), &widths, true));
+                    });
+                });
+            });
+            FormPage::untitled_group().id_salt(("paragraph_box_options", border)).show(ui, |ui, _| {
+                if border {
+                    check(ui, d, a, "borderDisplayIfSplits", &tr("Display Border if Paragraph Splits Across Frames/Columns"), true);
+                    check(ui, d, a, "borderMerge", &tr("Merge Consecutive Borders and Shading"), true);
+                } else {
+                    check(ui, d, a, "shadingClip", &tr("Clip to Frame"), true);
+                    check(ui, d, a, "shadingNonprinting", &tr("Do not Print or Export"), true);
                 }
             });
         });
-        corners(lang, ui, d, a, &key("Corners"), units);
-        // The offsets, and beside them the edges and width the box follows, as InDesign's.
-        // One Offsets box holds the four distances and, beside them, the edges and width the box follows.
-        GroupBox::new(tr("Offsets"), None).id_salt(("paragraph_offsets_box", border)).show(ui, |ui, _| {
-            Row::new().id_salt(("paragraph_offsets_row", border)).show(ui, |ui, _| {
-                sides(lang, ui, d, a, &key("Offsets"), "", Side::Offset(units));
-                FieldGroup::new(tr("Offsets")).id_salt(("paragraph_edges", border)).show(ui, |ui, _| {
-                    field(ui, &tr("Top Edge:"), &key("Top"), |ui| choice(ui, d, a, &key("Top"), &tr("Top Edge:"), &tops, true));
-                    field(ui, &tr("Bottom Edge:"), &key("Bottom"), |ui| choice(ui, d, a, &key("Bottom"), &tr("Bottom Edge:"), &bottoms, true));
-                    field(ui, &tr("Width:"), &key("Width"), |ui| choice(ui, d, a, &key("Width"), &tr("Width:"), &widths, true));
-                });
-            });
-        });
-        if border {
-            check(ui, d, a, "borderDisplayIfSplits", &tr("Display Border if Paragraph Splits Across Frames/Columns"), true);
-            check(ui, d, a, "borderMerge", &tr("Merge Consecutive Borders and Shading"), true);
-        } else {
-            check(ui, d, a, "shadingClip", &tr("Clip to Frame"), true);
-            check(ui, d, a, "shadingNonprinting", &tr("Do not Print or Export"), true);
-        }
     });
 }
 

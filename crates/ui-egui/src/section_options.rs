@@ -2,17 +2,13 @@
 //! numbering of the section that starts at the current page, then the document's chapter
 //! numbering. OK applies `layout.section` and `layout.chapterNumbering`.
 
+use crate::dialogs::form_look::{FieldWidth, FitsValue as _};
 use designcraft_doc::{ChapterSource, NumberStyle};
 use egui::Ui;
 use serde_json::{Value, json};
 
 use crate::DesignApp;
 use crate::dialogs::Dialog;
-
-/// How wide, in characters, the page and chapter number fields and the prefix are (about 80 points, as the old window drew
-/// them); the section marker takes [`MARKER_CHARS`] (about 125).
-const NUMBER_CHARS: u16 = 11;
-const MARKER_CHARS: u16 = 19;
 
 /// The page numbering styles and how the Style menus show them.
 const STYLES: [(NumberStyle, &str); 8] = [
@@ -82,12 +78,12 @@ pub(crate) fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> 
     app.run("layout.numberingOptions", params)
 }
 
-/// A text field over the draft text of `key`, `chars` characters wide (the old window's narrow fields: a prefix, a marker).
-fn text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, chars: u16) -> bool {
+/// A text field over the draft text of `key`.
+fn text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, width: FieldWidth) -> bool {
     use craft_ui_widgets::contract::{Bind, Props as _, Show as _};
     let mut s = d.s(key);
     let out = craft_ui_widgets::text::TextField::new(label.to_owned(), Bind::given(s.clone()))
-        .width_chars(chars)
+        .fits(width)
         .id_salt(("section_text", key))
         .limit(None::<usize>)
         .show(ui);
@@ -147,7 +143,7 @@ fn number_draft<M: craft_behavior::Value + serde::Serialize>(
     mode_key: &str,
     mode: M,
     explicit: M,
-    chars: u16,
+    width: FieldWidth,
 ) {
     use craft_ui_widgets::contract::{Bind, Props as _, Show as _};
     // Number and choice belong to the same gesture: Cancel must restore both,
@@ -155,7 +151,7 @@ fn number_draft<M: craft_behavior::Value + serde::Serialize>(
     let mut draft = NumberDraft { text: d.s(key), mode };
     let before = draft.clone();
     let out = craft_ui_widgets::text::TextField::with_codec(label.to_owned(), Bind::given(draft.clone()), NumberDraftCodec(explicit))
-        .width_chars(chars)
+        .fits(width)
         .id_salt(("section_text", key))
         .limit(None::<usize>)
         .show(ui);
@@ -172,11 +168,11 @@ fn number_text(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
     match key {
         "startNumber" => {
             let mode = d.b("automatic");
-            number_draft(ui, d, key, label, "automatic", mode, false, NUMBER_CHARS);
+            number_draft(ui, d, key, label, "automatic", mode, false, FieldWidth::Short);
         }
         "chapterStart" => {
             let mode = d.fields.get("chapterSource").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-            number_draft(ui, d, key, label, "chapterSource", mode, ChapterSource::UserDefined, NUMBER_CHARS);
+            number_draft(ui, d, key, label, "chapterSource", mode, ChapterSource::UserDefined, FieldWidth::Short);
         }
         _ => {}
     }
@@ -255,7 +251,7 @@ fn framework_dialog(app: &DesignApp, ui: &mut Ui, draft: &mut Dialog) -> craft_u
             FooterButton::new(tr("Cancel"), DialogRole::Cancel),
         ]);
     crate::dialogs::framework::in_own_window(dialog, crate::dialogs::framework::own_windows(app), true)
-        .show(ui, |ui, _| framework_form(app, ui, draft))
+        .show(ui, |ui, _| crate::dialogs::form_look::form_look(ui, |ui| framework_form(app, ui, draft)))
         .output
 }
 
@@ -269,17 +265,17 @@ fn settle_framework(app: &mut DesignApp, draft: Dialog, out: craft_ui_panels::di
 }
 
 fn framework_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
+    use crate::dialogs::form_look::{FormPage, fields, group};
     use craft_ui_widgets::choice::{Radio, RadioGroup};
-    use craft_ui_widgets::contract::{Bind, Gap, Pad, Props as _, Show as _, ShowContainer as _};
+    use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _};
     use craft_ui_widgets::display::Text;
-    use craft_ui_widgets::form::{Field, FieldGroup};
+    use craft_ui_widgets::form::Field;
     use craft_ui_widgets::layout_components::{Row, Stack};
-    use craft_ui_widgets::style::{SurfaceKind, TypeRole};
 
     let lang = app.ui.language.as_str();
     let tr = |s: &'static str| crate::i18n::tr(lang, s);
     let first_page = number(d, "page") == Some(1);
-    Stack::new().id_salt("section_form").fill_width().gap(Gap::Section).show(ui, |ui, _| {
+    FormPage::new().id_salt("section_form").show(ui, |ui, _| {
         // Start Section with the page numbering it begins, indented under it.
         Stack::new().id_salt("section_start").fill_width().show(ui, |ui, _| {
             ui.add_enabled_ui(!first_page, |ui| checkbox(ui, d, "startSection", tr("Start Section")));
@@ -305,62 +301,52 @@ fn framework_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
                 }
             });
         });
-        // Page Numbering: its heading over an inset box, the box indented under the section.
         let section = first_page || d.b("startSection");
-        Stack::new().id_salt("section_page").indent(1).fill_width().enabled(section).show(ui, |ui, _| {
-            Text::new(tr("Page Numbering").to_owned()).role(TypeRole::BodyStrong).show(ui);
-            Stack::new().id_salt("section_page_box").fill_width().surface(SurfaceKind::Frame).pad(Pad::Regular).show(ui, |ui, _| {
-                FieldGroup::new(tr("Page Numbering")).show(ui, |ui, _| {
-                    Field::new(tr("Section Prefix:")).id_salt("section_prefix_field").show(ui, |ui, _| {
-                        text(ui, d, "prefix", tr("Section Prefix:"), NUMBER_CHARS);
-                    });
-                    Field::new(tr("Style:")).id_salt("section_style_field").show(ui, |ui, _| {
-                        style_menu(ui, d, "style", tr("Page Numbering"));
-                    });
-                    Field::new(tr("Section Marker:")).id_salt("section_marker_field").show(ui, |ui, _| {
-                        text(ui, d, "marker", tr("Section Marker:"), MARKER_CHARS);
-                    });
+        group(tr("Page Numbering")).id_salt("section_page").enabled(section).show(ui, |ui, _| {
+            fields(tr("Page Numbering")).id_salt("section_page_fields").show(ui, |ui, _| {
+                Field::new(tr("Section Prefix:")).id_salt("section_prefix_field").show(ui, |ui, _| {
+                    text(ui, d, "prefix", tr("Section Prefix:"), FieldWidth::Short);
                 });
-                // Under the labels, not the fields: the check box starts where the box's content does.
+                Field::new(tr("Style:")).id_salt("section_style_field").show(ui, |ui, _| {
+                    style_menu(ui, d, "style", tr("Page Numbering"));
+                });
+                Field::new(tr("Section Marker:")).id_salt("section_marker_field").show(ui, |ui, _| {
+                    text(ui, d, "marker", tr("Section Marker:"), FieldWidth::Text);
+                });
                 checkbox(ui, d, "includePrefix", tr("Include Prefix when Numbering Pages"));
             });
         });
-        // Document Chapter Numbering: its heading over its box, flush with the section.
-        Stack::new().id_salt("section_chapter").fill_width().show(ui, |ui, _| {
-            Text::new(tr("Document Chapter Numbering").to_owned()).role(TypeRole::BodyStrong).show(ui);
-            Stack::new().id_salt("section_chapter_box").fill_width().surface(SurfaceKind::Frame).pad(Pad::Regular).show(ui, |ui, _| {
-                FieldGroup::new(tr("Document Chapter Numbering")).show(ui, |ui, _| {
-                    Field::new(tr("Style:")).id_salt("chapter_style_field").show(ui, |ui, _| {
-                        style_menu(ui, d, "chapterStyle", tr("Document Chapter Numbering"));
-                    });
-                    let before: ChapterSource =
-                        d.fields.get("chapterSource").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-                    let book = d.fields.get("book").and_then(Value::as_str).map(str::to_owned);
-                    let shown =
-                        RadioGroup::new(tr("Document Chapter Numbering"), Bind::given(before)).id_salt("section_chapter_source").show(ui, |ui, _| {
-                            Stack::new().show(ui, |ui, _| {
-                                Radio::new(ChapterSource::Automatic).label(tr("Automatic Chapter Numbering")).show(ui);
-                                Row::new().fill_width().show(ui, |ui, _| {
-                                    Radio::new(ChapterSource::UserDefined).label(tr("Start Chapter Numbering at:")).show(ui);
-                                    number_text(ui, d, "chapterStart", tr("Start Chapter Numbering at:"));
-                                });
-                                Radio::new(ChapterSource::SameAsPrevious)
-                                    .label(tr("Same as Previous Document in the Book"))
-                                    .enabled(book.is_some())
-                                    .show(ui);
+        group(tr("Document Chapter Numbering")).id_salt("section_chapter").show(ui, |ui, _| {
+            fields(tr("Document Chapter Numbering")).id_salt("section_chapter_fields").show(ui, |ui, _| {
+                Field::new(tr("Style:")).id_salt("chapter_style_field").show(ui, |ui, _| {
+                    style_menu(ui, d, "chapterStyle", tr("Document Chapter Numbering"));
+                });
+                let before: ChapterSource = d.fields.get("chapterSource").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+                let book = d.fields.get("book").and_then(Value::as_str).map(str::to_owned);
+                let shown =
+                    RadioGroup::new(tr("Document Chapter Numbering"), Bind::given(before)).id_salt("section_chapter_source").show(ui, |ui, _| {
+                        Stack::new().show(ui, |ui, _| {
+                            Radio::new(ChapterSource::Automatic).label(tr("Automatic Chapter Numbering")).show(ui);
+                            Row::new().fill_width().show(ui, |ui, _| {
+                                Radio::new(ChapterSource::UserDefined).label(tr("Start Chapter Numbering at:")).show(ui);
+                                number_text(ui, d, "chapterStart", tr("Start Chapter Numbering at:"));
                             });
+                            Radio::new(ChapterSource::SameAsPrevious)
+                                .label(tr("Same as Previous Document in the Book"))
+                                .enabled(book.is_some())
+                                .show(ui);
                         });
-                    let mut next = before;
-                    for event in shown.output.events {
-                        event.apply(&mut next);
-                    }
-                    if next != before {
-                        d.fields.insert("chapterSource".into(), json!(next));
-                    }
-                    let name = book.as_deref().map_or_else(|| tr("N/A").to_owned(), crate::rtl::isolate);
-                    Field::new(tr("Book Name:")).id_salt("section_book").value(name.clone()).show(ui, |ui, _| {
-                        Text::new(name.clone()).show(ui);
                     });
+                let mut next = before;
+                for event in shown.output.events {
+                    event.apply(&mut next);
+                }
+                if next != before {
+                    d.fields.insert("chapterSource".into(), json!(next));
+                }
+                let name = book.as_deref().map_or_else(|| tr("N/A").to_owned(), crate::rtl::isolate);
+                Field::new(tr("Book Name:")).id_salt("section_book").value(name.clone()).show(ui, |ui, _| {
+                    Text::new(name.clone()).show(ui);
                 });
             });
         });

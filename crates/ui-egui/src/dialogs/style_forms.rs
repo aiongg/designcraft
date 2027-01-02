@@ -11,6 +11,7 @@ pub(crate) mod tab_forms;
 
 use super::Form;
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FormPage, fields, group, with_fields};
 use crate::dialogs::text_forms::{self, Attrs};
 use crate::dialogs::{CharFields, Dialog, paragraph_forms};
 use crate::panels::styles::StyleRow;
@@ -18,7 +19,6 @@ use crate::panels::styles::framework::{join, shown_path};
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Gap, Props as _, Scroll, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::{Divider, Text};
-use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::text::TextField;
 use designcraft_doc::StyleKind;
@@ -243,9 +243,9 @@ fn paragraph_general(
     let mut next_entries = vec![(String::new(), tr(app, "[Same style]"))];
     next_entries.extend(entries.iter().filter(|(n, _)| n != designcraft_doc::NO_PARA_STYLE).cloned());
     let (name_label, based_label, next_label) = (tr(app, "Style Name:"), tr(app, "Based On:"), tr(app, "Next Style:"));
-    Stack::new().id_salt("paragraph_general").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr(app, "General")).id_salt("paragraph_general_fields").show(ui, |ui, _| {
-            field(ui, &name_label, "rename", |ui| text_forms::text(ui, d, &plain, "rename", &name_label, true));
+    FormPage::new().id_salt("paragraph_general").show(ui, |ui, _| {
+        fields(tr(app, "General")).id_salt("paragraph_general_fields").show(ui, |ui, _| {
+            field(ui, &name_label, "rename", |ui| text_forms::text_sized(ui, d, &plain, "rename", &name_label, FieldWidth::Text, true));
             field(ui, &based_label, "basedOn", |ui| {
                 if let Some(picked) = pick(ui, "style_based_on", &based_label, &based, &entries, true) {
                     d.fields.insert("basedOn".into(), json!(picked));
@@ -262,11 +262,12 @@ fn paragraph_general(
         if !new && push(ui, "reset_to_base", &tr(app, "Reset To Base"), !based_name.is_empty() && based_name != designcraft_doc::NO_PARA_STYLE) {
             d.fields.insert("resetToBase".into(), json!(true));
         }
-        heading(ui, &tr(app, "Style Settings:"));
-        summary(ui, &crate::dialogs::paragraph_style_summary(lang, d, style, &doc.styles));
-        if new && let Some(on) = toggle(ui, "style_apply", &tr(app, "Apply Style to Selection"), Some(d.b("apply")), true) {
-            d.fields.insert("apply".into(), json!(on));
-        }
+        group(tr(app, "Style Settings:")).id_salt("paragraph_settings").show(ui, |ui, _| {
+            summary(ui, &crate::dialogs::paragraph_style_summary(lang, d, style, &doc.styles));
+            if new && let Some(on) = toggle(ui, "style_apply", &tr(app, "Apply Style to Selection"), Some(d.b("apply")), true) {
+                d.fields.insert("apply".into(), json!(on));
+            }
+        });
     });
 }
 
@@ -280,8 +281,8 @@ fn indents(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, units: designcraf
         .into_iter()
         .filter_map(|(value, caption)| Some((serde_json::to_value(value).ok()?, tr(caption))))
         .collect();
-    Stack::new().id_salt("style_indents").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr("Indents and Spacing")).id_salt("style_indents_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("style_indents").show(ui, |ui, _| {
+        fields(tr("Indents and Spacing")).id_salt("style_indents_fields").show(ui, |ui, _| {
             text_forms::field(ui, &tr("Alignment:"), "align", |ui| text_forms::choice(ui, d, a, "align", &tr("Alignment:"), &aligns, true));
             if show_direction {
                 let label = tr("Paragraph Direction:");
@@ -310,7 +311,7 @@ fn indents(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, units: designcraf
                 text_forms::choice(ui, d, a, "gridAlign", &tr("Align to Grid:"), &grid, true)
             });
         });
-        text_forms::check(ui, d, a, "ignoreOpticalMargin", &tr("Ignore Optical Margin"), true);
+        with_fields(ui, |ui| text_forms::check(ui, d, a, "ignoreOpticalMargin", &tr("Ignore Optical Margin"), true));
     });
 }
 
@@ -331,8 +332,8 @@ fn export_tagging(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, name: &str) {
             .map(|t| (t.to_owned(), crate::i18n::tr(lang, t).to_string()))
             .collect();
     let (tag_label, class_label) = (tr(app, "Tag:"), tr(app, "Class:"));
-    Stack::new().id_salt("style_export").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr(app, "EPUB and HTML")).id_salt("style_export_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("style_export").show(ui, |ui, _| {
+        fields(tr(app, "EPUB and HTML")).id_salt("style_export_fields").show(ui, |ui, _| {
             field(ui, &tag_label, "x_tag", |ui| {
                 let current = d.s("x.tag");
                 if let Some(next) = pick(ui, "style_export_tag", &tag_label, &current, &tags, true) {
@@ -341,9 +342,11 @@ fn export_tagging(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, name: &str) {
             });
             field(ui, &class_label, "x_class", |ui| text_forms::text(ui, d, &plain, "x.class", &class_label, true));
         });
-        if let Some(on) = toggle(ui, "style_export_split", &tr(app, "Split Document (EPUB Only)"), Some(d.b("x.split")), true) {
-            d.fields.insert("x.split".into(), json!(on));
-        }
+        with_fields(ui, |ui| {
+            if let Some(on) = toggle(ui, "style_export_split", &tr(app, "Split Document (EPUB Only)"), Some(d.b("x.split")), true) {
+                d.fields.insert("x.split".into(), json!(on));
+            }
+        });
     });
 }
 
@@ -466,9 +469,9 @@ fn character_general(
             .map(|(k, v)| format!("{}: {}", crate::dialogs::setting_label(lang, k), crate::dialogs::setting_text(v))),
     );
     let (name_label, based_label) = (tr(app, "Style Name:"), tr(app, "Based On:"));
-    Stack::new().id_salt("character_general").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr(app, "General")).id_salt("character_general_fields").show(ui, |ui, _| {
-            field(ui, &name_label, "rename", |ui| text_forms::text(ui, d, &plain, "rename", &name_label, true));
+    FormPage::new().id_salt("character_general").show(ui, |ui, _| {
+        fields(tr(app, "General")).id_salt("character_general_fields").show(ui, |ui, _| {
+            field(ui, &name_label, "rename", |ui| text_forms::text_sized(ui, d, &plain, "rename", &name_label, FieldWidth::Text, true));
             field(ui, &based_label, "basedOn", |ui| {
                 if let Some(picked) = pick(ui, "style_based_on", &based_label, based, &entries, true) {
                     d.fields.insert("basedOn".into(), json!(picked));
@@ -476,8 +479,7 @@ fn character_general(
             });
             shortcut_field(app, ui, d, styles, (ShortcutKind::Character, name.as_str()), &style.shortcut);
         });
-        heading(ui, &tr(app, "Style Settings:"));
-        message(ui, &parts.join(" + "), false);
+        group(tr(app, "Style Settings:")).id_salt("character_settings").show(ui, |ui, _| message(ui, &parts.join(" + "), false));
     });
 }
 
@@ -896,7 +898,7 @@ fn delete_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, (kind, names): (Sty
         d.fields.insert("replaceWith".into(), json!(kind.plain()));
     }
     let replace = d.s("replaceWith");
-    Stack::new().id_salt(("delete_style", salt.to_owned())).fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt(("delete_style", salt.to_owned())).show(ui, |ui, _| {
         line(ui, &question);
         message(ui, &prompt, false);
         if let Some(next) = pick(ui, &format!("{salt}_replace"), &prompt, &replace, &entries, true) {
@@ -1046,7 +1048,7 @@ fn style_group_name(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<
     let label = tr(app, "Name:");
     let mut name = d.s("name");
     let problem = draft_group_problem(app, d);
-    Stack::new().id_salt("style_group_name").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("style_group_name").show(ui, |ui, _| {
         let _ = TextField::new(label.clone(), Bind::bound(&mut name)).id_salt("style_group_name_field").limit(None::<usize>).show(ui);
         if let Some(problem) = &problem {
             let shown = Text::new(problem.clone()).tone(craft_theme::variant::Tone::Bad).show(ui);
@@ -1126,7 +1128,7 @@ fn copy_to_group(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let at = targets.iter().position(|g| *g == chosen);
     let label = tr(app, "Copy To Group");
     let lang = app.ui.language.clone();
-    Stack::new().id_salt("copy_to_group").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("copy_to_group").show(ui, |ui, _| {
         if let Some(picked) = pick_list_described(ui, "copy_to_group_targets", &label, &captions, &paths, at, 12) {
             d.fields.insert("group".into(), json!(targets[picked]));
         }
@@ -1401,7 +1403,7 @@ fn compared_text(v: &Value) -> String {
 fn comparison_column(ui: &mut Ui, lang: &str, side: &str, lines: &[(String, String, bool)]) {
     let side = crate::i18n::tr(lang, side).to_owned();
     let differs = crate::i18n::tr(lang, "differs").to_owned();
-    Stack::new().id_salt(("load_compare", side.clone())).fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt(("load_compare", side.clone())).show(ui, |ui, _| {
         heading(ui, &side);
         for (label, value, differ) in lines {
             let shown = format!("{}{label}: {value}", if *differ { "≠ " } else { "" });
@@ -1437,7 +1439,7 @@ fn load_styles(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
     let policy = d.s("conflicts");
     let choices: Vec<(String, String)> = CHOICES.iter().map(|(value, label)| ((*value).to_owned(), tr(app, label))).collect();
     let mut chosen = None;
-    Stack::new().id_salt("load_styles").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("load_styles").show(ui, |ui, _| {
         message(ui, &d.s("path"), false);
         Row::new().id_salt("load_styles_buttons").show(ui, |ui, _| {
             if push(ui, "load_select_all", &select_all, true) {

@@ -314,6 +314,7 @@ mod framework_form {
     use super::{INSTRUCTION_FIELDS, PAGES, page_of, page_table, summary_lines};
     use crate::DesignApp;
     use crate::dialogs::Dialog;
+    use crate::dialogs::form_look::{FormPage, fields};
     use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection};
     use craft_theme::variant::Tone;
     use craft_ui_widgets::choice::Checkbox;
@@ -321,7 +322,7 @@ mod framework_form {
         Bind, ColumnSpec, Entry, Gap, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
     };
     use craft_ui_widgets::display::{Divider, Elide, Text};
-    use craft_ui_widgets::form::{Field, FieldGroup};
+    use craft_ui_widgets::form::Field;
     use craft_ui_widgets::layout_components::{Row, Stack};
     use craft_ui_widgets::list::{List, ListRow};
     use craft_ui_widgets::pickers::Select;
@@ -486,8 +487,8 @@ mod framework_form {
         let doc = d.fields.get("doc").and_then(Value::as_u64);
         let live = app.session.active().map(|st| (st.uid, st.identity_epoch));
         let status = d.fields.get("status").and_then(Value::as_str).map(str::to_owned);
-        Stack::new().id_salt(("printing_instructions", doc, live)).fill_width().show(ui, |ui, _| {
-            FieldGroup::new(tr(app, "Printing Instructions")).show(ui, |ui, _| {
+        FormPage::new().id_salt(("printing_instructions", doc, live)).show(ui, |ui, _| {
+            fields(tr(app, "Printing Instructions")).show(ui, |ui, _| {
                 for (key, label, lines) in INSTRUCTION_FIELDS {
                     let label = tr(app, label);
                     Field::new(label.clone()).id_salt(("printing_instructions_field", key)).show(ui, |ui, _| {

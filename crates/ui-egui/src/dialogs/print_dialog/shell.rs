@@ -1,6 +1,7 @@
 //! The Print dialog's window: the printer over a list of sections, each section's rows beside the list and the preview
 //! under it, with Print, Done and Cancel at the foot. Its size doesn't depend on the section shown.
 
+use crate::dialogs::form_look::{form_look, with_fields};
 use std::any::TypeId;
 
 use craft_behavior::{PartKey, keyed};
@@ -107,41 +108,45 @@ pub(super) fn show(ui: &mut Ui, shown: &Shown<'_>, fields: &mut DialogFields, mu
             // The body also runs to be measured: only the last run counts, but a number out of range is told once.
             done = Done { out_of_range: done.out_of_range.take(), ..Done::default() };
             let mut readable = true;
-            Stack::new().fill().show(ui, |ui, _| {
-                FieldGroup::new(text("Print")).show(ui, |ui, _| {
-                    printer_row(ui, shown, &mut done);
-                    if !shown.header.is_empty() {
-                        let mut rows = ParamRows::new(text("Print"), shown.header, Bind::bound(&mut *values)).joined(true).show(ui);
-                        done.action = done.action.take().or_else(|| rows.action.take());
-                    }
-                });
-                let places: Vec<usize> = (0..shown.sections.len()).collect();
-                let source = keyed(&places, |at: &usize| *at);
-                let name = |at: usize| Label::from(shown.sections.get(at).map(|(name, _)| name.clone()).unwrap_or_default());
-                done.section =
-                    SectionList::new(text("Print sections"), &source, shown.current).foot(&mut preview).select_when_narrow(|at| name(*at)).show(
-                        ui,
-                        |at| ListRow::new(name(*at)),
-                        |ui| {
-                            let Some((name, params)) = shown.sections.get(shown.current) else { return };
-                            let refusals: Vec<(String, Label)> = shown.refused.iter().cloned().collect();
-                            let mut rows = ParamRows::new(name.clone(), params, Bind::bound(&mut *values)).field_refusals(&refusals).show(ui);
-                            readable &= !rows.unparsed;
-                            if let Some(alert) = rows.out_of_range.take()
-                                && let Some(key) = row_out_of_range(ui, rows.response.id, params, values, &alert)
-                            {
-                                done.out_of_range = Some((key, alert));
-                            }
-                            let has_keyboard = |key: &str| keyboard_in(ui, rows.response.id, params, values, key, egui::Memory::has_focus);
-                            done.entered = shown.clamped.iter().map(|row| row.key.clone()).filter(|key| has_keyboard(key)).collect();
+            form_look(ui, |ui| {
+                Stack::new().fill().show(ui, |ui, _| {
+                    FieldGroup::new(text("Print")).show(ui, |ui, _| {
+                        printer_row(ui, shown, &mut done);
+                        if !shown.header.is_empty() {
+                            let mut rows = ParamRows::new(text("Print"), shown.header, Bind::bound(&mut *values)).joined(true).show(ui);
                             done.action = done.action.take().or_else(|| rows.action.take());
-                            if shown.focus_refused
-                                && let Some((key, _)) = &shown.refused
-                            {
-                                done.focused |= focus_row(ui, rows.response.id, params, values, key);
-                            }
-                        },
-                    );
+                        }
+                    });
+                    let places: Vec<usize> = (0..shown.sections.len()).collect();
+                    let source = keyed(&places, |at: &usize| *at);
+                    let name = |at: usize| Label::from(shown.sections.get(at).map(|(name, _)| name.clone()).unwrap_or_default());
+                    done.section =
+                        SectionList::new(text("Print sections"), &source, shown.current).foot(&mut preview).select_when_narrow(|at| name(*at)).show(
+                            ui,
+                            |at| ListRow::new(name(*at)),
+                            |ui| {
+                                let Some((name, params)) = shown.sections.get(shown.current) else { return };
+                                let refusals: Vec<(String, Label)> = shown.refused.iter().cloned().collect();
+                                let mut rows = with_fields(ui, |ui| {
+                                    ParamRows::new(name.clone(), params, Bind::bound(&mut *values)).field_refusals(&refusals).show(ui)
+                                });
+                                readable &= !rows.unparsed;
+                                if let Some(alert) = rows.out_of_range.take()
+                                    && let Some(key) = row_out_of_range(ui, rows.response.id, params, values, &alert)
+                                {
+                                    done.out_of_range = Some((key, alert));
+                                }
+                                let has_keyboard = |key: &str| keyboard_in(ui, rows.response.id, params, values, key, egui::Memory::has_focus);
+                                done.entered = shown.clamped.iter().map(|row| row.key.clone()).filter(|key| has_keyboard(key)).collect();
+                                done.action = done.action.take().or_else(|| rows.action.take());
+                                if shown.focus_refused
+                                    && let Some((key, _)) = &shown.refused
+                                {
+                                    done.focused |= focus_row(ui, rows.response.id, params, values, key);
+                                }
+                            },
+                        );
+                });
             });
             // A row that takes Enter for itself asks for Print, which counts where the button does.
             if done.action.as_deref() == Some(PRINT_NOW) {

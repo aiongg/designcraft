@@ -4,7 +4,7 @@
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::{Field, FieldGroup};
+use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::focus::Initial;
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::Dialog;
 use super::framework::Form;
 use crate::DesignApp;
+use crate::dialogs::form_look::{FormPage, fields};
 
 /// The Sort dialog's id.
 pub(crate) const ID: &str = "sortRows";
@@ -108,8 +109,8 @@ fn sort_form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     } else {
         tr(app, "Sorts all {n} body rows").replace("{n}", &d.n("bodyRows").unwrap_or(0.0).to_string())
     };
-    Stack::new().id_salt("table_sort_form").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(title.clone()).id_salt("table_sort_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("table_sort_form").show(ui, |ui, _| {
+        fields(title.clone()).id_salt("table_sort_fields").show(ui, |ui, _| {
             Field::new(sort_by.clone()).id_salt("table_sort_by").show(ui, |ui, _| choice(ui, d, "column", sort_by.clone(), &columns));
             Field::new(order.clone()).id_salt("table_sort_order").show(ui, |ui, _| radios(ui, d, "order", &order, &orders, true));
             Field::new(then_by.clone()).id_salt("table_sort_then_by").show(ui, |ui, _| choice(ui, d, "thenBy", then_by.clone(), &then_columns));

@@ -7,6 +7,7 @@
 
 use crate::DesignApp;
 use crate::dialogs::Dialog;
+use crate::dialogs::form_look::FormPage;
 use crate::panels::tabs::{RulerEdit, tab_icon};
 use craft_behavior::{Metrics, PressPhase, Sense};
 use craft_ui_widgets::buttons::ToggleButton;
@@ -14,7 +15,7 @@ use craft_ui_widgets::contract::{
     Bind, Common, Component, Cx, Input, MeasureCx, NoValue, Outcome, PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Show as _,
     ShowContainer as _, Sizing,
 };
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::runtime::env::Label;
 use craft_ui_widgets::runtime::focus::KeyUse;
@@ -387,7 +388,7 @@ pub(crate) fn tabs(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, pv: &Value, doc
     // Each control's edit, applied to the list below.
     let mut result: Option<Result<Option<usize>, String>> = None;
     let mut indent: Option<(&str, f64)> = None;
-    Stack::new().id_salt("style_tabs").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("style_tabs").show(ui, |ui, _| {
         Row::new().id_salt("style_tabs_controls").fill_width().show(ui, |ui, _| {
             for (a, tip) in crate::panels::tabs::ALIGNS {
                 let shown = stop.as_ref().map_or(align, |s| s.align) == a;

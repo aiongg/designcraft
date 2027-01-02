@@ -4,14 +4,13 @@
 //! the section list and the commands stay `style_cjk`'s and the controller's.
 
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group, with_fields};
 use crate::dialogs::style_cjk::{RUBY_SECTIONS, kinsoku_sets, mojikumi_built_in, mojikumi_sets, mojikumi_value, pick_kenten};
 use crate::dialogs::text_forms::{self, Spec, Swatches, field, heading, line, message, number_edit, pick, swatch_value, toggle};
 use crate::dialogs::{CharFields, Dialog};
-use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::contract::{Gap, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::Divider;
-use craft_ui_widgets::form::FieldGroup;
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::layout_components::Row;
 use designcraft_doc::cjk_settings::KentenKind;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -156,7 +155,7 @@ fn font_fields(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields, ke
 /// The CJK section `id`. `para` holds the paragraph style's resolved paragraph attributes; it is `None` in Character
 /// Style Options and the Ruby dialog, which have no paragraph-only sections.
 pub(crate) fn page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, id: &str, cf: &CharFields, para: Option<&Value>, doc: &designcraft_doc::Document) {
-    Stack::new().id_salt(("cjk_page", id.to_owned())).fill_width().show(ui, |ui, _| match (id, para) {
+    FormPage::new().id_salt(("cjk_page", id.to_owned())).show(ui, |ui, _| match (id, para) {
         ("cjk.tcy", _) => tate_chu_yoko(app, ui, d, cf),
         ("cjk.rubyPlacement", _) => ruby_placement(app, ui, d, cf),
         ("cjk.rubyFont", _) => ruby_font(app, ui, d, cf),
@@ -188,7 +187,7 @@ fn cfield(ui: &mut Ui, app: &DesignApp, d: &mut Dialog, cf: &CharFields, caption
 /// Tate-chu-yoko Settings: the switch and the run's offsets.
 fn tate_chu_yoko(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
     ccheck(ui, d, cf, "tateChuYoko", &tr(app, "Tate-Chu-Yoko"), true);
-    FieldGroup::new(tr(app, "Tate-chu-yoko Settings")).id_salt("cjk_tcy").show(ui, |ui, _| {
+    fields(tr(app, "Tate-chu-yoko Settings")).id_salt("cjk_tcy").show(ui, |ui, _| {
         nfield(ui, app, d, cf, "Up/Down Position:", "tateChuYokoYOffset", &points((-1000.0, 1000.0)));
         nfield(ui, app, d, cf, "Left/Right Position:", "tateChuYokoXOffset", &points((-1000.0, 1000.0)));
     });
@@ -196,7 +195,7 @@ fn tate_chu_yoko(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) 
 
 /// Ruby Placement and Spacing: type, alignment, position and offsets.
 fn ruby_placement(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
-    FieldGroup::new(tr(app, "Ruby Placement and Spacing")).id_salt("cjk_ruby_place").show(ui, |ui, _| {
+    fields(tr(app, "Ruby Placement and Spacing")).id_salt("cjk_ruby_place").show(ui, |ui, _| {
         cfield(ui, app, d, cf, "Ruby Type:", "rubyType", &[(json!("perCharacter"), "Per-Character Ruby"), (json!("group"), "Group Ruby")]);
         cfield(
             ui,
@@ -217,7 +216,7 @@ fn ruby_placement(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields)
         );
         cfield(ui, app, d, cf, "Position:", "rubyPosition", &[(json!("aboveRight"), "Above/Right"), (json!("belowLeft"), "Below/Left")]);
     });
-    GroupBox::new(tr(app, "Offset from Parent"), None).id_salt("cjk_ruby_offset").show(ui, |ui, _| {
+    group(tr(app, "Offset from Parent")).id_salt("cjk_ruby_offset").show(ui, |ui, _| {
         nfield(ui, app, d, cf, "Across the Line:", "rubyYOffset", &points((-1000.0, 1000.0)));
         nfield(ui, app, d, cf, "Along the Line:", "rubyXOffset", &points((-1000.0, 1000.0)));
     });
@@ -226,14 +225,14 @@ fn ruby_placement(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields)
 /// Ruby Font and Size: font, size (empty: half the parent's), scales, OpenType ruby glyphs and tate-chu-yoko of digits
 /// inside vertical ruby.
 fn ruby_font(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
-    FieldGroup::new(tr(app, "Ruby Font and Size")).id_salt("cjk_ruby_font").show(ui, |ui, _| {
+    fields(tr(app, "Ruby Font and Size")).id_salt("cjk_ruby_font").show(ui, |ui, _| {
         font_fields(app, ui, d, cf, ("rubyFont", "rubyFontStyle"), true);
         nfield(ui, app, d, cf, "Size:", "rubyFontSize", &points((0.1, 1296.0)).clearable());
         nfield(ui, app, d, cf, "Horizontal Scale:", "rubyXScale", &percent((1.0, 1000.0), 100.0));
         nfield(ui, app, d, cf, "Vertical Scale:", "rubyYScale", &percent((1.0, 1000.0), 100.0));
     });
     ccheck(ui, d, cf, "rubyOpenTypePro", &tr(app, "Use OpenType Pro Ruby Glyphs"), true);
-    FieldGroup::new(tr(app, "Tate-chu-yoko Digits:")).id_salt("cjk_ruby_tcy").show(ui, |ui, _| {
+    fields(tr(app, "Tate-chu-yoko Digits:")).id_salt("cjk_ruby_tcy").show(ui, |ui, _| {
         nfield(ui, app, d, cf, "Tate-chu-yoko Digits:", "rubyAutoTcyDigits", &count((0.0, 9.0)));
     });
     ccheck(ui, d, cf, "rubyAutoTcyIncludeRoman", &tr(app, "Include Roman Characters"), true);
@@ -243,7 +242,7 @@ fn ruby_font(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
 /// Adjustment When Ruby Is Longer Than Parent: overhang, parent spacing, automatic narrowing and alignment with the
 /// line edges.
 fn ruby_longer(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
-    FieldGroup::new(tr(app, "Adjustment When Ruby Is Longer Than Parent")).id_salt("cjk_ruby_longer").show(ui, |ui, _| {
+    fields(tr(app, "Adjustment When Ruby Is Longer Than Parent")).id_salt("cjk_ruby_longer").show(ui, |ui, _| {
         cfield(
             ui,
             app,
@@ -301,7 +300,7 @@ fn adornment_color(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields
     let part = if stroke { "Stroke" } else { "Fill" };
     let key = format!("{prefix}{part}");
     let (fill_label, stroke_label, swatch_label) = (tr(app, "Fill"), tr(app, "Stroke"), tr(app, if stroke { "Stroke" } else { "Fill" }));
-    Stack::new().id_salt(("cjk_adornment_color", prefix.to_owned())).fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt(("cjk_adornment_color", prefix.to_owned())).show(ui, |ui, _| {
         let shown = RadioGroup::new(tr(app, "Color Target"), Bind::given(if stroke { "stroke" } else { "fill" }.to_owned()))
             .id_salt(("cjk_color_target", prefix.to_owned()))
             .show(ui, |ui, _| {
@@ -314,7 +313,7 @@ fn adornment_color(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields
             d.fields.insert(target.clone(), json!(next));
         }
         field(ui, &swatch_label, &key, |ui| cswatch(app, ui, d, cf, doc, &key, &swatch_label));
-        FieldGroup::new(tr(app, "Color")).id_salt(("cjk_color_fields", prefix.to_owned())).show(ui, |ui, _| {
+        fields(tr(app, "Color")).id_salt(("cjk_color_fields", prefix.to_owned())).show(ui, |ui, _| {
             nfield(ui, app, d, cf, "Tint:", &format!("{prefix}{part}Tint"), &percent((0.0, 100.0), 100.0).clearable());
             nfield(ui, app, d, cf, "Weight:", &format!("{prefix}StrokeWeight"), &points((0.0, 800.0)).clearable());
         });
@@ -371,7 +370,7 @@ fn kenten(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
         Some(true) => KentenKind::ALL.iter().position(|k| *k == kind).map_or_else(String::new, |i| format!("kind{i}")),
     };
     let (type_label, mark_label) = (tr(app, "Kenten Type:"), tr(app, "Character:"));
-    FieldGroup::new(tr(app, "Kenten Settings")).id_salt("cjk_kenten").show(ui, |ui, _| {
+    fields(tr(app, "Kenten Settings")).id_salt("cjk_kenten").show(ui, |ui, _| {
         nfield(ui, app, d, cf, "Distance from Parent:", "kentenDistance", &points((-1296.0, 1296.0)));
         cfield(ui, app, d, cf, "Position:", "kentenPosition", &[(json!("aboveRight"), "Above/Right"), (json!("belowLeft"), "Below/Left")]);
         nfield(ui, app, d, cf, "Size:", "kentenSize", &points((0.1, 1296.0)).clearable());
@@ -396,6 +395,7 @@ fn kenten(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
             // Typed directly; a mark stored with another input mode (IDML) is kept as it is.
             let current = if custom { character.clone() } else { String::new() };
             let out = craft_ui_widgets::text::TextField::new(mark_label.clone(), craft_ui_widgets::contract::Bind::given(current.clone()))
+                .fits(FieldWidth::Short)
                 .id_salt("cjk_kenten_character")
                 .limit(None::<usize>)
                 .enabled(custom)
@@ -410,7 +410,7 @@ fn kenten(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
 
 /// Shatai: magnification, angle, and the rotation and tsume adjustments.
 fn shatai(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
-    FieldGroup::new(tr(app, "Shatai")).id_salt("cjk_shatai").show(ui, |ui, _| {
+    fields(tr(app, "Shatai")).id_salt("cjk_shatai").show(ui, |ui, _| {
         nfield(ui, app, d, cf, "Magnification:", "shataiMagnification", &percent((0.0, 90.0), 1.0));
         nfield(ui, app, d, cf, "Angle:", "shataiAngle", &degrees((0.0, 180.0)).clearable());
     });
@@ -440,7 +440,7 @@ fn pcheck(ui: &mut Ui, d: &mut Dialog, pv: &Value, key: &str, label: &str) {
 /// Auto Tate-chu-yoko Settings: the longest digit run set across the line, and whether roman letters count.
 fn auto_tate_chu_yoko(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, pv: &Value) {
     let label = tr(app, "Tate-chu-yoko Digits:");
-    FieldGroup::new(tr(app, "Auto Tate-chu-yoko Settings")).id_salt("cjk_auto_tcy").show(ui, |ui, _| {
+    fields(tr(app, "Auto Tate-chu-yoko Settings")).id_salt("cjk_auto_tcy").show(ui, |ui, _| {
         field(ui, &label, "autoTcy", |ui| {
             let max = f64::from(designcraft_compose::shape::AUTO_TCY_MAX);
             if let Some(Some(n)) = number_edit(ui, "p.autoTcy", &label, pval(d, pv, "autoTcy").as_f64(), &Spec::whole(0.0, max), true) {
@@ -454,7 +454,7 @@ fn auto_tate_chu_yoko(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, pv: &Value) 
 /// Warichu Settings: the switch, lines, size, spacing, alignment and line break minimums.
 fn warichu(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
     ccheck(ui, d, cf, "warichu", &tr(app, "Warichu"), true);
-    FieldGroup::new(tr(app, "Warichu Settings")).id_salt("cjk_warichu").show(ui, |ui, _| {
+    fields(tr(app, "Warichu Settings")).id_salt("cjk_warichu").show(ui, |ui, _| {
         nfield(ui, app, d, cf, "Lines:", "warichuLines", &count((2.0, 16.0)));
         nfield(ui, app, d, cf, "Warichu Size:", "warichuSize", &percent((1.0, 1000.0), 1.0));
         nfield(ui, app, d, cf, "Line Spacing:", "warichuLineSpacing", &points((-1000.0, 1000.0)));
@@ -474,7 +474,7 @@ fn warichu(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields) {
             ],
         );
     });
-    GroupBox::new(tr(app, "Line Break Options"), None).id_salt("cjk_warichu_break").show(ui, |ui, _| {
+    group(tr(app, "Line Break Options")).id_salt("cjk_warichu_break").show(ui, |ui, _| {
         nfield(ui, app, d, cf, "Characters Before Break:", "warichuCharsBeforeBreak", &count((0.0, 100.0)));
         nfield(ui, app, d, cf, "Characters After Break:", "warichuCharsAfterBreak", &count((0.0, 100.0)));
     });
@@ -541,8 +541,8 @@ fn japanese_composition(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharF
     }
     let (kinsoku_label_text, type_label, hang_label, moji_label) =
         (tr(app, "Kinsoku Set:"), tr(app, "Kinsoku Type:"), tr(app, "Hanging Type:"), tr(app, "Mojikumi Set:"));
-    Stack::new().id_salt("cjk_composition").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr(app, "Japanese Composition Settings")).id_salt("cjk_composition_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("cjk_composition").show(ui, |ui, _| {
+        fields(tr(app, "Japanese Composition Settings")).id_salt("cjk_composition_fields").show(ui, |ui, _| {
             field(ui, &kinsoku_label_text, "kinsoku", |ui| {
                 if let Some(next) = pick(ui, "cjkkinsoku", &kinsoku_label_text, &kinsoku_shown, &kinsoku_entries, true) {
                     // `style.paragraph.edit` takes `null` as the default rules, also over a Based On set.
@@ -573,8 +573,10 @@ fn japanese_composition(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharF
                 pchoice(app, ui, d, "kinsokuHang", &hang_label, &hang, &[("none", "None"), ("regular", "Standard"), ("force", "Force")])
             });
         });
-        pcheck(ui, d, pv, "bunriKinshi", &tr(app, "Bunri-Kinshi"));
-        FieldGroup::new(tr(app, "Mojikumi Set:")).id_salt("cjk_composition_more").show(ui, |ui, _| {
+        with_fields(ui, |ui| {
+            pcheck(ui, d, pv, "bunriKinshi", &tr(app, "Bunri-Kinshi"));
+        });
+        fields(tr(app, "Mojikumi Set:")).id_salt("cjk_composition_more").show(ui, |ui, _| {
             field(ui, &moji_label, "mojikumi", |ui| {
                 if let Some(next) = pick(ui, "cjkmojikumi", &moji_label, &current, &moji, true) {
                     d.fields.insert("p.mojikumi".into(), json!(next));
@@ -582,10 +584,12 @@ fn japanese_composition(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharF
             });
             cfield(ui, app, d, cf, "Leading Model:", "leadingModel", &leading);
         });
-        pcheck(ui, d, pv, "rensuuji", &tr(app, "Rensuuji"));
-        pcheck(ui, d, pv, "rotateRoman", &tr(app, "Rotate Roman Characters in Vertical Text"));
-        pcheck(ui, d, pv, "treatIdeographicSpaceAsSpace", &tr(app, "Absorb Ideographic Space at Line End"));
-        pcheck(ui, d, pv, "romanWordBreak", &tr(app, "Roman Word Break"));
+        with_fields(ui, |ui| {
+            pcheck(ui, d, pv, "rensuuji", &tr(app, "Rensuuji"));
+            pcheck(ui, d, pv, "rotateRoman", &tr(app, "Rotate Roman Characters in Vertical Text"));
+            pcheck(ui, d, pv, "treatIdeographicSpaceAsSpace", &tr(app, "Absorb Ideographic Space at Line End"));
+            pcheck(ui, d, pv, "romanWordBreak", &tr(app, "Roman Word Break"));
+        });
     });
 }
 
@@ -616,8 +620,8 @@ fn grid_settings(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, pv: &Value) {
     let lines = pval(d, pv, "gridGyoudori").as_u64().unwrap_or(0);
     let (align_label, first_label, gyoudori_label, block_label) =
         (tr(app, "Grid Alignment:"), tr(app, "Align Only First Line to Grid"), tr(app, "Gyoudori:"), tr(app, "Use Paragraph Gyoudori"));
-    Stack::new().id_salt("cjk_grid").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr(app, "Grid Settings")).id_salt("cjk_grid_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("cjk_grid").show(ui, |ui, _| {
+        fields(tr(app, "Grid Settings")).id_salt("cjk_grid_fields").show(ui, |ui, _| {
             field(ui, &align_label, "gridAlignment", |ui| {
                 if let Some(next) = pick(ui, "cjkgridalign", &align_label, &shown, &entries, true) {
                     if next == "none" {
@@ -667,7 +671,7 @@ pub(crate) fn ruby(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
     let section = d.s("section");
     let none = Value::Null;
     let ruby_reading = text_forms::Attrs::new("", &none);
-    Stack::new().id_salt("ruby_dialog").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("ruby_dialog").show(ui, |ui, _| {
         field(ui, &ruby_label, "ruby_text", |ui| text_forms::text(ui, d, &ruby_reading, "text", &ruby_label, true));
         message(ui, &hint, false);
         heading(ui, &title);

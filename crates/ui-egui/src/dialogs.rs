@@ -21,6 +21,9 @@ pub(crate) mod export_forms;
 pub(crate) mod find_forms;
 mod find_glyph;
 pub(crate) mod find_missing;
+pub(crate) mod form_look;
+#[cfg(test)]
+mod form_look_tests;
 pub(crate) mod frame_forms;
 pub(crate) mod framework;
 pub(crate) mod import_forms;

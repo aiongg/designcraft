@@ -7,10 +7,10 @@ use super::Dialog;
 use super::frame_forms::{field, message};
 use super::framework::Form;
 use crate::DesignApp;
+use crate::dialogs::form_look::{FormPage, fields};
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::Text;
-use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::focus::Initial;
@@ -177,7 +177,7 @@ fn assign_profiles(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
     let missing: Vec<String> =
         d.fields.get("missing").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
-    Stack::new().id_salt("assign_profiles").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("assign_profiles").show(ui, |ui, _| {
         for (model, caption) in MODELS {
             let mode_key = format!("{model}Mode");
             let working = d.s(&format!("{model}Working"));
@@ -200,7 +200,7 @@ fn assign_profiles(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
             pick(ui, d, &name_key, &label, &entries, look);
         }
         let intents = intent_options(&lang, ("settings", "Use Color Settings Intent"));
-        FieldGroup::new(tr("Intents")).id_salt("assign_profiles_intents").show(ui, |ui, _| {
+        fields(tr("Intents")).id_salt("assign_profiles_intents").show(ui, |ui, _| {
             for (key, caption) in DOC_INTENTS {
                 let label = tr(caption);
                 field(ui, &label, key, |ui| pick(ui, d, key, &label, &intents, Look::on(true)));
@@ -328,8 +328,8 @@ fn image_color_settings(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opt
     let intents = intent_options(&lang, ("document", "Use Document Image Intent"));
     let intent_available = graphics.iter().any(|g| g["intentAvailable"] == true);
     let unavailable = tr("Not available for grayscale, bitmap and indexed images");
-    Stack::new().id_salt("image_color_settings").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr("Image Color Settings")).id_salt("image_color_settings_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("image_color_settings").show(ui, |ui, _| {
+        fields(tr("Image Color Settings")).id_salt("image_color_settings_fields").show(ui, |ui, _| {
             let label = tr("Profile:");
             field(ui, &label, "profile", |ui| {
                 let look = Look { placeholder: Some(tr("Mixed")), ..Look::on(true) };
@@ -438,7 +438,7 @@ fn profile_alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let questions = d.fields.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
     let all_profiles = d.fields.get("profiles").cloned();
     let file = d.s("file");
-    Stack::new().id_salt("profile_alert").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("profile_alert").show(ui, |ui, _| {
         if !file.is_empty() {
             Text::new(file.clone()).show(ui);
         }

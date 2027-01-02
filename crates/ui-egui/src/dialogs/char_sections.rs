@@ -7,12 +7,12 @@
 use super::frame_forms::{field, message};
 use super::{CharFields, Dialog};
 use crate::DesignApp;
+use crate::dialogs::form_look::{FormPage, fields, with_fields};
 use craft_behavior::Mixed;
 use craft_ui_widgets::buttons::{Button, ToggleButton};
 use craft_ui_widgets::choice::{Checkbox, Segmented};
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
-use craft_ui_widgets::form::FieldGroup;
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::{LengthUnits, UnitKind};
 use craft_ui_widgets::text::{NumberField, NumberPick, NumberValue, StepArrows, TextField, UnitPlacement};
@@ -296,8 +296,8 @@ pub(crate) fn basic(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharField
         ("otDenominator", "OpenType Denominator"),
     ]
     .map(|(value, caption)| (json!(value), tr(lang, caption)));
-    Stack::new().id_salt("char_basic").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr(lang, "Basic Character Formats")).id_salt("char_basic_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("char_basic").show(ui, |ui, _| {
+        fields(tr(lang, "Basic Character Formats")).id_salt("char_basic_fields").show(ui, |ui, _| {
             field(ui, &tr(lang, "Font Family:"), "font_family", |ui| {
                 let mut entries: Vec<Entry<String>> = Vec::new();
                 if cf.sparse {
@@ -369,8 +369,8 @@ pub(crate) fn advanced(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFi
     let languages: Vec<(Value, String)> = crate::panels::properties::LANGUAGES.iter().map(|l| (json!(l), (*l).to_owned())).collect();
     let digits: Vec<(Value, String)> =
         crate::panels::properties::DIGIT_OPTIONS.iter().map(|o| (json!(o.0), crate::panels::properties::digit_label(lang, *o))).collect();
-    Stack::new().id_salt("char_advanced").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr(lang, "Advanced Character Formats")).id_salt("char_advanced_fields").show(ui, |ui, _| {
+    FormPage::new().id_salt("char_advanced").show(ui, |ui, _| {
+        fields(tr(lang, "Advanced Character Formats")).id_salt("char_advanced_fields").show(ui, |ui, _| {
             field(ui, &tr(lang, "Horizontal Scale:"), "h_scale", |ui| {
                 scaled(ui, d, cf, "hScale", &tr(lang, "Horizontal Scale:"), ("%", 100.0), (1.0, 1000.0))
             });
@@ -392,7 +392,7 @@ pub(crate) fn advanced(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFi
 pub(crate) fn color(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields, doc: &designcraft_doc::Document) {
     let lang = app.ui.language.as_str();
     let targets = [Entry::new("fill".to_owned(), tr(lang, "Fill")), Entry::new("stroke".to_owned(), tr(lang, "Stroke"))];
-    Stack::new().id_salt("char_color").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("char_color").show(ui, |ui, _| {
         let target = if d.s("colorTarget") == "stroke" { "stroke" } else { "fill" };
         let out = Segmented::new(tr(lang, "Character Color"), Bind::given(target.to_owned()), &targets).id_salt("char_color_target").show(ui);
         if let Some(next) = out.events.committed().cloned().filter(|next| next != target) {
@@ -400,14 +400,16 @@ pub(crate) fn color(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharField
         }
         let stroke = d.s("colorTarget") == "stroke";
         let key = if stroke { "stroke" } else { "fill" };
-        FieldGroup::new(tr(lang, "Character Color")).id_salt(("char_color_fields", key)).show(ui, |ui, _| {
+        fields(tr(lang, "Character Color")).id_salt(("char_color_fields", key)).show(ui, |ui, _| {
             field(ui, &tr(lang, "Color:"), "swatch", |ui| swatch(lang, ui, d, cf, doc, (key, &tr(lang, "Color:")), None));
             field(ui, &tr(lang, "Tint:"), "tint", |ui| {
                 scaled(ui, d, cf, if stroke { "strokeTint" } else { "fillTint" }, &tr(lang, "Tint:"), ("%", 100.0), (0.0, 100.0))
             });
             field(ui, &tr(lang, "Weight:"), "weight", |ui| scaled(ui, d, cf, "strokeWeight", &tr(lang, "Weight:"), ("pt", 1.0), (0.0, 800.0)));
         });
-        toggle(ui, d, cf, "strokeBehindFill", &tr(lang, "Stroke Behind Fill"));
+        with_fields(ui, |ui| {
+            toggle(ui, d, cf, "strokeBehindFill", &tr(lang, "Stroke Behind Fill"));
+        });
     });
 }
 
@@ -420,7 +422,7 @@ pub(crate) fn open_type(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharF
         cf.get(d, "otfFeatures").as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
     let mut changed = false;
     let figures: Vec<Entry<String>> = otf::FIGURES.iter().map(|(id, label, ..)| Entry::new((*id).to_owned(), tr(lang, label))).collect();
-    Stack::new().id_salt("char_open_type").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("char_open_type").show(ui, |ui, _| {
         for (tag, label, _) in otf::TOGGLES {
             let on = otf::is_on(&list, tag);
             let out = Checkbox::new(Bind::given(on)).label(tr(lang, label)).id_salt(("char_otf", *tag)).show(ui);
@@ -459,9 +461,9 @@ pub(crate) fn open_type(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharF
 /// Underline Options / Strikethrough Options (`key` is `underline` or `strikethrough`).
 pub(crate) fn line(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharFields, doc: &designcraft_doc::Document, key: &str) {
     let lang = app.ui.language.as_str();
-    Stack::new().id_salt(("char_line", key.to_owned())).fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt(("char_line", key.to_owned())).show(ui, |ui, _| {
         toggle(ui, d, cf, key, &tr(lang, if key == "underline" { "Underline On" } else { "Strikethrough On" }));
-        FieldGroup::new(tr(lang, if key == "underline" { "Underline Options" } else { "Strikethrough Options" }))
+        fields(tr(lang, if key == "underline" { "Underline Options" } else { "Strikethrough Options" }))
             .id_salt(("char_line_fields", key.to_owned()))
             .show(ui, |ui, _| {
                 field(ui, &tr(lang, "Weight:"), "weight", |ui| {

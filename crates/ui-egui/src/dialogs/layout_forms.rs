@@ -1,12 +1,10 @@
 //! Margins and Columns and Create Guides on the framework's form components. Each form edits the same `Dialog` draft
 //! the native bodies (`margins_and_columns_dialog`, `create_guides_dialog`) edit, and the live preview is the same
 //! `layout_dialog_preview`: Preview shows the change on the page without an undo step and OK makes it once.
-
-use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Validity};
+use craft_ui_widgets::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Validity};
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::{Field, FieldGroup};
+use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::Message;
@@ -17,6 +15,7 @@ use serde_json::{Value, json};
 use super::framework::Form;
 use super::{Dialog, MARGIN_FIELDS, layout_dialog_preview, link_margins};
 use crate::DesignApp;
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, fields, group};
 
 /// Layout › Margins and Columns.
 pub(crate) const MARGINS_AND_COLUMNS: Form = Form::new(margins_and_columns);
@@ -30,7 +29,7 @@ enum Fit {
     Page,
 }
 
-/// Margins (Top and Bottom, Inside and Outside, with the link between them), Columns (Number, Gutter), Adjust Layout,
+/// Margins (Top and Bottom, Inside and Outside, with the link after them), Columns (Number, Gutter), Adjust Layout,
 /// what the change applies to, and Preview beside the options. Measures are in the ruler unit and take arithmetic
 /// ("0.4375 in*2").
 fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
@@ -45,13 +44,19 @@ fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
         d.fields.insert("link".into(), json!(same));
     }
     link_margins(d);
-    Stack::new().id_salt("margins_form").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("margins_form").show(ui, |ui, _| {
         Row::new().id_salt("margins_body").fill_width().show(ui, |ui, _| {
             Stack::new().id_salt("margins_options").show(ui, |ui, _| {
-                GroupBox::new(tr("Margins"), None).id_salt("margins_group").show(ui, |ui, _| {
-                    Row::new().id_salt("margins_sides").fill_width().show(ui, |ui, _| {
-                        FieldGroup::new(tr("Margins")).id_salt("margins_vertical").show(ui, |ui, _| {
+                group(tr("Margins")).id_salt("margins_group").show(ui, |ui, _| {
+                    Row::new().id_salt("margins_sides").gap(Gap::Section).fill_width().show(ui, |ui, _| {
+                        fields(tr("Margins")).id_salt("margins_vertical").in_row(0).show(ui, |ui, _| {
                             for (key, facing_label, single_label) in &MARGIN_FIELDS[..2] {
+                                let label = tr(if facing { facing_label } else { single_label });
+                                Field::new(label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
+                            }
+                        });
+                        fields(tr("Margins")).id_salt("margins_horizontal").in_row(1).show(ui, |ui, _| {
+                            for (key, facing_label, single_label) in &MARGIN_FIELDS[2..] {
                                 let label = tr(if facing { facing_label } else { single_label });
                                 Field::new(label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
                             }
@@ -65,24 +70,20 @@ fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
                         if next != linked {
                             d.fields.insert("link".into(), json!(next));
                         }
-                        FieldGroup::new(tr("Margins")).id_salt("margins_horizontal").show(ui, |ui, _| {
-                            for (key, facing_label, single_label) in &MARGIN_FIELDS[2..] {
-                                let label = tr(if facing { facing_label } else { single_label });
-                                Field::new(label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
-                            }
-                        });
                     });
                 });
-                GroupBox::new(tr("Columns"), None).id_salt("columns_group").show(ui, |ui, _| {
-                    Row::new().id_salt("columns_fields").fill_width().show(ui, |ui, _| {
+                group(tr("Columns")).id_salt("columns_group").show(ui, |ui, _| {
+                    fields(tr("Columns")).id_salt("columns_fields").show(ui, |ui, _| {
                         let number = crate::i18n::tr_context(&lang, "Number:", "count").to_owned();
                         Field::new(number.clone()).id_salt("columns_number_field").show(ui, |ui, _| text_field(ui, d, "columns", &number));
                         let gutter = tr("Gutter:");
                         Field::new(gutter.clone()).id_salt("columns_gutter_field").show(ui, |ui, _| measure_field(ui, d, "gutter", &gutter));
                     });
                 });
-                checkbox(ui, d, "adjustLayout", &tr("Adjust Layout"));
-                target_row(ui, d, &lang, all_pages);
+                FormPage::untitled_group().id_salt("margins_target").show(ui, |ui, _| {
+                    checkbox(ui, d, "adjustLayout", &tr("Adjust Layout"));
+                    target_row(ui, d, &lang, all_pages);
+                });
             });
             checkbox(ui, d, "preview", &tr("Preview"));
         });
@@ -96,28 +97,32 @@ fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Opti
 fn create_guides(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let tr = |s: &'static str| crate::i18n::tr(&lang, s).to_owned();
-    Stack::new().id_salt("guides_form").fill_width().show(ui, |ui, _| {
+    FormPage::new().id_salt("guides_form").show(ui, |ui, _| {
         Row::new().id_salt("guides_body").fill_width().show(ui, |ui, _| {
             Stack::new().id_salt("guides_options").show(ui, |ui, _| {
-                Row::new().id_salt("guides_grid").show(ui, |ui, _| {
-                    for (title, number, gutter, salt) in
+                Row::new().id_salt("guides_grid").gap(Gap::Section).show(ui, |ui, _| {
+                    for (at, (title, number, gutter, salt)) in
                         [("Rows", "rows", "rowGutter", "guides_rows"), ("Columns", "columns", "columnGutter", "guides_columns")]
+                            .into_iter()
+                            .enumerate()
                     {
-                        GroupBox::new(tr(title), None).id_salt(salt).fill(false).show(ui, |ui, _| {
-                            FieldGroup::new(tr(title)).id_salt((salt, "fields")).show(ui, |ui, _| {
-                                let count = crate::i18n::tr_context(&lang, "Number:", "count").to_owned();
-                                Field::new(count.clone()).id_salt((salt, "number")).show(ui, |ui, _| text_field(ui, d, number, &count));
-                                let gap = tr("Gutter:");
-                                Field::new(gap.clone()).id_salt((salt, "gutter")).show(ui, |ui, _| measure_field(ui, d, gutter, &gap));
+                        FormPage::in_row(at).id_salt((salt, "column")).show(ui, |ui, _| {
+                            group(tr(title)).id_salt(salt).show(ui, |ui, _| {
+                                fields(tr(title)).id_salt((salt, "fields")).show(ui, |ui, _| {
+                                    let count = crate::i18n::tr_context(&lang, "Number:", "count").to_owned();
+                                    Field::new(count.clone()).id_salt((salt, "number")).show(ui, |ui, _| text_field(ui, d, number, &count));
+                                    let gap = tr("Gutter:");
+                                    Field::new(gap.clone()).id_salt((salt, "gutter")).show(ui, |ui, _| measure_field(ui, d, gutter, &gap));
+                                });
                             });
                         });
                     }
                 });
-                GroupBox::new(tr("Options"), None).id_salt("guides_options_group").show(ui, |ui, _| {
+                group(tr("Options")).id_salt("guides_options_group").show(ui, |ui, _| {
                     fit_to(ui, d, &tr("Fit Guides to:"), &tr("Margins"), &tr("Page"));
                     checkbox(ui, d, "removeExisting", &tr("Remove Existing Ruler Guides"));
                 });
-                target_row(ui, d, &lang, false);
+                FormPage::untitled_group().id_salt("guides_target").show(ui, |ui, _| target_row(ui, d, &lang, false));
             });
             checkbox(ui, d, "preview", &tr("Preview"));
         });
@@ -137,7 +142,11 @@ fn preview_and_status(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, command:
 /// A plain text field: the draft holds what is typed, and the command reads it when OK runs.
 fn text_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
     let current = d.s(key);
-    let out = TextField::new(label.to_owned(), Bind::given(current.clone())).id_salt(("layout_text", key)).limit(None::<usize>).show(ui);
+    let out = TextField::new(label.to_owned(), Bind::given(current.clone()))
+        .fits(FieldWidth::Short)
+        .id_salt(("layout_text", key))
+        .limit(None::<usize>)
+        .show(ui);
     let mut next = current.clone();
     for event in out.events {
         event.apply(&mut next);
@@ -165,7 +174,7 @@ pub(super) fn checked_measure_field(ui: &mut Ui, d: &mut Dialog, key: &str, labe
         let value = Bind::given(current.clone()).check_with(refused.to_owned(), |refused: &String, _: &String| {
             if refused.is_empty() { Validity::Ok } else { Validity::Error(Message::new(refused.clone())) }
         });
-        let out = TextField::new(label.to_owned(), value).id_salt(("layout_measure", key)).limit(None::<usize>).show(ui);
+        let out = TextField::new(label.to_owned(), value).fits(FieldWidth::Short).id_salt(("layout_measure", key)).limit(None::<usize>).show(ui);
         field = Some(out.response.id);
         events = Some(out.events);
     });
