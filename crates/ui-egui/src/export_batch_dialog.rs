@@ -288,7 +288,7 @@ impl ExportControls {
         use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _};
         let out =
             craft_ui_widgets::choice::RadioGroup::new(label.to_owned(), Bind::given(*value)).id(self.id(ui, "radio", label)).show(ui, |ui, _| {
-                craft_ui_widgets::layout_components::Row::new().show(ui, |ui, _| {
+                crate::dialogs::form_look::line_of("export_combine").show(ui, |ui, _| {
                     craft_ui_widgets::choice::Radio::new(false).label(per_layout.to_owned()).show(ui);
                     craft_ui_widgets::choice::Radio::new(true).label(all_layouts.to_owned()).show(ui);
                 });
@@ -335,9 +335,9 @@ impl ExportControls {
 }
 
 /// A version's line: its folder name, the format, the PDF settings (or the resolution), Duplicate and the remove button.
-/// The format and the other cells are as wide as their content asks, so the buttons stay near the fields.
+/// The name takes the room that the other cells, as wide as their content asks, leave it.
 const VERSION_COLUMNS: &[craft_behavior::ColumnWidth] = &[
-    craft_behavior::ColumnWidth::Fixed(170.0),
+    craft_behavior::ColumnWidth::fill_at_least(1.0, 100.0),
     craft_behavior::ColumnWidth::Fixed(88.0),
     craft_behavior::ColumnWidth::Content,
     craft_behavior::ColumnWidth::Content,

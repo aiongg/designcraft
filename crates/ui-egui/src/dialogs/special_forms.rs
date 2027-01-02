@@ -7,7 +7,7 @@ use super::frame_forms::{check, field, message, resolved, text, text_sized};
 use super::framework::{Form, preview_footer};
 use super::text_forms::{line, pick, pick_list, push};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, columns, fields, group, named_group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, columns, fields, group, line_of, named_group, with_fields};
 use crate::theme::Tokens;
 use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
@@ -202,7 +202,7 @@ fn toc(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let (mut picked, mut save, mut delete, mut new_scope) = (None, false, false, None);
     let mut numbers_edited = false;
     FormPage::new().id_salt("toc").show(ui, |ui, _| {
-        Row::new().id_salt("toc_saved_style").show(ui, |ui, _| {
+        line_of("toc_saved_style").show(ui, |ui, _| {
             fields(tr("TOC Style:")).id_salt("toc_saved_style_fields").in_row(0).show(ui, |ui, _| {
                 field(ui, &tr("TOC Style:"), "toc_saved_style", |ui| {
                     picked = pick(ui, "toc_saved_style", &tr("TOC Style:"), &toc_style, &saved_styles, true).filter(|n| *n != toc_style);
@@ -210,7 +210,7 @@ fn toc(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             });
             delete = push(ui, "toc_delete_style", &tr("Delete Style"), !toc_style.is_empty());
         });
-        Row::new().id_salt("toc_new_style").show(ui, |ui, _| {
+        line_of("toc_new_style").show(ui, |ui, _| {
             fields(tr("Style Name:")).id_salt("toc_new_style_fields").in_row(0).show(ui, |ui, _| {
                 field(ui, &tr("Style Name:"), "toc_style_name", |ui| {
                     text_sized(ui, d, "styleName", &tr("Style Name:"), true, FieldWidth::Text);
@@ -300,7 +300,7 @@ fn toc(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                             style_pick(ui, "page_number", &tr("Style:"), &char_styles, none, &mut r.page_number_style)
                         });
                         field(ui, &tr("Between Entry and Number:"), "toc_separator", |ui| {
-                            Row::new().id_salt("toc_separator_row").show(ui, |ui, _| {
+                            line_of("toc_separator_row").show(ui, |ui, _| {
                                 TextField::new(tr("Between Entry and Number:"), Bind::bound(&mut r.separator))
                                     .fits(FieldWidth::Short)
                                     .id_salt("toc_separator_text")

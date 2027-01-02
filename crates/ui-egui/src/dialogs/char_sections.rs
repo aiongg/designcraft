@@ -7,7 +7,7 @@
 use super::frame_forms::{field, message};
 use super::{CharFields, Dialog};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FormPage, fields, with_fields};
+use crate::dialogs::form_look::{FormPage, fields, line_of, with_fields};
 use craft_behavior::Mixed;
 use craft_ui_widgets::buttons::{Button, ToggleButton};
 use craft_ui_widgets::choice::{Checkbox, Segmented};
@@ -304,7 +304,7 @@ pub(crate) fn basic(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, cf: &CharField
                     entries.push(Entry::new(String::new(), sparse_clear_label(lang)).closed_label(BLANK));
                 }
                 entries.extend(menu.iter().map(|f| Entry::new(f.family.clone(), f.label(english).to_owned())));
-                Row::new().id_salt("char_font_family_row").show(ui, |ui, _| {
+                line_of("char_font_family_row").show(ui, |ui, _| {
                     let mut select = Select::new(tr(lang, "Font Family:"), Bind::given(family.clone()), &entries)
                         .searchable()
                         .no_matches(tr(lang, "No fonts match"))

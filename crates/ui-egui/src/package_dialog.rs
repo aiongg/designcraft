@@ -325,7 +325,7 @@ mod framework_form {
     use craft_ui_widgets::contract::{
         Bind, ColumnSpec, Entry, Gap, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
     };
-    use craft_ui_widgets::display::{Elide, Text};
+    use craft_ui_widgets::display::Text;
     use craft_ui_widgets::layout_components::{Row, Stack};
     use craft_ui_widgets::list::{List, ListRow};
     use craft_ui_widgets::pickers::Select;
@@ -447,18 +447,14 @@ mod framework_form {
                 Text::new(bare(&tr(app, "Scope:")).to_owned()).show(ui);
                 Text::new(tr(app, "Entire Publication")).show(ui);
             });
-            // Each count is one whole line across the page, as InDesign's: it neither wraps at the dialog's paragraph
-            // width nor is cut. A line that wrapped in the drawn run but not in the measuring one made the block taller
-            // than it was measured, and cut its last line (Colors and Inks) off.
+            // Each count starts a line of its own across the page, and a long one goes on below.
             Stack::new().id_salt("package_summary_counts").indent(2).fill_width().show(ui, |ui, _| {
                 for (at, (line, warn)) in summary_lines(&app.ui.language, d).into_iter().enumerate() {
                     Row::new().id_salt(("package_summary", at)).fill_width().show(ui, |ui, _| {
                         if warn {
                             Text::new("\u{26A0}").tone(Tone::Warn).show(ui);
                         }
-                        // The line's own text is its sample, so its least width is the whole line: the dialog's frame
-                        // is as wide as its content, and a line that may shrink to the other rows' width is cut there.
-                        Text::new(line.clone()).sample(line.clone()).elide(Elide::End).sizing(Sizing::FillWidth).show(ui);
+                        Text::new(line.clone()).sizing(Sizing::FillWidth).show(ui);
                     });
                 }
             });

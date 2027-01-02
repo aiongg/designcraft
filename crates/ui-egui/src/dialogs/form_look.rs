@@ -7,7 +7,7 @@ use craft_behavior::{Metrics, Proposal, Sense};
 use craft_ui_panels::sections::{HeaderStrength, Section};
 use craft_ui_widgets::contract::{
     BodyCx, CaptionAlign, CaptionColon, CaptionInk, Common, Component, Container, ContainerProps, Cx, FormLabelColumn, Gap, HeaderRegion, LabelKind,
-    Props as _, QuietHeader, Role, SectionRhythm, Show as _, ShowContainer as _, SideLabel, Sizing, UncaptionedRows,
+    Props as _, QuietHeader, Role, SectionRhythm, Show as _, ShowContainer as _, SideLabel, Sizing, UncaptionedRows, WrapWidth,
 };
 use craft_ui_widgets::display::Text;
 use craft_ui_widgets::form::{Field, FieldGroup};
@@ -293,6 +293,13 @@ fn own_width(ui: &Ui, row: impl Fn(&str) -> Row, mut body: impl FnMut(&mut Ui)) 
     // id the two answers would count as a change of the row in every frame, and repeat the frame.
     let salt = if craft_ui_widgets::runtime::measure::active(ui.ctx()) { "measured width" } else { "width" };
     row(salt).measure_with_env(ui.ctx(), &Env::of(ui), Proposal::Width(AMPLE), |ui, _| body(ui)).x
+}
+
+/// Controls one after another on a line, which goes on below where the page is too narrow for all of them: a label with its
+/// menu and a button, a check box with its field. What belongs to the label column of the page, or in halves, takes
+/// [`columns`] or [`pair`].
+pub(crate) fn line_of(id_salt: impl egui::AsIdSalt) -> Row {
+    Row::new().id_salt(id_salt).wrap(true).wrap_width(WrapWidth::Room)
 }
 
 /// Runs `body` with its check boxes lined up with the fields of the page.

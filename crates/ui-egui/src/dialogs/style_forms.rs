@@ -12,7 +12,7 @@ pub(crate) mod tab_forms;
 use super::Form;
 use super::PagesPart;
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FormPage, bare, fields, group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FormPage, bare, fields, group, line_of, with_fields};
 use crate::dialogs::text_forms::{self, Attrs};
 use crate::dialogs::{CharFields, Dialog, paragraph_forms};
 use crate::panels::styles::StyleRow;
@@ -1491,7 +1491,7 @@ fn load_styles(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
                     Stack::new().id_salt(("load_style_indent", format!("{key}{at}"))).indent(u8::try_from(depth).unwrap_or(u8::MAX)).show(
                         ui,
                         |ui, _| {
-                            Row::new().id_salt(("load_style_row", format!("{key}{at}"))).show(ui, |ui, _| {
+                            line_of(("load_style_row", format!("{key}{at}"))).show(ui, |ui, _| {
                                 let shown =
                                     if group.is_empty() { crate::i18n::style_name(&lang, &row.name) } else { designcraft_doc::leaf_of(&row.name) };
                                 let out =
@@ -1519,7 +1519,7 @@ fn load_styles(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
             line(ui, &none_label);
         } else {
             let shown = RadioGroup::new(set_title.clone(), Bind::given(policy.clone())).id_salt("load_styles_conflicts").show(ui, |ui, _| {
-                Row::new().show(ui, |ui, _| {
+                line_of("load_styles_conflict_choices").show(ui, |ui, _| {
                     for (value, caption) in &choices {
                         Radio::new(value.clone()).label(caption.clone()).show(ui);
                     }

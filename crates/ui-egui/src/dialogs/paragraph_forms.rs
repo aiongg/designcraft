@@ -9,7 +9,7 @@ use super::text_forms::{
     Attrs, Spec, Swatches, captioned, check, choice, field, measure, measure_edit, message, number, number_edit, select_at, swatch_choice, tabs, text,
 };
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, columns, fields, group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, columns, fields, group, line_of, with_fields};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Show as _, ShowContainer as _, WrapWidth, announce};
@@ -277,7 +277,7 @@ fn style_rows(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, char_styles: &
     let mut remove = None;
     group(tr(title)).id_salt((salt, "box")).show(ui, |ui, _| {
         for (i, row) in list.iter_mut().enumerate() {
-            Row::new().id_salt((salt, "row", i)).show(ui, |ui, _| {
+            line_of((salt, "row", i)).show(ui, |ui, _| {
                 let (row_changed, delete) = match kind {
                     Rows::Nested => nested_style_row(lang, ui, row, i, char_styles),
                     Rows::Lines => line_style_row(lang, ui, row, i, char_styles),
@@ -402,20 +402,26 @@ pub(super) fn grep_styles(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, ch
     FormPage::new().id_salt("grep_styles").show(ui, |ui, _| {
         group(tr("GREP Styles")).id_salt("grep_styles_box").show(ui, |ui, _| {
             for (i, grep) in list.iter_mut().enumerate() {
-                Row::new().id_salt(("grep_row", i)).show(ui, |ui, _| {
-                    Text::new(bare(&tr("Apply Style:")).to_owned()).show(ui);
-                    changed |= style_picker(lang, ui, ("gs_style", i), &tr("Apply Style:"), grep, char_styles);
-                    Text::new(bare(&tr("To Text:")).to_owned()).show(ui);
-                    let pattern = grep["pattern"].as_str().unwrap_or("").to_owned();
-                    let out = TextField::new(tr("To Text:"), Bind::given(pattern.clone()))
-                        .fits(FieldWidth::Text)
-                        .id_salt(("gs_pattern", i))
-                        .limit(None::<usize>)
-                        .show(ui);
-                    if let Some(next) = out.events.landed().filter(|next| **next != pattern).cloned() {
-                        grep["pattern"] = json!(next);
-                        changed = true;
-                    }
+                columns(ui, ("grep_row", i), |ui, beside| {
+                    fields(tr("Apply Style:")).id_salt("grep_style").column(beside, 0).show(ui, |ui, _| {
+                        field(ui, &tr("Apply Style:"), "grep_style", |ui| {
+                            changed |= style_picker(lang, ui, ("gs_style", i), &tr("Apply Style:"), grep, char_styles);
+                        });
+                    });
+                    fields(tr("To Text:")).id_salt("grep_pattern").column(beside, 1).show(ui, |ui, _| {
+                        field(ui, &tr("To Text:"), "grep_pattern", |ui| {
+                            let pattern = grep["pattern"].as_str().unwrap_or("").to_owned();
+                            let out = TextField::new(tr("To Text:"), Bind::given(pattern.clone()))
+                                .fits(FieldWidth::Text)
+                                .id_salt(("gs_pattern", i))
+                                .limit(None::<usize>)
+                                .show(ui);
+                            if let Some(next) = out.events.landed().filter(|next| **next != pattern).cloned() {
+                                grep["pattern"] = json!(next);
+                                changed = true;
+                            }
+                        });
+                    });
                     if Button::new(tr("Delete")).id_salt(("gs_delete", i)).show(ui).clicked() {
                         remove = Some(i);
                     }
@@ -497,8 +503,8 @@ pub(super) fn bullets_and_numbering(lang: &str, ui: &mut Ui, d: &mut Dialog, a: 
                         choice(ui, d, a, "numberCharStyle", &tr("Character Style:"), &char_styles, true);
                     });
                     numbering_mode(lang, ui, d, a);
-                    Row::new().id_salt("numbering_restart").show(ui, |ui, _| {
-                        check(ui, d, a, "restartNumbers", &tr("Restart Numbers at This Level After:"), level > 1);
+                    line_of("numbering_restart").show(ui, |ui, _| {
+                        check(ui, d, a, "restartNumbers", bare(&tr("Restart Numbers at This Level After:")), level > 1);
                         let after = a.get(d, "restartAfterLevel").as_u64().unwrap_or(0) as u32;
                         let captions: Vec<String> = (0..level).map(|n| if n == 0 { tr("Any Previous Level") } else { n.to_string() }).collect();
                         if let Some(picked) = select_at(
@@ -566,7 +572,7 @@ fn numbering_mode(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs) {
 fn tab_position(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, units: Unit) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let tab = a.get(d, "listTab").as_f64();
-    Row::new().id_salt("list_tab_position").show(ui, |ui, _| {
+    line_of("list_tab_position").show(ui, |ui, _| {
         let out = Checkbox::new(Bind::given(tab.is_some())).label(bare(&tr("Tab Position:")).to_owned()).id_salt("list_tab_on").show(ui);
         if let Some(on) = out.events.committed().copied().filter(|on| *on != tab.is_some()) {
             let left = a.get(d, "leftIndent").as_f64().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(18.0);
@@ -611,7 +617,7 @@ fn bullet_font(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, bullets: &Bul
 fn bullet_chooser(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs, bullets: &Bullets) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     group(tr("Common Bullets")).id_salt("bullet_chooser_box").show(ui, |ui, _| {
-        Row::new().id_salt("bullet_common").show(ui, |ui, _| {
+        line_of("bullet_common").show(ui, |ui, _| {
             for bullet in ["\u{2022}", "\u{2013}", "\u{2014}", "\u{00BB}", "*"] {
                 if Button::new(bullet).id_salt(("bullet_common", bullet)).show(ui).clicked() {
                     a.set(d, "bulletChar", json!(bullet));

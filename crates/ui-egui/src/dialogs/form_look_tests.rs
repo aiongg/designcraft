@@ -135,7 +135,7 @@ fn faults(h: &Harness<'_, DesignApp>, rtl: bool) -> Vec<String> {
         // A sentence that says what follows it keeps its colon; a label has none.
         let sentence = text.text.contains(". ");
         // The framework draws the colon of the Color Picker's one-letter channels.
-        let channel = text.text.chars().count() == 2;
+        let channel = text.text.chars().count() <= 2;
         if !channel && text.text.ends_with([':', '：']) && !sentence {
             out.push(format!("{:?} ends in a colon", text.text));
         }
@@ -144,16 +144,51 @@ fn faults(h: &Harness<'_, DesignApp>, rtl: bool) -> Vec<String> {
         }
     }
     for (role, name, rect) in nodes(h) {
-        let outside = if matches!(role, Role::Dialog | Role::AlertDialog) {
-            !window.expand(SLACK).contains_rect(rect)
-        } else {
-            rect.min.x < window.min.x - SLACK || rect.max.x > window.max.x + SLACK
-        };
-        if outside {
+        if matches!(role, Role::Dialog | Role::AlertDialog) && !window.expand(SLACK).contains_rect(rect) {
             out.push(format!("{role:?} {name:?} lies outside the window: {rect:?}"));
         }
     }
+    out.extend(beyond_the_edge(h));
     out
+}
+
+/// What lies beyond the edge of the page, or of the dialog's body, that holds it, at either side: of everything laid out, in
+/// view or scrolled out of it. Accessibility nodes can't tell: theirs are cut to the part in view.
+fn beyond_the_edge(h: &Harness<'_, DesignApp>) -> Vec<String> {
+    let places: std::collections::HashMap<egui::Id, Rect> = framework::PLACES.with_borrow(|places| places.iter().copied().collect());
+    let names: std::collections::HashMap<u64, String> = h
+        .root()
+        .children_recursive()
+        // A dialog's own frame and handles, and the mark of a color field, which stands on its edge, have no role.
+        .filter(|node| !matches!(node.accesskit_node().role(), Role::Dialog | Role::AlertDialog | Role::Unknown | Role::GenericContainer))
+        .map(|node| (node.accesskit_node().locate().0.0, format!("{:?} {:?}", node.accesskit_node().role(), node.accesskit_node().label())))
+        .collect();
+    // A dialog with a window of its own, outside the framework of the forms, tells no places: its body is its padded inside.
+    let padding = framework::dialog_padding(&h.ctx) / 2.0;
+    let dialog = nodes(h).into_iter().find(|(role, _, _)| matches!(role, Role::Dialog | Role::AlertDialog)).map(|(_, _, rect)| rect);
+    let inside = dialog.filter(|_| places.is_empty()).map_or(egui::Rangef::EVERYTHING, |rect| rect.shrink(padding).x_range());
+    h.ctx.viewport(|viewport| {
+        let widgets = &viewport.prev_pass.widgets;
+        let mut out = Vec::new();
+        for widget in widgets.layers().filter(|(layer, _)| layer.order != egui::Order::Background).flat_map(|(_, widgets)| widgets) {
+            let mut above = widget.parent_id;
+            let place = loop {
+                if let Some(place) = places.get(&above) {
+                    break place.x_range();
+                }
+                match widgets.get(above) {
+                    Some(parent) if parent.parent_id != above => above = parent.parent_id,
+                    _ => break inside,
+                }
+            };
+            let at = widget.rect.x_range();
+            let Some(name) = names.get(&widget.id.value()) else { continue };
+            if widget.visible && widget.rect.is_positive() && (at.min < place.min - SLACK || at.max > place.max + SLACK) {
+                out.push(format!("{name} at {at:?}, y {} lies beyond the edge of its page, {place:?}", widget.rect.min.y));
+            }
+        }
+        out
+    })
 }
 
 /// What breaks a rule of the button row in the dialog `h` shows, and whether it has Preview. Every button is inside the
@@ -162,20 +197,25 @@ fn button_row_faults(h: &Harness<'_, DesignApp>, lang: &str) -> (Vec<String>, bo
     let Some(d) = h.state().ui.dialog.as_ref() else { return (vec!["the dialog closed".to_owned()], false) };
     let tr = |key: &str| crate::i18n::tr(lang, key).trim().to_owned();
     let (ok, cancel) = super::footer_labels(d);
-    let mut names = vec![tr(ok)];
+    let mut names = vec![ok];
     if super::has_cancel(d) {
-        names.push(tr(cancel));
+        names.push(cancel);
     }
     let extra = framework::form(d.id.as_str()).map_or(&[][..], |form| form.extra);
-    names.extend(extra.iter().map(|(label, _)| tr(label)));
+    names.extend(extra.iter().map(|(label, _)| *label));
     let window = Rect::from_min_size(egui::Pos2::ZERO, h.ctx.content_rect().size());
     let (mut out, nodes) = (Vec::new(), nodes(h));
     let mut buttons = Vec::new();
-    for name in names {
-        // The button row is the last thing a dialog shows: a button of the same name in the form comes before it.
-        match nodes.iter().rfind(|(role, text, _)| *role == Role::Button && *text == name) {
+    for key in names {
+        let name = tr(key);
+        // The button row is the last thing a dialog shows: a button of the same name in the form comes before it. A name
+        // without a translation shows in English.
+        match nodes.iter().rfind(|(role, text, _)| *role == Role::Button && (*text == name || text == key.trim())) {
             Some((_, _, rect)) => buttons.push((name, *rect)),
-            None => out.push(format!("there is no button {name:?}")),
+            None => {
+                let shown: Vec<_> = nodes.iter().filter(|(role, _, _)| *role == Role::Button).map(|(_, name, _)| name).collect();
+                out.push(format!("there is no button {name:?} among {shown:?}"));
+            }
         }
     }
     for (name, rect) in &buttons {
@@ -325,13 +365,75 @@ fn dialogs() -> Vec<(&'static str, Value)> {
     for section in super::preferences::SECTIONS {
         out.push(("preferences", json!({"section": section.id})));
     }
+    out.extend(super::print_dialog::PRINT_SECTIONS.iter().map(|section| (super::print_dialog::ID, json!({"section": section.id}))));
+    out.extend([crate::export_batch_dialog::ID, crate::ink_manager::ID].map(|id| (id, json!({}))));
+    out.extend(filled());
     out
+}
+
+/// A name as long as users give, for the styles whose names the menus of the dialogs hold.
+const LONG_NAME: &str = "Chapter opening, first paragraph after a picture";
+
+/// The pages whose rows come from what the draft holds: those of a list with entries in it, and of an option turned on.
+fn filled() -> Vec<(&'static str, Value)> {
+    let settings = json!([{"key": "size", "value": 30}, {"key": "leading", "value": 14}]);
+    let style = |section: &str, more: Value| {
+        let mut draft = json!({"section": section, "new": true, "name": "Body"});
+        draft.as_object_mut().expect("a draft").extend(more.as_object().expect("fields").clone());
+        ("paragraphStyleOptions", draft)
+    };
+    let nested = json!({"style": LONG_NAME, "through": true, "count": 1, "until": {"kind": "chars", "chars": ":"}});
+    let mut out = vec![
+        style("nested", json!({"p.nestedStyles": [nested], "p.nestedLineStyles": [{"style": LONG_NAME, "lines": 2}]})),
+        style("grep", json!({"p.grepStyles": [{"style": LONG_NAME, "pattern": "\\d+"}]})),
+        style("bullets", json!({"p.listType": "bullets", "p.listTab": 18.0, "bulletGlyphs": true})),
+        style("bullets", json!({"p.listType": "numbers", "p.listTab": 18.0, "p.listLevel": 3})),
+        style("rules", json!({"p.ruleAbove.on": true})),
+        style("border", json!({"p.borderOn": true})),
+        style("cjk.kentenColor", json!({})),
+        style("cjk.grid", json!({})),
+        (
+            super::TOC,
+            json!({"included": [{"style": LONG_NAME, "level": 1, "pageNumber": "after", "separator": "^t", "sort": false}], "selected": 0, "moreOptions": true, "styles": ["Body", LONG_NAME], "charStyles": [LONG_NAME]}),
+        ),
+        (
+            "loadStyles",
+            json!({
+                "path": "/home/someone/Documents/book.designcraft",
+                "paragraph": [{"name": LONG_NAME, "on": true, "conflict": true, "incoming": settings, "existing": settings}],
+                "conflicts": "redefine",
+                "focus": {"kind": "paragraph", "at": 0},
+            }),
+        ),
+        (super::trap_assign_form::ID, json!({"pages": "range"})),
+    ];
+    let sizes = json!({"document": {"pageSize": {"on": true, "sizes": [{"width": 595.276, "height": 841.89}]}}});
+    let groups = designcraft_engine::preflight_profile::GROUPS.iter();
+    out.extend(groups.map(|(group, _)| (crate::preflight_profile_dialog::ID, json!({"group": group, "settings": sizes}))));
+    out
+}
+
+/// Shows the dialog `id` with `draft`, as the command that opens it does where its draft has more than a page.
+fn show_dialog(app: &mut DesignApp, id: &str, draft: &Value) {
+    match id {
+        super::print_dialog::ID => super::print_dialog::open_print(app),
+        crate::export_batch_dialog::ID => crate::export_batch_dialog::open(app, None, None),
+        _ => {
+            app.ui.dialog = Some(Dialog::new(id, draft.clone()));
+            return;
+        }
+    }
+    let opened = app.ui.dialog.as_mut().expect("the dialog is open");
+    opened.fields.extend(draft.as_object().expect("a draft").clone());
 }
 
 /// The faults of every dialog in the interface language `lang`, in a window of `size`, and the dialogs and pages that stack
 /// columns.
 fn all_faults(lang: &str, size: egui::Vec2) -> (Vec<String>, Vec<String>) {
     let mut start = app(3, true);
+    start.run("style.paragraph.create", json!({"name": LONG_NAME})).expect("the style is made");
+    start.run("style.character.create", json!({"name": LONG_NAME})).expect("the style is made");
+    start.run("hyphenation.addException", json!({"word": "Donau~dampf~schiff~fahrt"})).expect("the word is added");
     start.ui.language = lang.to_owned();
     let mut h = harness_sized(start, size);
     // The rules are about places, not glyphs: a machine without a font for a script measures its boxes.
@@ -340,17 +442,22 @@ fn all_faults(lang: &str, size: egui::Vec2) -> (Vec<String>, Vec<String>) {
     let (mut with_fields, mut with_preview) = (0, 0);
     for (id, draft) in dialogs() {
         super::form_look::STACKED.set(0);
-        h.state_mut().ui.dialog = Some(Dialog::new(id, draft.clone()));
-        steps(&mut h, 4);
+        show_dialog(h.state_mut(), id, &draft);
+        steps(&mut h, 3);
+        framework::PLACES.take();
+        steps(&mut h, 1);
         if super::form_look::STACKED.get() > 0 {
             let page = ["section", "page", "tab"].iter().find_map(|key| draft[*key].as_str()).unwrap_or_default();
             stacked.push(format!("{id} {page}"));
         }
         with_fields += usize::from(fields(&h, crate::i18n::is_rtl(lang)).len() > 1);
-        let mut found = faults(&h, crate::i18n::is_rtl(lang));
-        // Preferences have buttons of their own, and Find/Change is under the dialog over it.
+        // The Print dialog has a look of its own, and keeps the rule of the page's edge as the others do.
+        let form = id != super::print_dialog::ID;
+        let mut found = if form { faults(&h, crate::i18n::is_rtl(lang)) } else { beyond_the_edge(&h) };
+        // Some dialogs have a button row of their own, and Find/Change is under the dialog over it.
         let covered = h.state().ui.dialog.as_ref().is_some_and(|d| d.fields.contains_key(super::FORMAT_EDIT) || d.fields.contains_key("objEdit"));
-        if id != "preferences" && !covered {
+        let own_buttons = ["preferences", super::print_dialog::ID, crate::export_batch_dialog::ID, crate::ink_manager::ID].contains(&id);
+        if !own_buttons && !covered {
             let (buttons, preview) = button_row_faults(&h, lang);
             found.extend(buttons);
             with_preview += usize::from(preview);
@@ -366,21 +473,54 @@ fn all_faults(lang: &str, size: egui::Vec2) -> (Vec<String>, Vec<String>) {
 
 #[test]
 fn the_fields_of_every_dialog_start_on_one_line_and_no_label_is_cut() {
-    let (faults, stacked) = all_faults("en", vec2(1400.0, 1000.0));
+    let (faults, mut stacked) = all_faults("en", vec2(1400.0, 1000.0));
     assert!(faults.is_empty(), "{}", faults.join("\n"));
-    // Two columns of a corner's size and shape are wider than a page gets.
-    let wide = ["paragraphStyleOptions border", "paragraphStyleOptions shading", "paragraphLocal border", "paragraphLocal shading"];
+    stacked.sort();
+    stacked.dedup();
+    // Two columns of a corner's size and shape are wider than a page gets, and so is a GREP style with a style's long name.
+    let wide = [
+        "paragraphLocal border",
+        "paragraphLocal shading",
+        "paragraphStyleOptions border",
+        "paragraphStyleOptions grep",
+        "paragraphStyleOptions shading",
+    ];
     assert_eq!(stacked, wide, "what belongs beside each other stands so where the page has room");
 }
 
-/// The languages with the longest labels, and Arabic, which runs from the right, in what UI Size 150% leaves of the
-/// smallest window; German also in the whole of it.
-#[test]
-fn the_form_look_holds_for_long_labels_and_right_to_left_in_the_smallest_window() {
-    let least = (SMALLEST / 1.5).floor();
-    let cases = [("de", SMALLEST), ("ka", least), ("ru", least), ("fr", least), ("ar", least), ("de", least)];
-    let faults: Vec<String> = cases.into_iter().flat_map(|(lang, size)| all_faults(lang, size).0).collect();
+/// The interface languages in the parts that run beside each other: those with the longest labels, those from right to left
+/// and in Cyrillic, and the others.
+const LANGUAGE_PARTS: [&[&str]; 4] =
+    [&["hu", "ka", "de"], &["ar", "he", "ru", "uk"], &["", "fr", "es", "it", "pt-br"], &["ja", "zh", "cs", "pl", "sv"]];
+
+/// Checks the rules of the form look in the languages of `part`, in what UI Size 150% leaves of the smallest window.
+fn holds_in_the_smallest_window(part: usize) {
+    let faults: Vec<String> = LANGUAGE_PARTS[part].iter().flat_map(|lang| all_faults(lang, (SMALLEST / 1.5).floor()).0).collect();
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn the_form_look_holds_in_the_smallest_window_for_long_labels() {
+    holds_in_the_smallest_window(0);
+    let (faults, _) = all_faults("de", SMALLEST);
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn the_form_look_holds_in_the_smallest_window_from_right_to_left_and_in_cyrillic() {
+    holds_in_the_smallest_window(1);
+}
+
+#[test]
+fn the_form_look_holds_in_the_smallest_window_in_western_languages() {
+    holds_in_the_smallest_window(2);
+}
+
+#[test]
+fn the_form_look_holds_in_the_smallest_window_in_the_other_languages() {
+    holds_in_the_smallest_window(3);
+    let missing: Vec<_> = crate::i18n::LANGUAGES.iter().filter(|(code, _)| !LANGUAGE_PARTS.concat().contains(code)).collect();
+    assert!(missing.is_empty(), "no part has {missing:?}");
 }
 
 /// Every dialog with pages in the language `lang`, opened on its first page and taken to each of the others and back, with

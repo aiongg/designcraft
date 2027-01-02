@@ -220,14 +220,20 @@ pub(crate) fn pages(
     page_frame(ui, id_salt, shown, size, |ui, id, place| {
         let row = Row::new().id_salt(id_salt).fill().gap(Gap::Section);
         row.show_at(ui, place, |ui, _| {
-            Stack::new().id(pages_list(id_salt)).sizing(Sizing::FillHeight).scroll(Scroll::vertical()).show(ui, |ui, _| part(ui, PagesPart::List));
+            Stack::new().id(pages_list(id_salt)).sizing(Sizing::FillHeight).scroll(Scroll::vertical()).show(ui, |ui, _| {
+                note_place(ui);
+                part(ui, PagesPart::List);
+            });
             Divider::vertical().show(ui);
-            Stack::new().id(id).fill().scroll(Scroll::vertical()).show(ui, |ui, _| match &title {
-                Some(title) => {
-                    page_title(ui, title);
-                    super::form_look::under_title(ui, |ui| part(ui, PagesPart::Page));
+            Stack::new().id(id).fill().scroll(Scroll::vertical()).show(ui, |ui, _| {
+                note_place(ui);
+                match &title {
+                    Some(title) => {
+                        page_title(ui, title);
+                        super::form_look::under_title(ui, |ui| part(ui, PagesPart::Page));
+                    }
+                    None => part(ui, PagesPart::Page),
                 }
-                None => part(ui, PagesPart::Page),
             });
         });
     });
@@ -241,6 +247,7 @@ pub(crate) fn tab_page(ui: &mut Ui, id_salt: &'static str, shown: &str, size: Pa
 
     page_frame(ui, id_salt, shown, size, |ui, id, place| {
         Stack::new().id(id).fill().scroll(Scroll::vertical()).show_at(ui, place, |ui, _| {
+            note_place(ui);
             super::form_look::FormPage::new().id_salt((id_salt, "form")).show(ui, |ui, _| page(ui));
         });
     });
@@ -286,7 +293,10 @@ pub(crate) fn pages_body<R>(ui: &mut Ui, dialog: &str, add: impl FnOnce(&mut Ui)
         |values| {
             values.set(around);
         },
-        add,
+        |ui| {
+            note_place(ui);
+            add(ui)
+        },
     );
     if drawn(ui)
         && let Some(pages) = ui.data(|data| data.get_temp::<f32>(bottom))
@@ -298,6 +308,15 @@ pub(crate) fn pages_body<R>(ui: &mut Ui, dialog: &str, add: impl FnOnce(&mut Ui)
         }
     }
     out
+}
+
+/// Tells the tests the place of a dialog's body, of a page or of a list of pages: `ui` at its start.
+#[cfg_attr(not(test), expect(unused_variables, reason = "the tests read it"))]
+fn note_place(ui: &Ui) {
+    #[cfg(test)]
+    if drawn(ui) {
+        PLACES.with_borrow_mut(|places| places.push((ui.unique_id(), ui.max_rect())));
+    }
 }
 
 /// Whether `ui` shows what it draws, and does not only measure it.
@@ -742,6 +761,8 @@ pub(crate) struct PagesShown {
 thread_local! {
     /// The pages drawn last; of a dialog over another, those of the one on top.
     pub(crate) static PAGES_SHOWN: std::cell::Cell<Option<PagesShown>> = const { std::cell::Cell::new(None) };
+    /// The bodies, the pages and the lists of pages drawn: the id of each and its place. A test empties it.
+    pub(crate) static PLACES: std::cell::RefCell<Vec<(egui::Id, egui::Rect)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The pages whose drawing began last.
     static PAGES_OPEN: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
 }

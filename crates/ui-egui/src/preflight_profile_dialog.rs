@@ -10,8 +10,8 @@
 use craft_behavior::ColumnWidth;
 use craft_theme::variant::Tone;
 use craft_ui_widgets::buttons::{Button, IconButton};
-use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Politeness, Props as _, Scroll, Show as _, ShowContainer as _, Sizing, announce};
-use craft_ui_widgets::display::{Divider, Shade, Text};
+use craft_ui_widgets::contract::{Bind, Entry, Gap, Politeness, Props as _, Show as _, ShowContainer as _, Sizing, announce};
+use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::Help;
 use craft_ui_widgets::layout::GridFit;
 use craft_ui_widgets::layout_components::{Grid, Row, Stack};
@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::form_look::{FormPage, fields, labelled};
-use crate::dialogs::framework::{self, Form};
+use crate::dialogs::framework::{self, Form, PageSize, PagesPart};
 use crate::effects_dialog::form::{check, choose, edited};
 
 /// The dialog's id.
@@ -56,15 +56,14 @@ const SAVE: &str = "_save";
 /// The fields of the preset manager the editor was opened from.
 const MANAGER: &str = "returnTo";
 
-/// A rule's switch and its severity.
+/// The columns of a rule's switch and its severity, which line up from rule to rule, and the width they need.
 const RULE_COLUMNS: &[ColumnWidth] = &[ColumnWidth::Fixed(270.0), ColumnWidth::Content];
+const RULE_WIDTH: f32 = 480.0;
+/// In a narrower page the severity stands under the switch.
+const NARROW_RULE_COLUMNS: &[ColumnWidth] = &[ColumnWidth::fill(1.0)];
 
-/// The height the rules keep however few the group has, so the dialog changes size less between groups.
-const RULES_HEIGHT: f32 = 340.0;
-/// What the name and the description take of the room of the dialog's body.
-const HEAD_HEIGHT: f32 = 100.0;
-/// The least the rules keep in a small window.
-const LEAST_RULES_HEIGHT: f32 = 120.0;
+/// The size of the groups' rules, which the dialog has whichever group it shows.
+const PAGE_SIZE: PageSize = PageSize { width: 720.0, height: 340.0 };
 
 /// The page size a new row of a size list starts with, in points: A4.
 const NEW_SIZE: (f64, f64) = (595.276, 841.89);
@@ -375,25 +374,20 @@ fn body(lang: &str, ui: &mut Ui, d: &mut Dialog) {
         .collect();
     let picked = d.s(GROUP);
     let (current, categories) = all.iter().find(|(label, _)| *label == picked).unwrap_or(&all[0]);
-    let room = (framework::body_room(ui) - HEAD_HEIGHT).max(LEAST_RULES_HEIGHT);
-    let least = LeastHeight::Points(RULES_HEIGHT.min(room));
-    Row::new().id_salt("preflight_profile_body").fill_width().gap(Gap::Section).least_height(least).show(ui, |ui, _| {
-        Stack::new().id_salt("preflight_profile_groups_column").show(ui, |ui, _| {
+    framework::pages(ui, "preflight_profile", current, PAGE_SIZE, Some(tr(current)), |ui, part| match part {
+        PagesPart::List => {
             if let Some(next) = framework::section_list(ui, "preflight_profile_groups", tr("Categories"), &groups, current) {
                 d.fields.insert(GROUP.into(), json!(next));
                 ui.ctx().request_repaint();
             }
-        });
-        Divider::vertical().show(ui);
-        let rules = Stack::new().id_salt(("preflight_profile_rules", *current)).fill_width().scroll(Scroll::vertical()).room_height(room);
-        rules.show(ui, |ui, _| {
-            framework::page_title(ui, &tr(current));
-            FormPage::new().id_salt("preflight_profile_rule_list").show(ui, |ui, _| {
+        }
+        PagesPart::Page => {
+            FormPage::new().id_salt(("preflight_profile_rule_list", *current)).show(ui, |ui, _| {
                 for def in RULES.iter().filter(|def| categories.contains(&def.category)) {
                     rule(lang, ui, d, def);
                 }
             });
-        });
+        }
     });
 }
 
@@ -403,7 +397,8 @@ fn rule(lang: &str, ui: &mut Ui, d: &mut Dialog, def: &RuleDef) {
     let label = tr(def.label);
     let at = (def.category.id(), def.id);
     Stack::new().id_salt(("preflight_rule", at)).fill_width().show(ui, |ui, _| {
-        Grid::new(RULE_COLUMNS).id_salt(("preflight_rule_row", at)).fit(GridFit::Fixed).show(ui, |ui, _| {
+        let columns = if ui.available_width() < RULE_WIDTH { NARROW_RULE_COLUMNS } else { RULE_COLUMNS };
+        Grid::new(columns).id_salt(("preflight_rule_row", at)).fit(GridFit::Fixed).show(ui, |ui, _| {
             if let Some(on) = check(ui, ("preflight_rule_on", at), &label, is_on(d, def)) {
                 set(d, def, "on", json!(on));
             }

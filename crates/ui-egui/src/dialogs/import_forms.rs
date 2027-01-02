@@ -7,7 +7,7 @@ use super::find_forms::picker;
 use super::frame_forms::{captioned, check, field, message, select, text, text_sized};
 use super::framework::Form;
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FormPage, fields, group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FormPage, fields, group, line_of, with_fields};
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::Text;
@@ -106,7 +106,7 @@ fn import_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
             );
             let before = d.s("styleConflicts");
             let shown = RadioGroup::new(tr("Style Name Conflicts"), Bind::given(before.clone())).id_salt("import_conflicts").show(ui, |ui, _| {
-                Row::new().id_salt("import_conflicts_row").fill_width().show(ui, |ui, _| {
+                line_of("import_conflicts_row").show(ui, |ui, _| {
                     for (value, caption) in resolutions {
                         Radio::new(value.to_owned()).label(tr(caption)).id_salt(("import_conflict", value)).show(ui);
                     }

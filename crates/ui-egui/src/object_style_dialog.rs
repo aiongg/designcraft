@@ -343,7 +343,7 @@ mod framework {
     use super::{ATTRIBUTES, get, included, set, settings};
     use crate::DesignApp;
     use crate::dialogs::Dialog;
-    use crate::dialogs::form_look::{FieldWidth, FitsValue as _, FormPage, bare, fields, labelled};
+    use crate::dialogs::form_look::{FieldWidth, FitsValue as _, FormPage, bare, fields, labelled, pair};
     use crate::dialogs::framework::PagesPart;
     use crate::effects_dialog::form::{check, choose, edited, level, number};
     use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection, SelectionChange};
@@ -563,19 +563,27 @@ mod framework {
                 let key = page;
                 ui.add_enabled_ui(included(d, key), |ui| {
                     swatches(app, ui, d, key);
-                    Row::new().id_salt(("os_paint", key.to_owned())).show(ui, |ui, _| {
-                        if key == "stroke" {
-                            labelled(ui, tr("Weight:")).id_salt("os_weight_field").show(ui, |ui, _| {
-                                let weight = get(d, &["stroke", "weight"]).as_f64().unwrap_or(0.0);
-                                if let Some(v) = number(ui, "os_stroke_weight", &tr("Weight:"), weight, UnitKind::Points, 0.0..=1000.0, 2) {
-                                    set(d, &["stroke", "weight"], json!(v));
-                                }
-                            });
-                        }
+                    let tint = |ui: &mut Ui, d: &mut Dialog| {
                         labelled(ui, tr("Tint:")).id_salt(("os_tint_field", key.to_owned())).show(ui, |ui, _| {
                             let tint = (get(d, &[key, "tint"]).as_f64().unwrap_or(0.0) * 100.0).round();
                             if let Some(v) = number(ui, ("os_tint", key.to_owned()), &tr("Tint:"), tint, UnitKind::Percent, 0.0..=100.0, 0) {
                                 set(d, &[key, "tint"], json!(v / 100.0));
+                            }
+                        });
+                    };
+                    if key == "fill" {
+                        tint(ui, d);
+                        return;
+                    }
+                    pair(ui, "os_stroke", |ui, at| {
+                        if at == 1 {
+                            tint(ui, d);
+                            return;
+                        }
+                        labelled(ui, tr("Weight:")).id_salt("os_weight_field").show(ui, |ui, _| {
+                            let weight = get(d, &["stroke", "weight"]).as_f64().unwrap_or(0.0);
+                            if let Some(v) = number(ui, "os_stroke_weight", &tr("Weight:"), weight, UnitKind::Points, 0.0..=1000.0, 2) {
+                                set(d, &["stroke", "weight"], json!(v));
                             }
                         });
                     });
@@ -584,13 +592,16 @@ mod framework {
             "corners" => {
                 ui.add_enabled_ui(included(d, "corners"), |ui| {
                     Text::new(tr("Corner Options")).role(TypeRole::BodyStrong).show(ui);
-                    Row::new().id_salt("os_corners").show(ui, |ui, _| {
-                        labelled(ui, tr("Size:")).id_salt("os_corner_size_field").show(ui, |ui, _| {
-                            let size = get(d, &["corners", "corners"])[0]["size"].as_f64().unwrap_or(0.0);
-                            if let Some(v) = number(ui, "os_corner_size", &tr("Size:"), size, UnitKind::Points, 0.0..=10_000.0, 2) {
-                                every_corner(d, "size", json!(v));
-                            }
-                        });
+                    pair(ui, "os_corners", |ui, at| {
+                        if at == 0 {
+                            labelled(ui, tr("Size:")).id_salt("os_corner_size_field").show(ui, |ui, _| {
+                                let size = get(d, &["corners", "corners"])[0]["size"].as_f64().unwrap_or(0.0);
+                                if let Some(v) = number(ui, "os_corner_size", &tr("Size:"), size, UnitKind::Points, 0.0..=10_000.0, 2) {
+                                    every_corner(d, "size", json!(v));
+                                }
+                            });
+                            return;
+                        }
                         labelled(ui, tr("Shape:")).id_salt("os_corner_shape_field").show(ui, |ui, _| {
                             let cur: designcraft_geom::corners::CornerShape =
                                 serde_json::from_value(get(d, &["corners", "corners"])[0]["shape"].clone()).unwrap_or_default();
