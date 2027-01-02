@@ -33,8 +33,8 @@ The same dialog has separate filters for **Graphics**, **Text (Word, RTF, plain,
 
 1. Choose **File**, then **Place…** and pick a PDF with more than one page.
 2. In the **Place PDF** dialog, type the page number in **Page**. The label shows the page count.
-3. Pick a box in **Crop to:**. The choices are **Crop**, **Trim**, **Bleed**, **Art** and **Media**.
-4. Click **OK**.
+3. Pick a box in **Crop to**. The choices are **Crop**, **Trim**, **Bleed**, **Art** and **Media**.
+4. Click **Place**.
 
 A PDF with one page is placed without this dialog.
 

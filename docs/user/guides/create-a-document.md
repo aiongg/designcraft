@@ -5,24 +5,24 @@ order: 10
 verified: 0.7.1
 ---
 
-Choose **File**, then **New Document…** (Ctrl+N), set the page size and margins, and click **OK**.
+Choose **File**, then **New Document…** (Ctrl+N), set the page size and margins, and click **Create**.
 
 Shortcuts on this page use Ctrl. On macOS, use Cmd instead of Ctrl.
 
 ## Steps
 
 1. Open the **File** menu and choose **New Document…**. On the start screen you can click **New file** instead.
-2. In the **New Document** dialog, pick a **Preset**, or leave it and type your own **Width** and **Height**.
+2. In the **New Document** dialog, pick a preset, or leave it and type your own **Width** and **Height**.
 3. Set **Pages**, and tick **Facing Pages** if you want left and right pages side by side as spreads.
-4. Set **Columns** and the **Gutter** between them.
+4. Set **Columns** and the **Column Gutter** between them.
 5. Set the margins: **Top**, **Bottom**, **Inside** and **Outside**.
 6. Set **Bleed** if the document goes to print.
 7. Tick **Primary Text Frame** if you want a text frame that fills the margins on each page.
-8. Click **OK**.
+8. Click **Create**.
 
 ## Presets
 
-The **Preset** list has these page sizes:
+The **New Document** dialog has these page sizes:
 
 - Print: Letter, Legal, Tabloid, Letter - Half, A3, A4, A5, A6, B5, Bunko (105 × 148 mm), Shinsho (103 × 182 mm), Shiroku (127 × 188 mm), Kiku (152 × 227 mm), AB (210 × 257 mm), Japanese Postcard (100 × 148 mm), Japanese Double Postcard (148 × 200 mm), B6 (JIS 128 × 182 mm), Japanese Business Card (91 × 55 mm), Business Card, Postcard.
 - Web: Web 1920 × 1080, Web 1366 × 768, Web 1024 × 768.
