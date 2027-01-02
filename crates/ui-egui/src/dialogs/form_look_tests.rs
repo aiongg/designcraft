@@ -481,6 +481,33 @@ fn a_page_at_rest_asks_for_no_second_pass() {
     }
 }
 
+/// A dialog with pages stays inside a window that gets smaller, and at a larger UI Size, and its page takes less room there;
+/// with the room back, and opened again, it has the size it had.
+#[test]
+fn a_dialog_with_pages_follows_its_window() {
+    let mut h = harness_sized(app(3, true), vec2(1400.0, 1000.0));
+    let open = |h: &mut Harness<'_, DesignApp>| {
+        h.state_mut().ui.dialog = Some(Dialog::new("paragraphStyleOptions", json!({"section": "border", "new": true, "name": "Body"})));
+        steps(h, 4);
+    };
+    let dialog = |h: &Harness<'_, DesignApp>| nodes(h).into_iter().find(|(role, _, _)| *role == Role::Dialog).expect("the dialog is open").2;
+    open(&mut h);
+    let first = dialog(&h).size();
+    for (size, zoom) in [(SMALLEST, 1.0), (vec2(1400.0, 1000.0), 1.5), (vec2(1400.0, 1000.0), 1.0)] {
+        h.set_size(size);
+        h.ctx.set_zoom_factor(zoom);
+        steps(&mut h, 6);
+        let (buttons, _) = button_row_faults(&h, "en");
+        assert!(buttons.is_empty(), "{size:?} at {zoom}: {buttons:?}");
+        assert!(zoom == 1.0 && size != SMALLEST || dialog(&h).height() < first.y, "{size:?} at {zoom}");
+    }
+    assert!((dialog(&h).size() - first).abs().max_elem() <= SLACK);
+    h.state_mut().ui.dialog = None;
+    steps(&mut h, 2);
+    open(&mut h);
+    assert!((dialog(&h).size() - first).abs().max_elem() <= SLACK);
+}
+
 /// The arrow keys take a dialog through its pages, each from its top, and the list shows the row of the page.
 #[test]
 fn the_arrow_keys_turn_the_pages_and_the_list_follows() {
