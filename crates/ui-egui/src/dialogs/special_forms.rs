@@ -7,7 +7,7 @@ use super::frame_forms::{check, field, message, resolved, text, text_sized};
 use super::framework::{Form, preview_footer};
 use super::text_forms::{line, pick, pick_list, push};
 use crate::DesignApp;
-use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, with_fields};
+use crate::dialogs::form_look::{FieldWidth, FitsValue, FormPage, bare, fields, group, named_group, with_fields};
 use crate::theme::Tokens;
 use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::contract::{Bind, Gap, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
@@ -283,7 +283,7 @@ fn toc(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         );
         expanded ^= toggled;
         if let Some(r) = rows.get_mut(sel) {
-            group(format!("{} {}", tr("Style:"), r.style)).id_salt("toc_entry").show(ui, |ui, _| {
+            named_group(format!("{} {}", tr("Style:"), r.style)).id_salt("toc_entry").show(ui, |ui, _| {
                 with_fields(ui, |ui| {
                     let auto = format!("TOC Level {}", r.level.clamp(1, 9));
                     field(ui, &tr("Entry Style:"), "toc_entry_style", |ui| {

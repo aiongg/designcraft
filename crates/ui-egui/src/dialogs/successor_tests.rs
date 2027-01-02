@@ -257,6 +257,18 @@ fn toc_form_adds_a_style_and_ok_makes_the_table_of_contents() {
     assert_eq!(super::toc_rows(d).iter().map(|row| row.style.as_str()).collect::<Vec<_>>(), ["Headline"]);
 }
 
+/// The heading over an entry's settings has the style's name as the user typed it, with the colon it ends in.
+#[test]
+fn toc_form_shows_a_style_name_that_ends_in_a_colon_whole() {
+    let mut app = sample_app();
+    app.run("style.paragraph.create", json!({"name": "Chapter:"})).unwrap();
+    kit::open(&mut app, "toc.generate");
+    let mut h = kit::harness(app);
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("included".into(), json!([{"style": "Chapter:", "level": 1}]));
+    kit::steps(&mut h, 3);
+    assert!(kit::shows(&h, "Style: Chapter:"));
+}
+
 /// A saved TOC style picked in the dialog fills in its title and entries, OK makes a table of contents from that style, and
 /// Save Style saves the form's settings under the name typed.
 #[test]

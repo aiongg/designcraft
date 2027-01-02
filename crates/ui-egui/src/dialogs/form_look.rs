@@ -165,6 +165,11 @@ pub(crate) fn group<'a>(title: impl Into<String>) -> Section<'a> {
     Section::fixed(bare(&title.into()).to_owned())
 }
 
+/// A [`group`] whose title holds a name the user gave: the title stands as it is, with a colon the name ends in.
+pub(crate) fn named_group<'a>(title: impl Into<String>) -> Section<'a> {
+    Section::fixed(title.into())
+}
+
 /// A group inside a [`group`]: a plain heading with no line.
 pub(crate) fn subgroup<'a>(title: impl Into<String>) -> Section<'a> {
     Section::fixed(bare(&title.into()).to_owned()).strength(HeaderStrength::Subheading)
