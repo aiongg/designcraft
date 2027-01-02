@@ -253,6 +253,7 @@ fn toc_form_adds_a_style_and_ok_makes_the_table_of_contents() {
     kit::reopen(&mut h, "toc.generate");
     let d = kit::draft(&h);
     assert!(d.b("replace"));
+    assert_eq!(super::footer_labels(d).0, "Replace");
     assert_eq!(super::toc_rows(d).iter().map(|row| row.style.as_str()).collect::<Vec<_>>(), ["Headline"]);
 }
 
@@ -365,7 +366,7 @@ fn toc_form_bookmarks_checkbox_sets_and_reopens_the_persisted_option() {
     kit::reopen(&mut h, "toc.generate");
     kit::click(&mut h, &[Role::CheckBox], "Create PDF Bookmarks", 0);
     assert!(!kit::draft(&h).b("createBookmarks"));
-    kit::click(&mut h, &[Role::Button], "Create", 0);
+    kit::click(&mut h, &[Role::Button], "Replace", 0);
     assert!(h.state().session.doc().unwrap().doc.bookmarks.is_empty());
     kit::reopen(&mut h, "toc.generate");
     assert!(!kit::draft(&h).b("createBookmarks"));

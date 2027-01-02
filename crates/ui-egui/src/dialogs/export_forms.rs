@@ -595,7 +595,7 @@ mod tests {
         let _ = h.get_by_role_and_label(Role::Dialog, "Print Booklet");
         kit::pick(&mut h, "Paper Size:", "A4");
         kit::pick(&mut h, "Orientation:", "Portrait");
-        kit::click(&mut h, BUTTON, "Print", 0);
+        kit::click(&mut h, BUTTON, "Save", 0);
         h.state_mut().settle_dialogs();
         let got = writes.lock().unwrap();
         assert_eq!(got.len(), 1, "one file is written");
@@ -637,10 +637,12 @@ mod tests {
         app.ui.dialog.as_mut().unwrap().fields.insert("printers".into(), json!(["Office"]));
         let mut h = kit::harness(app);
         let _ = h.get_by_role_and_label(Role::Dialog, "Print Booklet");
+        assert_eq!(crate::dialogs::footer_labels(kit::draft(&h)).0, "Save", "a PDF file is saved");
         assert_eq!(crate::dialogs::print_booklet_params(kit::draft(&h)).unwrap().get("print"), None, "a PDF file is the default");
         kit::pick(&mut h, "Print To:", "Office");
         kit::pick(&mut h, "Two-sided:", "Short Edge");
         kit::type_and_commit(&mut h, "Copies:", 0, "2");
+        assert_eq!(crate::dialogs::footer_labels(kit::draft(&h)).0, "Print", "a printer prints");
         let params = crate::dialogs::print_booklet_params(kit::draft(&h)).unwrap();
         assert_eq!(
             (&params["print"], &params["printer"], &params["copies"], &params["duplex"]),

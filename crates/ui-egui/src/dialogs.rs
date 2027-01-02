@@ -4039,7 +4039,9 @@ pub(crate) fn has_cancel(d: &Dialog) -> bool {
 pub(crate) fn footer_labels(d: &Dialog) -> (&'static str, &'static str) {
     let new = d.b("new");
     let ok = match d.id.as_str() {
-        "newDocument" | "frameSize" | "newWorkspace" | "newParent" | "createGuides" | "insertXref" | "qrCode" | TOC => "Create",
+        "newDocument" | "frameSize" | "newWorkspace" | "newParent" | "createGuides" | "insertXref" | "qrCode" => "Create",
+        TOC if d.b("replace") && d.b("hasToc") => "Replace",
+        TOC => "Create",
         "insertTable" if d.b("create") => "Create",
         "insertTable" | "insertPages" | table_forms::INSERT_ROWS_ID | table_forms::INSERT_COLUMNS_ID => "Insert",
         "paragraphStyleOptions" | "characterStyleOptions" | "cellStyleOptions" | "tableStyleOptions" | trap_forms::OPTIONS_ID if new => "Create",
@@ -4055,6 +4057,8 @@ pub(crate) fn footer_labels(d: &Dialog) -> (&'static str, &'static str) {
         "pdfImport" if !d.b("replace") => "Place",
         "pdfExport" | "epubExport" | "exportImages" | INTERACTIVE_PDF_EXPORT => "Export",
         crate::export_batch_dialog::ID => "Export…",
+        // Print To: a PDF file, or a printer.
+        "printBooklet" if d.s("destination").is_empty() => "Save",
         "printBooklet" => "Print",
         crate::package_dialog::ID => "Package…",
         crate::package_dialog::INSTRUCTIONS => "Continue",
