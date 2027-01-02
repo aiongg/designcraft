@@ -183,6 +183,19 @@ fn button_row_faults(h: &Harness<'_, DesignApp>, lang: &str) -> (Vec<String>, bo
             out.push(format!("the button {name:?} lies outside the window: {rect:?}"));
         }
     }
+    if let Some((first, row)) = buttons.first() {
+        out.extend(
+            buttons
+                .iter()
+                .filter(|(_, rect)| (rect.center().y - row.center().y).abs() > SLACK)
+                .map(|(name, _)| format!("{name:?} is not on the line of {first:?}")),
+        );
+        let under = painted(h).into_iter().filter(|text| {
+            let seen = text.rect.intersect(text.clip);
+            seen.is_positive() && seen.center().y > row.max.y
+        });
+        out.extend(under.map(|text| format!("{:?} is under the button {first:?}", text.text)));
+    }
     let preview = nodes.iter().find(|(role, text, _)| *role == Role::CheckBox && *text == tr("Preview")).map(|(_, _, rect)| *rect);
     if let Some(preview) = preview {
         for (name, rect) in &buttons {
@@ -329,9 +342,9 @@ fn all_faults(lang: &str, size: egui::Vec2) -> Vec<String> {
         steps(&mut h, 4);
         with_fields += usize::from(fields(&h, crate::i18n::is_rtl(lang)).len() > 1);
         let mut found = faults(&h, crate::i18n::is_rtl(lang));
-        // Preferences and Numbering & Section Options have buttons of their own, and Find/Change is under the dialog over it.
+        // Preferences have buttons of their own, and Find/Change is under the dialog over it.
         let covered = h.state().ui.dialog.as_ref().is_some_and(|d| d.fields.contains_key(super::FORMAT_EDIT) || d.fields.contains_key("objEdit"));
-        if framework::form(id).is_some() && !covered {
+        if id != "preferences" && !covered {
             let (buttons, preview) = button_row_faults(&h, lang);
             found.extend(buttons);
             with_preview += usize::from(preview);
