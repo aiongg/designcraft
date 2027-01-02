@@ -432,7 +432,11 @@ fn show_dialog(app: &mut DesignApp, id: &str, draft: &Value) {
 /// The faults of every dialog in the interface language `lang`, in a window of `size`, and the dialogs and pages that stack
 /// columns.
 fn all_faults(lang: &str, size: egui::Vec2) -> (Vec<String>, Vec<String>) {
-    let mut start = app(3, true);
+    faults_in(app(3, true), lang, size)
+}
+
+/// [`all_faults`] in the app `start`.
+fn faults_in(mut start: DesignApp, lang: &str, size: egui::Vec2) -> (Vec<String>, Vec<String>) {
     start.run("style.paragraph.create", json!({"name": LONG_NAME})).expect("the style is made");
     start.run("style.character.create", json!({"name": LONG_NAME})).expect("the style is made");
     start.run("hyphenation.addException", json!({"word": "Donau~dampf~schiff~fahrt"})).expect("the word is added");
@@ -506,6 +510,16 @@ fn the_form_look_holds_in_the_smallest_window_for_long_labels() {
     holds_in_the_smallest_window(0);
     let (faults, _) = all_faults("de", SMALLEST);
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// Dialogs inside the main window, as in the web build and while something drives the window from outside.
+#[test]
+fn the_form_look_holds_for_dialogs_inside_the_smallest_window() {
+    for lang in ["hu", "ka", "ar"] {
+        let (_requests, rx) = std::sync::mpsc::channel();
+        let (faults, _) = faults_in(app(3, true).with_control(rx), lang, (SMALLEST / 1.5).floor());
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
 }
 
 #[test]

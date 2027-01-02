@@ -310,12 +310,20 @@ pub(crate) fn pages_body<R>(ui: &mut Ui, dialog: &str, add: impl FnOnce(&mut Ui)
     out
 }
 
+/// The place of `ui`, as wide as it is in view: a row that needs more room than there is makes its page wider than the part
+/// that shows.
+#[cfg(test)]
+fn shown_width(ui: &Ui) -> egui::Rect {
+    let place = ui.max_rect();
+    egui::Rect::from_x_y_ranges(place.x_range().intersection(ui.clip_rect().x_range()), place.y_range())
+}
+
 /// Tells the tests the place of a dialog's body, of a page or of a list of pages: `ui` at its start.
 #[cfg_attr(not(test), expect(unused_variables, reason = "the tests read it"))]
 fn note_place(ui: &Ui) {
     #[cfg(test)]
     if drawn(ui) {
-        PLACES.with_borrow_mut(|places| places.push((ui.unique_id(), ui.max_rect())));
+        PLACES.with_borrow_mut(|places| places.push((ui.unique_id(), shown_width(ui))));
     }
 }
 
@@ -383,8 +391,9 @@ fn page_frame(ui: &mut Ui, id_salt: &'static str, shown: &str, size: PageSize, b
     }
 }
 
-/// The share of the window's width a framework dialog may take before its body scrolls (`Overlay::dialog`'s cap).
-pub(crate) const DIALOG_WIDTH_SHARE: f32 = 0.8;
+/// The most of the main window a dialog inside it takes: all of its width, as a dialog in a window of its own may, so a form
+/// has the same room in both, and a height that leaves the window in view behind it.
+const DIALOG_SHARE: craft_ui_widgets::contract::overlay::ViewportShare = craft_ui_widgets::contract::overlay::ViewportShare::new(1.0, 0.9);
 
 /// Whether the app's dialogs open in OS windows of their own: not while something can drive the window from outside,
 /// a control channel (`--control`) or agents the person let in, whose `ui.click`, `ui.key` and `ui.screenshot` reach
@@ -647,7 +656,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let opening = opening(ctx, &dialog_id);
     // The width the window lets a dialog take: a dialog that asks for more opens this wide, and a wide dialog's least
     // width gives way to it, so the footer's buttons stay in a small window.
-    let room = main_window_rect(ctx).width() * DIALOG_WIDTH_SHARE;
+    let room = main_window_rect(ctx).width();
     let tokens = craft_ui_widgets::runtime::env::Env::of_root(ctx).tokens.clone();
     // The dialog chrome's own least width is `LeastWidth::Dialog`, which a container cannot drop: in a window too narrow
     // for it, a smaller size role stands in, so the dialog, its footer buttons included, stays inside the window.
@@ -669,6 +678,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .backdrop(Backdrop::None)
             // As the old app's dialogs: a dragged dialog may go past the window's edges, keeping its title strip inside.
             .drag_bounds(craft_ui::contract::overlay::DragBounds::TitleVisible)
+            .overlay(|overlay| overlay.fit(craft_ui_widgets::contract::overlay::OverlayFit::ContentCapped(DIALOG_SHARE)))
             .closable(false)
             .outer_gesture(false)
             .close_on_enter(enabled)

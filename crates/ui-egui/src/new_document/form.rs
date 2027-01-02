@@ -9,7 +9,7 @@ use super::{
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::form_look::labelled;
-use crate::dialogs::framework::{DIALOG_WIDTH_SHARE, Form, dialog_padding, dialog_room};
+use crate::dialogs::framework::{Form, dialog_padding, dialog_room};
 use craft_behavior::ColumnWidth;
 use craft_behavior::{DisplayOrder, ItemSource, Mixed, Selection, SelectionChange, keyed};
 use craft_ui::patterns::form_dialogs::PresetCardLook;
@@ -124,7 +124,7 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     // The dialog opens 960 points wide, or as wide as the window lets it be. A container's frame is as wide as its
     // content (the layer's least width widens the layer, not the frame), so each pane asks for its own width: the
     // details their native column, the presets the rest.
-    let body = FORM.width.min(window.width() * DIALOG_WIDTH_SHARE).max(TWO_PANES) - dialog_padding(ui.ctx());
+    let body = FORM.width.min(window.width()).max(TWO_PANES) - dialog_padding(ui.ctx());
     let presets_w = body - DETAILS_W - PANE_GAP;
     Row::new().id_salt("new_document_form").fill_width().gap(Gap::Section).show(ui, |ui, _| {
         Stack::new().id_salt("new_document_presets").room_height(room).gap(Gap::Item).show(ui, |ui, _| {
@@ -172,7 +172,7 @@ fn footer(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
 /// their least room. The details, then the presets, stand in one column that the dialog's body scrolls.
 fn one_column(ctx: &egui::Context) -> bool {
     let window = crate::dialogs::framework::main_window_rect(ctx);
-    window.width() * DIALOG_WIDTH_SHARE < TWO_PANES || dialog_room(ctx) < LEAST_PANE_ROOM
+    window.width() < TWO_PANES || dialog_room(ctx) < LEAST_PANE_ROOM
 }
 
 /// The preset tabs. As in InDesign, a tab shows its first preset's details (Web and Mobile in pixels).

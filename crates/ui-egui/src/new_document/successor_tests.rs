@@ -146,16 +146,16 @@ fn create_keeps_the_previewed_document_with_the_final_settings_in_the_framework_
     assert_eq!((app.session.documents().len(), st.doc.page_count(), st.doc.title.as_str()), (3, 2, "Untitled-3"));
 }
 
-/// The dialog is as wide as it asks for, or as wide as a narrower window lets a dialog be: the panes leave room for the
-/// theme's padding around them.
+/// The dialog is as wide as it asks for, or as wide as a narrower window: the panes leave room for the theme's padding
+/// around them.
 #[test]
 fn the_dialog_is_no_wider_than_it_asks_for() {
     use egui_kittest::kittest::Queryable as _;
-    for (window, widest) in [(vec2(1440.0, 900.0), form::FORM.width), (vec2(1100.0, 700.0), 880.0)] {
+    for window in [vec2(1440.0, 900.0), vec2(900.0, 700.0)] {
         let mut h = kit::harness_sized(app(), window);
         kit::steps(&mut h, 4);
         let wide = h.get_by_role(egui::accesskit::Role::Dialog).rect().width();
         // The dialog's frame has a line of a point on each side.
-        assert!(wide <= widest + 2.5, "{wide} in a window of {window:?}");
+        assert!(wide <= (form::FORM.width + 2.5).min(window.x), "{wide} in a window of {window:?}");
     }
 }
