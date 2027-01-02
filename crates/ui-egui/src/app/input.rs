@@ -2,6 +2,13 @@
 use super::PendingDrop;
 use super::{DesignApp, InputGeneration, Value, menus};
 
+/// The sizes of the framework's parts that are DesignCraft's own: 20 points around the content of every dialog. One `Arc`
+/// for the whole run, which the framework's token cache knows the sizes by.
+static SIZES: std::sync::LazyLock<std::sync::Arc<craft_theme::AppSizes>> = std::sync::LazyLock::new(|| {
+    let all = [("space.pad.dialog".to_owned(), craft_theme::SizeValue::Number(20.0))].into();
+    std::sync::Arc::new(craft_theme::AppSizes { all, ..Default::default() })
+});
+
 impl DesignApp {
     /// Keep pending synthetic input and screenshot settlement repainting while the window may be
     /// hidden.
@@ -49,6 +56,7 @@ impl DesignApp {
         // New Document's preset cards in the outline look with the preset's name in the strong body type, as the framework's
         // pattern shows them; the dialog's card grid reads the look back from these values.
         root.values.set(craft_ui::patterns::form_dialogs::PresetCardLook::OutlineStrong);
+        root.sizes = std::sync::Arc::clone(&SIZES);
         root
     }
 

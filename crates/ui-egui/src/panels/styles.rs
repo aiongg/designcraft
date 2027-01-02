@@ -1967,7 +1967,7 @@ mod tests {
         crate::dialogs::framework::style_forms::open_rename_group(h.state_mut(), StyleKind::Paragraph, "G");
         text_style_steps(&mut h, 3);
         type_into(&mut h, egui::accesskit::Role::TextInput, "Name:", "H");
-        click(&mut h, egui::accesskit::Role::Button, "OK");
+        click(&mut h, egui::accesskit::Role::Button, "Rename");
         text_style_steps(&mut h, 3);
 
         assert!(h.state().session.active().unwrap().doc.styles.para("H/A").is_some(), "the group is renamed");

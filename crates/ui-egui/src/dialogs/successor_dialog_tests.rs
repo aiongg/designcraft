@@ -894,9 +894,10 @@ fn wheel_into_view_over(
     let rtl = crate::i18n::is_rtl(&h.state().ui.language);
     for _ in 0..48 {
         let window = kit::screen(h);
-        // What the column shows: the dialog under its title and over its footer, inside the window.
+        // What the column shows: the dialog under its title and over its footer, inside the window. The wheel over the
+        // title or the margin scrolls nothing.
         let dialog = h.query_all_by_role(Role::Dialog).next().map_or(window, |node| node.rect()).intersect(window);
-        let shown = egui::Rect::from_min_max(egui::pos2(dialog.left(), dialog.top() + 50.0), egui::pos2(dialog.right(), dialog.bottom() - 60.0));
+        let shown = egui::Rect::from_min_max(egui::pos2(dialog.left(), dialog.top() + 72.0), egui::pos2(dialog.right(), dialog.bottom() - 60.0));
         let delta = match find(h) {
             Some(target) if shown.contains_rect(target) || (window.contains_rect(target) && shown.height() < target.height()) => return target,
             Some(target) => {
@@ -915,7 +916,7 @@ fn wheel_into_view_over(
         let field =
             over_field.then(|| h.query_all_by_role(Role::TextInput).map(|node| node.rect()).find(|rect| shown.contains_rect(*rect))).flatten();
         let over =
-            field.map_or_else(|| egui::pos2(if rtl { shown.left() + 12.0 } else { shown.right() - 12.0 }, shown.center().y), |rect| rect.center());
+            field.map_or_else(|| egui::pos2(if rtl { shown.left() + 28.0 } else { shown.right() - 28.0 }, shown.center().y), |rect| rect.center());
         trail.push((find(h), over, h.query_all_by_role(Role::TextInput).next().map(|node| node.rect().top())));
         kit::event(h, egui::Event::PointerMoved(over));
         kit::event(
