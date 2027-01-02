@@ -664,7 +664,7 @@ fn info(app: &DesignApp, ui: &mut Ui, state: &mut PanelState, doc: DocKey, tree:
         text.push_str(&format!("\n{}", tr(lang, "This item is no longer in the document.")));
     }
     if let Some(info) = info_of(issue.kind) {
-        text.push_str(&format!("\n\n{}\n{}\n\n{}", tr(lang, "Why this is reported"), tr(lang, info.why), tr(lang, "How to fix it")));
+        text.push_str(&format!("\n\n{}\n{}\n\n{}", tr(lang, "Why This Is Reported"), tr(lang, info.why), tr(lang, "How to Fix It")));
         for step in info.steps(member) {
             text.push_str(&format!("\n{}", tr(lang, step)));
         }

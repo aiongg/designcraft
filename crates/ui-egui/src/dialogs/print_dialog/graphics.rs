@@ -22,7 +22,7 @@ fn rows(app: &mut DesignApp, _: &Dialog) -> Vec<Param> {
     vec![
         Param::section(text("Images")),
         Param::new("sendData", text("Send Data:"), choice(lang, &SEND_DATA, ParamKind::choice)),
-        Param::new("compressImages", text("Compress images"), ParamKind::bool(false)),
+        Param::new("compressImages", text("Compress Images"), ParamKind::bool(false)),
         Param::section(text("Fonts")),
         Param::new("fonts", text("Download:"), choice(lang, &FONTS, |options, _| ParamKind::choice(options, Some("subset".to_owned())))),
         Param::content_line("fontsNote", text("Fonts are embedded in the PDF sent to the printer.")),

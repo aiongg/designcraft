@@ -112,7 +112,7 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Include Stroke Weight",
             "Transform",
             "Dimensions Include Stroke Weight",
-            "Transformations are Totals",
+            "Transformations Are Totals",
             "Page Numbering",
             "Absolute Numbering (instead of Section Numbering)",
         ],
@@ -246,7 +246,7 @@ pub(crate) const SECTIONS: &[Section] = &[
     page(
         "dictionary",
         "Dictionary",
-        &["User Dictionary (this document)", "Words, one per line:", "Hyphenation Exceptions", "Compose Using:"],
+        &["User Dictionary (This Document)", "Words, one per line:", "Hyphenation Exceptions", "Compose Using:"],
         dictionary_page,
         &["composeUsing"],
     ),
@@ -259,7 +259,7 @@ pub(crate) const SECTIONS: &[Section] = &[
         &["autocorrect", "autocorrectText"],
     ),
     page("notes", "Notes", &["Show Note Anchors in Layout View"], notes, &["showNoteAnchors"]),
-    page("trackChanges", "Track Changes", &["Added Text (highlighted)", "Highlight"], track_changes, &["showAddedText"]),
+    page("trackChanges", "Track Changes", &["Added Text (Highlighted)", "Highlight"], track_changes, &["showAddedText"]),
     page("storyEditor", "Story Editor Display", &["Text Display Options", "Font Size:"], story_editor, &["storyEditorSize"]),
     page("display", "Display Performance", &["Default View:", "Fast", "Typical", "High Quality"], display, &["displayQuality"]),
     page(
@@ -285,7 +285,7 @@ pub(crate) const SECTIONS: &[Section] = &[
         "File Handling",
         &[
             "Document Recovery Data",
-            "Save recovery data every:",
+            "Save Recovery Data Every:",
             "Number of Recent Items to Display:",
             "Links",
             "Create Links When Placing Text and Spreadsheet Files",
@@ -294,7 +294,7 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Find Missing Links When Opening",
             "Check Links When Opening Documents",
             "Saving",
-            "Save documents as:",
+            "Save Documents As:",
             "DesignCraft (.designcraft)",
             "InDesign Markup (.idml)",
         ],
@@ -313,7 +313,7 @@ pub(crate) const SECTIONS: &[Section] = &[
     page(
         "clipboard",
         "Clipboard Handling",
-        &["When Pasting from Other Applications", "Paste:", "Text and Formatting", "Text Only", "Paste tables", "Clipboard"],
+        &["When Pasting from Other Applications", "Paste:", "Text and Formatting", "Text Only", "Paste Tables", "Clipboard"],
         clipboard_page,
         &["clipboardPaste"],
     ),
@@ -694,7 +694,7 @@ fn notes(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
 
 fn track_changes(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
-    group(ui, &tr("Show"), |ui| check(ui, d, "showAddedText", &tr("Added Text (highlighted)")));
+    group(ui, &tr("Show"), |ui| check(ui, d, "showAddedText", &tr("Added Text (Highlighted)")));
 }
 
 fn story_editor(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
@@ -918,7 +918,7 @@ fn general(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     group(ui, &tr("When Scaling"), |ui| check(ui, d, "scaleStrokes", &tr("Include Stroke Weight")));
     group(ui, &tr("Transform"), |ui| {
         check(ui, d, "dimensionsIncludeStroke", &tr("Dimensions Include Stroke Weight"));
-        check(ui, d, "transformationsAreTotals", &tr("Transformations are Totals"));
+        check(ui, d, "transformationsAreTotals", &tr("Transformations Are Totals"));
     });
     group(ui, &tr("Page Numbering"), |ui| check(ui, d, "absolutePageNumbers", &tr("Absolute Numbering (instead of Section Numbering)")));
 }
@@ -1007,7 +1007,7 @@ fn appearance(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &str) {
 
 fn dictionary(ui: &mut Ui, d: &mut Dialog, lang: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
-    group(ui, &tr("User Dictionary (this document)"), |ui| {
+    group(ui, &tr("User Dictionary (This Document)"), |ui| {
         // The words are kept with each document, so there are none to edit for new documents.
         if d.b("defaults") {
             Text::new(tr("Open a document to edit its user dictionary.")).shade(Shade::Muted).show(ui);
@@ -1059,7 +1059,7 @@ fn autocorrect(ui: &mut Ui, d: &mut Dialog, lang: &str) {
 fn files(ui: &mut Ui, d: &mut Dialog, lang: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     group(ui, &tr("Document Recovery Data"), |ui| {
-        number(ui, d, "recoveryMinutes", &tr("Save recovery data every:"), Range { default: 0.5, min: 0.1, max: 60.0, step: 0.1 }, 1, Some("min"));
+        number(ui, d, "recoveryMinutes", &tr("Save Recovery Data Every:"), Range { default: 0.5, min: 0.1, max: 60.0, step: 0.1 }, 1, Some("min"));
         let recent = Range { default: 20.0, min: 0.0, max: f64::from(designcraft_engine::MAX_RECENT_FILES), step: 1.0 };
         number(ui, d, "recentFilesMax", &tr("Number of Recent Items to Display:"), recent, 0, None);
     });
@@ -1094,7 +1094,7 @@ fn files(ui: &mut Ui, d: &mut Dialog, lang: &str) {
             ui,
             d,
             "saveFormat",
-            &tr("Save documents as:"),
+            &tr("Save Documents As:"),
             &save_format,
             &[("designcraft", "DesignCraft (.designcraft)"), ("idml", "InDesign Markup (.idml)")],
             lang,

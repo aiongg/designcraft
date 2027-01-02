@@ -794,7 +794,7 @@ fn draw_action_settings(
             let total = v.doc.page_count().max(1);
             Row::new().id_salt("button_page").fill_width().show(ui, |ui, _| {
                 Text::new(tr(app, "Page")).id_salt("button_page_caption").show(ui);
-                let out = NumberField::new(tr(app, "Button target page"), Bind::given(Some((page + 1) as f64)))
+                let out = NumberField::new(tr(app, "Button Target Page"), Bind::given(Some((page + 1) as f64)))
                     .id(s.id("page"))
                     .enabled(editable)
                     .range(1.0..=(total as f64))
@@ -847,7 +847,7 @@ fn draw_action_settings(
             labels.push(tr(app, "Choose…"));
             let current = docs.iter().position(|d| d.as_deref().unwrap_or("") == document.as_str()).unwrap_or(0);
             caption(ui, "button_destination_document", tr(app, "Document:"));
-            if let Some(pick) = select_at(ui, s.id("document"), &tr(app, "Destination document"), current, &labels, None) {
+            if let Some(pick) = select_at(ui, s.id("document"), &tr(app, "Destination Document"), current, &labels, None) {
                 match docs.get(pick) {
                     Some(None) => {
                         let (first, _) = v.anchors.first().cloned().unwrap_or_default();
@@ -947,7 +947,7 @@ fn draw_action_settings(
         B::GoToPreviousView | B::GoToNextView => {}
         B::OpenFile { path } => {
             if let Some(draft) = text
-                && text_field(ui, s, "path", &tr(app, "File to open"), &mut draft.value)
+                && text_field(ui, s, "path", &tr(app, "File to Open"), &mut draft.value)
                 && draft.value != *path
             {
                 edits.push(ActionEdit::Change(i, B::OpenFile { path: draft.value.clone() }));
@@ -986,7 +986,7 @@ fn action_button_at(ui: &mut Ui, id: egui::Id, name: &str, painted: Option<&str>
 }
 
 /// Whether "Choose…" can give a file's path. The browser's picker gives a file's bytes, not a path an
-/// Open File action can name, so there the path is typed in "File to open".
+/// Open File action can name, so there the path is typed in "File to Open".
 const PATH_PICKER: bool = !cfg!(target_arch = "wasm32");
 
 /// The file a new Open File action names when no picker chose one, for the user to replace.
@@ -1322,7 +1322,7 @@ pub(super) fn buttons(app: &mut DesignApp, ui: &mut Ui) {
         commit |= text_field(ui, &form_controls, "name", &tr(app, "Form field name"), name);
         if f.kind == K::CheckBox {
             let mut on = !f.value.is_empty() && f.value != "Off";
-            if check_at(ui, form_controls.id("checked"), &tr(app, "Checked by default"), &mut on, true) {
+            if check_at(ui, form_controls.id("checked"), &tr(app, "Checked by Default"), &mut on, true) {
                 form_sets.push(json!({"kind": f.kind, "value": if on { "On" } else { "" }}));
             }
         } else if f.kind != K::Signature {
@@ -1486,7 +1486,7 @@ pub(super) fn liquid(app: &mut DesignApp, ui: &mut Ui) {
             return;
         }
         Divider::horizontal().show(ui);
-        hint(ui, "liquid_guides", t("Liquid guides"));
+        hint(ui, "liquid_guides", t("Liquid Guides"));
         for (gi, g) in pg.guides.iter().enumerate() {
             let mut on = g.liquid;
             let label = format!("{} {}: {:?} at {} ({} {})", t("Liquid guide"), gi + 1, g.orientation, g.position, t("Page"), d.page_name(page));

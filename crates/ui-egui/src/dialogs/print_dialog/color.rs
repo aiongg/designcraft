@@ -169,19 +169,22 @@ fn profile_row(lang: &str, d: &Dialog, own: Option<&str>) -> Param {
         return if chosen(d, "colorHandling", "app") == "app" { row } else { row.disabled() };
     }
     let document = tr(lang, DOCUMENT_CMYK);
-    let document = own.map_or_else(|| document.to_owned(), |own| format!("{document} - {own}"));
+    let document = own.map_or_else(|| document.to_owned(), |own| format!("{document} - {}", cms::display_name(own)));
     let known = cms::profiles();
     let picked = chosen(d, "printerProfile", "");
     // The control channel may give it by its name.
     let by_default = if picked == DOCUMENT_CMYK { picked.clone() } else { String::new() };
+    let fitted = picked == cms::COATED_FOGRA39 || (picked == by_default && own == Some(cms::COATED_FOGRA39));
     let mut options = vec![(by_default, Label::from(document))];
-    options.extend(known.iter().filter(|p| p.kind == ProfileKind::Cmyk).map(|p| (p.name.clone(), Label::from(p.name.clone()))));
+    options
+        .extend(known.iter().filter(|p| p.kind == ProfileKind::Cmyk).map(|p| (p.name.clone(), Label::from(cms::display_name(&p.name).to_owned()))));
     if !options.iter().any(|(name, _)| *name == picked) {
         let loaded = known.iter().any(|p| p.name == picked);
         let shown = if loaded { picked.clone() } else { tr(lang, "{name} (not loaded)").replace("{name}", &picked) };
         options.push((picked, Label::from(shown)));
     }
     let row = Param::new("printerProfile", label, ParamKind::choice(options, Some(String::new())));
+    let row = if fitted { row.tooltip(tr(lang, cms::COATED_FOGRA39_NOTE).to_owned()) } else { row };
     if takes_profile(d) { row } else { row.disabled() }
 }
 

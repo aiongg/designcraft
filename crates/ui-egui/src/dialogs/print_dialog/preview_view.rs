@@ -363,7 +363,7 @@ impl Frame {
     /// How large the paper is shown with `zoom`, in percent of its own size.
     fn in_words(&self, lang: &str, zoom: Zoom) -> String {
         if zoom.is_whole() {
-            return tr(lang, "Whole sheet").to_owned();
+            return tr(lang, "Whole Sheet").to_owned();
         }
         tr(lang, "Zoom {n}%").replace("{n}", &format!("{:.0}", self.placed(zoom).scale * 100.0))
     }

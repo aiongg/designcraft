@@ -201,7 +201,7 @@ fn action(app: &DesignApp, ui: &mut Ui, label: &str, action: &'static str, chose
 fn link_warning(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let mut chosen = None;
     let (missing, modified) = (!names(d, "missing").is_empty(), !names(d, "modified").is_empty());
-    let check_label = tr(app, "Check links when opening documents");
+    let check_label = tr(app, "Check Links When Opening Documents");
     Stack::new().id_salt("link_warning").fill_width().show(ui, |ui, _| {
         problems_text(app, ui, d, "link_warning");
         if modified {

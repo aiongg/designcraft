@@ -314,7 +314,7 @@ mod framework {
                 let name = article["name"].as_str().unwrap_or("").to_string();
                 let export = article["export"].as_bool().unwrap_or(true);
                 Row::new().id_salt(("article", &name)).fill_width().show(ui, |ui, _| {
-                    let include = tr(&lang, "Include when exporting");
+                    let include = tr(&lang, "Include When Exporting");
                     let id = ui.make_persistent_id(("article_export", uid, &name));
                     let out = Checkbox::new(Bind::given(export)).id(id).description(include.clone()).tooltip(include.clone()).show(ui);
                     // The box alone, named for its article: the article's name follows it once, as its caption.
@@ -687,7 +687,7 @@ mod framework {
         Stack::new().id_salt(("tags", document_key)).fill_width().show(ui, |ui, _| {
             Row::new().id_salt("tags_new").fill_width().show(ui, |ui, _| {
                 let enabled = tags_editable(ui);
-                let name = tr(&lang, "New tag");
+                let name = tr(&lang, "New Tag");
                 let out = TextField::new(name.clone(), Bind::given(draft.name.clone()))
                     .id(root.with("new-name"))
                     .placeholder(name)
@@ -719,7 +719,7 @@ mod framework {
             let presets: Vec<Value> =
                 info["presets"].as_array().into_iter().flatten().filter(|p| !doc_tags.iter().any(|t| t["name"] == p["name"])).cloned().collect();
             if !presets.is_empty() {
-                Text::new(tr(&lang, "Preset tags")).id_salt("tags_presets_caption").role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                Text::new(tr(&lang, "Preset Tags")).id_salt("tags_presets_caption").role(TypeRole::Caption).shade(Shade::Muted).show(ui);
             }
             for preset in &presets {
                 tag_row(app, ui, &pass, preset, target, false);
@@ -1256,7 +1256,7 @@ mod ui223_interactive_actions_tests {
             "No bookmarks. They become the PDF outline.",
             "New Article from Selection",
             "No articles: exports follow page order.",
-            "Include when exporting",
+            "Include When Exporting",
             "Add",
             "Add the selection",
         ] {
@@ -2195,7 +2195,7 @@ mod ui223_object_states_forms_tests {
                     .filter_map(|node| {
                         let access = node.accesskit_node();
                         let label = access.label();
-                        (access.is_focused() || label.as_deref() == Some("Button target page")).then(|| {
+                        (access.is_focused() || label.as_deref() == Some("Button Target Page")).then(|| {
                             (access.id(), access.role(), label, access.value(), access.numeric_value(), access.is_focused(), access.is_disabled())
                         })
                     })
@@ -2282,7 +2282,7 @@ mod ui223_object_states_forms_tests {
             assert_eq!(actions_of(&h, a), actions_of(&h, b), "the same action goes on every selected object");
             no_replay(&mut h);
         }
-        let page = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Button target page").rect();
+        let page = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Button Target Page").rect();
         click_rect(&mut h, page);
         key_mod(&mut h, Key::A, Modifiers::COMMAND);
         event(&mut h, Event::Text("3".to_owned()));
@@ -2427,10 +2427,10 @@ mod ui223_object_states_forms_tests {
         last(&h, "form.set", json!({"kind": "textField", "multiline": true}));
         assert!(field(&h, id).multiline);
         choose(&mut h, "Form Field Type", "Check Box");
-        click(&mut h, "Checked by default");
+        click(&mut h, "Checked by Default");
         last(&h, "form.set", json!({"kind": "checkBox", "value": ""}));
         assert_eq!(field(&h, id).value, "");
-        click(&mut h, "Checked by default");
+        click(&mut h, "Checked by Default");
         last(&h, "form.set", json!({"kind": "checkBox", "value": "On"}));
         assert_eq!(field(&h, id).value, "On");
         no_replay(&mut h);
@@ -4044,7 +4044,7 @@ mod ui223_tags_xml_workflow_tests {
     fn real_parent_new_tag_is_explicit_trimmed_and_has_one_atomic_undo_step() {
         let mut h = fixture(app());
         let original = h.state().app.session.active().unwrap().doc.clone();
-        let field = node(&h, "TextField", "New tag");
+        let field = node(&h, "TextField", "New Tag");
         let before = (journal(&h), undo(&h));
         tab_to(&mut h, field.id);
         event(&mut h, Event::Text("  Fresh_Tag  ".into()));
@@ -4088,7 +4088,7 @@ mod ui223_tags_xml_workflow_tests {
         }
         let mut h = fixture(app());
         let long = format!("Tag{}", "a".repeat(280));
-        let field = node(&h, "TextField", "New tag");
+        let field = node(&h, "TextField", "New Tag");
         tab_to(&mut h, field.id);
         event(&mut h, Event::Text(long.clone()));
         key(&mut h, Key::Escape);
@@ -4101,7 +4101,7 @@ mod ui223_tags_xml_workflow_tests {
             assert!(h.state().parent.expand(1.0).contains_rect(n.rect));
         }
 
-        let field = node(&h, "TextField", "New tag");
+        let field = node(&h, "TextField", "New Tag");
         tab_to(&mut h, field.id);
         event(&mut h, Event::Text("9 invalid".into()));
         key(&mut h, Key::Escape);
@@ -4481,7 +4481,7 @@ mod ui223_tags_xml_workflow_tests {
         }
         for same_uid in [false, true] {
             let mut h = fixture(app());
-            let f = node(&h, "TextField", "New tag");
+            let f = node(&h, "TextField", "New Tag");
             tab_to(&mut h, f.id);
             event(&mut h, Event::Text("OldDraft".into()));
             key(&mut h, Key::Escape);
@@ -4506,7 +4506,7 @@ mod ui223_tags_xml_workflow_tests {
             assert_eq!((journal(&h), undo(&h)), before);
             click(&mut h, "New");
             assert_eq!((journal(&h), undo(&h)), before, "the previous document draft never leaks");
-            let f = node(&h, "TextField", "New tag");
+            let f = node(&h, "TextField", "New Tag");
             tab_to(&mut h, f.id);
             event(&mut h, Event::Text("FreshDraft".into()));
             key(&mut h, Key::Escape);

@@ -3372,7 +3372,7 @@ pub fn frame_size_dialog(app: &DesignApp, params: Value) -> Dialog {
 }
 
 /// Layout › Create Guides…: guides go on every page of the spread in view (or of the parent
-/// spread being edited), as InDesign's do; "This page" narrows them to
+/// spread being edited), as InDesign's do; "This Page" narrows them to
 /// the page in view. The gutters are typed in the document's ruler unit.
 pub fn open_create_guides(app: &mut DesignApp) {
     end_open_dialog_preview(app);

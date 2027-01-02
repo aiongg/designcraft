@@ -37,6 +37,12 @@ pub const PROPHOTO_RGB: &str = "ProPhoto RGB";
 /// craft-cms's coated offset profile fitted to the FOGRA39 characterisation data: the default
 /// CMYK working space.
 pub const COATED_FOGRA39: &str = craft_cms::builtin::COATED_FOGRA39_DESCRIPTION;
+/// The name a picker shows for the profile `name`, which stays what documents and settings store.
+pub fn display_name(name: &str) -> &str {
+    if name == COATED_FOGRA39 { "Coated FOGRA39" } else { name }
+}
+/// What is to be known about [`COATED_FOGRA39`] before relying on it.
+pub const COATED_FOGRA39_NOTE: &str = "Coated FOGRA39 is a built-in profile fitted to the FOGRA39 press data, not the published ICC file.";
 /// Our parametric press model (see [`generic`]). Not an Adobe/ECI profile.
 pub const GENERIC_CMYK: &str = "DesignCraft Generic CMYK (SWOP-like)";
 /// Profile-free CMYK (`rgb = (1−c)(1−k)` …): uncalibrated, kept for legacy numbers.
@@ -115,7 +121,7 @@ pub struct ProfileInfo {
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum CmsError {
-    #[error("unknown colour profile: {0}")]
+    #[error("unknown color profile: {0}")]
     UnknownProfile(String),
     #[error("invalid ICC profile: {0}")]
     BadProfile(String),
@@ -344,7 +350,7 @@ pub fn differences(a: &ColorSettings, b: &ColorSettings) -> Vec<&'static str> {
         blend_intent,
     } = b;
     [
-        (a.enabled != *enabled, "Colour management"),
+        (a.enabled != *enabled, "Color management"),
         (a.rgb != *rgb, "RGB working space"),
         (a.cmyk != *cmyk, "CMYK working space"),
         (a.rgb_policy != *rgb_policy, "RGB policy"),

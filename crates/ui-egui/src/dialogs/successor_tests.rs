@@ -84,7 +84,7 @@ fn step_and_repeat_form_previews_and_makes_the_copies_as_one_undo_step() {
     h.state_mut().run("selection.set", json!({"ids": [id]})).unwrap();
     kit::reopen(&mut h, "edit.stepAndRepeat");
     let before_grid = item_count(&h);
-    kit::click(&mut h, &[Role::CheckBox], "Create as a grid", 0);
+    kit::click(&mut h, &[Role::CheckBox], "Create as a Grid", 0);
     assert!(kit::shows(&h, "Rows:") && kit::shows(&h, "Columns:"), "a grid asks for rows and columns");
     kit::type_and_commit(&mut h, "Rows:", 0, "2");
     kit::type_and_commit(&mut h, "Columns:", 0, "3");

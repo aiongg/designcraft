@@ -55,7 +55,7 @@ fn print_edits_the_draft_and_shows_a_refusal() {
     kit::pick_named_like(&mut h, "Sequence", 0, "Odd Pages Only");
     kit::click(&mut h, CHECK, "Reverse Order", 0);
     go(&mut h, "Setup");
-    kit::pick_named_like(&mut h, "Two-sided", 0, "Short edge");
+    kit::pick_named_like(&mut h, "Two-sided", 0, "Short Edge");
     kit::click(&mut h, RADIO, "Scale:", 0);
     go(&mut h, "Marks and Bleed");
     kit::click(&mut h, CHECK, "Use Document Bleed Settings", 0);
@@ -68,7 +68,7 @@ fn print_edits_the_draft_and_shows_a_refusal() {
     kit::click(&mut h, CHECK, "Text As Black", 0);
     kit::pick_named_like(&mut h, "Standard", 0, "PDF/X-4");
     go(&mut h, "Graphics");
-    kit::click(&mut h, CHECK, "Compress images", 0);
+    kit::click(&mut h, CHECK, "Compress Images", 0);
     go(&mut h, "Advanced");
     kit::pick_named_like(&mut h, "Preset", 0, "Medium Resolution");
 

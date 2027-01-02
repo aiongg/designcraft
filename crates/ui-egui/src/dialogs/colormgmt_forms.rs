@@ -90,7 +90,7 @@ fn profiles_of(profiles: Option<&Value>, kind: &str) -> Vec<(String, String)> {
         .flatten()
         .filter(|p| p["kind"] == kind)
         .filter_map(|p| p["name"].as_str())
-        .map(|name| (name.to_owned(), name.to_owned()))
+        .map(|name| (name.to_owned(), designcraft_color::cms::display_name(name).to_owned()))
         .collect()
 }
 
@@ -183,7 +183,7 @@ fn assign_profiles(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
             let working = d.s(&format!("{model}Working"));
             let options = [
                 ("discard", tr("Discard (use current working space)")),
-                ("working", tr("Assign current working space: {name}").replace("{name}", &working)),
+                ("working", tr("Assign current working space: {name}").replace("{name}", designcraft_color::cms::display_name(&working))),
                 ("profile", tr("Assign profile:")),
             ];
             let group = tr("{model} Profile").replace("{model}", caption);
@@ -308,7 +308,7 @@ fn image_profile_options(lang: &str, graphics: &[Value], profiles: Option<&Value
         !graphics.is_empty() && graphics.iter().all(|g| matches!(g["kind"].as_str(), Some("rgb" | "cmyk" | "gray")) && g["embedded"].is_string());
     if embeddable {
         let caption = match common(graphics, |g| g["embedded"].as_str().unwrap_or_default().to_owned()) {
-            Some(name) => tr("Use Embedded ({name})").replace("{name}", &name),
+            Some(name) => tr("Use Embedded ({name})").replace("{name}", designcraft_color::cms::display_name(&name)),
             None => tr("Use Embedded"),
         };
         options.push(("embedded".to_owned(), caption));

@@ -205,7 +205,7 @@ fn delete_pages(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
             "The affected page contains objects. Delete the page anyway?"
         },
     );
-    let again = tr(app, "Don't show again");
+    let again = tr(app, "Don't Show Again");
     Stack::new().id_salt("simple_delete_pages").fill_width().show(ui, |ui, _| {
         Text::new(message.clone()).show(ui);
         check(ui, d, "dontShowAgain", again.clone(), true);
@@ -218,7 +218,7 @@ fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let (lead, keeps, again) = (
         tr(app, "IDML can't keep all of this document. Saving it as IDML loses:"),
         tr(app, "Saved as DesignCraft, the document keeps everything."),
-        tr(app, "Don't ask again for this document"),
+        tr(app, "Don't Ask Again for This Document"),
     );
     let (notes, endnotes, exceptions) = (count("editorialNotes"), count("endnotes"), count("hyphenationExceptions"));
     let note_line = tr(app, "{} editorial note(s)").replace("{}", &notes.to_string());
@@ -935,7 +935,7 @@ mod tests {
     fn delete_pages_ok_deletes_once_and_remembers_dont_show_again() {
         let mut h = open(with_object_on_page_two());
         assert!(shows(&h, "The affected page contains objects. Delete the page anyway?"));
-        click(&mut h, Role::CheckBox, "Don't show again");
+        click(&mut h, Role::CheckBox, "Don't Show Again");
         assert!(dialog(&h).b("dontShowAgain"));
         assert_eq!(pages(&h), 3, "the check box only edits the draft");
         click(&mut h, Role::Button, "OK");
@@ -950,7 +950,7 @@ mod tests {
     #[test]
     fn delete_pages_cancel_deletes_nothing_and_asks_again_next_time() {
         let mut h = open(with_object_on_page_two());
-        click(&mut h, Role::CheckBox, "Don't show again");
+        click(&mut h, Role::CheckBox, "Don't Show Again");
         click(&mut h, Role::Button, "Cancel");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(pages(&h), 3);

@@ -366,7 +366,7 @@ mod framework {
                     Text::new(uses.to_string()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
                     let bind = kind == "image" || kind == "qr";
                     // The short caption shows; the action is named with the untouched field name.
-                    let caption = tr(&lang, if bind { "Bind to frame" } else { "Insert field" });
+                    let caption = tr(&lang, if bind { "Bind to Frame" } else { "Insert Field" });
                     if controls.button(ui, "insert-field", caption, &format!("{caption}: {name}"), true) {
                         let params = if bind { json!({"field": name}) } else { json!({"field": name, "role": "text"}) };
                         commands.push(("data.placeholder.add", params));
@@ -405,9 +405,9 @@ mod framework {
                 }
             });
             Divider::horizontal().show(ui);
-            heading(ui, tr(&lang, "Merge options"));
-            let record_options = [("all", "All records"), ("one", "One record"), ("range", "Range")];
-            if let Some(records) = controls.choice(ui, "dm_records", &options.records, &record_options, &lang, tr(&lang, "Merge options")) {
+            heading(ui, tr(&lang, "Merge Options"));
+            let record_options = [("all", "All Records"), ("one", "One Record"), ("range", "Range")];
+            if let Some(records) = controls.choice(ui, "dm_records", &options.records, &record_options, &lang, tr(&lang, "Merge Options")) {
                 commands.push(("data.options", json!({"records": records})));
             }
             if options.records == "one"
@@ -423,13 +423,13 @@ mod framework {
                     commands.push(("data.options", json!({"range": range})));
                 }
             }
-            Text::new(tr(&lang, "Records per page").to_owned()).show(ui);
-            let per_page_options = [("single", "Single record"), ("multiple", "Multiple records")];
-            if let Some(per_page) = controls.choice(ui, "dm_per_page", &options.per_page, &per_page_options, &lang, tr(&lang, "Records per page")) {
+            Text::new(tr(&lang, "Records per Page").to_owned()).show(ui);
+            let per_page_options = [("single", "Single Record"), ("multiple", "Multiple Records")];
+            if let Some(per_page) = controls.choice(ui, "dm_per_page", &options.per_page, &per_page_options, &lang, tr(&lang, "Records per Page")) {
                 commands.push(("data.options", json!({"perPage": per_page})));
             }
             if options.per_page == "multiple" {
-                let arrange_options = [("rows", "Rows first"), ("columns", "Columns first")];
+                let arrange_options = [("rows", "Rows First"), ("columns", "Columns First")];
                 if let Some(arrange) = controls.choice(ui, "dm_arrange", &options.arrange, &arrange_options, &lang, tr(&lang, "Arrangement")) {
                     commands.push(("data.options", json!({"arrange": arrange})));
                 }
@@ -446,30 +446,30 @@ mod framework {
                     commands.push(("data.options", json!({"insets": insets})));
                 }
                 if let Some(spacing) =
-                    controls.number(ui, "column-spacing", tr(&lang, "Column spacing"), options.column_spacing, NumberSpec::measure(units.0)).value
+                    controls.number(ui, "column-spacing", tr(&lang, "Column Spacing"), options.column_spacing, NumberSpec::measure(units.0)).value
                 {
                     commands.push(("data.options", json!({"columnSpacing": spacing})));
                 }
-                let row_spacing = controls.number(ui, "row-spacing", tr(&lang, "Row spacing"), options.row_spacing, NumberSpec::measure(units.1));
+                let row_spacing = controls.number(ui, "row-spacing", tr(&lang, "Row Spacing"), options.row_spacing, NumberSpec::measure(units.1));
                 if let Some(spacing) = row_spacing.value {
                     commands.push(("data.options", json!({"rowSpacing": spacing})));
                 }
             }
             let fitting_options = [
-                ("fitProportionally", "Fit proportionally"),
-                ("fillProportionally", "Fill proportionally"),
-                ("fitContentToFrame", "Fit content to frame"),
+                ("fitProportionally", "Fit Proportionally"),
+                ("fillProportionally", "Fill Proportionally"),
+                ("fitContentToFrame", "Fit Content to Frame"),
                 ("none", "None"),
             ];
             if let Some(fitting) = controls.choice(ui, "dm_fitting", &options.fitting, &fitting_options, &lang, "Image Fitting") {
                 commands.push(("data.options", json!({"fitting": fitting})));
             }
             let mut center = options.center;
-            if controls.check(ui, "center", tr(&lang, "Center in frame"), &mut center) {
+            if controls.check(ui, "center", tr(&lang, "Center in Frame"), &mut center) {
                 commands.push(("data.options", json!({"center": center})));
             }
             let mut link_images = options.link_images;
-            if controls.check(ui, "link-images", tr(&lang, "Link images"), &mut link_images) {
+            if controls.check(ui, "link-images", tr(&lang, "Link Images"), &mut link_images) {
                 commands.push(("data.options", json!({"linkImages": link_images})));
             }
             let limit = options.limit.unwrap_or(0) as f64;
@@ -528,7 +528,7 @@ mod tests {
         let combos = |h: &Harness<'_, DesignApp>, label: &str| {
             h.query_all_by_label(label).filter(|n| n.accesskit_node().role() == egui::accesskit::Role::ComboBox).count()
         };
-        assert_eq!(combos(&h, "Merge options"), 1, "records selection keeps its name");
+        assert_eq!(combos(&h, "Merge Options"), 1, "records selection keeps its name");
         assert_eq!(combos(&h, "Arrangement"), 1, "the arrangement control has its own name");
         h.check_accessibility();
     }
@@ -897,7 +897,7 @@ mod ui223_datamerge_workflow_tests {
     #[test]
     fn ui223_datamerge_natural_tab_dropdown_escape_and_commit_are_distinct() {
         let mut h = fixture(app(1, false));
-        let select = control(&h, "Select", "Merge options", 0);
+        let select = control(&h, "Select", "Merge Options", 0);
         tab_to(&mut h, &select);
         let before = effects(&h);
         key(&mut h, Key::Space);
@@ -912,7 +912,7 @@ mod ui223_datamerge_workflow_tests {
         assert_eq!(payload(&h, "data.options"), json!({"records": "one"}));
         assert_eq!(h.state().app.session.active().unwrap().history.undo.len(), before.documents[0].undo + 1);
         no_idle_replay(&mut h);
-        let center = control(&h, "Checkbox", "Center in frame", 0);
+        let center = control(&h, "Checkbox", "Center in Frame", 0);
         tab_to(&mut h, &center);
         let old = options(&h).center;
         let count_before = count(&h, "data.options");
@@ -925,9 +925,9 @@ mod ui223_datamerge_workflow_tests {
     #[test]
     fn ui223_datamerge_all_options_numbers_fitting_and_limit_remain_live() {
         let mut h = fixture(app(1, false));
-        choose(&mut h, "Records per page", "Multiple records");
+        choose(&mut h, "Records per Page", "Multiple Records");
         assert_eq!(payload(&h, "data.options"), json!({"perPage": "multiple"}));
-        choose(&mut h, "Arrangement", "Columns first");
+        choose(&mut h, "Arrangement", "Columns First");
         assert_eq!(options(&h).arrange, "columns");
         for (name, value) in [("Top", 12.5), ("Right", -2.0), ("Bottom", 3.0), ("Left", 4.0)] {
             let text = numeric_input(&h, value);
@@ -936,16 +936,16 @@ mod ui223_datamerge_workflow_tests {
         assert_eq!(options(&h).insets, [12.5, -2.0, 3.0, 4.0]);
         assert_eq!(payload(&h, "data.options"), json!({"insets": [12.5, -2.0, 3.0, 4.0]}));
         let text = numeric_input(&h, -1.5);
-        number(&mut h, "Column spacing", 0, &text);
+        number(&mut h, "Column Spacing", 0, &text);
         assert_eq!(payload(&h, "data.options"), json!({"columnSpacing": -1.5}));
         let text = numeric_input(&h, 2.75);
-        number(&mut h, "Row spacing", 0, &text);
+        number(&mut h, "Row Spacing", 0, &text);
         assert_eq!(payload(&h, "data.options"), json!({"rowSpacing": 2.75}));
         for (name, value) in [
-            ("Fill proportionally", "fillProportionally"),
-            ("Fit content to frame", "fitContentToFrame"),
+            ("Fill Proportionally", "fillProportionally"),
+            ("Fit Content to Frame", "fitContentToFrame"),
             ("None", "none"),
-            ("Fit proportionally", "fitProportionally"),
+            ("Fit Proportionally", "fitProportionally"),
         ] {
             choose(&mut h, "Image Fitting", name);
             assert_eq!(options(&h).fitting, value);
@@ -953,9 +953,9 @@ mod ui223_datamerge_workflow_tests {
         }
         let center = options(&h).center;
         let link = options(&h).link_images;
-        click(&mut h, "Checkbox", "Center in frame");
+        click(&mut h, "Checkbox", "Center in Frame");
         assert_eq!(payload(&h, "data.options"), json!({"center": !center}));
-        click(&mut h, "Checkbox", "Link images");
+        click(&mut h, "Checkbox", "Link Images");
         assert_eq!(payload(&h, "data.options"), json!({"linkImages": !link}));
         number(&mut h, "Limit", 0, "100001");
         assert_eq!(options(&h).limit, Some(100_000));
@@ -977,7 +977,7 @@ mod ui223_datamerge_workflow_tests {
         let mut h = fixture(app(1, false));
         let story = text_target(&mut h);
         click(&mut h, "Button", "Insert field: Name");
-        choose(&mut h, "Merge options", "Range");
+        choose(&mut h, "Merge Options", "Range");
         range(&mut h, "9");
         assert_eq!(options(&h).range, "9", "range text is live; grammar is not prematurely refused by the widget");
         key(&mut h, Key::Escape);
@@ -1012,7 +1012,7 @@ mod ui223_datamerge_workflow_tests {
         let insert = control(&h, "Button", "Insert field: Name", 0);
         tab_to(&mut h, &insert);
         key(&mut h, Key::Enter);
-        choose(&mut h, "Merge options", "One record");
+        choose(&mut h, "Merge Options", "One Record");
         number(&mut h, "Record", 1, "2");
         assert_eq!(payload(&h, "data.options"), json!({"one": 2}));
         let before = effects(&h);
@@ -1038,8 +1038,8 @@ mod ui223_datamerge_workflow_tests {
         let mut h = fixture(app(1, false));
         text_target(&mut h);
         click(&mut h, "Button", "Insert field: Name");
-        choose(&mut h, "Records per page", "Multiple records");
-        choose(&mut h, "Arrangement", "Columns first");
+        choose(&mut h, "Records per Page", "Multiple Records");
+        choose(&mut h, "Arrangement", "Columns First");
         number(&mut h, "Limit", 0, "2");
         let before = effects(&h);
         click(&mut h, "Button", "Create Merged Document…");
@@ -1068,8 +1068,8 @@ mod ui223_datamerge_workflow_tests {
             assert!(h.query_all_by_label_contains("one page").next().is_some(), "the panel says why nothing was merged");
             assert_eq!(effects(&h), before);
             no_idle_replay(&mut h);
-            choose(&mut h, "Records per page", "Single record");
-            choose(&mut h, "Merge options", "One record");
+            choose(&mut h, "Records per Page", "Single Record");
+            choose(&mut h, "Merge Options", "One Record");
             click(&mut h, "Button", "Create Merged Document…");
             assert_eq!(h.state().app.session.documents().len(), 2);
             assert_eq!(h.state().app.session.active().unwrap().doc.page_count(), pages as usize);
@@ -1108,7 +1108,7 @@ mod ui223_datamerge_workflow_tests {
         let mut app = app(1, false);
         app.run("data.options", json!({"records": "range", "range": "1-3", "perPage": "multiple"})).unwrap();
         let mut h = fixture(app);
-        let center = control(&h, "Checkbox", "Center in frame", 0);
+        let center = control(&h, "Checkbox", "Center in Frame", 0);
         tab_to(&mut h, &center);
         let before = effects(&h);
         h.state_mut().enabled = false;
@@ -1125,7 +1125,7 @@ mod ui223_datamerge_workflow_tests {
         assert_eq!(effects(&h), before);
         h.state_mut().enabled = true;
         idle(&mut h, 2);
-        let center = control(&h, "Checkbox", "Center in frame", 0);
+        let center = control(&h, "Checkbox", "Center in Frame", 0);
         tab_to(&mut h, &center);
         h.state_mut().sizing = true;
         click_rect(&mut h, center.rect);
@@ -1135,7 +1135,7 @@ mod ui223_datamerge_workflow_tests {
         h.state_mut().sizing = false;
         idle(&mut h, 6);
         assert_eq!(effects(&h), before, "disabled/sizing actions cannot fire after reenabling");
-        click(&mut h, "Checkbox", "Center in frame");
+        click(&mut h, "Checkbox", "Center in Frame");
         assert_eq!(options(&h).center, !before.documents[0].document.data_merge.options.center);
         no_idle_replay(&mut h);
     }
@@ -1143,7 +1143,7 @@ mod ui223_datamerge_workflow_tests {
     #[test]
     fn ui223_datamerge_held_action_cannot_follow_a_new_document_identity() {
         let mut h = fixture(app(1, false));
-        let old = control(&h, "Checkbox", "Center in frame", 0);
+        let old = control(&h, "Checkbox", "Center in Frame", 0);
         let old_doc = effects(&h).documents[0].clone();
         let pos = old.rect.center();
         event(&mut h, Event::PointerMoved(pos));
@@ -1151,7 +1151,7 @@ mod ui223_datamerge_workflow_tests {
         h.state_mut().app.run("file.new", json!({"pages": 1, "facingPages": false})).unwrap();
         select_csv(&mut h.state_mut().app, CSV);
         idle(&mut h, 2);
-        let new = control(&h, "Checkbox", "Center in frame", 0);
+        let new = control(&h, "Checkbox", "Center in Frame", 0);
         assert_ne!(new.id, old.id);
         assert!(new.rect.center().distance(pos) < 1.0, "same actual target geometry makes this an identity test, not a miss");
         let before_release = effects(&h);

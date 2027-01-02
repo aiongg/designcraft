@@ -228,7 +228,7 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     if let Some(names) = layouts {
         lines.push(Line::named_or("layouts", "Layouts", Some(&names.join(", ")), "All"));
         if cx.params.get("separateJobs").and_then(Value::as_bool).unwrap_or(false) {
-            lines.push(Line::on_off("separateJobs", "Print each layout separately", true));
+            lines.push(Line::on_off("separateJobs", "Print Each Layout Separately", true));
         }
     }
     let p = cx.params;
@@ -264,7 +264,7 @@ fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let mut lines = vec![
         match keys.paper_label(measure) {
             Some(paper) => Line::new("paper", "Paper Size", paper),
-            None => Line::named_or("media", "Paper Size", str_param(cx.params, "media"), "Printer default"),
+            None => Line::named_or("media", "Paper Size", str_param(cx.params, "media"), "Printer Default"),
         },
         Line::new("orientation", "Orientation", keys.orientation_label()),
     ];
@@ -278,10 +278,10 @@ fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         lines.push(Line::new("sheets", label, count.to_string()));
     }
     let sides = match cx.job.duplex {
-        None => "Printer default",
+        None => "Printer Default",
         Some(craft_print::Duplex::Off) => "One-sided",
-        Some(craft_print::Duplex::LongEdge) => "Long edge",
-        Some(craft_print::Duplex::ShortEdge) => "Short edge",
+        Some(craft_print::Duplex::LongEdge) => "Long Edge",
+        Some(craft_print::Duplex::ShortEdge) => "Short Edge",
     };
     lines.push(Line::new("duplex", "Two-sided", sides));
     Ok(lines)
@@ -400,7 +400,7 @@ fn lines_graphics(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         _ => output_resolution("file.print", cx.params)?,
     };
     lines.extend(dpi.map(|dpi| Line::new("outputResolution", "Output Resolution", format!("{dpi} dpi"))));
-    lines.push(Line::on_off("compressImages", "Compress images", cx.opts.compress_images));
+    lines.push(Line::on_off("compressImages", "Compress Images", cx.opts.compress_images));
     lines.push(Line::new("fonts", "Download", Fonts::parse("file.print", cx.params)?.label()));
     Ok(lines)
 }

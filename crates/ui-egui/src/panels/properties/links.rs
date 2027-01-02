@@ -689,9 +689,9 @@ mod framework {
                 None => "",
             };
             let tip = tr(match column {
-                super::sort::Column::Name => "Sort by name",
-                super::sort::Column::Status => "Sort by status",
-                super::sort::Column::Page => "Sort by page",
+                super::sort::Column::Name => "Sort by Name",
+                super::sort::Column::Status => "Sort by Status",
+                super::sort::Column::Page => "Sort by Page",
             });
             let clicked = Button::new(format!("{label}{arrow}"))
                 .id(ui.make_persistent_id(("links_sort", uid, column as u8)))

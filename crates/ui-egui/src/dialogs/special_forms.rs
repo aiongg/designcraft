@@ -66,7 +66,7 @@ fn step_and_repeat(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
                         text(ui, d, key, &label, true);
                     });
                 }
-                check(ui, d, "grid", &tr("Create as a grid"), true);
+                check(ui, d, "grid", &tr("Create as a Grid"), true);
                 heading(ui, &tr("Offset"));
                 for (key, caption) in [("vertical", "Vertical:"), ("horizontal", "Horizontal:")] {
                     let label = tr(caption);

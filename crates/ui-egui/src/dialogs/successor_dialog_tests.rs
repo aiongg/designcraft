@@ -784,7 +784,7 @@ fn preferences_form_save_format_can_switch_back_from_idml() {
     for (caption, format) in
         [("DesignCraft (.designcraft)", "designcraft"), ("InDesign Markup (.idml)", "idml"), ("DesignCraft (.designcraft)", "designcraft")]
     {
-        kit::pick(&mut h, "Save documents as:", caption);
+        kit::pick(&mut h, "Save Documents As:", caption);
         assert_eq!(kit::draft(&h).s("saveFormat"), format);
     }
     kit::click(&mut h, &[Role::Button], "OK", 0);
@@ -837,7 +837,7 @@ fn preferences_form_sidebar_reaches_the_last_section_in_a_small_window() {
     let files = kit::reach(&mut h, "File Handling");
     kit::click_at(&mut h, files.center());
     assert_eq!(kit::draft(&h).s("section"), "files");
-    for expected in ["Document Recovery Data", "Save recovery data every:", "OK", "Cancel"] {
+    for expected in ["Document Recovery Data", "Save Recovery Data Every:", "OK", "Cancel"] {
         assert!(
             kit::in_view(&h, expected) || {
                 kit::reach(&mut h, expected);

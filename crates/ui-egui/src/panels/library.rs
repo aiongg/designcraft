@@ -526,7 +526,7 @@ fn book_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
         if focus_row.is_some() {
             ui.memory_mut(|m| m.request_focus(list_id));
         }
-        let out = List::<usize>::new(tr("Book documents"))
+        let out = List::<usize>::new(tr("Book Documents"))
             .id(list_id)
             .select(SelectMode::Multi)
             .natural_height(true)

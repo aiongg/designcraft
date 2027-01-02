@@ -33,7 +33,7 @@ fn arrangement_combo_is_accessible_and_distinct_from_the_records_combo() {
     let combos = |h: &Harness<'_, DesignApp>, label: &str| {
         h.query_all_by_label(label).filter(|n| n.accesskit_node().role() == egui::accesskit::Role::ComboBox).count()
     };
-    assert_eq!(combos(&h, "Merge options"), 1, "records selection keeps its name");
+    assert_eq!(combos(&h, "Merge Options"), 1, "records selection keeps its name");
     assert_eq!(combos(&h, "Arrangement"), 1, "the arrangement control has its own name");
     h.check_accessibility();
 }

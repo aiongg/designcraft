@@ -261,7 +261,7 @@ fn text_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &str) {
     let grep = super::find_mode(d) == "grep";
     let mut entered = false;
     FieldGroup::new(tr("Find/Change")).id_salt("find_text").show(ui, |ui, _| {
-        for (caption, key, help, find_field) in [("Find what:", "find", &find_help, true), ("Change to:", "change", &change_help, false)] {
+        for (caption, key, help, find_field) in [("Find What:", "find", &find_help, true), ("Change to:", "change", &change_help, false)] {
             let mut f = Field::new(tr(caption)).id_salt(("find_field", key));
             if let Some(help) = help {
                 f = f.help(Help::Text(help.clone().into()));
@@ -283,11 +283,11 @@ fn text_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &str) {
         if unset {
             d.fields.insert("caseSensitive".into(), json!(grep));
         }
-        super::frame_forms::check(ui, d, "caseSensitive", &tr("Case sensitive"), true);
+        super::frame_forms::check(ui, d, "caseSensitive", &tr("Case Sensitive"), true);
         if unset && d.b("caseSensitive") == grep {
             d.fields.remove("caseSensitive");
         }
-        super::frame_forms::check(ui, d, "wholeWord", &tr("Whole word"), true);
+        super::frame_forms::check(ui, d, "wholeWord", &tr("Whole Word"), true);
     });
     format_box(ui, d, lang, true);
     format_box(ui, d, lang, false);
@@ -811,7 +811,7 @@ mod tests {
     #[test]
     fn find_change_grep_is_case_sensitive_by_default() {
         let mut h = open(app_with_text(), "findChange", json!({}));
-        kit::type_and_commit(&mut h, "Find what:", 0, "hello");
+        kit::type_and_commit(&mut h, "Find What:", 0, "hello");
         kit::click(&mut h, BUTTON, "Count", 0);
         assert_eq!(kit::draft(&h).s("status"), "1 match(es)");
         h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("mode".into(), json!("grep"));
@@ -824,7 +824,7 @@ mod tests {
     #[test]
     fn find_change_null_case_sensitive_shows_the_grep_default() {
         let h = open(app_with_text(), "findChange", json!({"mode": "grep", "caseSensitive": null}));
-        let case = h.get_by_role_and_label(Role::CheckBox, "Case sensitive");
+        let case = h.get_by_role_and_label(Role::CheckBox, "Case Sensitive");
         assert_eq!(case.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
     }
 
@@ -834,7 +834,7 @@ mod tests {
     fn find_change_runs_count_and_change_all_and_switches_modes() {
         let mut h = open(app_with_text(), "findChange", json!({}));
         let _ = h.get_by_role_and_label(Role::Dialog, "Find/Change");
-        kit::type_and_commit(&mut h, "Find what:", 0, "world");
+        kit::type_and_commit(&mut h, "Find What:", 0, "world");
         kit::type_and_commit(&mut h, "Change to:", 0, "there");
         assert_eq!((kit::draft(&h).s("find"), kit::draft(&h).s("change")), ("world".to_owned(), "there".to_owned()));
         kit::click(&mut h, BUTTON, "Count", 0);
@@ -868,7 +868,7 @@ mod tests {
             app.run("text.select", json!({"story": story, "anchor": 0, "focus": 0})).unwrap();
             let mut h = open(app, "findChange", json!({}));
             kit::click(&mut h, RADIO, mode, 0);
-            kit::type_into(&mut h, "Find what:", 0, "world");
+            kit::type_into(&mut h, "Find What:", 0, "world");
             kit::key(&mut h, Key::Enter, Modifiers::NONE);
             assert_eq!(found(&h), Some(4..9), "{mode}: {}", kit::draft(&h).s("status"));
             kit::type_into(&mut h, "Change to:", 0, "there");
@@ -899,7 +899,7 @@ mod tests {
             let glyph = json!({"family": font["family"], "style": font["style"]});
             open(app, "findChange", json!({"mode": mode, "glyph": glyph}))
         };
-        for (mode, label) in [("text", "Find what:"), ("grep", "Change to:"), ("glyph", "Glyph:")] {
+        for (mode, label) in [("text", "Find What:"), ("grep", "Change to:"), ("glyph", "Glyph:")] {
             let mut h = page(mode);
             kit::type_into(&mut h, label, 0, "");
             kit::key(&mut h, Key::Enter, Modifiers::NONE);
@@ -1279,7 +1279,7 @@ mod tests {
         }
 
         let mut h = open(app_with_text(), "findChange", json!({}));
-        kit::type_into(&mut h, "Find what:", 0, "ab");
+        kit::type_into(&mut h, "Find What:", 0, "ab");
         // Move caret between 'a' and 'b', Tab to the Find picker button, open via keyboard, Escape leaves dialog open.
         kit::key(&mut h, Key::ArrowLeft, Modifiers::NONE);
         kit::key(&mut h, Key::Tab, Modifiers::NONE);
@@ -1470,7 +1470,7 @@ mod tests {
         kit::click(&mut h, BUTTON, "Insert Special Character for Change", 0);
         kit::click(&mut h, MENU_ITEM, r"Paragraph Return (\r)", 0);
         assert_eq!(kit::draft(&h).s("change"), r"\r");
-        kit::type_and_commit(&mut h, "Find what:", 0, "X");
+        kit::type_and_commit(&mut h, "Find What:", 0, "X");
         kit::click(&mut h, BUTTON, "Insert Special Character for Change", 0);
         assert!(h.query_by_role_and_label(Role::MenuItem, r"Paragraph Return (\r)").is_some());
         assert!(h.query_by_role_and_label(Role::MenuItem, "Found").is_some());

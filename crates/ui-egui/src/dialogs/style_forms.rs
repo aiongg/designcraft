@@ -341,7 +341,7 @@ fn export_tagging(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, name: &str) {
             });
             field(ui, &class_label, "x_class", |ui| text_forms::text(ui, d, &plain, "x.class", &class_label, true));
         });
-        if let Some(on) = toggle(ui, "style_export_split", &tr(app, "Split Document (EPUB only)"), Some(d.b("x.split")), true) {
+        if let Some(on) = toggle(ui, "style_export_split", &tr(app, "Split Document (EPUB Only)"), Some(d.b("x.split")), true) {
             d.fields.insert("x.split".into(), json!(on));
         }
     });
@@ -1433,7 +1433,7 @@ fn load_styles(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
     let mut chosen_rows: Vec<(&str, usize, String)> = Vec::new();
     let mut focused: Option<(String, usize)> =
         d.fields.get("focus").and_then(|f| Some((f.get("kind")?.as_str()?.to_owned(), usize::try_from(f.get("at")?.as_u64()?).ok()?)));
-    let (set_title, none_label) = (tr(app, "Set all conflicts to"), tr(app, "No conflicts"));
+    let (set_title, none_label) = (tr(app, "Set All Conflicts To"), tr(app, "No conflicts"));
     let policy = d.s("conflicts");
     let choices: Vec<(String, String)> = CHOICES.iter().map(|(value, label)| ((*value).to_owned(), tr(app, label))).collect();
     let mut chosen = None;
@@ -1544,7 +1544,7 @@ fn load_styles(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
         row_at(d, key, at, "choice", json!(choice));
     }
     if let Some(next) = chosen {
-        // "Set all conflicts to" sets every row's choice.
+        // "Set All Conflicts To" sets every row's choice.
         d.fields.insert("conflicts".into(), json!(next));
         for (key, _) in LOAD_KINDS {
             for row in d.fields.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {

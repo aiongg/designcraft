@@ -60,7 +60,7 @@ the developers don't use daily.
 Desktop printing uses the shared craft-print controls and job options for copies, collation,
 duplex and grayscale. Windows Properties opens the selected queue's native driver dialog.
 Confirmed settings apply to that queue for the current print request, including its layout jobs.
-Keep the app's two-sided choice on Printer default to use the driver's choice for the job.
+Keep the app's two-sided choice on Printer Default to use the driver's choice for the job.
 An explicit app duplex or grayscale option takes precedence in the shared print ticket.
 
 The shared Windows backend selects matching or default driver paper and shrinks oversized

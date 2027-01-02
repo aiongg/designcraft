@@ -697,7 +697,7 @@ fn rows(lang: &str, layout: &Value, paper_name: &str, mode: &str, unit: Unit) ->
         rows.push(("Paper", format!("{paper_name}, {}", size(paper_size[0], paper_size[1]))));
     }
     if edges.is_object() {
-        rows.push(("Printable area", size(paper_size[0] - edge("left") - edge("right"), paper_size[1] - edge("top") - edge("bottom"))));
+        rows.push(("Printable Area", size(paper_size[0] - edge("left") - edge("right"), paper_size[1] - edge("top") - edge("bottom"))));
     }
     if let Some(cells) = sheet["thumbnails"].as_array() {
         rows.push(("Thumbnails", cells.len().to_string()));
@@ -718,7 +718,7 @@ fn rows(lang: &str, layout: &Value, paper_name: &str, mode: &str, unit: Unit) ->
     };
     rows.push(("Position", tr(lang, position).to_owned()));
     rows.push(("Sheets", whole(&layout["sheetCount"]).to_string()));
-    rows.push(("Output mode", mode.to_owned()));
+    rows.push(("Output Mode", mode.to_owned()));
     rows.into_iter().map(|(label, value)| (tr(lang, label).to_owned(), value)).collect()
 }
 

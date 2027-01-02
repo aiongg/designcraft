@@ -87,7 +87,7 @@ fn status(app: &DesignApp, d: &Dialog) -> Option<String> {
 }
 
 fn relink_extension(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let (label, all) = (tr(app, "New extension"), tr(app, "All graphics with the same extension"));
+    let (label, all) = (tr(app, "New Extension"), tr(app, "All Graphics with the Same Extension"));
     let message = status(app, d);
     Stack::new().id_salt("relink_extension").fill_width().show(ui, |ui, _| {
         Field::new(label.clone()).id_salt("relink_extension_field").show(ui, |ui, _| {

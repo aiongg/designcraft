@@ -405,7 +405,7 @@ fn show_body(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     });
     controls.row(ui, "export_preset_name", false, |ui| {
         let mut name = d.s("presetName");
-        let changed = controls.text(ui, &tr("Preset name"), &mut name, true);
+        let changed = controls.text(ui, &tr("Preset Name"), &mut name, true);
         if changed {
             d.fields.insert("presetName".into(), json!(name));
         }
@@ -453,7 +453,7 @@ fn show_body(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
                 }
             }
         });
-        controls.combine(ui, &mut job.combine, &tr("Layouts"), &tr("A file per layout"), &tr("All layouts in one PDF"));
+        controls.combine(ui, &mut job.combine, &tr("Layouts"), &tr("A File per Layout"), &tr("All Layouts in One PDF"));
     } else {
         controls.note(ui, &tr("The document has one layout: all its pages are exported."), Note::Muted);
     }
@@ -466,7 +466,7 @@ fn show_body(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     for (i, v) in job.versions.iter_mut().enumerate() {
         controls.scope(ui, ("export_version", version_generation, i), |ui| {
             controls.grid(ui, "export_version_line", VERSION_COLUMNS, |ui| {
-                controls.text(ui, &tr("Folder name"), &mut v.name, true);
+                controls.text(ui, &tr("Folder Name"), &mut v.name, true);
                 let formats = [ExportFormat::Pdf, ExportFormat::Png, ExportFormat::Jpeg];
                 let names: Vec<String> = ["PDF", "PNG", "JPEG"].into_iter().map(str::to_string).collect();
                 let current = formats.iter().position(|f| *f == v.format).unwrap_or(0);
@@ -477,15 +477,15 @@ fn show_body(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
                     ExportFormat::Pdf => {
                         let kind = if expanded.contains(&(i as u64)) { "custom" } else { pdf_kind(v) };
                         let label = |k: &str| match k {
-                            "print" => tr("Print: marks + bleed"),
-                            "bleed" => tr("Bleed, no marks"),
+                            "print" => tr("Print: Marks + Bleed"),
+                            "bleed" => tr("Bleed, No Marks"),
                             "screen" => tr("Screen"),
                             _ => tr("Custom"),
                         };
                         let kinds = ["print", "bleed", "screen", "custom"];
                         let names: Vec<String> = kinds.iter().map(|kind| label(kind)).collect();
                         let current = kinds.iter().position(|k| *k == kind).unwrap_or(3);
-                        if let Some(at) = controls.choice(ui, &tr("PDF settings"), current, &names, "") {
+                        if let Some(at) = controls.choice(ui, &tr("PDF Settings"), current, &names, "") {
                             let k = kinds[at];
                             expanded.retain(|x| *x != i as u64);
                             if k == "custom" {
@@ -525,9 +525,9 @@ fn show_body(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
                     controls.check(ui, &tr("Compress Images"), &mut v.compress_images);
                     controls.check(ui, &tr("Spreads"), &mut v.spreads);
                     let standards = ["none", "x4", "a2b"];
-                    let names: Vec<String> = ["No standard", "PDF/X-4", "PDF/A-2b"].into_iter().map(str::to_string).collect();
+                    let names: Vec<String> = ["No Standard", "PDF/X-4", "PDF/A-2b"].into_iter().map(str::to_string).collect();
                     let current = standards.iter().position(|s| *s == v.standard).unwrap_or(usize::MAX);
-                    if let Some(at) = controls.choice(ui, &tr("PDF standard"), current, &names, "No standard") {
+                    if let Some(at) = controls.choice(ui, &tr("PDF Standard"), current, &names, "No Standard") {
                         v.standard = standards[at].into();
                     }
                 });
@@ -996,16 +996,16 @@ mod ui223_export_batch_workflow_tests {
         );
         for key in [
             "Preset:",
-            "Preset name",
+            "Preset Name",
             "Save Preset",
             "Delete Preset",
             "Layouts",
             "Versions",
-            "Folder name",
+            "Folder Name",
             "Format",
-            "PDF settings",
-            "Print: marks + bleed",
-            "Bleed, no marks",
+            "PDF Settings",
+            "Print: Marks + Bleed",
+            "Bleed, No Marks",
             "Screen",
             "Custom",
             "Bleed",
@@ -1014,7 +1014,7 @@ mod ui223_export_batch_workflow_tests {
             "Page Information",
             "Compress Images",
             "Spreads",
-            "PDF standard",
+            "PDF Standard",
             "Resolution",
             "Quality",
             "Duplicate",
@@ -1022,8 +1022,8 @@ mod ui223_export_batch_workflow_tests {
             "+ Add Version",
             "Put each version in its own folder",
             "File Names",
-            "A file per layout",
-            "All layouts in one PDF",
+            "A File per Layout",
+            "All Layouts in One PDF",
             "Cancel",
             "Export…",
             "مخطط الهاتف",
@@ -1111,7 +1111,7 @@ mod ui223_export_batch_workflow_tests {
         assert_eq!(job(&h), builtin_presets().into_iter().find(|p| p.name == "Images per Layout").unwrap().job);
         type_text(&mut h, "File Names", 0, "Client {document}");
         assert!(dialog(&h).s("preset").is_empty());
-        type_text(&mut h, "Preset name", 0, "  Client Café  ");
+        type_text(&mut h, "Preset Name", 0, "  Client Café  ");
         let saved = job(&h);
         // Natural Tab from the real name field, followed by Space on the actual Save button.
         key(&mut h, Key::Tab);
@@ -1180,12 +1180,12 @@ mod ui223_export_batch_workflow_tests {
         assert_eq!(job(&h).layouts, ["Print"]);
         sdk_click(&mut h, "Checkbox", "Tablet H", 0);
         assert!(job(&h).layouts.is_empty(), "all layouts retains the follow-new-layouts policy");
-        let radio = sdk_element(&h, "Radio", "All layouts in one PDF", 0);
+        let radio = sdk_element(&h, "Radio", "All Layouts in One PDF", 0);
         assert_eq!(radio.facts.as_ref().unwrap().role, "RadioButton");
-        sdk_click(&mut h, "Radio", "All layouts in one PDF", 0);
+        sdk_click(&mut h, "Radio", "All Layouts in One PDF", 0);
         assert!(job(&h).combine);
         assert_eq!(dialog(&h).fields["preview"].as_array().unwrap().len(), 6);
-        sdk_click(&mut h, "Radio", "A file per layout", 0);
+        sdk_click(&mut h, "Radio", "A File per Layout", 0);
         assert!(!job(&h).combine);
         assert_eq!(dialog(&h).fields["preview"].as_array().unwrap().len(), 8);
         assert_eq!(undo(&h), steps);
@@ -1212,15 +1212,15 @@ mod ui223_export_batch_workflow_tests {
     fn ui223_export_body_pdf_custom_marks_standard_and_quick_settings() {
         let mut h = harness(app(), false);
         choose(&mut h, "Preset:", 0, "All Layouts in One PDF");
-        choose(&mut h, "PDF settings", 0, "Custom");
+        choose(&mut h, "PDF Settings", 0, "Custom");
         for label in ["Bleed", "Crop Marks", "Bleed Marks", "Page Information", "Compress Images", "Spreads"] {
             sdk_click(&mut h, "Checkbox", label, 0);
         }
-        choose(&mut h, "PDF standard", 0, "PDF/X-4");
+        choose(&mut h, "PDF Standard", 0, "PDF/X-4");
         let version = job(&h).versions.remove(0);
         assert!(!version.bleed && version.marks.crop && version.marks.bleed && version.marks.page_info && version.compress_images && version.spreads);
         assert_eq!(version.standard, "x4");
-        choose(&mut h, "PDF settings", 0, "Screen");
+        choose(&mut h, "PDF Settings", 0, "Screen");
         let version = job(&h).versions.remove(0);
         assert!(
             !version.bleed && !version.marks.crop && !version.marks.bleed && !version.marks.page_info && version.compress_images && !version.spreads
@@ -1270,14 +1270,14 @@ mod ui223_export_batch_workflow_tests {
     #[test]
     fn ui223_export_body_structural_reindex_retires_old_field_identity() {
         let mut h = harness(app(), false);
-        type_text(&mut h, "Folder name", 1, "Client Screen");
-        let old_screen = sdk_element(&h, "TextField", "Folder name", 1).id;
-        let old_png = sdk_element(&h, "TextField", "Folder name", 2).id;
+        type_text(&mut h, "Folder Name", 1, "Client Screen");
+        let old_screen = sdk_element(&h, "TextField", "Folder Name", 1).id;
+        let old_png = sdk_element(&h, "TextField", "Folder Name", 2).id;
         sdk_click(&mut h, "IconButton", "Remove version", 0);
         assert_eq!(job(&h).versions.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Client Screen", "PNG"]);
-        assert_ne!(sdk_element(&h, "TextField", "Folder name", 0).id, old_screen);
-        assert_ne!(sdk_element(&h, "TextField", "Folder name", 1).id, old_png);
-        type_text(&mut h, "Folder name", 1, "PNG client");
+        assert_ne!(sdk_element(&h, "TextField", "Folder Name", 0).id, old_screen);
+        assert_ne!(sdk_element(&h, "TextField", "Folder Name", 1).id, old_png);
+        type_text(&mut h, "Folder Name", 1, "PNG client");
         sdk_click(&mut h, "Button", "Duplicate", 1);
         assert_eq!(job(&h).versions.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Client Screen", "PNG client", "PNG client copy"]);
         no_idle_replay(&mut h);
@@ -1309,18 +1309,18 @@ mod ui223_export_batch_workflow_tests {
     fn ui223_export_body_builtin_and_long_preset_refusals_preserve_drafts() {
         let mut h = harness(app(), false);
         let original = job(&h);
-        type_text(&mut h, "Preset name", 0, "Print + Screen");
+        type_text(&mut h, "Preset Name", 0, "Print + Screen");
         sdk_click(&mut h, "Button", "Save Preset", 0);
         assert!(dialog(&h).s("status").contains("built-in"));
         assert_eq!(dialog(&h).s("presetName"), "Print + Screen");
         let too_long = "é".repeat(101);
-        type_text(&mut h, "Preset name", 0, &too_long);
+        type_text(&mut h, "Preset Name", 0, &too_long);
         sdk_click(&mut h, "Button", "Save Preset", 0);
         assert!(dialog(&h).s("status").contains("100"));
         assert_eq!(dialog(&h).s("presetName"), too_long);
         assert!(designcraft_engine::presets::saved::<ExportJob>(&h.state().session).is_empty());
         assert_eq!(job(&h), original);
-        type_text(&mut h, "Preset name", 0, "   ");
+        type_text(&mut h, "Preset Name", 0, "   ");
         let disabled = sdk_element(&h, "Button", "Save Preset", 0);
         assert!(disabled.facts.as_ref().unwrap().disabled);
         click_rect(&mut h, disabled.rect);
@@ -1366,7 +1366,7 @@ mod ui223_export_batch_workflow_tests {
         sdk_click(&mut h, "Checkbox", "مخطط الهاتف", 0);
         assert_eq!(job(&h).layouts, ["Print"]);
         let long = "نسخة Café–α ".repeat(18);
-        type_text(&mut h, &tr("Folder name"), 0, &long);
+        type_text(&mut h, &tr("Folder Name"), 0, &long);
         assert_eq!(job(&h).versions[0].name, long);
         assert!(dialog(&h).fields["previewError"].is_null(), "the engine safely normalizes long output names, not the UI draft");
         let invalid = "x".repeat(401);

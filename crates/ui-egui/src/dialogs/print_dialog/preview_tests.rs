@@ -133,7 +133,7 @@ fn the_rows_say_what_the_sheet_shows() {
     assert!(model.notes.is_empty(), "{:?}", model.notes);
 
     let (_, model) = laid_out(&mut s, json!({}), None);
-    assert_eq!((value(&model, "Paper"), value(&model, "Printable area"), value(&model, "Bleed").unwrap()), (None, None, "None".to_owned()));
+    assert_eq!((value(&model, "Paper"), value(&model, "Printable Area"), value(&model, "Bleed").unwrap()), (None, None, "None".to_owned()));
     assert!(value(&model, "Warning:").unwrap().contains("not known") && model.notes.len() == 1, "{:?}", model.notes);
 }
 
@@ -382,7 +382,7 @@ fn the_views_are_reached_by_their_buttons() {
     assert_eq!((view(&h), picture(&h)), (View::Standard, Some((at, said))));
     kit::click(&mut h, &[Role::RadioButton], "Text", 0);
     assert_eq!(view(&h), View::Text);
-    assert!(picture(&h).is_none() && says(&h, "Output mode: "));
+    assert!(picture(&h).is_none() && says(&h, "Output Mode: "));
     kit::click(&mut h, &[Role::RadioButton], "Paper", 0);
     let (at, said) = picture(&h).unwrap();
     assert!(said.contains(&format_measure(841.89, kit::draft(&h).unit)), "{said}");

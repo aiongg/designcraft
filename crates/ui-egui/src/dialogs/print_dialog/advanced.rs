@@ -115,7 +115,7 @@ fn option_row(lang: &str, option: &craft_print::PrinterOption) -> Param {
     let default = default_choice(option);
     let mut choices = Vec::with_capacity(option.choices.len() + 1);
     if default.is_empty() {
-        choices.push((String::new(), tr("Printer default").into()));
+        choices.push((String::new(), tr("Printer Default").into()));
     }
     choices.extend(option.choices.iter().map(|(value, label)| {
         let label = if *value == default { format!("{label} {}", tr("(default)")) } else { label.clone() };
@@ -171,7 +171,7 @@ fn printer_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     if changed > 0 {
         rows.push(Param::section_end("printerOptions.end"));
         let count = tr("Changed for this job: {count}").replace("{count}", &changed.to_string());
-        rows.push(Param::content_line("printerOptions.changed", count).action(RESET, tr("Reset to printer defaults")));
+        rows.push(Param::content_line("printerOptions.changed", count).action(RESET, tr("Reset to Printer Defaults")));
     }
     rows
 }

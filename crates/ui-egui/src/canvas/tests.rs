@@ -5578,7 +5578,7 @@ fn text_wrap_outline_skips_footnote_and_table_objects_and_hidden_enclosing_group
     let tf = app.run("frame.create", json!({"rect": [100, 100, 420, 400], "content": "text", "text": "Body text"})).unwrap()["id"].as_u64().unwrap();
     let sid = out_frame(&app.session.doc().unwrap().doc, tf).text_frame().unwrap().story;
     app.run("text.select", json!({"story": sid.0, "anchor": 4, "focus": 4})).unwrap();
-    app.run("footnote.insert", json!({"text": "Note text"})).unwrap();
+    app.run("footnote.insert", json!({"text": "Note Text"})).unwrap();
     {
         let st = app.session.doc_mut().unwrap();
         let doc = std::sync::Arc::make_mut(&mut st.doc);

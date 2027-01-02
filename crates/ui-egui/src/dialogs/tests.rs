@@ -3231,7 +3231,7 @@ fn create_guides_dialog_covers_the_spread_in_view() {
     ctl(&mut app, "ui.dialog.set", json!({"field": "columns", "value": "2"}));
     assert_eq!(ctl(&mut app, "ui.dialog.confirm", json!({}))["ok"], true);
     assert_eq!(guide_counts(&app), vec![0, 2, 2, 0, 0, 0]);
-    // "This page" narrows them to the page in view.
+    // "This Page" narrows them to the page in view.
     crate::canvas::go_to_page(&mut app, 4);
     crate::menus::activate(&mut app, "layout.createGuides", &Value::Null);
     ctl(&mut app, "ui.dialog.set", json!({"field": "columns", "value": "3"}));

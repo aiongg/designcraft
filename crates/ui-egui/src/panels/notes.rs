@@ -36,7 +36,7 @@ fn show_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
     let mut create = false;
     let mut actions: Vec<NoteAction> = Vec::new();
     Stack::new().id_salt("notes").fill_width().show(ui, |ui, _| {
-        let label = tr("Note text");
+        let label = tr("Note Text");
         // The draft remains the existing temporary UI string; creating a note is still only the New action's command.
         TextField::new(label.clone(), Bind::bound(&mut draft))
             .id(id.with("editor"))
@@ -65,7 +65,7 @@ fn show_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
             // The caret Split Note splits at is the text field's own, kept with the note.
             let caret_id = ui.make_persistent_id(("notes-caret", identity));
             let mut caret: usize = ui.data(|d| d.get_temp(caret_id)).unwrap_or(0);
-            // Named for the note, not "Note text": that is the draft field's name.
+            // Named for the note, not "Note Text": that is the draft field's name.
             let field_name = if author.is_empty() { tr("Note") } else { format!("{} — {author}", tr("Note")) };
             GroupBox::new(author, None).id_salt(("notes-row", identity)).show(ui, |ui, _| {
                 TextField::new(field_name.clone(), Bind::given(text.clone()))
@@ -300,7 +300,7 @@ mod installed_action_tests {
         assert!(
             h.query_by(|node| {
                 node.role() == egui::accesskit::Role::MultilineTextInput
-                    && node.label().as_deref() == Some(crate::i18n::tr(&h.state().app.ui.language, "Note text"))
+                    && node.label().as_deref() == Some(crate::i18n::tr(&h.state().app.ui.language, "Note Text"))
                     && node.value().as_deref() == Some("  memo  ")
             })
             .is_some()
@@ -315,7 +315,7 @@ mod installed_action_tests {
         assert!(
             h.query_by(|node| {
                 node.role() == egui::accesskit::Role::MultilineTextInput
-                    && node.label().as_deref() == Some(crate::i18n::tr(&h.state().app.ui.language, "Note text"))
+                    && node.label().as_deref() == Some(crate::i18n::tr(&h.state().app.ui.language, "Note Text"))
                     && node.value().as_deref() == Some("")
             })
             .is_some()
@@ -445,7 +445,7 @@ mod draft_composition_tests {
         assert!(db.has_family(family), "the complete Arabic case requires the real existing {family}");
         let face = db.face(family, regular);
         assert!(face.family.eq_ignore_ascii_case(family) && !face.is_placeholder() && face.style.eq_ignore_ascii_case(regular));
-        let texts = ["Note text", "New Note at Cursor", "No notes in this document.", "Go To", "Convert to Text", "Split Note", "Delete"];
+        let texts = ["Note Text", "New Note at Cursor", "No notes in this document.", "Go To", "Convert to Text", "Split Note", "Delete"];
         for text in texts.into_iter().map(|text| crate::i18n::tr(language, text)).chain(std::iter::once("مرحبا")) {
             for ch in text.chars().filter(|ch| designcraft_fonts::is_rtl(*ch)) {
                 assert!(face.covers(ch), "{family} must cover the full actual U+{:04X}", u32::from(ch));
@@ -549,7 +549,7 @@ mod draft_composition_tests {
         matches[0].clone()
     }
     fn field(h: &Harness<'_, Window>) -> (Rect, String, Option<String>, bool, bool) {
-        let name = label(h, "Note text");
+        let name = label(h, "Note Text");
         let node = h.get_by(|n| n.role() == egui::accesskit::Role::MultilineTextInput && n.label().as_deref() == Some(name.as_str()));
         let access = node.accesskit_node();
         (node.rect(), format!("{:?}", access.id()), access.value().map(|s| s.to_string()), access.is_focused(), access.is_disabled())
@@ -561,7 +561,7 @@ mod draft_composition_tests {
     fn paste(h: &mut Harness<'_, Window>, text: &str) {
         let (rect, _, _, _, disabled) = field(h);
         assert!(!disabled);
-        assert!(rect.contains(element(h, "TextField", "Note text").rect.center()));
+        assert!(rect.contains(element(h, "TextField", "Note Text").rect.center()));
         click_at(h, rect.center());
         assert!(field(h).3, "the original physical click must focus the actual multiline editor");
         key(h, Key::A, Modifiers::COMMAND);
@@ -659,7 +659,7 @@ mod draft_composition_tests {
         glyphs(&h, &text);
         let before = mark(&h);
         let start = h.state().app.session.journal.len();
-        let id = element(&h, "TextField", "Note text").id;
+        let id = element(&h, "TextField", "Note Text").id;
         let ax = field(&h).1;
         paste(&mut h, &text);
         unchanged(&h, &before);
@@ -675,7 +675,7 @@ mod draft_composition_tests {
         assert_eq!(list[0]["story"], story);
         assert_eq!(list[0]["at"], 5);
         assert_draft(&h, "");
-        assert_eq!(element(&h, "TextField", "Note text").id, id);
+        assert_eq!(element(&h, "TextField", "Note Text").id, id);
         assert_eq!(field(&h).1, ax);
         assert_eq!(mark(&h).2, (before.2.0 + 1, 0));
         let after = mark(&h).0;
@@ -750,11 +750,11 @@ mod draft_composition_tests {
         assert_draft(&h, " \t\n  ");
         paste(&mut h, "kept αβ😀");
         let before = mark(&h);
-        let id = element(&h, "TextField", "Note text").id;
+        let id = element(&h, "TextField", "Note Text").id;
         let ax = field(&h).1;
         h.state_mut().enabled = false;
         steps(&mut h, 2);
-        assert!(element(&h, "TextField", "Note text").facts.unwrap().disabled);
+        assert!(element(&h, "TextField", "Note Text").facts.unwrap().disabled);
         assert!(element(&h, "Button", "New Note at Cursor").facts.unwrap().disabled);
         let center = field(&h).0.center();
         click_at(&mut h, center);
@@ -765,7 +765,7 @@ mod draft_composition_tests {
         assert!(calls(&h, start).is_empty());
         h.state_mut().enabled = true;
         steps(&mut h, 2);
-        assert_eq!(element(&h, "TextField", "Note text").id, id);
+        assert_eq!(element(&h, "TextField", "Note Text").id, id);
         assert_eq!(field(&h).1, ax);
         assert!(!element(&h, "Button", "New Note at Cursor").facts.unwrap().disabled);
     }
@@ -779,7 +779,7 @@ mod draft_composition_tests {
         let before = mark(&h);
         let status = h.state().app.ui.status.clone();
         let start = h.state().app.session.journal.len();
-        let id = element(&h, "TextField", "Note text").id;
+        let id = element(&h, "TextField", "Note Text").id;
         let ax = field(&h).1;
         assert!(!element(&h, "Button", "New Note at Cursor").facts.unwrap().disabled, "the real UI gate remains has_text, not a new cell policy");
         click_new(&mut h);
@@ -787,7 +787,7 @@ mod draft_composition_tests {
         assert!(notes(&mut h).is_empty());
         assert_ne!(h.state().app.ui.status, status, "the existing Notes status error must still report the real backend refusal");
         assert_draft(&h, "  αβ😀\nrefused & retained  ");
-        assert_eq!(element(&h, "TextField", "Note text").id, id);
+        assert_eq!(element(&h, "TextField", "Note Text").id, id);
         assert_eq!(field(&h).1, ax);
         assert!(calls(&h, start).is_empty(), "failed commands are not successful journal entries");
         h.state_mut().app.run("text.select", json!({"story": story, "anchor": 5, "focus": 5})).unwrap();
@@ -813,9 +813,9 @@ mod draft_composition_tests {
             let mut h = harness(app);
             let text = if language == "ar" { "  مرحبا αβ😀\nملاحظة &<>  " } else { "  Grüße αβ😀\nNotiz &<>  " };
             glyphs(&h, text);
-            glyphs(&h, &label(&h, "Note text"));
+            glyphs(&h, &label(&h, "Note Text"));
             glyphs(&h, &label(&h, "New Note at Cursor"));
-            let id = element(&h, "TextField", "Note text").id;
+            let id = element(&h, "TextField", "Note Text").id;
             let ax = field(&h).1;
             let before = mark(&h);
             let start = h.state().app.session.journal.len();
@@ -827,7 +827,7 @@ mod draft_composition_tests {
             assert_eq!(notes(&mut h)[0]["story"], story);
             assert_eq!(notes(&mut h)[0]["at"], 5);
             assert_eq!(notes(&mut h)[0]["text"], text.trim());
-            assert_eq!(element(&h, "TextField", "Note text").id, id);
+            assert_eq!(element(&h, "TextField", "Note Text").id, id);
             assert_eq!(field(&h).1, ax);
             assert_eq!(mark(&h).2.0, before.2.0 + 1);
             assert_draft(&h, "");

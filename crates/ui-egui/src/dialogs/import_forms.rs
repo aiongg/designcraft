@@ -379,7 +379,7 @@ fn contact_sheet(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
         }
         line(ui, &tr("Place loaded images on new pages, in file order."));
         FieldGroup::new(tr("Place Contact Sheet")).id_salt("contact_sheet_fields").show(ui, |ui, _| {
-            for (caption, key) in [("Columns", "columns"), ("Rows", "rows"), ("Gutter", "gutter"), ("Page margin", "margin")] {
+            for (caption, key) in [("Columns", "columns"), ("Rows", "rows"), ("Gutter", "gutter"), ("Page Margin", "margin")] {
                 field(ui, &tr(caption), key, |ui| {
                     // A count or a short measure: it asks for a few characters, not a field's length.
                     text_chars(ui, d, key, &tr(caption), true, 8);

@@ -332,7 +332,7 @@ fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     if !layouts.is_empty() {
         rows.push(of_pages(layouts_row(text("Layouts:"), layouts)).enabled_when("range", "layouts"));
         rows.push(
-            of_pages(Param::new("separateJobs", text("Print each layout separately"), ParamKind::bool(false))).enabled_when("range", "layouts"),
+            of_pages(Param::new("separateJobs", text("Print Each Layout Separately"), ParamKind::bool(false))).enabled_when("range", "layouts"),
         );
     }
     // Only a script or the document's settings ask for it: the box is there to turn it off.

@@ -66,7 +66,7 @@ const ORIENTATIONS: [(&str, &str, Option<&str>); 5] = [
 const POSITIONS: [(&str, &str); 4] =
     [("center", "Centered"), ("topLeft", "Upper Left"), ("centerHorizontally", "Centered Horizontally"), ("centerVertically", "Centered Vertically")];
 const TILES: [(&str, &str); 3] = [("auto", "Auto"), ("autoJustified", "Auto Justified"), ("manual", "Manual")];
-const SIDES: [(&str, &str); 4] = [("default", "Printer default"), ("off", "One-sided"), ("longEdge", "Long edge"), ("shortEdge", "Short edge")];
+const SIDES: [(&str, &str); 4] = [("default", "Printer Default"), ("off", "One-sided"), ("longEdge", "Long Edge"), ("shortEdge", "Short Edge")];
 
 /// How many characters wide a measure asks to be.
 const MEASURE_CHARS: u16 = 8;
@@ -209,7 +209,7 @@ fn height_changed(fields: &mut DialogFields) {
 /// The paper and how the sheet stands. The rows of a custom paper are always there; those of a named one show its size.
 fn paper_rows(d: &Dialog, lang: &str) -> Vec<Param> {
     let text = |s: &str| tr(lang, s).to_owned();
-    let mut options: Vec<(String, Label)> = vec![(String::new(), text("Printer default").into())];
+    let mut options: Vec<(String, Label)> = vec![(String::new(), text("Printer Default").into())];
     options.extend(print_paper_sizes().into_iter().map(|(id, name)| (format!("{NAMED}{id}"), text(name).into())));
     let own = options.len();
     let of_printer = |label: &str| text("Printer: {paper}").replace("{paper}", label);
@@ -331,8 +331,8 @@ fn tile_rows(app: &DesignApp, d: &Dialog, lang: &str) -> Vec<Param> {
         let zero = zero_point(app, d).map(|points| format_measure(points, d.unit));
         let [x, y] = zero.map(ParamKind::text);
         rows.extend([
-            Param::new("tileX", text("Zero point X:"), x).field_chars(MEASURE_CHARS),
-            Param::new("tileY", text("Zero point Y:"), y).field_chars(MEASURE_CHARS),
+            Param::new("tileX", text("Zero Point X:"), x).field_chars(MEASURE_CHARS),
+            Param::new("tileY", text("Zero Point Y:"), y).field_chars(MEASURE_CHARS),
             Param::content_line("tileNote", text("Move the ruler's zero point on the page, or type the values here.")),
         ]);
     } else {

@@ -688,7 +688,7 @@ fn load(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let options: Vec<(Value, String)> = captioned(&lang, &[("rename", "Keep Both"), ("replace", "Replace"), ("skip", "Skip")]);
     Stack::new().id_salt("trap_preset_load").fill_width().show(ui, |ui, _| {
         line(ui, &tr(&lang, "The document already has presets with these names: {names}").replace("{names}", &listed));
-        let label = tr(&lang, "For these names:").to_owned();
+        let label = tr(&lang, "For These Names:").to_owned();
         field(ui, &label, "trap_conflict", |ui| choice(ui, d, &Attrs::new("", &Value::Null), "onConflict", &label, &options, true));
         status_line(ui, d, &lang);
     });

@@ -48,7 +48,7 @@ fn show_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
         .unwrap_or_default();
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
-    let name_label = tr("New condition name");
+    let name_label = tr("New Condition Name");
     let mut commands: Vec<(&'static str, serde_json::Value)> = Vec::new();
     let mut apply: Option<String> = None;
     // The new-condition draft lives with the document it is typed in, so another document never shows or creates it.
@@ -247,7 +247,7 @@ mod tests {
 
     fn type_draft(h: &mut Harness<'_, DesignApp>, text: &str) {
         // The SDK also exposes an unnamed IME proxy. Target the actual named field.
-        let at = h.get_by_role_and_label(Role::TextInput, crate::i18n::tr(&h.state().ui.language, "New condition name")).rect().center();
+        let at = h.get_by_role_and_label(Role::TextInput, crate::i18n::tr(&h.state().ui.language, "New Condition Name")).rect().center();
         click_at(h, at, PointerButton::Primary);
         key(h, Key::A, Modifiers::COMMAND);
         for ch in text.chars() {
@@ -257,7 +257,7 @@ mod tests {
     }
 
     fn draft(h: &Harness<'_, DesignApp>) -> String {
-        h.get_by_role_and_label(Role::TextInput, crate::i18n::tr(&h.state().ui.language, "New condition name")).value().unwrap_or_default()
+        h.get_by_role_and_label(Role::TextInput, crate::i18n::tr(&h.state().ui.language, "New Condition Name")).value().unwrap_or_default()
     }
 
     fn undo_steps(h: &Harness<'_, DesignApp>) -> usize {
@@ -376,9 +376,9 @@ mod tests {
         // the actual named field, whose ordinary pointer press takes focus, then traverse the
         // concrete preceding stops with Shift+Tab. Assert every stop rather than guessing where
         // two forward Tabs after the earlier checkbox/Undo sequence would start.
-        click(&mut h, Role::TextInput, "New condition name");
+        click(&mut h, Role::TextInput, "New Condition Name");
         assert!(
-            h.get_by_role_and_label(Role::TextInput, "New condition name").is_focused(),
+            h.get_by_role_and_label(Role::TextInput, "New Condition Name").is_focused(),
             "the ordinary field click establishes the keyboard starting stop; focused widget: {:?}",
             h.ctx.memory(|m| m.focused())
         );

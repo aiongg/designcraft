@@ -227,10 +227,10 @@ fn fit_to(ui: &mut Ui, d: &mut Dialog, caption: &str, margins: &str, page: &str)
 fn target_row(ui: &mut Ui, d: &mut Dialog, lang: &str, all_pages: bool) {
     let tr = |s: &'static str| crate::i18n::tr(lang, s).to_owned();
     let parent = d.fields.contains_key("parent") || matches!(d.fields.get("spread"), Some(v) if v["kind"] == "parent");
-    let spread = if parent { tr("Both pages of the parent spread") } else { tr("Both pages of the spread") };
-    let mut entries = vec![Entry::new("page".to_owned(), tr("This page")), Entry::new("spread".to_owned(), spread)];
+    let spread = if parent { tr("Both Pages of the Parent Spread") } else { tr("Both Pages of the Spread") };
+    let mut entries = vec![Entry::new("page".to_owned(), tr("This Page")), Entry::new("spread".to_owned(), spread)];
     if all_pages {
-        entries.push(Entry::new("all".to_owned(), tr("All pages")));
+        entries.push(Entry::new("all".to_owned(), tr("All Pages")));
     }
     let label = tr("Apply to:");
     let current = d.s("target");
@@ -342,7 +342,7 @@ mod tests {
         let before = h.state().session.doc().unwrap().doc.clone();
         let undo = kit::undo_steps(&h);
         kit::type_and_commit(&mut h, "Top:", 0, "20 pt");
-        kit::pick(&mut h, "Apply to:", "Both pages of the spread");
+        kit::pick(&mut h, "Apply to:", "Both Pages of the Spread");
         kit::click(&mut h, &[Role::CheckBox], "Preview", 0);
         kit::click(&mut h, &[Role::Button], "OK", 0);
         assert!(h.state().ui.dialog.is_none());
@@ -400,7 +400,7 @@ mod tests {
         let mut h = kit::harness(spread_app("layout.createGuides"));
         let undo = kit::undo_steps(&h);
         kit::type_and_commit(&mut h, "Number:", 1, "2");
-        kit::pick(&mut h, "Apply to:", "This page");
+        kit::pick(&mut h, "Apply to:", "This Page");
         kit::click(&mut h, &[Role::CheckBox], "Preview", 0);
         kit::click(&mut h, &[Role::Button], "OK", 0);
         assert!(h.state().ui.dialog.is_none());

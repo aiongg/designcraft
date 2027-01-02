@@ -188,7 +188,7 @@ fn is_kept(app: &DesignApp, used: &Resolved) -> bool {
 /// Built-ins are never embedded.
 fn embed_button(app: &mut DesignApp, ui: &mut egui::Ui, used: &Resolved) {
     let own = is_kept(app, used);
-    let label = crate::i18n::tr(&app.ui.language, if own { "Remove embedded profile" } else { "Embed this profile" }).to_owned();
+    let label = crate::i18n::tr(&app.ui.language, if own { "Remove Embedded Profile" } else { "Embed This Profile" }).to_owned();
     let tip = if own { label.clone() } else { crate::i18n::tr(&app.ui.language, "Embed this profile in the document").to_owned() };
     let clicked = IconButton::new(IconSpec::svg(crate::icons::id("preset-save")))
         .id_salt("preflight_embed")
@@ -595,7 +595,7 @@ mod ui_preflight_navigation_tests {
         app.run("preflight.setProfile", json!({"name": "Proof"})).unwrap();
         let mut h = harness(app);
         for other in [true, false] {
-            click(&mut h, Role::Button, "Remove embedded profile");
+            click(&mut h, Role::Button, "Remove Embedded Profile");
             assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.id.as_str()), Some(REMOVE_DIALOG));
             if other {
                 h.state_mut().run("file.new", json!({})).unwrap();
@@ -620,10 +620,10 @@ mod ui_preflight_navigation_tests {
         app.run("preflight.embed", json!({"name": "Proof"})).unwrap();
         let mut h = harness(app);
         let button = |h: &Harness<'_, DesignApp>, label: &str| h.query_by_role_and_label(Role::Button, label).is_some();
-        assert!(button(&h, "Remove embedded profile"));
+        assert!(button(&h, "Remove Embedded Profile"));
         h.state_mut().run("preset.save", proof(true)).unwrap();
         idle(&mut h, 3);
-        assert!(button(&h, "Embed this profile"), "the copy has other rules");
+        assert!(button(&h, "Embed This Profile"), "the copy has other rules");
 
         let checked = |h: &Harness<'_, DesignApp>, label: &str| {
             let row = h.query_all_by(|n| n.label().as_deref() == Some(label)).next().unwrap_or_else(|| panic!("no row {label}"));
@@ -653,7 +653,7 @@ mod ui_preflight_navigation_tests {
         let mut h = harness(app);
         let embed =
             |h: &Harness<'_, DesignApp>, label: &str| h.query_by_role_and_label(Role::Button, label).map(|n| n.accesskit_node().is_disabled());
-        assert_eq!(embed(&h, "Embed this profile"), Some(true), "a built-in is not embedded");
+        assert_eq!(embed(&h, "Embed This Profile"), Some(true), "a built-in is not embedded");
         click(&mut h, Role::Button, "Profile: [Basic]");
         let row = h.query_all_by(|n| n.label().as_deref() == Some("Proof")).next().expect("the user profile's row").rect().center();
         frame(&mut h, Some(Event::PointerMoved(row)));
@@ -662,9 +662,9 @@ mod ui_preflight_navigation_tests {
         idle(&mut h, 3);
         assert_eq!(resolved(&h.state().session).name, "Proof");
         assert!(h.query_all_by(|n| n.label().is_some_and(|l| l.contains("Overset"))).next().is_none(), "the profile's rules are in force");
-        click(&mut h, Role::Button, "Embed this profile");
+        click(&mut h, Role::Button, "Embed This Profile");
         assert_eq!(resolved(&h.state().session).source, Source::Document);
-        assert_eq!(embed(&h, "Remove embedded profile"), Some(false));
+        assert_eq!(embed(&h, "Remove Embedded Profile"), Some(false));
     }
 
     #[test]

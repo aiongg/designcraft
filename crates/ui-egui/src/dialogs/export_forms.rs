@@ -162,8 +162,8 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
                         field(ui, &tr("Resolution (ppi):"), &format!("{class}_ppi"), |ui| {
                             text_chars_named(ui, d, &format!("{class}Ppi"), &named("Resolution (ppi):"), on, PPI_CHARS, true);
                         });
-                        field(ui, &tr("For images above (ppi):"), &format!("{class}_above"), |ui| {
-                            text_chars_named(ui, d, &format!("{class}Above"), &named("For images above (ppi):"), on, PPI_CHARS, true);
+                        field(ui, &tr("For Images Above (ppi):"), &format!("{class}_above"), |ui| {
+                            text_chars_named(ui, d, &format!("{class}Above"), &named("For Images Above (ppi):"), on, PPI_CHARS, true);
                         });
                         if class != "mono" {
                             let compression = format!("{class}Compression");
@@ -193,13 +193,16 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
                     // The working CMYK once, first; then the other CMYK profiles the colour settings know, and
                     // sRGB for files read on screen.
                     let working_cmyk = designcraft_color::cms::active_settings().cmyk;
-                    let working = format!("{} ({working_cmyk})", tr("Working CMYK"));
+                    let working = format!("{} ({})", tr("Working CMYK"), designcraft_color::cms::display_name(&working_cmyk));
                     let destinations: Vec<(String, String)> = std::iter::once((String::new(), working))
                         .chain(
                             designcraft_color::cms::profiles()
                                 .into_iter()
                                 .filter(|p| p.kind == designcraft_color::cms::ProfileKind::Cmyk && p.name != working_cmyk)
-                                .map(|p| (p.name.clone(), p.name)),
+                                .map(|p| {
+                                    let shown = designcraft_color::cms::display_name(&p.name).to_owned();
+                                    (p.name, shown)
+                                }),
                         )
                         .chain(std::iter::once((designcraft_color::cms::SRGB.to_owned(), designcraft_color::cms::SRGB.to_owned())))
                         .collect();
@@ -423,7 +426,7 @@ fn image_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
                 });
             });
             check(ui, d, "spreads", &tr("Spreads"), true);
-            check(ui, d, "bleed", &tr("Include document bleed"), true);
+            check(ui, d, "bleed", &tr("Include Document Bleed"), true);
         });
         GroupBox::new(tr("Image"), None).id_salt("image_export_image").show(ui, |ui, _| {
             FieldGroup::new(tr("Image")).id_salt("image_export_image_fields").show(ui, |ui, _| {
@@ -435,7 +438,7 @@ fn image_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
                     text_chars(ui, d, "quality", &tr("Quality (1-100):"), !png, MARK_CHARS);
                 });
             });
-            check(ui, d, "transparent", &tr("Transparent background"), png);
+            check(ui, d, "transparent", &tr("Transparent Background"), png);
         });
         note(ui, &tr("Several images are saved as numbered files beside the name you choose."));
         if let Some(st) = d.fields.get("status").and_then(Value::as_str) {
@@ -468,7 +471,7 @@ fn print_booklet(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let orientations = captioned(&lang, &[("portrait", "Portrait"), ("landscape", "Landscape")]);
     let duplexes = captioned(
         &lang,
-        &[("auto", "Automatic"), ("default", "Printer default"), ("off", "One-sided"), ("longEdge", "Long edge"), ("shortEdge", "Short edge")],
+        &[("auto", "Automatic"), ("default", "Printer Default"), ("off", "One-sided"), ("longEdge", "Long Edge"), ("shortEdge", "Short Edge")],
     );
     let destinations: Vec<(String, String)> = std::iter::once((String::new(), tr("PDF File")))
         .chain(
@@ -628,7 +631,7 @@ mod tests {
         let _ = h.get_by_role_and_label(Role::Dialog, "Print Booklet");
         assert_eq!(crate::dialogs::print_booklet_params(kit::draft(&h)).unwrap().get("print"), None, "a PDF file is the default");
         kit::pick(&mut h, "Print To:", "Office");
-        kit::pick(&mut h, "Two-sided:", "Short edge");
+        kit::pick(&mut h, "Two-sided:", "Short Edge");
         kit::type_and_commit(&mut h, "Copies:", 0, "2");
         let params = crate::dialogs::print_booklet_params(kit::draft(&h)).unwrap();
         assert_eq!(
@@ -663,7 +666,7 @@ mod tests {
         let _ = h.get_by_role_and_label(Role::Dialog, "Export PDF");
         // The accessibility tree names each class's controls; mono has no compression.
         for class in ["Color Images", "Grayscale Images", "Monochrome Images"] {
-            for label in ["Downsampling:", "Resolution (ppi):", "For images above (ppi):"] {
+            for label in ["Downsampling:", "Resolution (ppi):", "For Images Above (ppi):"] {
                 let name = format!("{label} {class}");
                 assert_eq!(h.query_all_by_label(name.as_str()).count(), 1, "{name}");
             }
@@ -688,7 +691,7 @@ mod tests {
         kit::pick(&mut h, "Downsampling: Monochrome Images", "No downsampling");
         assert_eq!(kit::draft(&h).s("monoDownsample"), "none");
         assert!(kit::disabled(&h, kit::FIELD, "Resolution (ppi): Monochrome Images", 0));
-        assert!(kit::disabled(&h, kit::FIELD, "For images above (ppi): Monochrome Images", 0));
+        assert!(kit::disabled(&h, kit::FIELD, "For Images Above (ppi): Monochrome Images", 0));
         assert!(!kit::disabled(&h, kit::FIELD, "Resolution (ppi): Color Images", 0));
         // An unreadable resolution keeps the dialog open.
         kit::type_and_commit(&mut h, "Resolution (ppi): Color Images", 0, "x");

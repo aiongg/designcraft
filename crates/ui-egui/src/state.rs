@@ -541,7 +541,7 @@ pub struct UiState {
     /// Session-only so panels never stay hidden across restarts.
     #[serde(skip)]
     pub hidden_panels: u8,
-    /// "Don't show again" in the warning before deleting pages that contain objects.
+    /// "Don't Show Again" in the warning before deleting pages that contain objects.
     pub skip_delete_pages_warning: bool,
     /// The printer the Print dialog last sent a job to; empty for none yet, or the system's default queue.
     pub print_printer: String,

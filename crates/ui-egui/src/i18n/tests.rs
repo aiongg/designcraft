@@ -525,7 +525,7 @@ fn interface_strings() -> HashSet<&'static str> {
         "Margins out of range",
         "Max:",
         "Page size out of range (1 pt to 216 in)",
-        "Scale margins with the page size",
+        "Scale Margins with the Page Size",
         "Adjust Font Size",
         "The document the dialog opened on is no longer the active one",
         // Status-bar messages.
