@@ -91,7 +91,7 @@ fn find_change(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
         {
             app.session.reset_find_scope();
         }
-        super::framework::tab_page(ui, "find_change_page", super::find_mode(d), PAGE_SIZE, |ui| match super::find_mode(d) {
+        super::framework::tab_page(ui, "find_change_page", mode, PAGE_SIZE, |ui| match mode {
             "object" => object_page(app, ui, d, &lang),
             "glyph" => super::find_glyph::glyph_page(app, ui, d, &lang),
             _ => text_page(app, ui, d, &lang),

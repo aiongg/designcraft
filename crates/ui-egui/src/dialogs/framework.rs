@@ -202,6 +202,9 @@ const LEAST_PAGE_HEIGHT: f32 = 120.0;
 /// The list of a dialog's pages beside the page `shown`, with a line between them and the page's name `title` in bold at
 /// the top of the page; `None` for a page that shows its name itself. The dialog has `size` over its pages
 /// ([`page_frame`]), and the list and the page scroll each on its own where they are higher.
+///
+/// `shown` is the page the draft had when the pass began, also in the pass that picks another: a field reports what was
+/// typed in it in the pass that takes the keyboard from it, and only if it is drawn there.
 pub(crate) fn pages(
     ui: &mut Ui,
     id_salt: &'static str,
@@ -230,7 +233,8 @@ pub(crate) fn pages(
     });
 }
 
-/// The page `shown` under the tabs of a dialog, which has `size` over its pages ([`page_frame`]).
+/// The page `shown` under the tabs of a dialog, which has `size` over its pages ([`page_frame`]). `shown` is the page the
+/// draft had before the tabs were drawn, as in [`pages`].
 pub(crate) fn tab_page(ui: &mut Ui, id_salt: &'static str, shown: &str, size: PageSize, mut page: impl FnMut(&mut Ui)) {
     use craft_ui_widgets::contract::{Props as _, Scroll, ShowContainer as _};
     use craft_ui_widgets::layout_components::Stack;

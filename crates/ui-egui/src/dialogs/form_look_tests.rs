@@ -584,3 +584,98 @@ fn the_columns_of_paragraph_border_stand_one_below_the_other_in_a_narrow_page() 
     let (top, left) = weights((SMALLEST / 1.5).floor());
     assert!(left.min.y > top.max.y && (left.min.x - top.min.x).abs() <= SLACK, "one below the other: {top:?} {left:?}");
 }
+
+/// How a page is picked: with a click, or by assistive technology, which presses nothing, so no press takes the keyboard from
+/// the field first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pick {
+    Click,
+    Assistive,
+}
+
+/// Opens `dialog` on `page` and types `text` into the page's first field of `role`: its name, and whether the draft changes
+/// before the field is left. `None` when the page has no such field.
+fn type_on_page(h: &mut Harness<'_, DesignApp>, dialog: &Paged, page: &str, role: Role, text: &str) -> Option<(String, bool)> {
+    use super::table_layout_kit as kit;
+    h.state_mut().ui.dialog = None;
+    steps(h, 2);
+    h.state_mut().ui.dialog = Some(Dialog::new(dialog.id, dialog.on(page)));
+    steps(h, 4);
+    let (name, id) = {
+        let root = h.root();
+        let node = root
+            .children_recursive()
+            // What stands above the list or the tabs of the pages stays when the page changes.
+            .skip_while(|node| !matches!(node.accesskit_node().role(), Role::ListItem | Role::RadioButton))
+            .find(|node| {
+                let node = node.accesskit_node();
+                node.role() == role && !node.is_disabled() && !node.label().unwrap_or_default().is_empty()
+            })?;
+        node.scroll_to_me();
+        (node.accesskit_node().label().unwrap_or_default(), node.accesskit_node().id())
+    };
+    steps(h, 2);
+    let at = h.root().children_recursive().find(|node| node.accesskit_node().id() == id)?.rect().center();
+    kit::click_at(h, at);
+    kit::key(h, egui::Key::A, egui::Modifiers::COMMAND);
+    let before = kit::draft(h).fields.clone();
+    kit::type_text(h, text);
+    Some((name, kit::draft(h).fields != before))
+}
+
+/// Picks another page than `page` in the list or the tabs of `dialog`; the draft then.
+fn pick_another(h: &mut Harness<'_, DesignApp>, dialog: &Paged, page: &str, pick: Pick) -> serde_json::Map<String, Value> {
+    use super::table_layout_kit as kit;
+    let other = usize::from(page == dialog.pages[0]);
+    let at = {
+        let root = h.root();
+        let of = |role: Role| root.children_recursive().filter(move |node| node.accesskit_node().role() == role).nth(other);
+        let row = of(Role::ListItem).or_else(|| of(Role::RadioButton)).expect("the dialog has a row or a tab for each page");
+        if pick == Pick::Assistive {
+            row.click_accesskit();
+        }
+        row.rect().center()
+    };
+    if pick == Pick::Click {
+        kit::click_at(h, at);
+    }
+    steps(h, 3);
+    kit::draft(h).fields.clone()
+}
+
+/// What is typed in a field and not entered yet is taken as with Tab when another page is picked: in two fields of each dialog
+/// with pages that report their value only when they are left.
+#[test]
+fn typed_text_is_taken_when_the_page_changes() {
+    use super::table_layout_kit as kit;
+    let mut h = harness_sized(app(3, true), vec2(1400.0, 1000.0));
+    let (mut lost, mut tried) = (Vec::new(), Vec::new());
+    for dialog in paged() {
+        let fields = dialog.pages.iter().flat_map(|page| [Role::TextInput, Role::SpinButton].map(|role| (*page, role)));
+        let mut left = 2;
+        for (page, role) in fields {
+            if left == 0 {
+                break;
+            }
+            let Some((name, false)) = type_on_page(&mut h, &dialog, page, role, "7") else { continue };
+            let typed = kit::draft(&h).fields.clone();
+            kit::key(&mut h, egui::Key::Tab, egui::Modifiers::NONE);
+            // A field that refuses the text, or holds it already, has nothing to lose.
+            if kit::draft(&h).fields == typed {
+                continue;
+            }
+            let with_tab = pick_another(&mut h, &dialog, page, Pick::Click);
+            left -= 1;
+            for pick in [Pick::Click, Pick::Assistive] {
+                type_on_page(&mut h, &dialog, page, role, "7").expect("the field is there again");
+                let case = format!("{} {} {page} {name:?} {pick:?}", dialog.id, dialog.key);
+                if pick_another(&mut h, &dialog, page, pick) != with_tab {
+                    lost.push(case.clone());
+                }
+                tried.push(case);
+            }
+        }
+    }
+    assert!(lost.is_empty(), "the typed text is lost in {lost:?}");
+    assert!(tried.len() > 20, "the fields are found: {tried:?}");
+}
