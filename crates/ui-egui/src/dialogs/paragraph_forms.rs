@@ -862,7 +862,7 @@ pub(super) fn border_shading(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs,
         check(ui, d, a, &on_key, &tr(if border { "Border" } else { "Shading" }), true);
         Stack::new().id_salt(("paragraph_border_shading", border)).fill_width().enabled(on).show(ui, |ui, _| {
             group(tr(if border { "Stroke" } else { "Color" })).id_salt(("paragraph_color_box", border)).show(ui, |ui, _| {
-                // One Stroke box holds the four weights and the type and colour under them, as InDesign's.
+                // One Stroke group holds the four weights and the type and colour under them, as InDesign's.
                 if border {
                     sides(lang, ui, d, a, &key("Weights"), "", Side::Weight);
                 }
@@ -896,8 +896,7 @@ pub(super) fn border_shading(lang: &str, ui: &mut Ui, d: &mut Dialog, a: &Attrs,
                 });
             });
             corners(lang, ui, d, a, &key("Corners"), units);
-            // The offsets, and beside them the edges and width the box follows, as InDesign's.
-            // One Offsets box holds the four distances and, beside them, the edges and width the box follows.
+            // One Offsets group holds the four distances and, beside them, the edges and width the box follows.
             group(tr("Offsets")).id_salt(("paragraph_offsets_box", border)).show(ui, |ui, _| {
                 Row::new().id_salt(("paragraph_offsets_row", border)).gap(Gap::Section).show(ui, |ui, _| {
                     sides(lang, ui, d, a, &key("Offsets"), "", Side::Offset(units));
