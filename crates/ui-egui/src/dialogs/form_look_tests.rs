@@ -360,8 +360,10 @@ fn all_faults(lang: &str, size: egui::Vec2) -> Vec<String> {
 
 #[test]
 fn the_fields_of_every_dialog_start_on_one_line_and_no_label_is_cut() {
+    super::form_look::STACKED.set(0);
     let faults = all_faults("en", vec2(1400.0, 1000.0));
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+    assert_eq!(super::form_look::STACKED.get(), 0, "what belongs beside each other stands so where there is room");
 }
 
 /// The languages with the longest labels, and Arabic, which runs from the right, in what UI Size 150% leaves of the
@@ -460,6 +462,23 @@ fn another_page_starts_at_its_top() {
     });
     assert!(faults.is_empty(), "{}", faults.join("\n"));
     assert!(scrolled > 20, "pages are scrolled before they change: {scrolled}");
+}
+
+/// A page that stands still is laid out once a frame, a scrolled one and one with a scroll bar too: nothing asks for the frame
+/// again. A dialog with Preview beside its buttons is left out: the framework measures that row twice with two results.
+#[test]
+fn a_page_at_rest_asks_for_no_second_pass() {
+    for size in [vec2(1400.0, 1000.0), SMALLEST] {
+        let faults = each_page("en", size, |_, _, h| {
+            steps(h, 6);
+            if nodes(h).iter().any(|(role, name, _)| *role == Role::CheckBox && name == "Preview") {
+                return None;
+            }
+            let passes = h.output().platform_output.num_completed_passes;
+            (passes != 1).then(|| format!("{passes} passes"))
+        });
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
 }
 
 /// The arrow keys take a dialog through its pages, each from its top, and the list shows the row of the page.

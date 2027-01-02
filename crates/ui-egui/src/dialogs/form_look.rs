@@ -124,11 +124,11 @@ impl FormPage {
         }
     }
 
-    /// Column `at` of groups side by side in a row, its groups one under another. The first takes the page's label column,
-    /// a later one a label column of its own.
+    /// Column `at` of groups side by side in a row, its groups one under another, as wide as they need. The first takes the
+    /// page's label column, a later one a label column of its own.
     pub(crate) fn in_row(at: usize) -> Self {
         let mut page = Self::new();
-        page.props = page.props.label_column(at > 0);
+        page.props = page.props.label_column(at > 0).sizing(Sizing::Content);
         page
     }
 
@@ -246,11 +246,11 @@ impl Fields {
 /// the columns beside each other.
 pub(crate) fn columns(ui: &mut Ui, id_salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut Ui, bool)) {
     let id = ui.make_persistent_id(("dialog_columns", id_salt));
-    let row = || Row::new().id_salt((id, "row")).gap(Gap::Section);
-    if own_width(ui, row(), |ui| body(ui, true)) <= ui.available_width() + 0.5 {
-        row().show(ui, |ui, _| body(ui, true));
+    let row = |salt: &str| Row::new().id_salt((id, salt.to_owned())).gap(Gap::Section);
+    if own_width(ui, row, |ui| body(ui, true)) <= ui.available_width() + 0.5 {
+        row("row").show(ui, |ui, _| body(ui, true));
     } else {
-        Stack::new().id_salt((id, "stack")).fill_width().show(ui, |ui, _| body(ui, false));
+        below(ui, id, |ui| body(ui, false));
     }
 }
 
@@ -258,25 +258,41 @@ pub(crate) fn columns(ui: &mut Ui, id_salt: impl egui::AsIdSalt, mut body: impl 
 /// [`columns`]. `body` draws the first for 0 and the second for 1.
 pub(crate) fn pair(ui: &mut Ui, id_salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut Ui, usize)) {
     let id = ui.make_persistent_id(("dialog_pair", id_salt));
-    let row = || Row::new().id_salt((id, "row"));
+    let row = |salt: &str| Row::new().id_salt((id, salt.to_owned()));
     // In the page each of them fills its half; as wide as they need, they tell what the halves must hold.
-    let wide = own_width(ui, row(), |ui| {
+    let wide = own_width(ui, row, |ui| {
         for at in 0..2 {
             fields("").id_salt(at).in_row(at).show(ui, |ui, _| body(ui, at));
         }
     });
     if wide <= ui.available_width() + 0.5 {
-        row().show(ui, |ui, _| (0..2).for_each(|at| body(ui, at)));
+        row("row").show(ui, |ui, _| (0..2).for_each(|at| body(ui, at)));
     } else {
-        Stack::new().id_salt((id, "stack")).fill_width().show(ui, |ui, _| (0..2).for_each(|at| body(ui, at)));
+        below(ui, id, |ui| (0..2).for_each(|at| body(ui, at)));
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often [`columns`] and [`pair`] drew their second part below the first.
+    pub(crate) static STACKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Draws what stands beside each other one below the other.
+fn below(ui: &mut Ui, id: egui::Id, mut body: impl FnMut(&mut Ui)) {
+    #[cfg(test)]
+    STACKED.set(STACKED.get() + 1);
+    Stack::new().id_salt((id, "stack")).fill_width().show(ui, |ui, _| body(ui));
+}
+
 /// How wide `row` with `body` is where nothing limits it.
-fn own_width(ui: &Ui, mut row: Row, mut body: impl FnMut(&mut Ui)) -> f32 {
+fn own_width(ui: &Ui, row: impl Fn(&str) -> Row, mut body: impl FnMut(&mut Ui)) -> f32 {
     // More room than any row of controls needs, and finite: a child that fills can't divide an endless one.
     const AMPLE: f32 = 10_000.0;
-    row.measure_with_env(ui.ctx(), &Env::of(ui), Proposal::Width(AMPLE), |ui, _| body(ui)).x
+    // The page's label column can have another width in a measuring run of the page than where the page is drawn. Under one
+    // id the two answers would count as a change of the row in every frame, and repeat the frame.
+    let salt = if craft_ui_widgets::runtime::measure::active(ui.ctx()) { "measured width" } else { "width" };
+    row(salt).measure_with_env(ui.ctx(), &Env::of(ui), Proposal::Width(AMPLE), |ui, _| body(ui)).x
 }
 
 /// Runs `body` with its check boxes lined up with the fields of the page.

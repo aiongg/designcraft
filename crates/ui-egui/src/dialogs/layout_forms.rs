@@ -96,7 +96,7 @@ fn create_guides(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
             for (at, (title, number, gutter, salt)) in
                 [("Rows", "rows", "rowGutter", "guides_rows"), ("Columns", "columns", "columnGutter", "guides_columns")].into_iter().enumerate()
             {
-                FormPage::in_row(if beside { at } else { 0 }).id_salt((salt, "column")).show(ui, |ui, _| {
+                let mut column = |ui: &mut Ui| {
                     group(tr(title)).id_salt(salt).show(ui, |ui, _| {
                         fields(tr(title)).id_salt((salt, "fields")).show(ui, |ui, _| {
                             let count = crate::i18n::tr_context(&lang, "Number:", "count").to_owned();
@@ -105,7 +105,12 @@ fn create_guides(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                             labelled(ui, gap.clone()).id_salt((salt, "gutter")).show(ui, |ui, _| measure_field(ui, d, gutter, &gap));
                         });
                     });
-                });
+                };
+                if beside {
+                    FormPage::in_row(at).id_salt((salt, "column")).show(ui, |ui, _| column(ui));
+                } else {
+                    column(ui);
+                }
             }
         });
         group(tr("Options")).id_salt("guides_options_group").show(ui, |ui, _| {
