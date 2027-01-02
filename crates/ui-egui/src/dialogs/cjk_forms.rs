@@ -15,6 +15,9 @@ use designcraft_doc::cjk_settings::KentenKind;
 use egui::Ui;
 use serde_json::{Value, json};
 
+/// The size of the pages of the Ruby dialog.
+const RUBY_PAGE_SIZE: super::super::PageSize = super::super::PageSize { width: 820.0, height: 308.0 };
+
 /// The blank entry of a character style's menu: the attribute is not set.
 const UNSET: &str = "\u{1}";
 
@@ -674,7 +677,7 @@ pub(crate) fn ruby(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
     FormPage::new().id_salt("ruby_dialog").show(ui, |ui, _| {
         field(ui, &ruby_label, "ruby_text", |ui| text_forms::text(ui, d, &ruby_reading, "text", &ruby_label, true));
         message(ui, &hint, false);
-        super::super::pages(ui, "ruby", super::section_title(app, RUBY_SECTIONS, &section), |ui, part| match part {
+        super::super::pages(ui, "ruby", &section, RUBY_PAGE_SIZE, super::section_title(app, RUBY_SECTIONS, &section), |ui, part| match part {
             PagesPart::List => super::section_nav(app, ui, d, RUBY_SECTIONS, &title),
             PagesPart::Page => page(app, ui, d, &section, &cf, None, &doc),
         });

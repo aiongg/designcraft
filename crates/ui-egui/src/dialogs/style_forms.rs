@@ -29,8 +29,12 @@ use text_forms::{field, heading, line, message, pick, pick_list_described, push,
 
 /// Paragraph Style Options, with its live preview.
 pub(crate) const PARAGRAPH_STYLE_OPTIONS: Form = Form::new(paragraph_style_options).width(760.0).footer(preview);
+/// The size of its pages.
+const PARAGRAPH_PAGE_SIZE: super::PageSize = super::PageSize { width: 1080.0, height: super::MOST_PAGE_HEIGHT };
 /// Character Style Options, with its live preview.
 pub(crate) const CHARACTER_STYLE_OPTIONS: Form = Form::new(character_style_options).width(760.0).footer(preview);
+/// The size of its pages.
+const CHARACTER_PAGE_SIZE: super::PageSize = super::PageSize { width: 820.0, height: super::MOST_PAGE_HEIGHT };
 /// Delete Style, for every kind: what the uses of the deleted styles take, and whether they keep their look.
 pub(crate) const DELETE_STYLE: Form = Form::new(delete_style).width(400.0).fixed_size();
 pub(crate) const DELETE_PARAGRAPH_STYLE: Form = DELETE_STYLE;
@@ -166,7 +170,7 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> 
         let attrs = Attrs::new("p.", &pv);
         Stack::new().id_salt("paragraph_style_options").fill_width().show(ui, |ui, _| {
             let caption = section_title(app, &sections, &section);
-            super::pages(ui, "paragraph_style", caption, |ui, part| match part {
+            super::pages(ui, "paragraph_style", &section, PARAGRAPH_PAGE_SIZE, caption, |ui, part| match part {
                 PagesPart::List => section_nav(app, ui, d, &sections, &title),
                 PagesPart::Page => match section.as_str() {
                     "export" => export_tagging(app, ui, d, &name),
@@ -407,7 +411,7 @@ fn character_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> 
         let section = d.s("section");
         Stack::new().id_salt("character_style_options").fill_width().show(ui, |ui, _| {
             let caption = section_title(app, &sections, &section);
-            super::pages(ui, "character_style", caption, |ui, part| match part {
+            super::pages(ui, "character_style", &section, CHARACTER_PAGE_SIZE, caption, |ui, part| match part {
                 PagesPart::List => section_nav(app, ui, d, &sections, &title),
                 PagesPart::Page => match section.as_str() {
                     // The shared character sections (dialogs/char_sections.rs, from the frame dialogs' branch).
@@ -1700,7 +1704,9 @@ pub(crate) mod tests {
     /// Scrolls the section list by real wheel events over it until the radio button named `label` is in its 380 pt window,
     /// then clicks it.
     fn click_section(h: &mut Window, label: &str) {
-        let window = h.ctx.content_rect();
+        // The sections scroll above the buttons, a gap of about a row away from them.
+        let mut window = h.ctx.content_rect();
+        window.max.y = h.get_by_role_and_label(Role::Button, "Cancel").rect().min.y - 32.0;
         for _ in 0..20 {
             let target = h.query_all_by_role_and_label(Role::ListItem, label).next().unwrap_or_else(|| panic!("no section {label}")).rect();
             if window.contains_rect(target) {
@@ -1718,7 +1724,8 @@ pub(crate) mod tests {
                     source: egui::MouseWheelSource::Unknown,
                 },
             );
-            steps(h, 2);
+            // The list glides to where the wheel takes it.
+            steps(h, 20);
         }
         click(h, Role::ListItem, label);
     }

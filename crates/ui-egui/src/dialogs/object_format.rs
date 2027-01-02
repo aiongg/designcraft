@@ -40,6 +40,8 @@ pub(super) const EDIT: &str = "objEdit";
 const ATTR: &str = "a.";
 /// Prefix of an effect switch's field in [`EDIT`].
 const EFFECT: &str = "e.";
+/// The size of the pages of Find and Change Object Format Options.
+const PAGE_SIZE: super::framework::PageSize = super::framework::PageSize { width: 440.0, height: 384.0 };
 const OBJECT_STYLE: &str = "objectStyle";
 
 /// The height of a format box: room for a few lines of what is specified.
@@ -372,16 +374,18 @@ pub(super) fn options_dialog(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
         .show(ui, |ui, _| {
             let section = sections.iter().find(|(id, _)| *id == fd.s("section")).map_or(sections[0].0, |(id, _)| *id);
             let caption = super::framework::page_caption(&sections, section);
-            super::framework::pages(ui, "obj_format", caption, |ui, part| match part {
-                PagesPart::List => {
-                    if let Some(next) = super::framework::section_list(ui, "obj_format_sections", tr(lang, title), &sections, section) {
-                        fd.fields.insert("section".into(), json!(next));
-                        ui.ctx().request_repaint();
+            super::framework::pages_body(ui, "obj_format", |ui| {
+                super::framework::pages(ui, "obj_format", section, PAGE_SIZE, caption, |ui, part| match part {
+                    PagesPart::List => {
+                        if let Some(next) = super::framework::section_list(ui, "obj_format_sections", tr(lang, title), &sections, section) {
+                            fd.fields.insert("section".into(), json!(next));
+                            ui.ctx().request_repaint();
+                        }
                     }
-                }
-                PagesPart::Page => {
-                    FormPage::new().id_salt("obj_format_page").show(ui, |ui, _| page(lang, ui, &mut fd, section, find, &swatches, &styles));
-                }
+                    PagesPart::Page => {
+                        FormPage::new().id_salt("obj_format_page").show(ui, |ui, _| page(lang, ui, &mut fd, section, find, &swatches, &styles));
+                    }
+                })
             });
         })
         .output;

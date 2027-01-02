@@ -31,6 +31,10 @@ use serde_json::{Map, Value, json};
 
 /// Find/Change.
 pub(crate) const FIND_CHANGE: Form = Form::new(find_change);
+/// The size of its pages.
+const PAGE_SIZE: super::framework::PageSize = super::framework::PageSize { width: 472.0, height: 344.0 };
+/// The size of the pages of Find and Change Format Settings.
+const FORMAT_PAGE_SIZE: super::framework::PageSize = super::framework::PageSize { width: 624.0, height: super::framework::MOST_PAGE_HEIGHT };
 /// Find/Replace Font.
 pub(crate) const FIND_FONT: Form = Form::new(find_font);
 /// User Dictionary.
@@ -87,7 +91,7 @@ fn find_change(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
         {
             app.session.reset_find_scope();
         }
-        super::framework::tab_page(ui, "find_change_page", |ui| match super::find_mode(d) {
+        super::framework::tab_page(ui, "find_change_page", super::find_mode(d), PAGE_SIZE, |ui| match super::find_mode(d) {
             "object" => object_page(app, ui, d, &lang),
             "glyph" => super::find_glyph::glyph_page(app, ui, d, &lang),
             _ => text_page(app, ui, d, &lang),
@@ -525,22 +529,24 @@ fn format_settings(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
             let section = fd.s("section");
             let captioned: Vec<(&str, String)> = FORMAT_SECTIONS.iter().map(|(id, caption)| (*id, tr(caption))).collect();
             let caption = super::framework::page_caption(&captioned, &section);
-            super::framework::pages(ui, "find_format", caption, |ui, part| match part {
-                PagesPart::List => {
-                    if let Some(next) = super::framework::section_list(ui, "find_format_sections", tr("Format Settings"), &captioned, &section) {
-                        fd.fields.insert("section".into(), json!(next));
-                        ui.ctx().request_repaint();
+            super::framework::pages_body(ui, "find_format", |ui| {
+                super::framework::pages(ui, "find_format", &section, FORMAT_PAGE_SIZE, caption, |ui, part| match part {
+                    PagesPart::List => {
+                        if let Some(next) = super::framework::section_list(ui, "find_format_sections", tr("Format Settings"), &captioned, &section) {
+                            fd.fields.insert("section".into(), json!(next));
+                            ui.ctx().request_repaint();
+                        }
                     }
-                }
-                PagesPart::Page => drop(FormPage::new().id_salt("find_format_page").show(ui, |ui, _| match section.as_str() {
-                    "chars" => char_sections::basic(app, ui, &mut fd, &cf),
-                    "advanced" => char_sections::advanced(app, ui, &mut fd, &cf),
-                    "color" => char_sections::color(app, ui, &mut fd, &cf, &doc),
-                    "openType" => char_sections::open_type(app, ui, &mut fd, &cf),
-                    "underline" => char_sections::line(app, ui, &mut fd, &cf, &doc, "underline"),
-                    "strikethrough" => char_sections::line(app, ui, &mut fd, &cf, &doc, "strikethrough"),
-                    _ => style_options(lang, ui, &mut fd, &doc.styles),
-                })),
+                    PagesPart::Page => drop(FormPage::new().id_salt("find_format_page").show(ui, |ui, _| match section.as_str() {
+                        "chars" => char_sections::basic(app, ui, &mut fd, &cf),
+                        "advanced" => char_sections::advanced(app, ui, &mut fd, &cf),
+                        "color" => char_sections::color(app, ui, &mut fd, &cf, &doc),
+                        "openType" => char_sections::open_type(app, ui, &mut fd, &cf),
+                        "underline" => char_sections::line(app, ui, &mut fd, &cf, &doc, "underline"),
+                        "strikethrough" => char_sections::line(app, ui, &mut fd, &cf, &doc, "strikethrough"),
+                        _ => style_options(lang, ui, &mut fd, &doc.styles),
+                    })),
+                })
             });
         })
         .output;
@@ -581,7 +587,6 @@ fn style_options(lang: &str, ui: &mut Ui, fd: &mut Dialog, styles: &designcraft_
     };
     let chars = named(styles.character.iter().map(|s| s.name.as_str()).collect());
     let paras = named(styles.paragraph.iter().map(|s| s.name.as_str()).collect());
-    heading(ui, &tr("Style Options"));
     fields(tr("Style Options")).id_salt("find_format_styles").show(ui, |ui, _| {
         for (key, label, options) in [("charStyle", "Character Style:", &chars), ("paraStyle", "Paragraph Style:", &paras)] {
             field(ui, &tr(label), key, |ui| {

@@ -28,6 +28,8 @@ pub(crate) const INSERT: Form = Form::new(insert_table);
 pub(crate) const CONVERT: Form = Form::new(convert_table);
 /// Table › Table Options.
 pub(crate) const TABLE_OPTIONS: Form = Form::new(table_options);
+/// The size of its pages.
+const PAGE_SIZE: super::framework::PageSize = super::framework::PageSize { width: 478.0, height: super::framework::MOST_PAGE_HEIGHT };
 /// The Table Options dialog's id.
 pub(crate) const TABLE_OPTIONS_ID: &str = "tableOptions";
 /// Table › Insert › Rows… and Columns….
@@ -816,15 +818,16 @@ fn table_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
     let sections: Vec<(&str, String)> = SECTIONS.iter().map(|(id, caption)| (*id, tr(caption))).collect();
-    let title = super::framework::page_caption(&sections, &d.s("section"));
-    super::framework::pages(ui, "table_options", title, |ui, part| match part {
+    let section = d.s("section");
+    let title = super::framework::page_caption(&sections, &section);
+    super::framework::pages(ui, "table_options", &section, PAGE_SIZE, title, |ui, part| match part {
         PagesPart::List => {
             if let Some(next) = super::framework::section_list(ui, "table_options_sections", tr("Table Options"), &sections, &d.s("section")) {
                 d.fields.insert("section".into(), json!(next));
             }
             mark_shown(d);
         }
-        PagesPart::Page => match d.s("section").as_str() {
+        PagesPart::Page => match section.as_str() {
             "rowStrokes" => strokes_page(app, ui, d, &STROKE_AXES[0]),
             "columnStrokes" => strokes_page(app, ui, d, &STROKE_AXES[1]),
             "headers" => headers_page(app, ui, d),

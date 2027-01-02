@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 
 /// Paragraph Borders and Shading, Span Columns, Keep Options, Nested Styles, GREP Styles and Bullets and Numbering.
 pub(crate) const PARAGRAPH_LOCAL: Form = Form::new(paragraph_local);
+/// The size of its pages.
+const PAGE_SIZE: super::framework::PageSize = super::framework::PageSize { width: 892.0, height: super::framework::MOST_PAGE_HEIGHT };
 
 /// How far the Keep Lines Together choices stand in from the check box they follow, in points.
 const KEEP_INDENT: f32 = 22.0;
@@ -54,7 +56,7 @@ fn paragraph_local(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
             if let Some(next) = tabs(ui, "paragraph_local", crate::i18n::tr(lang, "Paragraph Borders and Shading"), current, &tab_list) {
                 d.fields.insert("section".into(), json!(next));
             }
-            super::framework::tab_page(ui, "paragraph_local_page", |ui| {
+            super::framework::tab_page(ui, "paragraph_local_page", current, PAGE_SIZE, |ui| {
                 border_shading(lang, ui, d, &a, &doc, current == "border")
             });
         }

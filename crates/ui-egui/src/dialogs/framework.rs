@@ -180,44 +180,61 @@ pub(crate) enum PagesPart {
     Page,
 }
 
-/// The list of a dialog's pages beside the page shown, with a line between them and the page's name `title` in bold at
-/// the top of the page; `None` for a page that shows its name itself. The dialog keeps one size over its
-/// pages ([`keep_size`]).
-pub(crate) fn pages(ui: &mut Ui, id_salt: &'static str, title: Option<String>, mut part: impl FnMut(&mut Ui, PagesPart)) {
-    use craft_ui_widgets::contract::{Gap, Props as _, Show as _, ShowContainer as _};
+/// The size of the pages of a dialog, which it has from its opening on, whatever page it shows: what the largest page
+/// takes in English, so no page moves the buttons or changes the width. A longer page scrolls, a shorter one leaves room.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PageSize {
+    /// With the list of the pages, where there is one.
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+/// The most height the pages of a dialog take: a page with more in it scrolls.
+pub(crate) const MOST_PAGE_HEIGHT: f32 = 560.0;
+
+/// The least height the pages keep in a window too low for them; the dialog's own body scrolls there.
+const LEAST_PAGE_HEIGHT: f32 = 120.0;
+
+/// The list of a dialog's pages beside the page `shown`, with a line between them and the page's name `title` in bold at
+/// the top of the page; `None` for a page that shows its name itself. The dialog has `size` over its pages
+/// ([`page_frame`]), and the list and the page scroll each on its own where they are higher.
+pub(crate) fn pages(
+    ui: &mut Ui,
+    id_salt: &'static str,
+    shown: &str,
+    size: PageSize,
+    title: Option<String>,
+    mut part: impl FnMut(&mut Ui, PagesPart),
+) {
+    use craft_ui_widgets::contract::{Gap, Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
     use craft_ui_widgets::display::Divider;
     use craft_ui_widgets::layout_components::{Row, Stack};
 
-    keep_size(ui, id_salt, |ui, least| {
-        let mut height = 0.0;
-        let row = Row::new().id_salt(id_salt).fill_width().gap(Gap::Section).least_height(least).show(ui, |ui, _| {
-            Stack::new().id_salt((id_salt, "list")).show(ui, |ui, _| part(ui, PagesPart::List));
+    page_frame(ui, id_salt, shown, size, |ui, id, place| {
+        let row = Row::new().id_salt(id_salt).fill().gap(Gap::Section);
+        row.show_at(ui, place, |ui, _| {
+            Stack::new().id(pages_list(id_salt)).sizing(Sizing::FillHeight).scroll(Scroll::vertical()).show(ui, |ui, _| part(ui, PagesPart::List));
             Divider::vertical().show(ui);
-            // The page's own height, which the row's least height does not stretch.
-            let page = Stack::new().id_salt((id_salt, "page")).fill_width().show(ui, |ui, _| match &title {
+            Stack::new().id(id).fill().scroll(Scroll::vertical()).show(ui, |ui, _| match &title {
                 Some(title) => {
                     page_title(ui, title);
                     super::form_look::under_title(ui, |ui| part(ui, PagesPart::Page));
                 }
                 None => part(ui, PagesPart::Page),
             });
-            height = page.output.rect.height();
         });
-        (row.output.rect, height)
     });
 }
 
-/// The page shown under the tabs of a dialog: the dialog keeps one size over its pages ([`keep_size`]).
-pub(crate) fn tab_page(ui: &mut Ui, id_salt: &'static str, mut page: impl FnMut(&mut Ui)) {
-    use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
-    use craft_ui_widgets::layout_components::{Row, Stack};
+/// The page `shown` under the tabs of a dialog, which has `size` over its pages ([`page_frame`]).
+pub(crate) fn tab_page(ui: &mut Ui, id_salt: &'static str, shown: &str, size: PageSize, mut page: impl FnMut(&mut Ui)) {
+    use craft_ui_widgets::contract::{Props as _, Scroll, ShowContainer as _};
+    use craft_ui_widgets::layout_components::Stack;
 
-    keep_size(ui, id_salt, |ui, least| {
-        let mut height = 0.0;
-        let row = Row::new().id_salt(id_salt).fill_width().least_height(least).show(ui, |ui, _| {
-            height = Stack::new().id_salt((id_salt, "page")).fill_width().show(ui, |ui, _| page(ui)).output.rect.height();
+    page_frame(ui, id_salt, shown, size, |ui, id, place| {
+        Stack::new().id(id).fill().scroll(Scroll::vertical()).show_at(ui, place, |ui, _| {
+            super::form_look::FormPage::new().id_salt((id_salt, "form")).show(ui, |ui, _| page(ui));
         });
-        (row.output.rect, height)
     });
 }
 
@@ -232,41 +249,109 @@ pub(crate) fn page_title(ui: &mut Ui, title: &str) {
     craft_ui_widgets::display::Text::new(title.to_owned()).role(craft_ui_widgets::style::TypeRole::Heading).show(ui);
 }
 
-/// The largest page a dialog has drawn, and when it did: another opening of a dialog, and another size of the main
-/// window, start over.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct PageSize {
-    opening: u64,
-    window: egui::Vec2,
-    size: egui::Vec2,
+/// What stands around the pages in a dialog's body: where the body starts, and how high what follows the pages is.
+#[derive(Clone, Copy, Debug, PartialEq, craft_ui_widgets::contract::MemoProps)]
+struct AroundPages {
+    /// Keeps the height of what follows from one pass to the next.
+    id: egui::Id,
+    top: f32,
+    below: f32,
 }
 
-/// Keeps one size over the pages of a dialog: `body` draws the page shown in a row at least as high as it is told, and
-/// returns where the row is and how high the page is by itself. Every page gets the size of the largest one shown
-/// since the dialog opened, so a smaller page leaves the dialog and its buttons as they are. A page is never drawn only to
-/// be measured, because drawing one fills in the draft.
-pub(crate) fn keep_size(
-    ui: &mut Ui,
-    id_salt: &'static str,
-    body: impl FnOnce(&mut Ui, craft_ui_widgets::contract::LeastHeight) -> (egui::Rect, f32),
-) {
-    let window = main_window_rect(ui.ctx()).size();
-    let opening = current_opening(ui.ctx());
-    let id = egui::Id::unique(("dialog_page_size", id_salt));
-    let held = ui.data(|data| data.get_temp::<PageSize>(id)).filter(|held| held.opening == opening && held.window == window);
-    let held = held.unwrap_or(PageSize { opening, window, size: egui::Vec2::ZERO });
-    // The measuring runs ask for the size too: they size the dialog.
-    ui.set_min_width(held.size.x.min(ui.available_width()));
-    let (row, high) = body(ui, craft_ui_widgets::contract::LeastHeight::Points(held.size.y));
-    // Only a run that is drawn tells how large a page is: a measuring run can be in a narrow room, where the text wraps,
-    // and a height taken from it would never shrink again.
-    if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) || !row.is_finite() || !high.is_finite() {
-        return;
+impl craft_ui_widgets::runtime::env::EnvValue for AroundPages {
+    fn root() -> Self {
+        AroundPages { id: egui::Id::NULL, top: f32::NAN, below: 0.0 }
     }
-    // Where a page is higher than the dialog can show, the others scroll as it does, so that the scroll bar stays too.
-    let size = held.size.max(egui::vec2(row.width(), high));
-    if size != held.size {
-        ui.data_mut(|data| data.insert_temp(id, PageSize { size, ..held }));
+}
+
+/// Runs `add` as the body of a dialog that may have pages ([`pages`], [`tab_page`]), which leave room in the window for
+/// what the body shows above and below them.
+pub(crate) fn pages_body<R>(ui: &mut Ui, dialog: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let ctx = ui.ctx().clone();
+    let id = egui::Id::unique(("dialog_around_pages", current_opening(&ctx), dialog));
+    let below = ui.data(|data| data.get_temp(id)).unwrap_or(0.0_f32);
+    let around = AroundPages { id, top: ui.cursor().min.y, below };
+    let bottom = id.with("bottom");
+    ui.data_mut(|data| data.remove::<f32>(bottom));
+    let out = craft_ui_widgets::runtime::env::with_values(
+        ui,
+        |values| {
+            values.set(around);
+        },
+        add,
+    );
+    if drawn(ui)
+        && let Some(pages) = ui.data(|data| data.get_temp::<f32>(bottom))
+    {
+        let now = (ui.min_rect().max.y - pages).max(0.0);
+        if (now - below).abs() > 0.5 {
+            ui.data_mut(|data| data.insert_temp(id, now));
+            ctx.request_discard("the room around a dialog's pages changed");
+        }
+    }
+    out
+}
+
+/// Whether `ui` shows what it draws, and does not only measure it.
+fn drawn(ui: &Ui) -> bool {
+    !ui.is_sizing_pass() && !craft_ui_widgets::runtime::measure::active(ui.ctx())
+}
+
+/// The page a dialog showed last, the opening it was shown in, and the frame.
+#[derive(Clone, Debug, PartialEq)]
+struct ShownPage {
+    opening: u64,
+    page: String,
+    frame: u64,
+}
+
+/// The scrolling container of a dialog's page, and of the list of its pages.
+fn pages_page(id_salt: &str) -> egui::Id {
+    egui::Id::unique(("dialog_page", id_salt))
+}
+
+fn pages_list(id_salt: &str) -> egui::Id {
+    egui::Id::unique(("dialog_page_list", id_salt))
+}
+
+/// Draws the pages of a dialog with `body`, which gets the id of the page's scrolling container and the height of
+/// the pages. The height is that of `size`, or what the dialog can show in its window where
+/// that is less. The page `shown` starts at its top when it replaces another.
+fn page_frame(ui: &mut Ui, id_salt: &'static str, shown: &str, size: PageSize, body: impl FnOnce(&mut Ui, egui::Id, egui::Rect)) {
+    let ctx = ui.ctx().clone();
+    let id = pages_page(id_salt);
+    let around = craft_ui_widgets::runtime::env::Env::of(ui).view().get::<AroundPages>();
+    let above = (ui.cursor().min.y - around.top).max(0.0);
+    let room = dialog_room(&ctx) - if above.is_finite() { above } else { 0.0 } - around.below;
+    let height = size.height.min(room.max(LEAST_PAGE_HEIGHT));
+    let drawn = drawn(ui);
+    if drawn {
+        let now = ShownPage { opening: current_opening(&ctx), page: shown.to_owned(), frame: ctx.cumulative_frame_nr() };
+        let last = ui.data_mut(|data| {
+            let last = data.get_temp::<ShownPage>(id);
+            data.insert_temp(id, now.clone());
+            last
+        });
+        // A dialog over another closes and opens again within one opening of that one, a frame or more apart.
+        if last.is_some_and(|last| last.opening != now.opening || last.page != now.page || last.frame + 1 < now.frame) {
+            craft_ui_widgets::contract::reset_scroll(&ctx, id);
+        }
+    }
+    // A measuring run gives the dialog its width; the pages then fill what the dialog has, which the user may widen. They are
+    // drawn in a place of that size, so nothing in a page makes the dialog wider or higher.
+    let width = if drawn { ui.available_width() } else { size.width.min(ui.available_width()) };
+    let (_, rect) = ui.allocate_space(egui::vec2(width, height));
+    #[cfg(test)]
+    PAGES_OPEN.set(id_salt);
+    body(ui, id, rect);
+    if drawn {
+        ui.data_mut(|data| data.insert_temp(around.id.with("bottom"), rect.max.y));
+    }
+    #[cfg(test)]
+    if drawn && PAGES_OPEN.get() == id_salt {
+        use craft_ui_widgets::contract::{scroll_extent, scroll_position};
+        let (page, list) = (scroll_extent(&ctx, id).y, scroll_extent(&ctx, pages_list(id_salt)).y);
+        PAGES_SHOWN.set(Some(PagesShown { size, page, list, scrolled: scroll_position(&ctx, id).y }));
     }
 }
 
@@ -590,7 +675,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
                 let (app, d) = &mut *held;
                 announce_status(app, ui, d);
                 // The body can run more than once in a pass (a measuring run), and only the run that saw the click reports it.
-                from_form = super::form_look::form_look(ui, |ui| (form.show)(app, ui, d)).or(from_form);
+                from_form = super::form_look::form_look(ui, |ui| pages_body(ui, &dialog_id, |ui| (form.show)(app, ui, d))).or(from_form);
             })
             .output
     });
@@ -632,8 +717,30 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     }
 }
 
+/// What a dialog's pages take, for the tests over all dialogs.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) struct PagesShown {
+    /// The size the dialog states.
+    pub(crate) size: PageSize,
+    /// The height of everything in the page shown, and in the list of the pages.
+    pub(crate) page: f32,
+    pub(crate) list: f32,
+    /// How far down the page is scrolled.
+    pub(crate) scrolled: f64,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The pages drawn last; of a dialog over another, those of the one on top.
+    pub(crate) static PAGES_SHOWN: std::cell::Cell<Option<PagesShown>> = const { std::cell::Cell::new(None) };
+    /// The pages whose drawing began last.
+    static PAGES_OPEN: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{Dialog, PAGES_SHOWN};
     use crate::DesignApp;
     use craft_host::target::Os;
     use std::cell::{Cell, RefCell};
@@ -645,6 +752,8 @@ mod tests {
         static CLOSE_BOX: Cell<bool> = const { Cell::new(false) };
         /// The texts the last child pass painted, and where.
         static PAINTED: RefCell<Vec<(String, egui::Pos2)>> = const { RefCell::new(Vec::new()) };
+        /// The size the last child window was asked to have.
+        static ASKED: Cell<Option<egui::Vec2>> = const { Cell::new(None) };
     }
 
     fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
@@ -662,70 +771,108 @@ mod tests {
         let mut all = egui::ViewportIdMap::default();
         all.insert(egui::ViewportId::ROOT, egui::ViewportInfo { inner_rect: Some(main), focused: Some(child.is_none()), ..Default::default() });
         if let Some(child) = child {
-            let rect = egui::Rect::from_min_size(egui::pos2(200.0, 100.0), egui::vec2(900.0, 800.0));
+            let rect = child_rect();
             all.insert(child, egui::ViewportInfo { inner_rect: Some(rect), outer_rect: Some(rect), focused: Some(true), ..Default::default() });
         }
         all
+    }
+
+    /// The place of a child window on the screen.
+    fn child_rect() -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(200.0, 100.0), ASKED.get().unwrap_or(egui::vec2(900.0, 800.0)))
+    }
+
+    /// The app over a context that embeds viewports or opens OS windows (`embed`), as eframe does on the web and on the
+    /// desktop, with the windows of `os`.
+    struct Desktop {
+        app: DesignApp,
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Desktop {
+        fn new(embed: bool, os: Os) -> Self {
+            CHILDREN.with(|c| *c.borrow_mut() = (Vec::new(), Vec::new()));
+            ASKED.set(None);
+            let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
+            app.ui.language = "en".to_owned();
+            app.run("file.new", serde_json::json!({})).unwrap();
+            let ctx = egui::Context::default();
+            let shell = craft_host::target::ShellInfo::default().os(os);
+            craft_ui_widgets::install(&ctx, craft_ui_widgets::InstallSpec::new(shell, std::sync::Arc::new(craft_window_sdk::system::SystemWindows)))
+                .expect("the runtime is installed once");
+            app.install_framework(&ctx);
+            ctx.set_embed_viewports(embed);
+            // A renderer like eframe's: each child viewport's pass runs inside its parent's, at a size of its own.
+            egui::Context::set_immediate_viewport_renderer(|ctx, viewport| {
+                let this = viewport.ids.this;
+                let events = CHILDREN.with(|c| {
+                    let mut c = c.borrow_mut();
+                    c.0.push(this);
+                    std::mem::take(&mut c.1)
+                });
+                ASKED.set(viewport.builder.inner_size.or(ASKED.get()));
+                let mut raw =
+                    egui::RawInput { viewport_id: this, screen_rect: Some(child_rect()), max_texture_side: Some(8192), events, ..Default::default() };
+                raw.viewports = windows(Some(this));
+                if CLOSE_BOX.take()
+                    && let Some(window) = raw.viewports.get_mut(&this)
+                {
+                    window.events.push(egui::ViewportEvent::Close);
+                }
+                let mut cb = viewport.viewport_ui_cb;
+                let output = ctx.run_ui(raw, |ui| cb(ui));
+                let mut painted = Vec::new();
+                output.shapes.iter().for_each(|clipped| texts(&clipped.shape, &mut painted));
+                PAINTED.set(painted);
+                output.drop_without_applying_deltas();
+            });
+            Desktop { app, ctx, time: 0.0 }
+        }
+
+        /// One frame of the main window, with `events` in it.
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.05;
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0))),
+                max_texture_side: Some(8192),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            raw.viewports = windows(CHILDREN.with(|c| c.borrow().0.first().copied()));
+            self.app.raw_input_hook(&self.ctx, &mut raw);
+            let app = &mut self.app;
+            self.ctx
+                .run_ui(raw, |ui| {
+                    crate::theme::install_fonts(ui.ctx(), "en");
+                    crate::dialogs::show(app, ui.ctx());
+                })
+                .drop_without_applying_deltas();
+        }
+
+        fn frames(&mut self, count: usize) {
+            (0..count).for_each(|_| self.frame(Vec::new()));
+        }
+
+        /// Opens the dialog `id` with `draft`, and returns the size of its window.
+        fn open(&mut self, id: &str, draft: serde_json::Value) -> egui::Vec2 {
+            CHILDREN.with(|c| c.borrow_mut().0.clear());
+            ASKED.set(None);
+            self.app.ui.dialog = Some(Dialog::new(id, draft));
+            self.frames(8);
+            ASKED.get().expect("the dialog's window has a size of its own")
+        }
     }
 
     /// Runs Paragraph Style Options in a context that embeds viewports or opens OS windows (`embed`), as eframe does on the
     /// web and on the desktop, with the windows of `os`. Returns whether the dialog ran in a window of its own, and whether
     /// it closed on Escape pressed in the window it is in or, with `close_box`, on the close box of its window.
     fn style_options(embed: bool, os: Os, close_box: bool) -> (bool, bool) {
-        CHILDREN.with(|c| c.borrow_mut().0.clear());
-        let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
-        app.ui.language = "en".to_owned();
-        app.run("file.new", serde_json::json!({})).unwrap();
-        app.run("style.paragraph.create", serde_json::json!({"name": "Body"})).unwrap();
-        crate::dialogs::open_style_options(&mut app, true, "Body");
-        let ctx = egui::Context::default();
-        let shell = craft_host::target::ShellInfo::default().os(os);
-        craft_ui_widgets::install(&ctx, craft_ui_widgets::InstallSpec::new(shell, std::sync::Arc::new(craft_window_sdk::system::SystemWindows)))
-            .expect("the runtime is installed once");
-        app.install_framework(&ctx);
-        ctx.set_embed_viewports(embed);
-        // A renderer like eframe's: each child viewport's pass runs inside its parent's, at a size of its own.
-        egui::Context::set_immediate_viewport_renderer(|ctx, viewport| {
-            let this = viewport.ids.this;
-            let events = CHILDREN.with(|c| {
-                let mut c = c.borrow_mut();
-                c.0.push(this);
-                std::mem::take(&mut c.1)
-            });
-            let rect = egui::Rect::from_min_size(egui::pos2(200.0, 100.0), egui::vec2(900.0, 800.0));
-            let mut raw = egui::RawInput { viewport_id: this, screen_rect: Some(rect), max_texture_side: Some(8192), events, ..Default::default() };
-            raw.viewports = windows(Some(this));
-            if CLOSE_BOX.take()
-                && let Some(window) = raw.viewports.get_mut(&this)
-            {
-                window.events.push(egui::ViewportEvent::Close);
-            }
-            let mut cb = viewport.viewport_ui_cb;
-            let output = ctx.run_ui(raw, |ui| cb(ui));
-            let mut painted = Vec::new();
-            output.shapes.iter().for_each(|clipped| texts(&clipped.shape, &mut painted));
-            PAINTED.set(painted);
-            output.drop_without_applying_deltas();
-        });
-        let frame = |app: &mut DesignApp, time: f64, events: Vec<egui::Event>| {
-            let mut raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0))),
-                max_texture_side: Some(8192),
-                time: Some(time),
-                events,
-                ..Default::default()
-            };
-            raw.viewports = windows(CHILDREN.with(|c| c.borrow().0.first().copied()));
-            app.raw_input_hook(&ctx, &mut raw);
-            ctx.run_ui(raw, |ui| {
-                crate::theme::install_fonts(ui.ctx(), "en");
-                crate::dialogs::show(app, ui.ctx());
-            })
-            .drop_without_applying_deltas();
-        };
-        for at in 1..8 {
-            frame(&mut app, f64::from(at) * 0.05, Vec::new());
-        }
+        let mut desktop = Desktop::new(embed, os);
+        desktop.app.run("style.paragraph.create", serde_json::json!({"name": "Body"})).unwrap();
+        crate::dialogs::open_style_options(&mut desktop.app, true, "Body");
+        desktop.frames(7);
         let own_window = CHILDREN.with(|c| !c.borrow().0.is_empty());
         CLOSE_BOX.set(close_box);
         // Escape goes to the window the dialog is in: its own, or the main window.
@@ -740,11 +887,9 @@ mod tests {
         } else {
             escape
         };
-        frame(&mut app, 0.4, main_window_keys);
-        for at in 9..14 {
-            frame(&mut app, f64::from(at) * 0.05, Vec::new());
-        }
-        (own_window, app.ui.dialog.is_none())
+        desktop.frame(main_window_keys);
+        desktop.frames(5);
+        (own_window, desktop.app.ui.dialog.is_none())
     }
 
     #[test]
@@ -777,5 +922,42 @@ mod tests {
         let (mac_titled, mac_left) = drawn();
         assert!(!mac_titled, "the system's title bar is the only title row");
         assert!((mac_left - left).abs() < 1.0, "the content keeps its padding: {mac_left} and {left}");
+    }
+
+    /// A window of its own opens as large as the dialog's pages need, whichever page it opens on, and shows the largest whole.
+    #[test]
+    fn a_dialog_with_pages_opens_its_window_at_one_size() {
+        let mut desktop = Desktop::new(false, Os::Linux);
+        for (id, pages) in [("textFrameOptions", ["autosize", "general"]), ("paragraphStyleOptions", ["export", "border"])] {
+            let [small, large] = pages.map(|page| desktop.open(id, serde_json::json!({"section": page, "new": true})));
+            assert!((small - large).abs().max_elem() < 1.0, "{id} opens at {small:?} on a small page and at {large:?} on a large one");
+            let shown = PAGES_SHOWN.get().expect("the dialog has pages");
+            assert!(large.x > shown.size.width && large.y > shown.size.height, "{id}: the window of {large:?} holds {:?}", shown.size);
+        }
+    }
+
+    /// A page that is higher than its dialog scrolls with the wheel in a window of its own, and the next page starts at its top.
+    #[test]
+    fn the_wheel_scrolls_a_page_in_a_window_of_its_own() {
+        let mut desktop = Desktop::new(false, Os::Linux);
+        desktop.open("paragraphStyleOptions", serde_json::json!({"section": "border", "new": true}));
+        let scrolled = || PAGES_SHOWN.get().expect("the dialog has pages").scrolled;
+        assert!(scrolled() == 0.0);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -2000.0),
+            source: egui::MouseWheelSource::Wheel,
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for event in [egui::Event::PointerMoved(child_rect().center()), wheel] {
+            CHILDREN.with(|c| c.borrow_mut().1.push(event));
+            desktop.frames(1);
+        }
+        desktop.frames(20);
+        assert!(scrolled() > 0.0, "the page scrolls");
+        desktop.app.ui.dialog.as_mut().expect("the dialog is open").fields.insert("section".into(), serde_json::json!("export"));
+        desktop.frames(2);
+        assert!(scrolled() == 0.0, "the next page starts at its top");
     }
 }

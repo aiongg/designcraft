@@ -305,6 +305,8 @@ pub fn package_to_folder(app: &mut DesignApp, idml: bool, pdf: Value, instructio
 
 /// The Package dialog on the framework's dialog host.
 pub(crate) const FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(framework_form::package).width(720.0);
+/// The size of its pages.
+const PAGE_SIZE: crate::dialogs::framework::PageSize = crate::dialogs::framework::PageSize { width: 820.0, height: 284.0 };
 /// The Printing Instructions dialog on the framework's dialog host.
 pub(crate) const INSTRUCTIONS_FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(framework_form::instructions).width(520.0);
 
@@ -418,7 +420,7 @@ mod framework_form {
         let live = app.session.active().map(|st| (st.uid, st.identity_epoch));
         let title = PAGES.iter().find(|p| p.0 == page).map_or("Summary", |p| p.1);
         Stack::new().id_salt(("package_form", doc, live)).fill_width().show(ui, |ui, _| {
-            crate::dialogs::framework::pages(ui, "package", Some(tr(app, title)), |ui, part| {
+            crate::dialogs::framework::pages(ui, "package", &page, super::PAGE_SIZE, Some(tr(app, title)), |ui, part| {
                 if part == PagesPart::List {
                     pages(app, ui, d, &page);
                     return;

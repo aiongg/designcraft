@@ -24,6 +24,8 @@ use serde_json::{Value, json};
 
 /// Text Frame Options, with its live preview.
 pub(crate) const TEXT_FRAME_OPTIONS: Form = Form::new(text_frame_options).footer(text_frame_footer);
+/// The size of its pages.
+const PAGE_SIZE: super::framework::PageSize = super::framework::PageSize { width: 596.0, height: 460.0 };
 /// Frame Fitting Options.
 pub(crate) const FITTING_OPTIONS: Form = Form::new(fitting_options);
 /// Polygon Settings.
@@ -200,7 +202,7 @@ fn text_frame_body(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
             .collect();
     let section = d.s("section");
     let title = super::framework::page_caption(&sections, &section);
-    super::framework::pages(ui, "frame_options", title, |ui, part| match part {
+    super::framework::pages(ui, "frame_options", &section, PAGE_SIZE, title, |ui, part| match part {
         PagesPart::List => {
             if let Some(next) = super::framework::section_list(ui, "frame_options_sections", tr("Text Frame Options"), &sections, &d.s("section")) {
                 d.fields.insert("section".into(), json!(next));

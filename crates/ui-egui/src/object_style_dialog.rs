@@ -333,6 +333,8 @@ fn settings(app: &DesignApp, d: &Dialog) -> Vec<String> {
 
 /// The dialog's form under the framework's dialog host.
 pub(crate) const FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(framework::show).width(760.0);
+/// The size of its pages.
+const PAGE_SIZE: crate::dialogs::framework::PageSize = crate::dialogs::framework::PageSize { width: 820.0, height: 460.0 };
 
 /// The dialog on the framework's components: the same draft fields as the native body, with OK, Cancel, Enter and
 /// Escape the host's.
@@ -340,7 +342,7 @@ mod framework {
     use super::{ATTRIBUTES, get, included, set, settings};
     use crate::DesignApp;
     use crate::dialogs::Dialog;
-    use crate::dialogs::form_look::{FieldWidth, FitsValue as _, FormPage, bare, labelled};
+    use crate::dialogs::form_look::{FieldWidth, FitsValue as _, FormPage, bare, fields, labelled};
     use crate::dialogs::framework::PagesPart;
     use crate::effects_dialog::form::{check, choose, edited, level, number};
     use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection, SelectionChange};
@@ -376,25 +378,29 @@ mod framework {
         let app: &DesignApp = app;
         let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
         let page = d.fields.get("page").and_then(Value::as_str).unwrap_or("general").to_owned();
+        // The name over the pages and the level in their list: one line for both fields.
+        let labels = ["Style Name:", "Effects for:"].map(&tr);
         FormPage::new().id_salt("object_style_form").show(ui, |ui, _| {
-            labelled(ui, tr("Style Name:")).id_salt("object_style_name_field").show(ui, |ui, _| {
-                let name = d.s("name");
-                let out = TextField::new(tr("Style Name:"), Bind::given(name.clone()))
-                    .id_salt("object_style_name")
-                    .fits(FieldWidth::Text)
-                    .limit(None::<usize>)
-                    .show(ui);
-                if let Some(name) = edited(out.events, name) {
-                    d.fields.insert("name".into(), json!(name));
-                }
+            fields(tr("Style Name:")).id_salt("object_style_name_fields").second_column(ui, &labels).show(ui, |ui, _| {
+                labelled(ui, tr("Style Name:")).id_salt("object_style_name_field").show(ui, |ui, _| {
+                    let name = d.s("name");
+                    let out = TextField::new(tr("Style Name:"), Bind::given(name.clone()))
+                        .id_salt("object_style_name")
+                        .fits(FieldWidth::Text)
+                        .limit(None::<usize>)
+                        .show(ui);
+                    if let Some(name) = edited(out.events, name) {
+                        d.fields.insert("name".into(), json!(name));
+                    }
+                });
             });
             // Why OK was refused (an empty or taken name), until the next try.
             let status = d.s("status");
             if !status.is_empty() {
                 Text::new(status).show(ui);
             }
-            crate::dialogs::framework::pages(ui, "object_style", None, |ui, part| match part {
-                PagesPart::List => navigation(app, ui, d),
+            crate::dialogs::framework::pages(ui, "object_style", &page, super::PAGE_SIZE, None, |ui, part| match part {
+                PagesPart::List => navigation(app, ui, d, &labels),
                 PagesPart::Page => {
                     FormPage::new().id_salt("object_style_page").show(ui, |ui, _| page_form(app, ui, d, &page));
                 }
@@ -410,15 +416,17 @@ mod framework {
 
     /// Basic Attributes and the effects, as two page lists: the row of the page shown is selected, a box includes its
     /// attribute (or turns its effect on) in the style.
-    fn navigation(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
+    fn navigation(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, labels: &[String]) {
         let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
         let shown = d.s("page");
         Text::new(tr("Basic Attributes")).role(TypeRole::BodyStrong).show(ui);
         let basic =
             Pages(ATTRIBUTES.iter().map(|(key, label)| ((*key).to_owned(), tr(label), (*key != "general").then(|| included(d, key)))).collect());
         let basic = page_list(ui, "object_style_pages", tr("Basic Attributes"), &basic, &shown);
-        labelled(ui, tr("Effects for:")).id_salt("object_style_fx_level").show(ui, |ui, _| {
-            let _ = level(ui, "os_fx_level", &tr("Effects for:"), &[("object".to_owned(), tr("Object"))], "object", false);
+        fields(tr("Effects for:")).id_salt("object_style_fx_level_fields").second_column(ui, labels).show(ui, |ui, _| {
+            labelled(ui, tr("Effects for:")).id_salt("object_style_fx_level").show(ui, |ui, _| {
+                let _ = level(ui, "os_fx_level", &tr("Effects for:"), &[("object".to_owned(), tr("Object"))], "object", false);
+            });
         });
         let fx = d.fields.get("fx").cloned().unwrap_or(Value::Null);
         let effects = Pages(

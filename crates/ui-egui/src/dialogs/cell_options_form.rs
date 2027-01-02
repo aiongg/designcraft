@@ -20,6 +20,8 @@ use egui::{Color32, Rect, Ui};
 use serde_json::{Map, Value, json};
 
 pub(crate) const FORM: Form = Form::new(show);
+/// The size of its pages.
+const PAGE_SIZE: super::framework::PageSize = super::framework::PageSize { width: 440.0, height: 478.0 };
 
 /// The tabs, in `CELL_OPTIONS_TABS` order. The pages keep the size of the largest from the first frame, so a tab switch
 /// moves neither OK nor Cancel.
@@ -43,7 +45,7 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if overset > 0 {
             message(ui, &tr("Some selected cells are overset: their contents do not fit."), true);
         }
-        super::framework::tab_page(ui, "cell_options_page", |ui| {
+        super::framework::tab_page(ui, "cell_options_page", tab, PAGE_SIZE, |ui| {
             Pages::new("cell_options_pages", &PAGES, &tab).show(ui, |ui, page| match *page {
                 "text" => text_tab(&lang, ui, d),
                 "graphics" => graphics_tab(&lang, ui, d),

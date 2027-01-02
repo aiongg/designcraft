@@ -643,7 +643,7 @@ fn footnote_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<
         // or Custom… moves neither OK nor Cancel. The marks scroll in a place of their own, so adding marks doesn't
         // either.
         let current = if tab == "layout" { FootnotePage::Layout } else { FootnotePage::Numbering { custom } };
-        Stack::new().id_salt("footnote_options_scroll").fill_width().scroll(Scroll::vertical()).room_height(FOOTNOTE_PAGE_MOST).show(ui, |ui, _| {
+        super::framework::tab_page(ui, "footnote_options", tab, FOOTNOTE_PAGE_SIZE, |ui| {
             Pages::new("footnote_options_pages", &FOOTNOTE_PAGES, &current).show(ui, |ui, page| {
                 FormPage::new().id_salt("footnote_options_page").show(ui, |ui, _| match *page {
                     FootnotePage::Layout => {
@@ -723,8 +723,8 @@ enum FootnotePage {
 
 /// Every page of Footnote Options, so the place they share is as large as the largest from the first frame.
 const FOOTNOTE_PAGES: [FootnotePage; 3] = [FootnotePage::Numbering { custom: false }, FootnotePage::Numbering { custom: true }, FootnotePage::Layout];
-/// The most height the pages take before they scroll.
-const FOOTNOTE_PAGE_MOST: f32 = 560.0;
+/// The size they have in the dialog.
+const FOOTNOTE_PAGE_SIZE: super::framework::PageSize = super::framework::PageSize { width: 440.0, height: super::framework::MOST_PAGE_HEIGHT };
 /// The height of the custom marks' rows; more rows than fit scroll.
 const MARK_ROWS_ROOM: f32 = 120.0;
 
