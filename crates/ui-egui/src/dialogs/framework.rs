@@ -271,7 +271,7 @@ pub(crate) fn keep_size(
 }
 
 /// The share of the window's width a framework dialog may take before its body scrolls (`Overlay::dialog`'s cap).
-const DIALOG_WIDTH_SHARE: f32 = 0.8;
+pub(crate) const DIALOG_WIDTH_SHARE: f32 = 0.8;
 
 /// Whether the app's dialogs open in OS windows of their own: not while something can drive the window from outside,
 /// a control channel (`--control`) or agents the person let in, whose `ui.click`, `ui.key` and `ui.screenshot` reach
@@ -304,18 +304,29 @@ pub(crate) fn in_own_window(dialog: craft_ui_panels::dialog::Dialog<'_>, own: bo
 /// The most a tall form's scrolling body takes of a dialog's height, so the form scrolls inside the dialog's window.
 const BODY_HEIGHT: f32 = 440.0;
 
-/// What a dialog's title, footer and padding take of the window's height.
-const DIALOG_CHROME_HEIGHT: f32 = 150.0;
+/// What a dialog's title and footer take of its height, with the gaps to the body and some room for a second line.
+const TITLE_AND_FOOTER: f32 = 110.0;
 
 /// The most of the main window's height a dialog takes (craft-libs' dialog share), in the window or in its own.
 const DIALOG_HEIGHT_SHARE: f32 = 0.9;
+
+/// What the theme's padding around a dialog's body takes of its width, and of its height.
+pub(crate) fn dialog_padding(ctx: &egui::Context) -> f32 {
+    2.0 * craft_ui_widgets::runtime::env::Env::of_root(ctx).tokens.tokens().space.pad.dialog
+}
+
+/// The height a dialog's body can have in the main window: the share of the window a dialog takes, without the title, the
+/// footer and the theme's padding around them.
+pub(crate) fn dialog_room(ctx: &egui::Context) -> f32 {
+    main_window_rect(ctx).height() * DIALOG_HEIGHT_SHARE - TITLE_AND_FOOTER - dialog_padding(ctx)
+}
 
 /// The height a tall form's body keeps before it scrolls: [`BODY_HEIGHT`], or what a small main window's dialog leaves
 /// under its title and footer. The form scrolls in a `Stack` of its own, because the dialog's own body scroll takes no
 /// wheel while the dialog is in an OS window of its own; the body stays shorter than that window, so its scroll is the
 /// only one.
 pub(crate) fn body_room(ui: &Ui) -> f32 {
-    (main_window_rect(ui.ctx()).height() * DIALOG_HEIGHT_SHARE - DIALOG_CHROME_HEIGHT).clamp(120.0, BODY_HEIGHT)
+    dialog_room(ui.ctx()).clamp(120.0, BODY_HEIGHT)
 }
 
 /// The main window's content rect, which a dialog sizes itself against: a dialog in a window of its own is in another

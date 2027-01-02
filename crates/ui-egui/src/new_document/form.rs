@@ -9,7 +9,7 @@ use super::{
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::form_look::labelled;
-use crate::dialogs::framework::Form;
+use crate::dialogs::framework::{DIALOG_WIDTH_SHARE, Form, dialog_padding, dialog_room};
 use craft_behavior::ColumnWidth;
 use craft_behavior::{DisplayOrder, ItemSource, Mixed, Selection, SelectionChange, keyed};
 use craft_ui::patterns::form_dialogs::PresetCardLook;
@@ -49,12 +49,6 @@ const PANE_ROOM: f32 = 560.0;
 const LEAST_COLUMN_ROOM: f32 = 48.0;
 /// The least room the panes keep in a short window, which scrolls the dialog's body instead.
 const LEAST_PANE_ROOM: f32 = 120.0;
-/// The dialog's title bar, footer and padding: what the panes' room leaves of the height the window gives a dialog.
-const DIALOG_CHROME_H: f32 = 160.0;
-/// The share of the window's height a framework dialog may take before its body scrolls (`Overlay::dialog`'s cap).
-const DIALOG_HEIGHT_SHARE: f32 = 0.9;
-/// The dialog's padding on its two sides (`Pad::Regular` each side).
-const DIALOG_PAD_W: f32 = 16.0;
 /// The details' column, as wide as the native one: two captioned columns and the link toggle beside the edges.
 const DETAILS_W: f32 = 300.0;
 /// The gap between the presets and the details (`Gap::Section`), and a little slack for the details' scroll bar.
@@ -63,8 +57,6 @@ const PANE_GAP: f32 = 20.0;
 const TABS_H: f32 = 40.0;
 /// The inset's padding on each side (`Pad::Regular`).
 const INSET_PAD: f32 = 8.0;
-/// The share of the window's width a framework dialog may take (`Overlay::dialog`'s cap).
-const DIALOG_WIDTH_SHARE: f32 = 0.8;
 /// The dialog width below which the presets go under the details, in one column the dialog's body scrolls, as the native
 /// dialog did in a small window.
 const TWO_PANES: f32 = 700.0;
@@ -116,7 +108,7 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     if one_column(ui.ctx()) {
         // The column scrolls in the room the window leaves under the title and over the footer, so Close and Create stay
         // in view: a body that only the dialog's own scroll held grew past the window and took the footer with it.
-        let room = (window.height() * DIALOG_HEIGHT_SHARE - DIALOG_CHROME_H).max(LEAST_COLUMN_ROOM);
+        let room = dialog_room(ui.ctx()).max(LEAST_COLUMN_ROOM);
         // `room_height` caps what the container offers its children, not the container itself: the column that scrolls
         // is the one child of a stack that offers it the room, so it is at most that tall and scrolls the rest.
         Stack::new().id_salt("new_document_column_room").fill_width().room_height(room).show(ui, |ui, _| {
@@ -128,11 +120,11 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         });
         return create.then_some(true);
     }
-    let room = (window.height() * DIALOG_HEIGHT_SHARE - DIALOG_CHROME_H).clamp(LEAST_PANE_ROOM, PANE_ROOM);
+    let room = dialog_room(ui.ctx()).clamp(LEAST_PANE_ROOM, PANE_ROOM);
     // The dialog opens 960 points wide, or as wide as the window lets it be. A container's frame is as wide as its
     // content (the layer's least width widens the layer, not the frame), so each pane asks for its own width: the
     // details their native column, the presets the rest.
-    let body = (FORM.width.min(window.width() * DIALOG_WIDTH_SHARE) - DIALOG_PAD_W).max(TWO_PANES - DIALOG_PAD_W);
+    let body = FORM.width.min(window.width() * DIALOG_WIDTH_SHARE).max(TWO_PANES) - dialog_padding(ui.ctx());
     let presets_w = body - DETAILS_W - PANE_GAP;
     Row::new().id_salt("new_document_form").fill_width().gap(Gap::Section).show(ui, |ui, _| {
         Stack::new().id_salt("new_document_presets").room_height(room).gap(Gap::Item).show(ui, |ui, _| {
@@ -180,7 +172,7 @@ fn footer(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
 /// their least room. The details, then the presets, stand in one column that the dialog's body scrolls.
 fn one_column(ctx: &egui::Context) -> bool {
     let window = crate::dialogs::framework::main_window_rect(ctx);
-    window.width() * DIALOG_WIDTH_SHARE < TWO_PANES || window.height() * DIALOG_HEIGHT_SHARE - DIALOG_CHROME_H < LEAST_PANE_ROOM
+    window.width() * DIALOG_WIDTH_SHARE < TWO_PANES || dialog_room(ctx) < LEAST_PANE_ROOM
 }
 
 /// The preset tabs. As in InDesign, a tab shows its first preset's details (Web and Mobile in pixels).
